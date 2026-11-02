@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { DashboardLayout } from '../components/layout/DashboardLayout';
 import { LoadingState } from '../components/ui/DataState';
 import AttendanceRecordsPage from '../pages/AttendanceRecordsPage';
+import AdminManagementPage from '../pages/AdminManagementPage';
 import DashboardPage from '../pages/DashboardPage';
 import LoginPage from '../pages/LoginPage';
 import NotFoundPage from '../pages/NotFoundPage';
@@ -61,8 +62,12 @@ const AppRoutes = () => (
         <Route path={ROUTE_PATHS.overview} element={<OverviewRoute />} />
 
         <Route element={<RoleGuard allowedRoles={['admin']} />}>
+          <Route path={ROUTE_PATHS.adminManagement} element={<AdminManagementPage />} />
           <Route path={ROUTE_PATHS.users} element={<UsersPage />} />
           <Route path={ROUTE_PATHS.units} element={<UnitsPage />} />
+        </Route>
+
+        <Route element={<RoleGuard allowedRoles={['organizer']} />}>
           <Route path={ROUTE_PATHS.tags} element={<TagsPage />} />
         </Route>
 

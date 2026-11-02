@@ -18,8 +18,10 @@ export const DashboardLayout = () => {
       <DashboardSidebar user={user} onLogout={handleLogout} />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
-          <Outlet />
+        <main className="min-h-0 min-w-0 flex-1 overflow-hidden bg-canvas">
+          <div className="h-full min-h-0 w-full overflow-hidden p-4 sm:p-5 md:p-6 lg:p-8">
+            <Outlet />
+          </div>
         </main>
       </div>
     </div>

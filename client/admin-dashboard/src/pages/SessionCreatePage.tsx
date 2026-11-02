@@ -299,7 +299,7 @@ const SessionCreatePage = () => {
             className="h-full w-full overflow-y-auto px-4 py-5 sm:px-6"
             noValidate
           >
-            <div className="mx-auto w-full max-w-6xl">
+            <div className="w-full">
               <SessionStepIndicator steps={steps} currentStep={currentStep} />
 
               {isDetailsStep ? (
@@ -567,7 +567,7 @@ const SessionCreatePage = () => {
         </PanelBody>
 
         <PanelFooter className="bg-surface">
-          <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3">
+          <div className="flex w-full flex-wrap items-center justify-between gap-3">
             <button
               type="button"
               onClick={() =>

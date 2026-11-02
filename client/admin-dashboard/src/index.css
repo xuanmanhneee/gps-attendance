@@ -65,11 +65,18 @@
 
   body {
     margin: 0;
+    height: 100%;
+    overflow: hidden;
     background: var(--color-canvas);
     color: var(--color-ink);
     font-family: var(--font-body);
     font-size: 14px;
     line-height: 1.5;
+  }
+
+  #root {
+    height: 100%;
+    overflow: hidden;
   }
 
   button,

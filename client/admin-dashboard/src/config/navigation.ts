@@ -4,6 +4,7 @@ import type { UserRole } from '../types/user-role';
 
 export type NavigationItemId =
   | 'overview'
+  | 'adminManagement'
   | 'users'
   | 'units'
   | 'tags'
@@ -39,25 +40,32 @@ export const NAVIGATION_ITEMS: readonly NavigationItem[] = [
     roles: ['admin'],
   },
   {
+    id: 'adminManagement',
+    labelKey: 'navigation.adminManagement',
+    descriptionKey: 'pages.adminManagement.description',
+    path: ROUTE_PATHS.adminManagement,
+    roles: ['admin'],
+  },
+  {
     id: 'users',
     labelKey: 'navigation.users',
     descriptionKey: 'pages.users.description',
     path: ROUTE_PATHS.users,
-    roles: ['admin'],
+    roles: [],
   },
   {
     id: 'units',
     labelKey: 'navigation.units',
     descriptionKey: 'pages.units.description',
     path: ROUTE_PATHS.units,
-    roles: ['admin'],
+    roles: [],
   },
   {
     id: 'tags',
     labelKey: 'navigation.tags',
     descriptionKey: 'pages.tags.description',
     path: ROUTE_PATHS.tags,
-    roles: ['admin'],
+    roles: ['organizer'],
   },
   {
     id: 'attendanceSessions',

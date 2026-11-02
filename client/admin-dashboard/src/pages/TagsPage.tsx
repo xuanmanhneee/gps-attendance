@@ -1,5 +1,5 @@
 /**
- * Route `/tags` — quản lý tag cho Admin, nối trực tiếp Tags API backend.
+ * Route `/tags` — organizer quản lý tag của chính mình, nối trực tiếp Tags API backend.
  * Route đã nằm trong `RoleGuard allowedRoles={['admin']}` nên giữ nguyên.
  */
 import { toast } from 'react-toastify';

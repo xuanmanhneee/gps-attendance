@@ -14,6 +14,8 @@ import { TagService } from './tag.service';
 import { CreateTagDto } from './dto/create-tag.dto';
 
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import { TagMapper } from './tag.mapper';
@@ -22,7 +24,8 @@ import { TagResponse } from '@gps-attendance/shared';
 @ApiTags('Tags')
 @ApiBearerAuth()
 @Controller('tags')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('organizer')
 export class TagController {
   constructor(private readonly tagService: TagService) {}
 

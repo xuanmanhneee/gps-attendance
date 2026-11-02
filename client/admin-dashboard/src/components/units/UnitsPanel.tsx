@@ -24,6 +24,7 @@ import {
 
 type UnitsPanelProps = {
   unitsState: UseUnitsResult;
+  showPageHeading?: boolean;
 };
 
 const toLoadErrorMessage = (error: Error, fallback: string): string =>
@@ -31,7 +32,7 @@ const toLoadErrorMessage = (error: Error, fallback: string): string =>
     ? error.message
     : fallback;
 
-export const UnitsPanel = ({ unitsState }: UnitsPanelProps) => {
+export const UnitsPanel = ({ unitsState, showPageHeading = true }: UnitsPanelProps) => {
   const { t } = useTranslation();
   const {
     units,
@@ -165,14 +166,16 @@ export const UnitsPanel = ({ unitsState }: UnitsPanelProps) => {
   const showListWarning = Boolean(listErrorMessage) && !isLoading;
 
   return (
-    <>
-      <PageHeading
-        title={t('units.title')}
-        description={t('units.description')}
-        action={
-          <PrimaryButton label={t('units.create')} icon={MdAdd} onClick={openCreate} />
-        }
-      />
+    <div className="w-full">
+      {showPageHeading && (
+        <PageHeading
+          title={t('units.title')}
+          description={t('units.description')}
+          action={
+            <PrimaryButton label={t('units.create')} icon={MdAdd} onClick={openCreate} />
+          }
+        />
+      )}
       {showListWarning && (
         <div className="mb-4">
           <Panel>
@@ -185,9 +188,17 @@ export const UnitsPanel = ({ unitsState }: UnitsPanelProps) => {
         </div>
       )}
 
-      <div className="mx-auto w-full max-w-3xl">
+      <div className="w-full">
         <Panel>
-          <PanelHeader title={t('units.treeTitle')} subtitle={t('units.treeSubtitle')} />
+          <PanelHeader
+            title={t('units.treeTitle')}
+            subtitle={t('units.treeSubtitle')}
+            action={
+              !showPageHeading ? (
+                <PrimaryButton label={t('units.create')} icon={MdAdd} onClick={openCreate} />
+              ) : undefined
+            }
+          />
           <div className="border-b border-line px-5 py-3">
             <input
               type="search"
@@ -247,6 +258,6 @@ export const UnitsPanel = ({ unitsState }: UnitsPanelProps) => {
         onClose={closeModal}
         onSubmit={handleSubmit}
       />
-    </>
+    </div>
   );
 };

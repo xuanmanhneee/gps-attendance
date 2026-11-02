@@ -68,7 +68,7 @@ export const OrganizerOverview = () => {
 
   return (
     <div className="h-full overflow-hidden">
-      <div className="mx-auto w-full max-w-[960px] px-4 pt-6 pb-10 md:px-6 md:pt-[34px] md:pb-[42px]">
+      <div className="w-full">
         <dl className="mb-10 grid gap-3 lg:grid-cols-[220px_minmax(0,1fr)]">
           {/* Điểm nhấn duy nhất */}
           <div className="flex min-h-[132px] flex-col justify-between rounded-xl bg-sky-700 p-5 text-white">

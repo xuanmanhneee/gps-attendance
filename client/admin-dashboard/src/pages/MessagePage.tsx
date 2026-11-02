@@ -17,7 +17,7 @@ export const MessagePage = ({
   actionLabel,
   onAction,
 }: MessagePageProps) => (
-  <div className="mx-auto max-w-2xl pt-6">
+  <div className="w-full pt-6">
     <Panel>
       <DataState
         variant={variant}
