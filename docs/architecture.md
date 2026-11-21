@@ -174,6 +174,21 @@ Chưa xong:
 | --- | --- | ------------------------------------------------------------------ | --------------------------- |
 | 1   | 🟡  | `integrity.ts` trả `null` (chưa có Play Integrity/App Attest thật) | `src/services/integrity.ts` |
 | 3   | 🟢  | Chưa có tab Lịch sử điểm danh                                      | `src/app/(tabs)/`           |
+| 4   | 🟡  | Danh sách lý do validation lặp ở nhiều nơi, quên một chỗ thì review candidate bị lọc mất mà không báo lỗi (xem dưới) | nhiều file |
+
+**Gap #4 — danh sách lý do `AttendanceValidationReason`.** Thêm một lý do mới
+phải sửa khoảng 7 nơi: kiểu trong `packages/shared`
+(`attendance-check-in.types.ts`), `REVIEW_REASONS` ở
+`client/admin-dashboard/src/types/attendance-review.ts`, bảng nhãn
+`config/attendance-review.ts`, hai file i18n vi/en, `switch` trong
+`client/mobile-client/src/app/(tabs)/home.tsx`, `REVIEW_REASONS` (một `Set`) ở
+`server/attendance/src/attendance-review/infra/audit-log/` và `docs/api.md`. Hai
+danh sách `REVIEW_REASONS` chỉ khai báo kiểu, không bắt buộc đủ, nên quên thêm
+thì candidate bị bỏ qua im lặng; `switch` ở mobile cũng có thể thiếu `case` mà
+không lỗi (tsconfig có `strict` nhưng chưa thấy `noImplicitReturns`, chưa thử).
+Hướng sửa: một mảng hằng `as const` duy nhất trong `shared`, suy ra kiểu từ nó
+và để dashboard/audit log dùng lại chính mảng đó; thêm nhánh `default` kiểm tra
+`never` cho `switch` ở mobile. Công việc nhỏ, ước lượng nửa buổi.
 
 Auto refresh token khi 401 đã có (xem mục 3.2).
 
