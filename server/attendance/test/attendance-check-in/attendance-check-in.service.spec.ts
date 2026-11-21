@@ -34,8 +34,20 @@ describe('AttendanceCheckInService concurrent requests', () => {
   let service: AttendanceCheckInService;
   let records: InMemoryAttendanceRecordStore;
   let reviews: AttendanceReviewService;
+  const signals = {
+    requiresChallenge: false,
+    collect: jest.fn(),
+    remember: jest.fn(),
+    issueChallenge: jest.fn(),
+  };
 
   beforeEach(async () => {
+    jest.resetAllMocks();
+    signals.collect.mockResolvedValue({
+      ok: true,
+      signals: { integrity: 'skipped', deviceShared: false },
+    });
+    signals.remember.mockResolvedValue(undefined);
     records = new InMemoryAttendanceRecordStore();
     for (const userId of [1, 2]) {
       await records.upsertRecord({
@@ -98,6 +110,7 @@ describe('AttendanceCheckInService concurrent requests', () => {
           verbose: jest.fn(),
         }),
       } as never,
+      signals as never,
     );
   });
 

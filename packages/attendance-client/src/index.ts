@@ -1,5 +1,7 @@
 import type {
   AttendanceStatus,
+  CheckInChallengeRequest,
+  CheckInChallengeResponse,
   CheckInRequest,
   CheckInResponse,
   Device,
@@ -16,6 +18,7 @@ export type {
   AttendanceStatus,
   AttendanceValidationReason,
   AttendanceValidationStatus,
+  CheckInChallengeResponse,
   CheckInRequest,
   CheckInResponse,
   Device,
@@ -28,7 +31,13 @@ export type {
 export type AttendanceIntegrityInput = Pick<
   CheckInRequest,
   'sessionId' | 'location' | 'device'
->;
+> & {
+  /**
+   * Challenge của server, null khi server không bật xác minh integrity. Bằng
+   * chứng integrity phải được tạo kèm nonce này để không dùng lại được.
+   */
+  nonce: string | null;
+};
 
 export type AttendanceHttpClient = Pick<HttpClient, 'get' | 'post'>;
 
@@ -78,12 +87,26 @@ export function createAttendanceClient(
       platform.getLocation(),
       platform.getDevice(),
     ]);
+    if (sessionId === undefined) {
+      return { location, device, integrity: { integrityToken: null } };
+    }
+
+    // Xin challenge sau khi lấy vị trí để nonce (hết hạn sau 120 giây) còn mới.
+    const challenge = await httpClient.post<CheckInChallengeResponse>(
+      '/v0/attendance/challenge',
+      { sessionId } satisfies CheckInChallengeRequest,
+    );
+    const nonce = challenge?.nonce || null;
+    const integrity = await platform.getIntegrity({
+      sessionId,
+      location,
+      device,
+      nonce,
+    });
     return {
       location,
       device,
-      integrity: sessionId === undefined
-        ? { integrityToken: null }
-        : await platform.getIntegrity({ sessionId, location, device }),
+      integrity: nonce ? { ...integrity, nonce } : integrity,
     };
   };
 

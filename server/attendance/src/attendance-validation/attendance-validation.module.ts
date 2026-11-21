@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { AttendanceValidationService } from './attendance-validation.service';
-import { IntegrityCheck } from './checks/integrity.check';
+import { AccuracyCheck } from './checks/accuracy.check';
 import { MockLocationCheck } from './checks/mock-location.check';
 import { LocationCheck } from './checks/location.check';
 import { LocationTimestampCheck } from './checks/location-timestamp.check';
@@ -11,7 +11,7 @@ import { GeoModule } from '../geo/geo.module';
   imports: [GeoModule],
   providers: [
     AttendanceValidationService,
-    IntegrityCheck,
+    AccuracyCheck,
     MockLocationCheck,
     LocationCheck,
     LocationTimestampCheck,

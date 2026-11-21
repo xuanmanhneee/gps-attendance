@@ -122,8 +122,13 @@ export class AttendanceSessionQueryService {
         throw new Error(`Record cho session ${session.id} không tồn tại`);
       }
 
+      // Không trả tọa độ/bán kính cho participant (xem MyAttendanceSessionResponse).
       return {
-        ...this.toSessionBase(session),
+        id: session.id,
+        title: session.title,
+        openAt: session.openAt.toISOString(),
+        closeAt: session.closeAt.toISOString(),
+        status: session.status,
 
         myAttendance: {
           status: record.status,

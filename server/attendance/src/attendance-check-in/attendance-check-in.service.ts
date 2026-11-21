@@ -11,6 +11,7 @@ import {
   AttendanceReviewCandidateResponse,
   AttendanceReviewHistoryResponse,
   AttendanceSessionErrorCode,
+  CheckInChallengeResponse,
   CheckInResponse,
 } from '@gps-attendance/shared';
 
@@ -23,6 +24,8 @@ import type { ILoggerFactory } from '../common/logging/logger.factory';
 import type { ILogger } from '../common/logging/logger.interface';
 import { CheckInRequestDto } from './attendance-check-in.dto';
 import { AttemptCheck } from './checks/attempt.check';
+import { CHALLENGE_TTL_SEC } from './signals/challenge.service';
+import { CheckInSignalsService } from './signals/check-in-signals.service';
 import { AttendanceReviewService } from '../attendance-review/attendance-review.service';
 import { REVIEW_RESOLUTION_WINDOW_MS } from '../attendance-review/attendance-review.constants';
 
@@ -38,8 +41,43 @@ export class AttendanceCheckInService {
     private readonly attemptCheck: AttemptCheck,
     private readonly usersService: UsersService,
     @Inject(LOGGER_FACTORY) loggerFactory: ILoggerFactory,
+    private readonly signals: CheckInSignalsService,
   ) {
     this.logger = loggerFactory.create(AttendanceCheckInService.name);
+  }
+
+  /**
+   * Cấp nonce dùng một lần cho lần điểm danh sắp tới. Khi server không bật xác
+   * minh integrity thì không cần challenge và trả nonce rỗng.
+   */
+  async issueChallenge(
+    sessionId: number,
+    userId: number,
+  ): Promise<CheckInChallengeResponse> {
+    if (!this.signals.requiresChallenge) return { nonce: '', expiresInSec: 0 };
+
+    const session = await this.attendanceSessionsService.findById(sessionId);
+    if (session.status !== 'open') {
+      throw new BadRequestException({
+        code: AttendanceSessionErrorCode.INVALID_TIME_RANGE,
+        message: 'Phiên điểm danh hiện không mở',
+      });
+    }
+    const record = await this.attendanceRecordsService.getBySessionAndUser(
+      sessionId,
+      userId,
+    );
+    if (!record) {
+      throw new BadRequestException({
+        code: AttendanceReviewErrorCode.USER_NOT_IN_SESSION,
+        message: 'User không thuộc session này',
+      });
+    }
+
+    return {
+      nonce: await this.signals.issueChallenge(userId, sessionId),
+      expiresInSec: CHALLENGE_TTL_SEC,
+    };
   }
 
   async checkIn(
@@ -89,16 +127,37 @@ export class AttendanceCheckInService {
       return { status: 'REJECTED', reasons: ['TOO_MANY_ATTEMPTS'] };
     }
 
+    const collected = await this.signals.collect({
+      userId,
+      sessionId: dto.sessionId,
+      device: dto.device,
+      integrity: dto.integrity,
+    });
+    if (!collected.ok) {
+      return { status: 'REJECTED', reasons: [collected.reason] };
+    }
+
     const validation = this.attendanceValidationService.validate({
       session,
       userId,
       checkedInAt,
       location: dto.location,
       device: dto.device,
-      integrity: dto.integrity,
+      signals: collected.signals,
     });
     if (validation.status === 'REJECTED') {
       return { status: 'REJECTED', reasons: validation.reasons };
+    }
+
+    // Ghi nhận thiết bị cho cả VALID lẫn REVIEW. Lỗi Redis ở đây không được làm
+    // hỏng điểm danh: đây chỉ là tín hiệu phụ cho các lần sau.
+    try {
+      await this.signals.remember(dto.device.deviceId, userId);
+    } catch (error) {
+      this.logger.error(
+        `Ghi lịch sử thiết bị thất bại: userId=${userId}`,
+        error instanceof Error ? error.stack : String(error),
+      );
     }
 
     if (validation.status === 'REVIEW') {

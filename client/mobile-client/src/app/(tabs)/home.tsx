@@ -89,6 +89,21 @@ function getCheckInFailureMessage(reasons: AttendanceCheckInReason[]): string {
         case 'INVALID_LOCATION_TIMESTAMP':
           return 'Dữ liệu vị trí không còn hợp lệ. Vui lòng thử lại.';
 
+        case 'LOW_ACCURACY':
+          return 'Độ chính xác GPS thấp. Hãy ra nơi thoáng hơn rồi thử lại.';
+
+        case 'DEVICE_SHARED':
+          return 'Thiết bị này từng được dùng cho tài khoản khác.';
+
+        case 'INTEGRITY_UNAVAILABLE':
+          return 'Thiết bị không xác minh được độ tin cậy.';
+
+        case 'INTEGRITY_FAILED':
+          return 'Thiết bị hoặc ứng dụng không vượt qua kiểm tra an toàn.';
+
+        case 'INVALID_CHALLENGE':
+          return 'Phiên xác thực điểm danh đã hết hạn. Vui lòng thử lại.';
+
         case 'TOO_MANY_ATTEMPTS':
           return 'Bạn đã thử quá nhiều lần. Vui lòng chờ tối đa 2 phút rồi thử lại.';
 

@@ -10,6 +10,10 @@ export const ATTENDANCE_REVIEW_REASON_LABEL_KEYS: Record<
   MOCK_LOCATION: 'attendanceReview.reason.mockLocation',
   OUT_OF_RANGE: 'attendanceReview.reason.outOfRange',
   INVALID_LOCATION_TIMESTAMP: 'attendanceReview.reason.invalidTimestamp',
+  LOW_ACCURACY: 'attendanceReview.reason.lowAccuracy',
+  DEVICE_SHARED: 'attendanceReview.reason.deviceShared',
+  INTEGRITY_UNAVAILABLE: 'attendanceReview.reason.integrityUnavailable',
+  INTEGRITY_FAILED: 'attendanceReview.reason.integrityFailed',
 };
 
 export type ReviewResolutionState = 'not-open' | 'open' | 'closed';

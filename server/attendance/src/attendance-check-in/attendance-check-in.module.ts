@@ -6,13 +6,22 @@ import { AttendanceValidationModule } from '../attendance-validation/attendance-
 import { AttendanceCheckInController } from './attendance-check-in.controller';
 import { AttendanceCheckInService } from './attendance-check-in.service';
 import { AttendanceRecordModule } from '../attendance-record/attendance-record.module';
-import { ATTENDANCE_CHECK_IN_ATTEMPT_REPOSITORY } from './attendance-check-in.token';
+import {
+  ATTENDANCE_CHECK_IN_ATTEMPT_REPOSITORY,
+  ATTENDANCE_CHECK_IN_DEVICE_USAGE_REPOSITORY,
+} from './attendance-check-in.token';
 import { AttemptCheck } from './checks/attempt.check';
 import { RedisAttendanceCheckInAttemptRepository } from './infra/redis/redis-attendance-checkin-attempt.repository';
 import { RedisModule } from '../redis/redis.module';
 import { UsersModule } from '../users/users.module';
 import { LoggingModule } from '../common/logging/logging.module';
 import { AttendanceReviewModule } from '../attendance-review/attendance-review.module';
+import { IntegrityModule } from '../integrity/integrity.module';
+import { DeviceCheck } from './checks/device.check';
+import { RedisAttendanceCheckInDeviceUsageRepository } from './infra/redis/redis-attendance-checkin-device-usage.repository';
+import { ChallengeService } from './signals/challenge.service';
+import { CheckInSignalsService } from './signals/check-in-signals.service';
+import { DeviceHistoryService } from './signals/device-history.service';
 
 @Module({
   imports: [
@@ -23,6 +32,7 @@ import { AttendanceReviewModule } from '../attendance-review/attendance-review.m
     UsersModule,
     LoggingModule,
     AttendanceReviewModule,
+    IntegrityModule,
   ],
   providers: [
     AttendanceCheckInService,
@@ -31,6 +41,14 @@ import { AttendanceReviewModule } from '../attendance-review/attendance-review.m
       useClass: RedisAttendanceCheckInAttemptRepository,
     },
     AttemptCheck,
+    DeviceCheck,
+    {
+      provide: ATTENDANCE_CHECK_IN_DEVICE_USAGE_REPOSITORY,
+      useClass: RedisAttendanceCheckInDeviceUsageRepository,
+    },
+    ChallengeService,
+    DeviceHistoryService,
+    CheckInSignalsService,
   ],
 
   controllers: [AttendanceCheckInController],
