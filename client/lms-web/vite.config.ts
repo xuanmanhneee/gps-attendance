@@ -2,5 +2,8 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 export default defineConfig({
   plugins: [react()],
-  server: { port: 5174, proxy: { '/api': 'http://127.0.0.1:3100' } },
+  server: {
+    port: 38082,
+    proxy: { '/api': process.env.LMS_API_URL ?? 'http://127.0.0.1:38100' },
+  },
 });

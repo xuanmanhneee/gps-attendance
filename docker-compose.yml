@@ -76,7 +76,7 @@ services:
       dockerfile: Dockerfile
     image: gps-attendance-lms:local
     ports:
-      - "${LMS_PORT:-3100}:3100"
+      - "${LMS_PORT:-38100}:3100"
     environment:
       ATTENDANCE_INTEGRATION_URL: http://attendance:3000/v1/integration
       INTEGRATION_API_KEY: "${INTEGRATION_API_KEY:-demo-integration-key}"
@@ -93,6 +93,18 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  admin-dashboard:
+    build:
+      context: .
+      dockerfile: client/admin-dashboard/Dockerfile
+    image: gps-attendance-dashboard:local
+    ports:
+      - "${ADMIN_PORT:-38081}:80"
+    depends_on:
+      attendance:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   postgres_data:
