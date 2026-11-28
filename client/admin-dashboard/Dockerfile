@@ -1,12 +1,12 @@
 # Stage 1: Build dashboard
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 
 WORKDIR /app
 
 RUN corepack enable && corepack prepare pnpm@11.12.0 --activate
 
 # Copy root workspace manifests
-COPY pnpm-workspace.yaml pnpm-lock.yaml package.json ./
+COPY pnpm-workspace.yaml pnpm-lock.yaml package.json tsconfig.json ./
 COPY packages/shared/package.json ./packages/shared/
 COPY client/admin-dashboard/package.json ./client/admin-dashboard/
 

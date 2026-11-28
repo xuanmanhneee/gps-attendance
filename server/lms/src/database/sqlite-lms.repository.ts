@@ -135,13 +135,13 @@ export class SqliteLmsRepository implements ILmsRepository {
   findClass(id: number): LmsClass | null {
     return (this.db.prepare(
       "SELECT id, code, name, lecturer_code AS lecturerCode FROM classes WHERE id = ?",
-    ).get(id) as LmsClass | undefined) ?? null;
+    ).get(id) as unknown as LmsClass | undefined) ?? null;
   }
 
   findClassByCode(code: string): LmsClass | null {
     return (this.db.prepare(
       "SELECT id, code, name, lecturer_code AS lecturerCode FROM classes WHERE code = ?",
-    ).get(code) as LmsClass | undefined) ?? null;
+    ).get(code) as unknown as LmsClass | undefined) ?? null;
   }
 
   createClassWithEnrollments(input: CreateLmsClassInput): LmsClass {
@@ -196,7 +196,7 @@ export class SqliteLmsRepository implements ILmsRepository {
   findBuilding(id: number): LmsBuilding | null {
     return (this.db.prepare(
       "SELECT id, code, name, latitude, longitude FROM buildings WHERE id = ?",
-    ).get(id) as LmsBuilding | undefined) ?? null;
+    ).get(id) as unknown as LmsBuilding | undefined) ?? null;
   }
 
   createSession(input: CreateLmsSessionInput): LmsSession {
@@ -232,7 +232,7 @@ export class SqliteLmsRepository implements ILmsRepository {
   findUnit(code: string): LmsUnit | null {
     return (this.db.prepare(
       "SELECT code, name, parent_code AS parentCode FROM units WHERE code = ?",
-    ).get(code) as LmsUnit | undefined) ?? null;
+    ).get(code) as unknown as LmsUnit | undefined) ?? null;
   }
 
   createUnit(unit: LmsUnit): void {
@@ -250,12 +250,12 @@ export class SqliteLmsRepository implements ILmsRepository {
   findAccount(username: string): LmsAccount | null {
     return (this.db.prepare(
       "SELECT username, password_hash AS passwordHash, user_code AS userCode FROM accounts WHERE username = ?",
-    ).get(username) as LmsAccount | undefined) ?? null;
+    ).get(username) as unknown as LmsAccount | undefined) ?? null;
   }
   findUser(code: string): LmsUser | null {
     return (this.db.prepare(
       "SELECT code, fullname, role, unit_code AS unitCode FROM users WHERE code = ?",
-    ).get(code) as LmsUser | undefined) ?? null;
+    ).get(code) as unknown as LmsUser | undefined) ?? null;
   }
 
   createUserWithAccount(user: LmsUser, account: LmsAccount): void {
