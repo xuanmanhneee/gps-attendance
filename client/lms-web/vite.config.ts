@@ -4,6 +4,13 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 38082,
-    proxy: { '/api': process.env.LMS_API_URL ?? 'http://127.0.0.1:38100' },
+    proxy: {
+      '/api': process.env.LMS_API_URL ?? 'http://127.0.0.1:38100',
+      '/attendance-api': {
+        target: process.env.ATTENDANCE_API_URL ?? 'http://127.0.0.1:38000',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/attendance-api/, ''),
+      },
+    },
   },
 });
