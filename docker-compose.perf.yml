@@ -89,7 +89,7 @@ services:
   load-balancer:
     image: nginx:1.28-alpine
     ports:
-      - "127.0.0.1:3100:80"
+      - "${PERF_LB_PORT:-38080}:80"
     sysctls:
       net.core.somaxconn: "4096"
       net.ipv4.tcp_max_syn_backlog: "4096"

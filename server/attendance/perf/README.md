@@ -3,7 +3,7 @@
 This stack is isolated from `docker-compose.yml`: it has its own Compose
 project, PostgreSQL/Redis volumes, and API image. PostgreSQL and Redis do not
 publish host ports. Requests go through an nginx load balancer bound to
-`127.0.0.1:3100` (`perf/nginx.conf`), which keeps upstream connections alive
+`38080` (hoặc biến `PERF_LB_PORT`, `perf/nginx.conf`), which keeps upstream connections alive
 and spreads them over every `api` instance. Migrations run once in the
 `migrate` service before any API instance starts.
 
