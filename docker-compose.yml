@@ -50,7 +50,7 @@ services:
       dockerfile: server/attendance/Dockerfile
     image: gps-attendance-api:local
     ports:
-      - "${ATTENDANCE_PORT:-3000}:3000"
+      - "${ATTENDANCE_PORT:-38000}:3000"
     environment:
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/gps_attendance
       REDIS_HOST: redis
