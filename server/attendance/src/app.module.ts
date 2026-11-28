@@ -19,6 +19,7 @@ import { UnitModule } from '#units/units.module';
 import { AuditLogModule } from './audit-log/audit-log.module';
 import { IntegrationModule } from './integration/integration.module';
 import { JobSchedulerModule } from './job-scheduler/job-scheduler.module';
+import { HealthModule } from './health/health.module';
 
 @Module({
   imports: [
@@ -40,6 +41,7 @@ import { JobSchedulerModule } from './job-scheduler/job-scheduler.module';
     AuditLogModule,
     IntegrationModule,
     JobSchedulerModule,
+    HealthModule,
   ],
   controllers: [AppController],
   providers: [
