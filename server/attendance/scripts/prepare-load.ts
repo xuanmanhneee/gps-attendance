@@ -13,6 +13,7 @@ import {
   attendanceSessionCacheKey,
   lecturerVerificationCacheKey,
 } from '../src/attendance-sessions/attendance-session-cache';
+import { REVIEW_RESOLUTION_WINDOW_MS } from '../src/attendance-record/attendance-review.constants';
 
 const parsePositiveInt = (name: string, fallback: number): number => {
   const value = Number(process.env[name] ?? fallback);
@@ -23,7 +24,21 @@ const parsePositiveInt = (name: string, fallback: number): number => {
 };
 
 const count = parsePositiveInt('LOAD_USERS', 1200);
+const sessionCount = parsePositiveInt('LOAD_SESSIONS', 1);
+if (count % sessionCount !== 0) {
+  throw new Error('LOAD_USERS must be divisible by LOAD_SESSIONS');
+}
+const usersPerSession = count / sessionCount;
 const sessionMinutes = parsePositiveInt('LOAD_SESSION_MINUTES', 10);
+const sessionRadius = parsePositiveInt('LOAD_SESSION_RADIUS', 100);
+const lecturerValidationRadius =
+  process.env.LOAD_LECTURER_VALIDATION_RADIUS === undefined
+    ? null
+    : parsePositiveInt('LOAD_LECTURER_VALIDATION_RADIUS', 25);
+const reviewWindowSeconds = parsePositiveInt(
+  'LOAD_REVIEW_WINDOW_SECONDS',
+  REVIEW_RESOLUTION_WINDOW_MS / 1000,
+);
 const dataPath = process.env.LOAD_DATA_PATH ?? '/perf-data/load-data.json';
 const secret = process.env.JWT_SECRET;
 if (!secret) throw new Error('JWT_SECRET is required');
@@ -38,7 +53,8 @@ const redis = new Redis({
 });
 
 const codeFor = (index: number) => `LOAD${String(index).padStart(6, '0')}`;
-const usernameFor = (index: number) => `load-student-${String(index).padStart(6, '0')}`;
+const usernameFor = (index: number) =>
+  `load-student-${String(index).padStart(6, '0')}`;
 
 async function main(): Promise<void> {
   // Dữ liệu có prefix riêng để chạy lại script mà không nhân đôi user/account.
@@ -117,8 +133,8 @@ async function main(): Promise<void> {
   await prisma.registeredDevice.updateMany({
     where: {
       deviceId: {
-        in: students.map((_, index) =>
-          `load-device-${String(index + 1).padStart(6, '0')}`,
+        in: students.map(
+          (_, index) => `load-device-${String(index + 1).padStart(6, '0')}`,
         ),
       },
     },
@@ -137,86 +153,113 @@ async function main(): Promise<void> {
     });
   }
 
-  // Phiên đã mở và roster được chuẩn bị trực tiếp: đo riêng hot path check-in.
-  // Job flush vẫn được lên lịch để kiểm tra dữ liệu sau khi phiên đóng.
+  // Các phiên và roster được chuẩn bị trực tiếp để đo hot path check-in.
   const now = Date.now();
   const closeAt = new Date(now + sessionMinutes * 60_000);
-  const session = await prisma.attendanceSession.create({
-    data: {
-      title: `PERF_TEST_${now}`,
-      latitude: 10,
-      longitude: 106,
-      radius: 100,
-      openAt: new Date(now - 60_000),
-      closeAt,
-      createdBy: lecturer.id,
-    },
-  });
-  await redis.set(
-    attendanceSessionCacheKey(session.id),
-    JSON.stringify({
-      ...session,
-      latitude: Number(session.latitude),
-      longitude: Number(session.longitude),
-      radius: Number(session.radius),
-      gpsAccuracyThreshold:
-        session.gpsAccuracyThreshold === null
-          ? null
-          : Number(session.gpsAccuracyThreshold),
-      lecturerValidationRadius:
-        session.lecturerValidationRadius === null
-          ? null
-          : Number(session.lecturerValidationRadius),
-    }),
-    'EX',
-    86_400,
-  );
-  await redis.set(
-    lecturerVerificationCacheKey(session.id),
-    JSON.stringify({ verifiedAt: null }),
-    'EX',
-    300,
-  );
-
-  const bufferKey = `attendance:buffer:${session.id}`;
-  const pipeline = redis.pipeline();
-  const updatedAt = new Date();
-  for (const student of students) {
-    pipeline.hset(
-      bufferKey,
-      String(student.id),
+  const sessions: Array<{
+    sessionId: number;
+    latitude: number;
+    longitude: number;
+    expectedUsers: number;
+    closeAt: string;
+    flushAt: string;
+  }> = [];
+  const sessionIdByUserId = new Map<number, number>();
+  for (let sessionIndex = 0; sessionIndex < sessionCount; sessionIndex += 1) {
+    const roster = students.slice(
+      sessionIndex * usersPerSession,
+      (sessionIndex + 1) * usersPerSession,
+    );
+    const session = await prisma.attendanceSession.create({
+      data: {
+        title: `PERF_TEST_${now}_${sessionIndex + 1}`,
+        latitude: 10,
+        longitude: 106,
+        radius: sessionRadius,
+        lecturerValidationRadius,
+        openAt: new Date(now - 60_000),
+        closeAt,
+        createdBy: lecturer.id,
+      },
+    });
+    await redis.set(
+      attendanceSessionCacheKey(session.id),
       JSON.stringify({
-        sessionId: session.id,
-        userId: student.id,
-        status: 'absent',
-        deviceId: null,
-        checkedInAt: null,
-        latitude: null,
-        longitude: null,
-        accuracy: null,
-        distanceMeters: null,
-        updateBy: null,
-        updatedAt,
+        ...session,
+        latitude: Number(session.latitude),
+        longitude: Number(session.longitude),
+        radius: Number(session.radius),
+        gpsAccuracyThreshold:
+          session.gpsAccuracyThreshold === null
+            ? null
+            : Number(session.gpsAccuracyThreshold),
+        lecturerValidationRadius:
+          session.lecturerValidationRadius === null
+            ? null
+            : Number(session.lecturerValidationRadius),
+      }),
+      'EX',
+      86_400,
+    );
+    await redis.set(
+      lecturerVerificationCacheKey(session.id),
+      JSON.stringify({ verifiedAt: null }),
+      'EX',
+      300,
+    );
+
+    const bufferKey = `attendance:buffer:${session.id}`;
+    const pipeline = redis.pipeline();
+    const updatedAt = new Date();
+    for (const student of roster) {
+      sessionIdByUserId.set(student.id, session.id);
+      pipeline.hset(
+        bufferKey,
+        String(student.id),
+        JSON.stringify({
+          sessionId: session.id,
+          userId: student.id,
+          status: 'absent',
+          deviceId: null,
+          checkedInAt: null,
+          latitude: null,
+          longitude: null,
+          accuracy: null,
+          distanceMeters: null,
+          updateBy: null,
+          updatedAt,
+        }),
+      );
+    }
+    const results = await pipeline.exec();
+    if (!results || results.some(([error]) => error)) {
+      throw new Error(
+        `Failed to populate Redis buffer for session ${session.id}`,
+      );
+    }
+
+    const flushId = `attendance-session:flush:${session.id}`;
+    await redis.hset(
+      'scheduler:data',
+      flushId,
+      JSON.stringify({
+        id: flushId,
+        type: 'attendance-session.flush',
+        payload: { sessionId: session.id },
+        attempts: 0,
       }),
     );
+    const flushAt = new Date(closeAt.getTime() + reviewWindowSeconds * 1000);
+    await redis.zadd('scheduler:index', flushAt.getTime(), flushId);
+    sessions.push({
+      sessionId: session.id,
+      latitude: 10,
+      longitude: 106,
+      expectedUsers: roster.length,
+      closeAt: closeAt.toISOString(),
+      flushAt: flushAt.toISOString(),
+    });
   }
-  const results = await pipeline.exec();
-  if (!results || results.some(([error]) => error)) {
-    throw new Error('Failed to populate Redis attendance buffer');
-  }
-
-  const flushId = `attendance-session:flush:${session.id}`;
-  await redis.hset(
-    'scheduler:data',
-    flushId,
-    JSON.stringify({
-      id: flushId,
-      type: 'attendance-session.flush',
-      payload: { sessionId: session.id },
-      attempts: 0,
-    }),
-  );
-  await redis.zadd('scheduler:index', closeAt.getTime(), flushId);
 
   const jwt = new JwtService({
     secret,
@@ -226,26 +269,43 @@ async function main(): Promise<void> {
       audience: 'gps-attendance-app',
     },
   });
-  const fixture = {
-    sessionId: session.id,
-    latitude: 10,
-    longitude: 106,
-    closeAt: closeAt.toISOString(),
-    users: students.map((student, index) => ({
+  const users = students.map((student, index) => {
+    const assignedSessionId = sessionIdByUserId.get(student.id);
+    if (assignedSessionId === undefined) {
+      throw new Error(`No load-test session assigned for user ${student.id}`);
+    }
+    return {
       userId: student.id,
+      sessionId: assignedSessionId,
       deviceId: `load-device-${String(index + 1).padStart(6, '0')}`,
       token: jwt.sign({
         sub: student.id,
         username: usernameFor(index + 1),
         role: 'participant',
       }),
-    })),
+    };
+  });
+  const fixture = {
+    sessionId: sessions[0].sessionId,
+    sessions,
+    latitude: 10,
+    longitude: 106,
+    radius: sessionRadius,
+    lecturerValidationRadius,
+    closeAt: closeAt.toISOString(),
+    flushAt: sessions[sessions.length - 1].flushAt,
+    lecturerToken: jwt.sign({
+      sub: lecturer.id,
+      username: 'load-lecturer',
+      role: 'organizer',
+    }),
+    users,
   };
   mkdirSync(dirname(dataPath), { recursive: true });
   writeFileSync(dataPath, JSON.stringify(fixture));
   console.log(
     JSON.stringify({
-      sessionId: session.id,
+      sessionId: fixture.sessionId,
       students: students.length,
       closeAt: fixture.closeAt,
       dataPath,

@@ -31,13 +31,12 @@ export interface AttendanceHistoryEventDto {
 }
 
 export interface AttendanceParticipantResponse {
-  user: UserResponse;
+  user: UserResponse & { id: number };
   status: AttendanceStatus;
   checkedInAt: string | null;
   checkinAt?: string | null;
   updatedAt: string;
 }
-
 
 export interface StudentAttendanceHistoryItemDto {
   id: number;
@@ -72,4 +71,3 @@ export interface StudentAttendanceSummary {
   upcomingSessions: number;
   needsAttentionCount: number;
 }
-

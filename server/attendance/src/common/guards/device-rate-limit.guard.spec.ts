@@ -1,0 +1,80 @@
+import { ExecutionContext } from '@nestjs/common';
+import { DeviceRateLimitGuard } from './device-rate-limit.guard';
+
+describe('DeviceRateLimitGuard', () => {
+  const rateLimitService = { allowRequests: jest.fn() };
+  const guard = new DeviceRateLimitGuard(rateLimitService as never);
+  const originalLoadTestMode = process.env.LOAD_TEST_MODE;
+  const contextFor = (request: Record<string, unknown>) =>
+    ({
+      switchToHttp: () => ({ getRequest: () => request }),
+    }) as ExecutionContext;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    delete process.env.LOAD_TEST_MODE;
+    rateLimitService.allowRequests.mockResolvedValue([
+      { allowed: true },
+      { allowed: true },
+    ]);
+  });
+
+  afterAll(() => {
+    if (originalLoadTestMode === undefined) {
+      delete process.env.LOAD_TEST_MODE;
+    } else {
+      process.env.LOAD_TEST_MODE = originalLoadTestMode;
+    }
+  });
+
+  it('limits authenticated check-ins by user and user-device, not shared IP', async () => {
+    await expect(
+      guard.canActivate(
+        contextFor({
+          headers: { 'x-forwarded-for': '192.0.2.1' },
+          body: { device: { deviceId: 'phone-1' } },
+          user: { userId: 42, username: 'student', role: 'participant' },
+        }),
+      ),
+    ).resolves.toBe(true);
+
+    expect(rateLimitService.allowRequests).toHaveBeenCalledWith([
+      { key: 'user:42', limit: 5, ttlSeconds: 60 },
+      { key: 'device:42:phone-1', limit: 5, ttlSeconds: 60 },
+    ]);
+  });
+
+  it('preserves IP/device throttling for unauthenticated login requests', async () => {
+    await expect(
+      guard.canActivate(
+        contextFor({
+          headers: { 'x-forwarded-for': '192.0.2.1' },
+          ip: '127.0.0.1',
+          body: { deviceId: 'phone-1' },
+        }),
+      ),
+    ).resolves.toBe(true);
+
+    expect(rateLimitService.allowRequests).toHaveBeenCalledWith([
+      { key: 'ip:192.0.2.1', limit: 60, ttlSeconds: 60 },
+      { key: 'device:phone-1', limit: 30, ttlSeconds: 60 },
+    ]);
+  });
+
+  it('rejects a user or device that exceeds its per-minute limit', async () => {
+    rateLimitService.allowRequests.mockResolvedValue([
+      { allowed: true },
+      { allowed: false },
+    ]);
+
+    await expect(
+      guard.canActivate(
+        contextFor({
+          headers: {},
+          body: { device: { deviceId: 'phone-1' } },
+          user: { userId: 42, username: 'student', role: 'participant' },
+        }),
+      ),
+    ).rejects.toMatchObject({ status: 429 });
+  });
+});

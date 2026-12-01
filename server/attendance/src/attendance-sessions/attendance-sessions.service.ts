@@ -7,6 +7,7 @@ import {
   Logger,
   NotFoundException,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { AttendanceSessionErrorCode, SessionStatus } from '@gps-attendance/shared';
 
@@ -332,6 +333,27 @@ export class AttendanceSessionsService {
   ): Promise<AttendanceSession> {
     const session = await this.findById(id);
 
+    return this.authorizeSessionForUser(session, user);
+  }
+
+  async findCachedByIdForUser(
+    id: number,
+    user: { userId: number; role: string },
+  ): Promise<AttendanceSession> {
+    const cached = await this.getCachedSession(id);
+    if (!cached) {
+      throw new ServiceUnavailableException(
+        'Phiên chưa có trong cache; hãy tải lại trang trước khi tiếp tục theo dõi.',
+      );
+    }
+
+    return this.authorizeSessionForUser(this.withComputedStatus(cached), user);
+  }
+
+  private authorizeSessionForUser(
+    session: AttendanceSession,
+    user: { userId: number; role: string },
+  ): AttendanceSession {
     if (user.role !== 'admin' && session.createdBy !== user.userId) {
       throw new ForbiddenException(
         'Bạn không có quyền truy cập phiên điểm danh này',

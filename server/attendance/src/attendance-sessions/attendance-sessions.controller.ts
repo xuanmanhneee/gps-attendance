@@ -14,6 +14,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   ApiResponse,
   AttendanceSessionDetailResponse,
+  AttendanceSessionLiveSnapshot,
   AttendanceSessionResponse,
   MyAttendanceSessionResponse,
 } from '@gps-attendance/shared';
@@ -66,7 +67,9 @@ export class AttendanceSessionsController {
   async findMine(
     @CurrentUser() user: { userId: number },
   ): Promise<ApiResponse<AttendanceSessionResponse[]>> {
-    const sessions = await this.attendanceSessionsService.findByUser(user.userId);
+    const sessions = await this.attendanceSessionsService.findByUser(
+      user.userId,
+    );
     return { success: true, data: sessions.map(toAttendanceSessionResponse) };
   }
 
@@ -78,7 +81,9 @@ export class AttendanceSessionsController {
   async getMySessions(
     @CurrentUser() user: { userId: number },
   ): Promise<ApiResponse<MyAttendanceSessionResponse[]>> {
-    const data = await this.attendanceSessionQueryService.getMySessions(user.userId);
+    const data = await this.attendanceSessionQueryService.getMySessions(
+      user.userId,
+    );
     return { success: true, data };
   }
 
@@ -88,7 +93,11 @@ export class AttendanceSessionsController {
   @Get('teaching-sections')
   async getTeachingSections(
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<ApiResponse<Awaited<ReturnType<AttendanceSessionQueryService['getTeachingSections']>>>> {
+  ): Promise<
+    ApiResponse<
+      Awaited<ReturnType<AttendanceSessionQueryService['getTeachingSections']>>
+    >
+  > {
     const data = await this.attendanceSessionQueryService.getTeachingSections(
       user.userId,
       user.role === 'admin',
@@ -96,7 +105,9 @@ export class AttendanceSessionsController {
     return { success: true, data };
   }
 
-  @ApiOperation({ summary: 'Danh mục giảng viên và phòng để tạo lớp học phần (admin)' })
+  @ApiOperation({
+    summary: 'Danh mục giảng viên và phòng để tạo lớp học phần (admin)',
+  })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
   @Get('sections/creation-options')
@@ -129,7 +140,9 @@ export class AttendanceSessionsController {
     };
   }
 
-  @ApiOperation({ summary: 'Danh sách sinh viên đang ghi danh trong lớp học phần (admin)' })
+  @ApiOperation({
+    summary: 'Danh sách sinh viên đang ghi danh trong lớp học phần (admin)',
+  })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin', 'organizer')
   @Get('sections/:sectionId/roster')
@@ -139,11 +152,16 @@ export class AttendanceSessionsController {
   ) {
     return {
       success: true,
-      data: await this.attendanceSessionQueryService.getSectionRoster(sectionId, user),
+      data: await this.attendanceSessionQueryService.getSectionRoster(
+        sectionId,
+        user,
+      ),
     };
   }
 
-  @ApiOperation({ summary: 'Mở rộng sức chứa lớp học phần lên 300 sinh viên (admin)' })
+  @ApiOperation({
+    summary: 'Mở rộng sức chứa lớp học phần lên 300 sinh viên (admin)',
+  })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
   @Patch('sections/:sectionId/capacity')
@@ -152,11 +170,15 @@ export class AttendanceSessionsController {
   ) {
     return {
       success: true,
-      data: await this.attendanceSessionQueryService.expandCourseSectionCapacity(sectionId),
+      data: await this.attendanceSessionQueryService.expandCourseSectionCapacity(
+        sectionId,
+      ),
     };
   }
 
-  @ApiOperation({ summary: 'Nhập danh sách sinh viên vào lớp học phần (admin)' })
+  @ApiOperation({
+    summary: 'Nhập danh sách sinh viên vào lớp học phần (admin)',
+  })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
   @Post('sections/:sectionId/roster/import')
@@ -173,7 +195,9 @@ export class AttendanceSessionsController {
     };
   }
 
-  @ApiOperation({ summary: 'Thêm ca học vào thời khóa biểu lớp học phần (admin)' })
+  @ApiOperation({
+    summary: 'Thêm ca học vào thời khóa biểu lớp học phần (admin)',
+  })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
   @Post('sections/:sectionId/timetable')
@@ -190,7 +214,9 @@ export class AttendanceSessionsController {
     };
   }
 
-  @ApiOperation({ summary: 'Cập nhật ca học trong thời khóa biểu lớp học phần (admin)' })
+  @ApiOperation({
+    summary: 'Cập nhật ca học trong thời khóa biểu lớp học phần (admin)',
+  })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
   @Patch('sections/:sectionId/timetable/:slotId')
@@ -209,7 +235,9 @@ export class AttendanceSessionsController {
     };
   }
 
-  @ApiOperation({ summary: 'Xóa ca học chưa được sử dụng trong phiên điểm danh (admin)' })
+  @ApiOperation({
+    summary: 'Xóa ca học chưa được sử dụng trong phiên điểm danh (admin)',
+  })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
   @Delete('sections/:sectionId/timetable/:slotId')
@@ -243,7 +271,11 @@ export class AttendanceSessionsController {
   @Get('analytics')
   async getAnalytics(
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<ApiResponse<Awaited<ReturnType<AttendanceSessionQueryService['getLecturerAnalytics']>>>> {
+  ): Promise<
+    ApiResponse<
+      Awaited<ReturnType<AttendanceSessionQueryService['getLecturerAnalytics']>>
+    >
+  > {
     return {
       success: true,
       data: await this.attendanceSessionQueryService.getLecturerAnalytics(
@@ -278,7 +310,9 @@ export class AttendanceSessionsController {
     return { success: true, data: sessions.map(toAttendanceSessionResponse) };
   }
 
-  @ApiOperation({ summary: 'Giảng viên duyệt hoặc từ chối lượt điểm danh cần xem xét' })
+  @ApiOperation({
+    summary: 'Giảng viên duyệt hoặc từ chối lượt điểm danh cần xem xét',
+  })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin', 'organizer')
   @Post(':id/attempts/:attemptId/review')
@@ -300,7 +334,9 @@ export class AttendanceSessionsController {
     return { success: true, data: null };
   }
 
-  @ApiOperation({ summary: 'Xóa session và toàn bộ dữ liệu điểm danh liên quan' })
+  @ApiOperation({
+    summary: 'Xóa session và toàn bộ dữ liệu điểm danh liên quan',
+  })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin', 'organizer')
   @Delete(':id')
@@ -349,6 +385,21 @@ export class AttendanceSessionsController {
     return { success: true, data: sessions.map(toAttendanceSessionResponse) };
   }
 
+  @ApiOperation({ summary: 'Trạng thái điểm danh trực tiếp từ Redis' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'organizer')
+  @Get(':id/live-attendance')
+  async getLiveSnapshot(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<ApiResponse<AttendanceSessionLiveSnapshot>> {
+    const snapshot = await this.attendanceSessionQueryService.getLiveSnapshot(
+      id,
+      user,
+    );
+    return { success: true, data: snapshot };
+  }
+
   // ---- 3. CÁC ROUTE ĐỘNG ':id' ĐẶT Ở CUỐI CÙNG ----
 
   @ApiOperation({ summary: 'Chi tiết 1 session (kèm danh sách sinh viên)' })
@@ -374,7 +425,10 @@ export class AttendanceSessionsController {
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<ApiResponse<AttendanceSessionResponse>> {
-    const session = await this.attendanceSessionsService.findByIdForUser(id, user);
+    const session = await this.attendanceSessionsService.findByIdForUser(
+      id,
+      user,
+    );
     return {
       success: true,
       data: toAttendanceSessionResponse(session),

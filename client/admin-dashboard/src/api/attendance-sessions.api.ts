@@ -1,5 +1,6 @@
 import type {
   AttendanceSessionDetailResponse,
+  AttendanceSessionLiveSnapshot,
   AttendanceSessionResponse,
   CreateAttendanceSessionRequest,
   LecturerAttendanceAnalytics,
@@ -158,6 +159,11 @@ export const attendanceSessionsApi = {
   getDetail(id: number) {
     return httpClient.get<AttendanceSessionDetailResponse>(
       `/v0/attendance-sessions/${id}/detail`,
+    );
+  },
+  getLiveSnapshot(id: number) {
+    return httpClient.getFresh<AttendanceSessionLiveSnapshot>(
+      `/v0/attendance-sessions/${id}/live-attendance`,
     );
   },
   close(id: number) {

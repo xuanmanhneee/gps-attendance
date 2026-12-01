@@ -5,8 +5,15 @@ import {
   HttpStatus,
   Injectable,
 } from '@nestjs/common';
-import { Request } from 'express';
+import type { Request } from 'express';
+import type { ParamsDictionary } from 'express-serve-static-core';
+import type { AuthenticatedUser } from '../../auth/types/authenticated-user.type';
 import { RateLimitService } from '../rate-limit/rate-limit.service';
+
+type DeviceRateLimitRequestBody = {
+  device?: { deviceId?: string };
+  deviceId?: string;
+};
 
 @Injectable()
 export class DeviceRateLimitGuard implements CanActivate {
@@ -20,34 +27,51 @@ export class DeviceRateLimitGuard implements CanActivate {
       return true;
     }
 
-    const req = context.switchToHttp().getRequest<Request & { body?: any }>();
+    const req = context.switchToHttp().getRequest<
+      Request<ParamsDictionary, unknown, DeviceRateLimitRequestBody> & {
+        user?: AuthenticatedUser;
+      }
+    >();
     const forwarded = req.headers['x-forwarded-for'];
     const clientIp =
-      (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim() ??
+      (Array.isArray(forwarded) ? forwarded[0] : forwarded)
+        ?.split(',')[0]
+        ?.trim() ??
       req.ip ??
       'unknown';
+    const deviceHeader = req.headers['x-device-id'];
     const deviceId =
-      req.headers['x-device-id'] ??
+      (Array.isArray(deviceHeader) ? deviceHeader[0] : deviceHeader) ??
       req.body?.device?.deviceId ??
       req.body?.deviceId ??
       'anonymous-device';
 
-    const ipLimit = await this.rateLimitService.allowRequest(
-      `ip:${clientIp}`,
-      60,
-      60,
-    );
-    const deviceLimit = await this.rateLimitService.allowRequest(
-      `device:${String(deviceId)}`,
-      30,
-      60,
-    );
+    const userId = req.user?.userId;
+    const limits = userId
+      ? await this.rateLimitService.allowRequests([
+          { key: `user:${userId}`, limit: 5, ttlSeconds: 60 },
+          {
+            key: `device:${userId}:${String(deviceId)}`,
+            limit: 5,
+            ttlSeconds: 60,
+          },
+        ])
+      : await this.rateLimitService.allowRequests([
+          { key: `ip:${clientIp}`, limit: 60, ttlSeconds: 60 },
+          {
+            key: `device:${String(deviceId)}`,
+            limit: 30,
+            ttlSeconds: 60,
+          },
+        ]);
 
-    if (!ipLimit.allowed || !deviceLimit.allowed) {
+    if (limits.some((limit) => !limit.allowed)) {
       throw new HttpException(
         {
           code: 'RATE_LIMIT_EXCEEDED',
-          message: 'Quá nhiều request từ IP hoặc thiết bị này, vui lòng chờ một lúc rồi thử lại.',
+          message: userId
+            ? 'Quá nhiều request từ tài khoản hoặc thiết bị này, vui lòng chờ một lúc rồi thử lại.'
+            : 'Quá nhiều request từ IP hoặc thiết bị này, vui lòng chờ một lúc rồi thử lại.',
         },
         HttpStatus.TOO_MANY_REQUESTS,
       );

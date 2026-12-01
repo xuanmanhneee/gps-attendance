@@ -11,6 +11,7 @@ import {
   AttendanceHistoryEventDto,
   AttendanceCheckInErrorCode,
   AttendanceRecordErrorCode,
+  AttendanceSessionLiveSnapshot,
   StudentAttendanceHistoryItemDto,
   StudentAttendanceSummary,
 } from '@gps-attendance/shared';
@@ -72,6 +73,18 @@ export class AttendanceRecordsService implements OnModuleInit {
     }
   }
 
+  async findBufferedStatusesBySession(
+    sessionId: number,
+  ): Promise<AttendanceSessionLiveSnapshot['records']> {
+    const records = await this.attendanceRecordBuffer.findBySession(sessionId);
+    return records.map((record) => ({
+      userId: record.userId,
+      status: record.status,
+      checkedInAt: record.checkedInAt?.toISOString() ?? null,
+      updatedAt: record.updatedAt.toISOString(),
+    }));
+  }
+
   async flushSession(sessionId: number): Promise<void> {
     const bufferedRecords =
       await this.attendanceRecordBuffer.beginSessionFlush(sessionId);
@@ -89,7 +102,9 @@ export class AttendanceRecordsService implements OnModuleInit {
     }
 
     await this.attendanceRecordRepository.upsertRecords(
-      [...recordsByUser.values()].map(({ updatedAt: _updatedAt, ...record }) => record),
+      [...recordsByUser.values()].map(
+        ({ updatedAt: _updatedAt, ...record }) => record,
+      ),
     );
     await this.attendanceRecordBuffer.completeSessionFlush(sessionId);
   }
@@ -145,7 +160,6 @@ export class AttendanceRecordsService implements OnModuleInit {
         message: `Không thể ghi nhận điểm danh: ${result}`,
       });
     }
-
   }
 
   async getBySessionAndUser(
@@ -192,7 +206,8 @@ export class AttendanceRecordsService implements OnModuleInit {
     return history.map((item) => {
       const buffered = bufferedBySession.get(item.sessionId);
       const persisted = persistedBySession.get(item.sessionId);
-      return buffered && (!persisted || buffered.updatedAt >= persisted.updatedAt)
+      return buffered &&
+        (!persisted || buffered.updatedAt >= persisted.updatedAt)
         ? {
             ...item,
             status: buffered.status,
@@ -223,14 +238,16 @@ export class AttendanceRecordsService implements OnModuleInit {
     const history = await this.findDetailedHistoryByUser(userId);
 
     const totalSessions = history.length;
-    const presentCount = history.filter((item) => item.status === 'present')
-      .length;
+    const presentCount = history.filter(
+      (item) => item.status === 'present',
+    ).length;
     const lateCount = history.filter((item) => item.status === 'late').length;
     const absentCount = history.filter(
       (item) => item.status === 'absent' && item.sessionStatus === 'closed',
     ).length;
-    const excusedCount = history.filter((item) => item.status === 'excused')
-      .length;
+    const excusedCount = history.filter(
+      (item) => item.status === 'excused',
+    ).length;
     const completedSessions = history.filter(
       (item) => item.sessionStatus === 'closed',
     );
@@ -245,7 +262,8 @@ export class AttendanceRecordsService implements OnModuleInit {
         ? 0
         : Math.round((attendedCount / completedSessions.length) * 100);
     const upcomingSessions = history.filter(
-      (item) => item.sessionStatus === 'open' || item.sessionStatus === 'pending',
+      (item) =>
+        item.sessionStatus === 'open' || item.sessionStatus === 'pending',
     ).length;
     const needsAttentionCount = absentCount + lateCount;
 
@@ -261,9 +279,7 @@ export class AttendanceRecordsService implements OnModuleInit {
     };
   }
 
-  async findById(
-    id: number,
-  ): Promise<StudentAttendanceHistoryItemDto | null> {
+  async findById(id: number): Promise<StudentAttendanceHistoryItemDto | null> {
     return this.attendanceRecordRepository.findById(id);
   }
 

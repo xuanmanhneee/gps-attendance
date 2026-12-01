@@ -22,7 +22,12 @@ export interface AttendanceSessionResponse {
   locationSource?: 'MANUAL' | 'BUILDING_REGISTRY';
   location?: {
     building: { id: number; code: string; name: string } | null;
-    room: { id: number; code: string; name: string; floor: string | null } | null;
+    room: {
+      id: number;
+      code: string;
+      name: string;
+      floor: string | null;
+    } | null;
   };
   openAt: string;
   closeAt: string;
@@ -86,6 +91,16 @@ export interface AttendanceSessionDetailResponse extends AttendanceSessionRespon
   participants: AttendanceParticipantResponse[];
   attempts?: AttendanceAttemptDto[];
   historyEvents?: AttendanceHistoryEventDto[];
+}
+
+export interface AttendanceSessionLiveSnapshot {
+  sessionStatus: SessionStatus;
+  records: Array<{
+    userId: number;
+    status: AttendanceStatus;
+    checkedInAt: string | null;
+    updatedAt: string;
+  }>;
 }
 
 export interface MyAttendanceSessionResponse extends AttendanceSessionResponse {

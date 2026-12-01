@@ -32,7 +32,8 @@ const reasonLabels: Record<string, string> = {
   DUPLICATE_DEVICE: 'Thiết bị đã điểm danh cho sinh viên khác',
   TOO_MANY_ATTEMPTS: 'Đã vượt quá số lần thử cho phép (3 lần)',
   LOW_CONFIDENCE_SCORE: 'Độ tin cậy vị trí thấp',
-  LOW_LOCATION_ACCURACY: 'Sai số GPS lớn, vị trí chưa chắc chắn nằm gọn trong phạm vi',
+  LOW_LOCATION_ACCURACY:
+    'Sai số GPS lớn, vị trí chưa chắc chắn nằm gọn trong phạm vi',
   UNCERTAIN_BOUNDARY: 'Vị trí ở vùng biên Geofence',
   NEAR_LECTURER: '🎯 Ở gần giảng viên (Khuyến nghị duyệt)',
   FAR_FROM_LECTURER: '⚠️ Ở xa vị trí giảng viên',
@@ -83,7 +84,9 @@ const SessionDetailPage = () => {
   const [error, setError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
-  const [reviewSubmittingId, setReviewSubmittingId] = useState<number | null>(null);
+  const [reviewSubmittingId, setReviewSubmittingId] = useState<number | null>(
+    null,
+  );
   const [deviceUpdatingId, setDeviceUpdatingId] = useState<number | null>(null);
 
   // Pagination states
@@ -125,6 +128,61 @@ const SessionDetailPage = () => {
   useEffect(() => {
     loadSession();
   }, [id]);
+
+  useEffect(() => {
+    const sessionId = session?.id;
+    const isOpen = session?.status === 'open';
+    if (sessionId === undefined || !isOpen) return;
+
+    let active = true;
+    let polling = false;
+    const pollLiveSnapshot = async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        const snapshot = await attendanceSessionsApi.getLiveSnapshot(sessionId);
+        if (!active) return;
+
+        const recordsByUser = new Map(
+          snapshot.records.map((record) => [record.userId, record]),
+        );
+        setSession((current) =>
+          current?.id === sessionId
+            ? {
+                ...current,
+                status: snapshot.sessionStatus,
+                participants: current.participants.map((participant) => {
+                  const record = recordsByUser.get(participant.user.id);
+                  return record
+                    ? {
+                        ...participant,
+                        status: record.status,
+                        checkedInAt: record.checkedInAt,
+                        updatedAt: record.updatedAt,
+                      }
+                    : participant;
+                }),
+              }
+            : current,
+        );
+        setRefreshError(null);
+      } catch {
+        if (active) {
+          setRefreshError(
+            'Không thể tự động cập nhật trạng thái điểm danh. Vui lòng thử lại.',
+          );
+        }
+      } finally {
+        polling = false;
+      }
+    };
+
+    const intervalId = window.setInterval(pollLiveSnapshot, 5_000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [session?.id, session?.status]);
 
   const handleRefreshParticipants = async () => {
     if (!session || isRefreshing) return;
@@ -192,7 +250,9 @@ const SessionDetailPage = () => {
       setSession(updated);
     } catch (reviewError) {
       console.error('Không thể xử lý lượt điểm danh:', reviewError);
-      window.alert('Không thể lưu quyết định. Vui lòng tải lại phiên và thử lại.');
+      window.alert(
+        'Không thể lưu quyết định. Vui lòng tải lại phiên và thử lại.',
+      );
     } finally {
       setReviewSubmittingId(null);
     }
@@ -217,7 +277,9 @@ const SessionDetailPage = () => {
         note.trim() || undefined,
       );
       setSession(
-        normalizeSessionDetail(await attendanceSessionsApi.getDetail(Number(id))),
+        normalizeSessionDetail(
+          await attendanceSessionsApi.getDetail(Number(id)),
+        ),
       );
     } catch (trustError) {
       console.error('Không cập nhật được device trust:', trustError);
@@ -238,10 +300,17 @@ const SessionDetailPage = () => {
     if (note === null) return;
     try {
       setDeviceUpdatingId(registeredDeviceId);
-      await deviceTrustApi.resetDevice(registeredDeviceId, note.trim() || undefined);
-      toast.success(`Đã gỡ thiết bị cũ cho sinh viên (${userCode}). Sinh viên có thể dùng điện thoại mới điểm danh lại ngay!`);
+      await deviceTrustApi.resetDevice(
+        registeredDeviceId,
+        note.trim() || undefined,
+      );
+      toast.success(
+        `Đã gỡ thiết bị cũ cho sinh viên (${userCode}). Sinh viên có thể dùng điện thoại mới điểm danh lại ngay!`,
+      );
       setSession(
-        normalizeSessionDetail(await attendanceSessionsApi.getDetail(Number(id))),
+        normalizeSessionDetail(
+          await attendanceSessionsApi.getDetail(Number(id)),
+        ),
       );
     } catch (err) {
       console.error('Lỗi khi đặt lại thiết bị:', err);
@@ -285,7 +354,11 @@ const SessionDetailPage = () => {
   };
 
   const handleExportCSV = () => {
-    if (!session || !session.participants || session.participants.length === 0) {
+    if (
+      !session ||
+      !session.participants ||
+      session.participants.length === 0
+    ) {
       alert('Không có dữ liệu sinh viên để xuất.');
       return;
     }
@@ -300,14 +373,19 @@ const SessionDetailPage = () => {
       'Mã thiết bị',
     ];
 
-    const attemptsMap = new Map<string, NonNullable<typeof session.attempts>[0]>();
+    const attemptsMap = new Map<
+      string,
+      NonNullable<typeof session.attempts>[0]
+    >();
     for (const attempt of session.attempts ?? []) {
       if (!attemptsMap.has(attempt.userCode)) {
         attemptsMap.set(attempt.userCode, attempt);
       }
     }
 
-    const rows = (Array.isArray(session.participants) ? session.participants : []).map((p, index) => {
+    const rows = (
+      Array.isArray(session.participants) ? session.participants : []
+    ).map((p, index) => {
       const attempt = attemptsMap.get(p.user.code);
       const isPresent = p.status === 'present';
       const statusText = isPresent
@@ -387,7 +465,9 @@ const SessionDetailPage = () => {
   };
 
   // Pagination computations
-  const participants = Array.isArray(session.participants) ? session.participants : [];
+  const participants = Array.isArray(session.participants)
+    ? session.participants
+    : [];
   const totalParticipantPages = Math.ceil(
     participants.length / PARTICIPANTS_PAGE_SIZE,
   );
@@ -399,9 +479,7 @@ const SessionDetailPage = () => {
   const attemptsList = session.attempts ?? [];
   const hasAuditEvidence =
     attemptsList.length > 0 || (session.historyEvents?.length ?? 0) > 0;
-  const totalAttemptPages = Math.ceil(
-    attemptsList.length / ATTEMPTS_PAGE_SIZE,
-  );
+  const totalAttemptPages = Math.ceil(attemptsList.length / ATTEMPTS_PAGE_SIZE);
   const pagedAttempts = attemptsList.slice(
     (attemptPage - 1) * ATTEMPTS_PAGE_SIZE,
     attemptPage * ATTEMPTS_PAGE_SIZE,
@@ -479,7 +557,11 @@ const SessionDetailPage = () => {
             <button
               type="button"
               disabled={hasAuditEvidence}
-              title={hasAuditEvidence ? 'Session có audit/evidence nên không thể xóa' : 'Xóa phiên chưa có evidence'}
+              title={
+                hasAuditEvidence
+                  ? 'Session có audit/evidence nên không thể xóa'
+                  : 'Xóa phiên chưa có evidence'
+              }
               onClick={() =>
                 setModalState({
                   isOpen: true,
@@ -523,14 +605,18 @@ const SessionDetailPage = () => {
             </div>
 
             <div className="rounded-lg bg-slate-50 px-4 py-3">
-              <p className="text-xs text-slate-500 font-medium">Thời gian đóng</p>
+              <p className="text-xs text-slate-500 font-medium">
+                Thời gian đóng
+              </p>
               <p className="mt-1 text-sm font-semibold text-slate-900">
                 {new Date(session.closeAt).toLocaleString('vi-VN')}
               </p>
             </div>
 
             <div className="rounded-lg bg-slate-50 px-4 py-3">
-              <p className="text-xs text-slate-500 font-medium">Bán kính điểm danh</p>
+              <p className="text-xs text-slate-500 font-medium">
+                Bán kính điểm danh
+              </p>
               <p className="mt-1 text-lg font-bold text-blue-600">
                 {session.radius}m
               </p>
@@ -539,12 +625,15 @@ const SessionDetailPage = () => {
             <div className="rounded-lg bg-slate-50 px-4 py-3">
               <p className="text-xs text-slate-500 font-medium">Phòng / tòa</p>
               <p className="mt-1 text-sm font-semibold text-slate-900">
-                {session.location?.room?.code ?? '—'} / {session.location?.building?.code ?? 'MANUAL'}
+                {session.location?.room?.code ?? '—'} /{' '}
+                {session.location?.building?.code ?? 'MANUAL'}
               </p>
             </div>
 
             <div className="rounded-lg bg-slate-50 px-4 py-3">
-              <p className="text-xs text-slate-500 font-medium">Tâm session (snapshot)</p>
+              <p className="text-xs text-slate-500 font-medium">
+                Tâm session (snapshot)
+              </p>
               <p className="mt-1 text-sm font-semibold text-slate-900 font-mono">
                 {session.latitude}, {session.longitude}
               </p>
@@ -595,7 +684,10 @@ const SessionDetailPage = () => {
           </div>
 
           {refreshError && (
-            <p role="alert" className="px-5 pt-3 text-xs text-rose-600 md:px-6 font-medium">
+            <p
+              role="alert"
+              className="px-5 pt-3 text-xs text-rose-600 md:px-6 font-medium"
+            >
               {refreshError}
             </p>
           )}
@@ -611,9 +703,14 @@ const SessionDetailPage = () => {
             <>
               <div className="divide-y divide-slate-100">
                 {pagedParticipants.map((participant) => {
-                  const studentAttempt = studentAttemptMap.get(participant.user.code);
+                  const studentAttempt = studentAttemptMap.get(
+                    participant.user.code,
+                  );
                   const isPresent = participant.status === 'present';
-                  const isRejected = !isPresent && studentAttempt && studentAttempt.result === 'REJECTED';
+                  const isRejected =
+                    !isPresent &&
+                    studentAttempt &&
+                    studentAttempt.result === 'REJECTED';
                   const isReview = studentAttempt?.result === 'REVIEW';
 
                   return (
@@ -636,12 +733,16 @@ const SessionDetailPage = () => {
                           <div className="mt-1.5 inline-flex flex-wrap items-center gap-1.5 rounded-md bg-rose-50 px-2.5 py-1 text-xs text-rose-700 border border-rose-200">
                             <span className="font-bold">❌ Bị từ chối:</span>
                             <span>
-                              {studentAttempt.reasons && studentAttempt.reasons.length > 0
-                                ? studentAttempt.reasons.map(formatReason).join(', ')
+                              {studentAttempt.reasons &&
+                              studentAttempt.reasons.length > 0
+                                ? studentAttempt.reasons
+                                    .map(formatReason)
+                                    .join(', ')
                                 : 'Vị trí hoặc thiết bị không hợp lệ'}
                             </span>
                             <span className="text-rose-500 font-mono">
-                              (Cách lớp {studentAttempt.distanceToCenter}m, sai số ±{studentAttempt.accuracy}m)
+                              (Cách lớp {studentAttempt.distanceToCenter}m, sai
+                              số ±{studentAttempt.accuracy}m)
                             </span>
                           </div>
                         )}
@@ -651,20 +752,46 @@ const SessionDetailPage = () => {
                             <div className="inline-flex items-center gap-1.5 rounded-md bg-amber-50 px-2.5 py-1 text-xs text-amber-800 border border-amber-200">
                               <span className="font-bold">⚠️ Cần xem xét:</span>
                               <span>
-                                {studentAttempt.reasons && studentAttempt.reasons.length > 0
-                                  ? studentAttempt.reasons.map(formatReason).join(', ')
+                                {studentAttempt.reasons &&
+                                studentAttempt.reasons.length > 0
+                                  ? studentAttempt.reasons
+                                      .map(formatReason)
+                                      .join(', ')
                                   : 'Có dấu hiệu bất thường'}
                               </span>
                             </div>
                             <div className="mt-1.5 text-[11px] text-slate-600 flex flex-wrap items-center gap-1.5">
-                              <span>Distance {studentAttempt.distanceToCenter}m · Accuracy ±{studentAttempt.accuracy}m · Radius {session.radius}m · Mock GPS {studentAttempt.isMockLocation ? 'YES' : 'NO'} · Device {studentAttempt.deviceTrustStatus ?? 'UNVERIFIED'} · {attemptCountByStudent.get(studentAttempt.userCode) ?? 1} lần thử</span>
+                              <span>
+                                Distance {studentAttempt.distanceToCenter}m ·
+                                Accuracy ±{studentAttempt.accuracy}m · Radius{' '}
+                                {session.radius}m · Mock GPS{' '}
+                                {studentAttempt.isMockLocation ? 'YES' : 'NO'} ·
+                                Device{' '}
+                                {studentAttempt.deviceTrustStatus ??
+                                  'UNVERIFIED'}{' '}
+                                ·{' '}
+                                {attemptCountByStudent.get(
+                                  studentAttempt.userCode,
+                                ) ?? 1}{' '}
+                                lần thử
+                              </span>
                               {studentAttempt.distanceToLecturer != null && (
-                                <span className={`inline-flex items-center gap-1 font-semibold ${
-                                  studentAttempt.lecturerProximityVerdict === 'NEAR' || studentAttempt.reasons?.includes('NEAR_LECTURER')
-                                    ? 'text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5'
-                                    : 'text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5'
-                                }`}>
-                                  {studentAttempt.lecturerProximityVerdict === 'NEAR' || studentAttempt.reasons?.includes('NEAR_LECTURER')
+                                <span
+                                  className={`inline-flex items-center gap-1 font-semibold ${
+                                    studentAttempt.lecturerProximityVerdict ===
+                                      'NEAR' ||
+                                    studentAttempt.reasons?.includes(
+                                      'NEAR_LECTURER',
+                                    )
+                                      ? 'text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5'
+                                      : 'text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5'
+                                  }`}
+                                >
+                                  {studentAttempt.lecturerProximityVerdict ===
+                                    'NEAR' ||
+                                  studentAttempt.reasons?.includes(
+                                    'NEAR_LECTURER',
+                                  )
                                     ? `🎯 Cách GV: ${studentAttempt.distanceToLecturer}m (Gần GV)`
                                     : `⚠️ Cách GV: ${studentAttempt.distanceToLecturer}m (Xa GV)`}
                                 </span>
@@ -673,15 +800,27 @@ const SessionDetailPage = () => {
                             <div className="mt-2 flex gap-2">
                               <button
                                 type="button"
-                                onClick={() => handleReviewAttempt(studentAttempt.id, 'APPROVED')}
+                                onClick={() =>
+                                  handleReviewAttempt(
+                                    studentAttempt.id,
+                                    'APPROVED',
+                                  )
+                                }
                                 disabled={reviewSubmittingId !== null}
                                 className="rounded-md bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                               >
-                                {reviewSubmittingId === studentAttempt.id ? 'Đang lưu...' : 'Duyệt có mặt'}
+                                {reviewSubmittingId === studentAttempt.id
+                                  ? 'Đang lưu...'
+                                  : 'Duyệt có mặt'}
                               </button>
                               <button
                                 type="button"
-                                onClick={() => handleReviewAttempt(studentAttempt.id, 'REJECTED')}
+                                onClick={() =>
+                                  handleReviewAttempt(
+                                    studentAttempt.id,
+                                    'REJECTED',
+                                  )
+                                }
                                 disabled={reviewSubmittingId !== null}
                                 className="rounded-md border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
                               >
@@ -698,23 +837,25 @@ const SessionDetailPage = () => {
                             isReview
                               ? 'bg-amber-100 text-amber-800'
                               : isPresent
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : isRejected
-                              ? 'bg-rose-100 text-rose-700'
-                              : 'bg-slate-100 text-slate-600'
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : isRejected
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : 'bg-slate-100 text-slate-600'
                           }`}
                         >
                           {isReview
                             ? '⚠️ Chờ duyệt'
                             : isPresent
-                            ? '✅ Đã điểm danh'
-                            : isRejected
-                            ? '❌ Điểm danh thất bại'
-                            : '⏳ Chưa điểm danh'}
+                              ? '✅ Đã điểm danh'
+                              : isRejected
+                                ? '❌ Điểm danh thất bại'
+                                : '⏳ Chưa điểm danh'}
                         </span>
                         {participant.checkinAt && (
                           <p className="mt-1 text-xs text-slate-500 font-mono">
-                            {new Date(participant.checkinAt).toLocaleString('vi-VN')}
+                            {new Date(participant.checkinAt).toLocaleString(
+                              'vi-VN',
+                            )}
                           </p>
                         )}
                       </div>
@@ -744,7 +885,8 @@ const SessionDetailPage = () => {
                 Nhật ký kiểm toán & Chống gian lận (Audit Log)
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Ghi nhận mọi lần bấm điểm danh, tọa độ, thiết bị và lý do từ chối để đối soát khiếu nại
+                Ghi nhận mọi lần bấm điểm danh, tọa độ, thiết bị và lý do từ
+                chối để đối soát khiếu nại
               </p>
             </div>
             <span className="text-xs font-semibold text-slate-600">
@@ -778,13 +920,22 @@ const SessionDetailPage = () => {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {pagedAttempts.map((attempt) => (
-                      <tr key={attempt.id} className="hover:bg-slate-50/80 transition">
+                      <tr
+                        key={attempt.id}
+                        className="hover:bg-slate-50/80 transition"
+                      >
                         <td className="px-4 py-2.5 text-xs font-mono whitespace-nowrap text-slate-500">
-                          {new Date(attempt.serverTimestamp).toLocaleString('vi-VN')}
+                          {new Date(attempt.serverTimestamp).toLocaleString(
+                            'vi-VN',
+                          )}
                         </td>
                         <td className="px-4 py-2.5">
-                          <p className="font-semibold text-slate-900 text-xs">{attempt.userFullname}</p>
-                          <p className="text-xs text-slate-400 font-mono">{attempt.userCode}</p>
+                          <p className="font-semibold text-slate-900 text-xs">
+                            {attempt.userFullname}
+                          </p>
+                          <p className="text-xs text-slate-400 font-mono">
+                            {attempt.userCode}
+                          </p>
                         </td>
                         <td className="px-4 py-2.5">
                           <span
@@ -792,32 +943,47 @@ const SessionDetailPage = () => {
                               attempt.result === 'APPROVED'
                                 ? 'bg-emerald-100 text-emerald-700'
                                 : attempt.result === 'REVIEW'
-                                ? 'bg-amber-100 text-amber-700'
-                                : 'bg-rose-100 text-rose-700'
+                                  ? 'bg-amber-100 text-amber-700'
+                                  : 'bg-rose-100 text-rose-700'
                             }`}
                           >
                             {attempt.result === 'APPROVED'
                               ? '✅ APPROVED'
                               : attempt.result === 'REVIEW'
-                              ? '⚠️ REVIEW'
-                              : '❌ REJECTED'}
+                                ? '⚠️ REVIEW'
+                                : '❌ REJECTED'}
                           </span>
                           {attempt.reviewedAt && (
                             <p className="mt-1 max-w-48 text-[11px] text-slate-500">
-                              Đã xử lý {new Date(attempt.reviewedAt).toLocaleString('vi-VN')}
-                              {attempt.reviewedBy ? ` · GV #${attempt.reviewedBy}` : ''}
-                              {attempt.reviewNote ? ` · ${attempt.reviewNote}` : ''}
+                              Đã xử lý{' '}
+                              {new Date(attempt.reviewedAt).toLocaleString(
+                                'vi-VN',
+                              )}
+                              {attempt.reviewedBy
+                                ? ` · GV #${attempt.reviewedBy}`
+                                : ''}
+                              {attempt.reviewNote
+                                ? ` · ${attempt.reviewNote}`
+                                : ''}
                             </p>
                           )}
                           {attempt.reviewReason && (
                             <p className="mt-1 max-w-48 text-[11px] text-slate-500">
-                              Lý do duyệt: {reviewReasonLabels[attempt.reviewReason as AttendanceReviewReason] ?? attempt.reviewReason}
+                              Lý do duyệt:{' '}
+                              {reviewReasonLabels[
+                                attempt.reviewReason as AttendanceReviewReason
+                              ] ?? attempt.reviewReason}
                             </p>
                           )}
                         </td>
                         <td className="px-4 py-2.5 text-xs">
-                          <span className="font-semibold text-slate-800">{attempt.distanceToCenter}m</span>
-                          <span className="text-slate-400"> (bán kính {session.radius}m, ±{attempt.accuracy}m)</span>
+                          <span className="font-semibold text-slate-800">
+                            {attempt.distanceToCenter}m
+                          </span>
+                          <span className="text-slate-400">
+                            {' '}
+                            (bán kính {session.radius}m, ±{attempt.accuracy}m)
+                          </span>
                         </td>
                         <td className="px-4 py-2.5 text-xs">
                           {attempt.isMockLocation ? (
@@ -825,45 +991,90 @@ const SessionDetailPage = () => {
                               🚨 Mocked
                             </span>
                           ) : (
-                            <span className="text-slate-500 font-medium">Thật</span>
+                            <span className="text-slate-500 font-medium">
+                              Thật
+                            </span>
                           )}
                         </td>
-                        <td className="px-4 py-2.5 text-xs font-mono text-slate-600 truncate max-w-[140px]" title={attempt.deviceId}>
+                        <td
+                          className="px-4 py-2.5 text-xs font-mono text-slate-600 truncate max-w-[140px]"
+                          title={attempt.deviceId}
+                        >
                           {attempt.deviceId}
                         </td>
                         <td className="px-4 py-2.5 text-xs text-amber-700">
-                          <span className={attempt.deviceTrustStatus === 'TRUSTED' ? 'text-emerald-700' : attempt.deviceTrustStatus === 'BLOCKED' ? 'text-rose-700' : 'text-amber-700'}>
+                          <span
+                            className={
+                              attempt.deviceTrustStatus === 'TRUSTED'
+                                ? 'text-emerald-700'
+                                : attempt.deviceTrustStatus === 'BLOCKED'
+                                  ? 'text-rose-700'
+                                  : 'text-amber-700'
+                            }
+                          >
                             {attempt.deviceTrustStatus ?? 'UNVERIFIED'}
                           </span>
-                          {(user?.role === 'admin' || user?.role === 'organizer') && attempt.registeredDeviceId && (
-                            <div className="mt-1 flex flex-wrap gap-1">
-                              {attempt.deviceTrustStatus !== 'TRUSTED' && (
+                          {(user?.role === 'admin' ||
+                            user?.role === 'organizer') &&
+                            attempt.registeredDeviceId && (
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {attempt.deviceTrustStatus !== 'TRUSTED' && (
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      deviceUpdatingId ===
+                                      attempt.registeredDeviceId
+                                    }
+                                    onClick={() =>
+                                      void handleDeviceTrust(
+                                        attempt.registeredDeviceId!,
+                                        'TRUSTED',
+                                      )
+                                    }
+                                    className="rounded bg-emerald-50 hover:bg-emerald-100 px-1.5 py-1 text-[10px] font-semibold text-emerald-800 disabled:opacity-50"
+                                    title="Duyệt tin cậy thiết bị này"
+                                  >
+                                    Trust
+                                  </button>
+                                )}
+                                {attempt.deviceTrustStatus !== 'BLOCKED' && (
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      deviceUpdatingId ===
+                                      attempt.registeredDeviceId
+                                    }
+                                    onClick={() =>
+                                      void handleDeviceTrust(
+                                        attempt.registeredDeviceId!,
+                                        'BLOCKED',
+                                      )
+                                    }
+                                    className="rounded bg-rose-50 hover:bg-rose-100 px-1.5 py-1 text-[10px] font-semibold text-rose-800 disabled:opacity-50"
+                                    title="Chặn thiết bị này"
+                                  >
+                                    Block
+                                  </button>
+                                )}
                                 <button
                                   type="button"
-                                  disabled={deviceUpdatingId === attempt.registeredDeviceId}
-                                  onClick={() => void handleDeviceTrust(attempt.registeredDeviceId!, 'TRUSTED')}
-                                  className="rounded bg-emerald-50 hover:bg-emerald-100 px-1.5 py-1 text-[10px] font-semibold text-emerald-800 disabled:opacity-50"
-                                  title="Duyệt tin cậy thiết bị này"
-                                >Trust</button>
-                              )}
-                              {attempt.deviceTrustStatus !== 'BLOCKED' && (
-                                <button
-                                  type="button"
-                                  disabled={deviceUpdatingId === attempt.registeredDeviceId}
-                                  onClick={() => void handleDeviceTrust(attempt.registeredDeviceId!, 'BLOCKED')}
-                                  className="rounded bg-rose-50 hover:bg-rose-100 px-1.5 py-1 text-[10px] font-semibold text-rose-800 disabled:opacity-50"
-                                  title="Chặn thiết bị này"
-                                >Block</button>
-                              )}
-                              <button
-                                type="button"
-                                disabled={deviceUpdatingId === attempt.registeredDeviceId}
-                                onClick={() => void handleResetDevice(attempt.registeredDeviceId!, attempt.userCode)}
-                                className="rounded bg-blue-50 hover:bg-blue-100 px-1.5 py-1 text-[10px] font-semibold text-blue-800 disabled:opacity-50"
-                                title="Gỡ thiết bị cũ để sinh viên đổi điện thoại mới"
-                              >Đổi máy</button>
-                            </div>
-                          )}
+                                  disabled={
+                                    deviceUpdatingId ===
+                                    attempt.registeredDeviceId
+                                  }
+                                  onClick={() =>
+                                    void handleResetDevice(
+                                      attempt.registeredDeviceId!,
+                                      attempt.userCode,
+                                    )
+                                  }
+                                  className="rounded bg-blue-50 hover:bg-blue-100 px-1.5 py-1 text-[10px] font-semibold text-blue-800 disabled:opacity-50"
+                                  title="Gỡ thiết bị cũ để sinh viên đổi điện thoại mới"
+                                >
+                                  Đổi máy
+                                </button>
+                              </div>
+                            )}
                         </td>
                         <td className="px-4 py-2.5 text-xs text-slate-700">
                           {attemptCountByStudent.get(attempt.userCode) ?? 1}
@@ -894,9 +1105,12 @@ const SessionDetailPage = () => {
 
         <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
           <div className="border-b border-slate-200 bg-slate-50 px-5 py-3 md:px-6">
-            <h2 className="text-base font-bold text-slate-900">Audit timeline</h2>
+            <h2 className="text-base font-bold text-slate-900">
+              Audit timeline
+            </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Lịch sử append-only; raw attempt vẫn được giữ kể cả sau quyết định review.
+              Lịch sử append-only; raw attempt vẫn được giữ kể cả sau quyết định
+              review.
             </p>
           </div>
           {(session.historyEvents ?? []).length === 0 ? (
@@ -904,7 +1118,10 @@ const SessionDetailPage = () => {
           ) : (
             <ol className="divide-y divide-slate-100">
               {(session.historyEvents ?? []).map((event) => (
-                <li key={event.id} className="flex flex-wrap items-start justify-between gap-3 px-5 py-3">
+                <li
+                  key={event.id}
+                  className="flex flex-wrap items-start justify-between gap-3 px-5 py-3"
+                >
                   <div>
                     <p className="text-sm font-semibold text-slate-800">
                       {auditEventLabels[event.eventType] ?? event.eventType}
@@ -916,7 +1133,11 @@ const SessionDetailPage = () => {
                         ? ` · Lý do review: ${reviewReasonLabels[event.reviewReason as AttendanceReviewReason] ?? event.reviewReason}`
                         : ''}
                     </p>
-                    {event.note && <p className="mt-1 text-xs text-slate-500">{event.note}</p>}
+                    {event.note && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        {event.note}
+                      </p>
+                    )}
                   </div>
                   <div className="text-right text-[11px] text-slate-500">
                     <p>{new Date(event.createdAt).toLocaleString('vi-VN')}</p>

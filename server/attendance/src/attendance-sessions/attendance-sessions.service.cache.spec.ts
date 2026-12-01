@@ -71,6 +71,34 @@ describe('AttendanceSessionsService Redis cache', () => {
     );
   });
 
+  it('serves authorized live-session context only from Redis', async () => {
+    redis.get.mockResolvedValue(JSON.stringify(session));
+    const service = createService();
+
+    await expect(
+      service.findCachedByIdForUser(session.id, {
+        userId: session.createdBy,
+        role: 'organizer',
+      }),
+    ).resolves.toMatchObject({ id: session.id });
+
+    expect(repository.findById).not.toHaveBeenCalled();
+  });
+
+  it('fails closed on a live-session cache miss without querying PostgreSQL', async () => {
+    redis.get.mockResolvedValue(null);
+    const service = createService();
+
+    await expect(
+      service.findCachedByIdForUser(session.id, {
+        userId: session.createdBy,
+        role: 'organizer',
+      }),
+    ).rejects.toThrow('Phiên chưa có trong cache');
+
+    expect(repository.findById).not.toHaveBeenCalled();
+  });
+
   it('caches the absence of a lecturer verification to avoid repeated reads', async () => {
     redis.get.mockResolvedValueOnce(null).mockResolvedValueOnce(
       JSON.stringify({ verifiedAt: null }),
