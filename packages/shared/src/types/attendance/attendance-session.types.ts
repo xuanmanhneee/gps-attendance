@@ -1,5 +1,5 @@
 // attendance-session.types.ts
-import type { UserFilterCriteria } from '../users';
+import type { UserFilterCriteria, UserResponse } from '../users';
 import type {
   AttendanceParticipantResponse,
   AttendanceHistoryEventDto,
@@ -88,6 +88,8 @@ export type AttendanceReviewReason =
   | 'OTHER';
 
 export interface AttendanceSessionDetailResponse extends AttendanceSessionResponse {
+  lecturerName?: string | null;
+  plannedParticipants?: UserResponse[] | null;
   participants: AttendanceParticipantResponse[];
   attempts?: AttendanceAttemptDto[];
   historyEvents?: AttendanceHistoryEventDto[];
@@ -123,6 +125,15 @@ export interface CreateAttendanceSessionPayload {
 }
 
 export type CreateAttendanceSessionRequest = CreateAttendanceSessionPayload;
+
+export interface UpdateAttendanceSessionRequest {
+  title?: string;
+  latitude?: number;
+  longitude?: number;
+  radius?: number;
+  openAt?: string;
+  closeAt?: string;
+}
 
 export interface AttendanceSessionPayload extends CreateAttendanceSessionPayload {
   id: number;

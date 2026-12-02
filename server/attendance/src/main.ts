@@ -1,9 +1,11 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
+import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { ApiExceptionFilter } from './common/filters/api-exception.filter';
 import { WinstonJsonLogger } from './common/logging/winston-logger.service';
+import { registerRequestIdHook } from './common/middleware/request-id.hook';
 
 function printBanner(url: string, docsUrl: string) {
   const lines = [
@@ -30,9 +32,12 @@ function printBanner(url: string, docsUrl: string) {
 }
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
-    logger: new WinstonJsonLogger('Nest'),
-  });
+  const app = await NestFactory.create<NestFastifyApplication>(
+    AppModule,
+    new FastifyAdapter({ bodyLimit: 1_048_576, skipMiddie: true }),
+    { logger: new WinstonJsonLogger('Nest') },
+  );
+  registerRequestIdHook(app);
 
   if (process.env.LOAD_TEST_MODE === 'true') {
     let databaseName = '';
@@ -75,24 +80,26 @@ async function bootstrap() {
         return;
       }
 
-      callback(new Error(`Origin ${origin} is not allowed by CORS`));
+      callback(null, false);
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: [
       'Content-Type',
       'Authorization',
+      'X-Api-Key',
       'ngrok-skip-browser-warning',
       'X-Requested-With',
       'Accept',
     ],
-    exposedHeaders: ['Content-Length', 'Content-Type'],
+    exposedHeaders: ['Content-Length', 'Content-Type', 'Retry-After'],
   });
 
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
       transform: true,
+      transformOptions: { enableImplicitConversion: false },
     }),
   );
 
@@ -107,7 +114,11 @@ async function bootstrap() {
   SwaggerModule.setup('api-docs', app, document);
 
   const port = process.env.PORT ?? 3000;
-  await app.listen(port, '0.0.0.0');
+  const backlog = Number(process.env.HTTP_BACKLOG ?? 4096);
+  if (!Number.isSafeInteger(backlog) || backlog < 1) {
+    throw new Error('HTTP_BACKLOG must be a positive integer');
+  }
+  await app.listen({ port: Number(port), host: '0.0.0.0', backlog });
 
   const url = await app.getUrl();
   printBanner(url, `${url}/api-docs`);

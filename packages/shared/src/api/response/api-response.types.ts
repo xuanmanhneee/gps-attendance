@@ -9,6 +9,7 @@ export interface ApiErrorResponse {
   success: false;
   code: ApiErrorCode;
   message: string;
+  unknownCodes?: string[];
 }
 
 export type ApiResponse<T> = ApiSuccessResponse<T> | ApiErrorResponse;

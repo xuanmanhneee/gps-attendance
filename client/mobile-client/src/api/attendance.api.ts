@@ -3,6 +3,8 @@ import type {
   ApiResponse,
   CheckInRequestPayload,
   CheckInResponsePayload,
+  DeviceAttestationChallengeRequest,
+  DeviceAttestationChallengeResponse,
   AttendanceSessionResponse,
   MyAttendanceSessionResponse,
   StudentAttendanceHistoryItemDto,
@@ -62,6 +64,17 @@ export const AttendanceAPI = {
   ): Promise<ApiResponse<ValidationResult>> {
     return http.post<ApiResponse<ValidationResult>>(
       '/v0/attendance/check-in',
+      payload,
+      token,
+    );
+  },
+
+  async requestAttestationChallenge(
+    payload: DeviceAttestationChallengeRequest,
+    token: string,
+  ): Promise<ApiResponse<DeviceAttestationChallengeResponse>> {
+    return http.post<ApiResponse<DeviceAttestationChallengeResponse>>(
+      '/v0/attendance/attestation-challenge',
       payload,
       token,
     );

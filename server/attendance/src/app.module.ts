@@ -1,4 +1,4 @@
-import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AppController } from './app.controller';
@@ -13,7 +13,6 @@ import { AttendanceCheckInModule } from './attendance-check-in/attendance-check-
 import { LoggingModule } from './common/logging/logging.module';
 import { DatabaseModule } from './common/database/database.module';
 import { HealthModule } from './health/health.module';
-import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
 import { HttpLoggingInterceptor } from './common/interceptors/http-logging.interceptor';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
@@ -24,6 +23,7 @@ import { UnitModule } from './units/units.module';
 import { LocationRegistryModule } from './location-registry/location-registry.module';
 import { DeviceTrustModule } from './device-trust/device-trust.module';
 import { JobSchedulerModule } from './job-scheduler/job-scheduler.module';
+import { IntegrationModule } from './integration/integration.module';
 
 const loadTestMode =
   process.env.NODE_ENV === 'test' && process.env.LOAD_TEST_MODE === 'true';
@@ -42,6 +42,7 @@ const loadTestMode =
     PrismaModule,
     RedisModule,
     JobSchedulerModule,
+    IntegrationModule,
     TagModule,
     UnitOfWorkModule,
     UnitModule,
@@ -64,8 +65,4 @@ const loadTestMode =
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
   ],
 })
-export class AppModule implements NestModule {
-  configure(consumer: MiddlewareConsumer) {
-    consumer.apply(RequestIdMiddleware).forRoutes('*');
-  }
-}
+export class AppModule {}

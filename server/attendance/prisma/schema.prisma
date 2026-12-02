@@ -61,6 +61,12 @@ enum AttendanceStatus {
   excused
 }
 
+enum WebhookDeliveryStatus {
+  pending
+  delivered
+  failed
+}
+
 enum AttendanceAttemptResult {
   APPROVED
   REVIEW
@@ -115,24 +121,30 @@ model Account {
   createdAt    DateTime      @default(now()) @map("created_at")
   updatedAt    DateTime      @updatedAt @map("updated_at")
 
-  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   refreshSessions RefreshSession[]
 
   @@map("accounts")
 }
 
 model RefreshSession {
-  id        String    @id @default(uuid()) @db.Uuid
-  tokenHash String    @unique @map("token_hash") @db.Char(64)
-  accountId Int       @map("account_id")
-  expiresAt DateTime  @map("expires_at")
-  revokedAt DateTime? @map("revoked_at")
-  createdAt DateTime  @default(now()) @map("created_at")
+  id                  String    @id @default(uuid()) @db.Uuid
+  tokenHash           String    @unique @map("token_hash") @db.Char(64)
+  jti                 String    @unique @db.Uuid
+  familyId            String    @map("family_id") @db.Uuid
+  replacedBySessionId String?   @unique @map("replaced_by_session_id") @db.Uuid
+  accountId           Int       @map("account_id")
+  expiresAt           DateTime  @map("expires_at")
+  revokedAt           DateTime? @map("revoked_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
 
-  account   Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  account    Account         @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  replacedBy RefreshSession? @relation("RefreshSessionRotation", fields: [replacedBySessionId], references: [id], onDelete: SetNull)
+  replaces   RefreshSession? @relation("RefreshSessionRotation")
 
   @@index([accountId])
   @@index([expiresAt])
+  @@index([familyId])
   @@map("refresh_sessions")
 }
 
@@ -142,7 +154,7 @@ model Tag {
   ownerId   Int      @map("owner_id")
   createdAt DateTime @default(now()) @map("created_at")
 
-  users     UserTag[]
+  users UserTag[]
 
   @@index([ownerId])
   @@map("tags")
@@ -152,8 +164,8 @@ model UserTag {
   tagId  Int @map("tag_id")
   userId Int @map("user_id")
 
-  tag    Tag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
-  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tag  Tag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([tagId, userId])
   @@index([userId])
@@ -161,13 +173,14 @@ model UserTag {
 }
 
 model Unit {
-  id       Int    @id @default(autoincrement()) @map("id")
-  parentId Int?   @map("parent_id")
-  name     String @db.VarChar(150)
-  level    Int
+  id           Int     @id @default(autoincrement()) @map("id")
+  parentId     Int?    @map("parent_id")
+  name         String  @db.VarChar(150)
+  level        Int
+  externalCode String? @unique @map("external_code") @db.VarChar(100)
 
-  parent   Unit?  @relation("UnitHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
-  children Unit[] @relation("UnitHierarchy")
+  parent   Unit?    @relation("UnitHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children Unit[]   @relation("UnitHierarchy")
   users    User[]
   courses  Course[]
 
@@ -177,41 +190,41 @@ model Unit {
 }
 
 model User {
-  id                         Int                        @id @default(autoincrement())
-  code                       String                     @unique @db.VarChar(50)
-  role                       Role
-  fullname                   String                     @db.VarChar(150)
-  unitId                     Int?                       @map("unit_id")
-  email                      String?                    @db.VarChar(254)
-  phone                      String?                    @db.VarChar(30)
-  dateOfBirth                String?                    @map("date_of_birth") @db.VarChar(10)
-  gender                     String?                    @db.VarChar(30)
-  address                    String?                    @db.VarChar(255)
-  programName                String?                    @map("program_name") @db.VarChar(150)
-  cohort                     String?                    @db.VarChar(50)
-  studyMode                  String?                    @map("study_mode") @db.VarChar(50)
-  createdAt                  DateTime                   @default(now()) @map("created_at")
-  updatedAt                  DateTime                   @updatedAt @map("updated_at")
+  id          Int      @id @default(autoincrement())
+  code        String   @unique @db.VarChar(50)
+  role        Role
+  fullname    String   @db.VarChar(150)
+  unitId      Int?     @map("unit_id")
+  email       String?  @db.VarChar(254)
+  phone       String?  @db.VarChar(30)
+  dateOfBirth String?  @map("date_of_birth") @db.VarChar(10)
+  gender      String?  @db.VarChar(30)
+  address     String?  @db.VarChar(255)
+  programName String?  @map("program_name") @db.VarChar(150)
+  cohort      String?  @db.VarChar(50)
+  studyMode   String?  @map("study_mode") @db.VarChar(50)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
 
-  unit                       Unit?                      @relation(fields: [unitId], references: [id], onDelete: Restrict)
-  account                    Account?
-  taughtSections             CourseSection[]            @relation("SectionLecturer")
-  classEnrollments           ClassEnrollment[]
-  notificationsCreated       Notification[]             @relation("NotificationCreator")
-  notificationStates         UserNotificationState[]
-  pushTokens                 PushToken[]
-  registeredDevices          RegisteredDevice[]
-  integrityChecks            DeviceIntegrityCheck[]
-  auditLogs                  AuditLog[]                 @relation("AuditActor")
-  createdSessions            AttendanceSession[]        @relation("SessionCreator")
-  attendanceRecords          AttendanceRecord[]
-  updatedRecords             AttendanceRecord[]        @relation("RecordUpdater")
-  attempts                   AttendanceAttempt[]
-  reviewedAttempts           AttendanceAttempt[]        @relation("AttemptReviewer")
+  unit                          Unit?                          @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  account                       Account?
+  taughtSections                CourseSection[]                @relation("SectionLecturer")
+  classEnrollments              ClassEnrollment[]
+  notificationsCreated          Notification[]                 @relation("NotificationCreator")
+  notificationStates            UserNotificationState[]
+  pushTokens                    PushToken[]
+  registeredDevices             RegisteredDevice[]
+  integrityChecks               DeviceIntegrityCheck[]
+  auditLogs                     AuditLog[]                     @relation("AuditActor")
+  createdSessions               AttendanceSession[]            @relation("SessionCreator")
+  attendanceRecords             AttendanceRecord[]
+  updatedRecords                AttendanceRecord[]             @relation("RecordUpdater")
+  attempts                      AttendanceAttempt[]
+  reviewedAttempts              AttendanceAttempt[]            @relation("AttemptReviewer")
   lecturerLocationVerifications LecturerLocationVerification[]
-  attendanceHistoryEvents    AttendanceHistoryEvent[]   @relation("AttendanceHistorySubject")
-  actedAttendanceHistoryEvents AttendanceHistoryEvent[]  @relation("AttendanceHistoryActor")
-  tags                       UserTag[]
+  attendanceHistoryEvents       AttendanceHistoryEvent[]       @relation("AttendanceHistorySubject")
+  actedAttendanceHistoryEvents  AttendanceHistoryEvent[]       @relation("AttendanceHistoryActor")
+  tags                          UserTag[]
 
   @@index([role])
   @@index([unitId])
@@ -219,12 +232,29 @@ model User {
   @@map("users")
 }
 
+model IntegrationClient {
+  id              Int      @id @default(autoincrement())
+  name            String   @db.VarChar(150)
+  apiKeyHash      String   @unique @map("api_key_hash") @db.VarChar(64)
+  webhookUrl      String   @map("webhook_url") @db.VarChar(2048)
+  webhookSecret   String   @map("webhook_secret") @db.VarChar(255)
+  rateLimitPerMin Int      @default(60) @map("rate_limit_per_min")
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  sessions          AttendanceSession[]
+  webhookDeliveries WebhookDelivery[]
+
+  @@map("integration_clients")
+}
+
 model Campus {
-  id        Int        @id @default(autoincrement())
-  code      String     @unique @db.VarChar(50)
-  name      String     @db.VarChar(150)
-  createdAt DateTime   @default(now()) @map("created_at")
-  updatedAt DateTime   @updatedAt @map("updated_at")
+  id        Int      @id @default(autoincrement())
+  code      String   @unique @db.VarChar(50)
+  name      String   @db.VarChar(150)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   buildings Building[]
 
@@ -232,20 +262,20 @@ model Campus {
 }
 
 model Building {
-  id                   Int                    @id @default(autoincrement())
-  campusId             Int                    @map("campus_id")
-  code                 String                 @unique @db.VarChar(50)
-  name                 String                 @db.VarChar(150)
-  latitude             Decimal                @db.Decimal(10, 7)
-  longitude            Decimal                @db.Decimal(10, 7)
-  geofenceRadius       Decimal?               @map("geofence_radius") @db.Decimal(8, 2)
-  gpsAccuracyThreshold Decimal?               @map("gps_accuracy_threshold") @db.Decimal(8, 2)
-  lecturerValidationRadius Decimal?            @map("lecturer_validation_radius") @db.Decimal(8, 2)
-  type                 RegistryLocationType
-  verified             Boolean                @default(false)
-  status               RegistryLocationStatus @default(ACTIVE)
-  createdAt            DateTime               @default(now()) @map("created_at")
-  updatedAt            DateTime               @updatedAt @map("updated_at")
+  id                       Int                    @id @default(autoincrement())
+  campusId                 Int                    @map("campus_id")
+  code                     String                 @unique @db.VarChar(50)
+  name                     String                 @db.VarChar(150)
+  latitude                 Decimal                @db.Decimal(10, 7)
+  longitude                Decimal                @db.Decimal(10, 7)
+  geofenceRadius           Decimal?               @map("geofence_radius") @db.Decimal(8, 2)
+  gpsAccuracyThreshold     Decimal?               @map("gps_accuracy_threshold") @db.Decimal(8, 2)
+  lecturerValidationRadius Decimal?               @map("lecturer_validation_radius") @db.Decimal(8, 2)
+  type                     RegistryLocationType
+  verified                 Boolean                @default(false)
+  status                   RegistryLocationStatus @default(ACTIVE)
+  createdAt                DateTime               @default(now()) @map("created_at")
+  updatedAt                DateTime               @updatedAt @map("updated_at")
 
   campus             Campus              @relation(fields: [campusId], references: [id], onDelete: Restrict)
   rooms              Room[]
@@ -256,37 +286,44 @@ model Building {
 }
 
 model AttendanceSession {
-  id                Int                @id @default(autoincrement())
-  title             String             @db.VarChar(255)
-  latitude          Decimal            @db.Decimal(10, 7)
-  longitude         Decimal            @db.Decimal(10, 7)
-  radius            Decimal            @db.Decimal(8, 2)
-  gpsAccuracyThreshold Decimal?         @map("gps_accuracy_threshold") @db.Decimal(8, 2)
-  lecturerValidationRadius Decimal?     @map("lecturer_validation_radius") @db.Decimal(8, 2)
-  openAt            DateTime           @map("open_at")
-  closeAt           DateTime           @map("close_at")
-  status            SessionStatus      @default(draft)
-  createdBy         Int                @map("created_by")
-  courseSectionId   Int?               @map("course_section_id")
-  buildingId        Int?               @map("building_id")
-  roomId            Int?               @map("room_id")
-  timetableSlotId   Int?               @map("timetable_slot_id")
-  locationSource    SessionLocationSource @default(MANUAL) @map("location_source")
-  createdAt         DateTime           @default(now()) @map("created_at")
-  updatedAt         DateTime           @updatedAt @map("updated_at")
+  id                       Int                   @id @default(autoincrement())
+  title                    String                @db.VarChar(255)
+  participantCriteria      Json?                 @map("participant_criteria")
+  integrationClientId      Int?                  @map("integration_client_id")
+  externalId               String?               @map("external_id") @db.VarChar(100)
+  finalizedAt              DateTime?             @map("finalized_at")
+  latitude                 Decimal               @db.Decimal(10, 7)
+  longitude                Decimal               @db.Decimal(10, 7)
+  radius                   Decimal               @db.Decimal(8, 2)
+  gpsAccuracyThreshold     Decimal?              @map("gps_accuracy_threshold") @db.Decimal(8, 2)
+  lecturerValidationRadius Decimal?              @map("lecturer_validation_radius") @db.Decimal(8, 2)
+  openAt                   DateTime              @map("open_at")
+  closeAt                  DateTime              @map("close_at")
+  status                   SessionStatus         @default(draft)
+  createdBy                Int                   @map("created_by")
+  courseSectionId          Int?                  @map("course_section_id")
+  buildingId               Int?                  @map("building_id")
+  roomId                   Int?                  @map("room_id")
+  timetableSlotId          Int?                  @map("timetable_slot_id")
+  locationSource           SessionLocationSource @default(MANUAL) @map("location_source")
+  createdAt                DateTime              @default(now()) @map("created_at")
+  updatedAt                DateTime              @updatedAt @map("updated_at")
 
-  creator           User               @relation("SessionCreator", fields: [createdBy], references: [id], onDelete: Restrict)
-  courseSection     CourseSection?     @relation(fields: [courseSectionId], references: [id], onDelete: SetNull)
-  building          Building?          @relation(fields: [buildingId], references: [id], onDelete: SetNull)
-  room              Room?              @relation(fields: [roomId], references: [id], onDelete: SetNull)
-  timetableSlot     TimetableSlot?     @relation(fields: [timetableSlotId], references: [id], onDelete: SetNull)
-  attendanceRecords AttendanceRecord[]
-  attempts          AttendanceAttempt[]
-  historyEvents     AttendanceHistoryEvent[]
-  integrityChecks   DeviceIntegrityCheck[]
-  notifications     Notification[]
+  creator                       User                           @relation("SessionCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  integrationClient             IntegrationClient?             @relation(fields: [integrationClientId], references: [id], onDelete: Restrict)
+  courseSection                 CourseSection?                 @relation(fields: [courseSectionId], references: [id], onDelete: SetNull)
+  building                      Building?                      @relation(fields: [buildingId], references: [id], onDelete: SetNull)
+  room                          Room?                          @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  timetableSlot                 TimetableSlot?                 @relation(fields: [timetableSlotId], references: [id], onDelete: SetNull)
+  attendanceRecords             AttendanceRecord[]
+  attempts                      AttendanceAttempt[]
+  historyEvents                 AttendanceHistoryEvent[]
+  integrityChecks               DeviceIntegrityCheck[]
+  notifications                 Notification[]
   lecturerLocationVerifications LecturerLocationVerification[]
+  webhookDeliveries             WebhookDelivery[]
 
+  @@unique([integrationClientId, externalId])
   @@index([createdBy])
   @@index([createdBy, openAt, closeAt])
   @@index([courseSectionId])
@@ -297,24 +334,47 @@ model AttendanceSession {
   @@map("attendance_sessions")
 }
 
-model AttendanceRecord {
-  id             Int               @id @default(autoincrement())
-  sessionId      Int               @map("session_id")
-  userId         Int               @map("user_id")
-  status         AttendanceStatus
-  deviceId       String?           @map("device_id") @db.VarChar(255)
-  checkedInAt    DateTime?         @map("checked_in_at")
-  latitude       Decimal?          @db.Decimal(10, 7)
-  longitude      Decimal?          @db.Decimal(10, 7)
-  accuracy       Decimal?          @db.Decimal(8, 2)
-  distanceMeters Decimal?          @map("distance_meters") @db.Decimal(8, 2)
-  updatedBy      Int?              @map("updated_by")
-  createdAt      DateTime          @default(now()) @map("created_at")
-  updatedAt      DateTime          @updatedAt @map("updated_at")
+model WebhookDelivery {
+  id                  Int                   @id @default(autoincrement())
+  eventId             String                @unique @default(uuid()) @map("event_id") @db.Uuid
+  eventType           String                @default("session.finalized") @map("event_type") @db.VarChar(100)
+  integrationClientId Int                   @map("integration_client_id")
+  sessionId           Int                   @map("session_id")
+  payload             Json
+  status              WebhookDeliveryStatus @default(pending)
+  attempts            Int                   @default(0)
+  nextAttemptAt       DateTime              @default(now()) @map("next_attempt_at")
+  lastStatusCode      Int?                  @map("last_status_code")
+  lastError           String?               @map("last_error") @db.VarChar(1000)
+  deliveredAt         DateTime?             @map("delivered_at")
+  createdAt           DateTime              @default(now()) @map("created_at")
 
-  session        AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  user           User              @relation(fields: [userId], references: [id], onDelete: Restrict)
-  updater        User?             @relation("RecordUpdater", fields: [updatedBy], references: [id], onDelete: SetNull)
+  integrationClient IntegrationClient @relation(fields: [integrationClientId], references: [id], onDelete: Restrict)
+  session           AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+
+  @@unique([integrationClientId, sessionId, eventType])
+  @@index([status, nextAttemptAt])
+  @@map("webhook_deliveries")
+}
+
+model AttendanceRecord {
+  id             Int              @id @default(autoincrement())
+  sessionId      Int              @map("session_id")
+  userId         Int              @map("user_id")
+  status         AttendanceStatus
+  deviceId       String?          @map("device_id") @db.VarChar(255)
+  checkedInAt    DateTime?        @map("checked_in_at")
+  latitude       Decimal?         @db.Decimal(10, 7)
+  longitude      Decimal?         @db.Decimal(10, 7)
+  accuracy       Decimal?         @db.Decimal(8, 2)
+  distanceMeters Decimal?         @map("distance_meters") @db.Decimal(8, 2)
+  updatedBy      Int?             @map("updated_by")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  session AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user    User              @relation(fields: [userId], references: [id], onDelete: Restrict)
+  updater User?             @relation("RecordUpdater", fields: [updatedBy], references: [id], onDelete: SetNull)
 
   @@unique([sessionId, userId])
   @@index([sessionId, deviceId])
@@ -343,10 +403,10 @@ model AttendanceAttempt {
   reviewReason     String?                  @map("review_reason") @db.VarChar(50)
   createdAt        DateTime                 @default(now()) @map("created_at")
 
-  session          AttendanceSession        @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  user             User                     @relation(fields: [userId], references: [id], onDelete: Restrict)
-  reviewer         User?                    @relation("AttemptReviewer", fields: [reviewedBy], references: [id], onDelete: SetNull)
-  historyEvents    AttendanceHistoryEvent[]
+  session       AttendanceSession        @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user          User                     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  reviewer      User?                    @relation("AttemptReviewer", fields: [reviewedBy], references: [id], onDelete: SetNull)
+  historyEvents AttendanceHistoryEvent[]
 
   @@index([sessionId, userId, createdAt])
   @@index([sessionId, deviceId, createdAt])
@@ -370,9 +430,9 @@ model AttendanceHistoryEvent {
   note          String?                    @db.VarChar(500)
   createdAt     DateTime                   @default(now()) @map("created_at")
 
-  session AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  user    User              @relation("AttendanceHistorySubject", fields: [userId], references: [id], onDelete: Cascade)
-  actor   User?             @relation("AttendanceHistoryActor", fields: [actorId], references: [id], onDelete: SetNull)
+  session AttendanceSession  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user    User               @relation("AttendanceHistorySubject", fields: [userId], references: [id], onDelete: Cascade)
+  actor   User?              @relation("AttendanceHistoryActor", fields: [actorId], references: [id], onDelete: SetNull)
   attempt AttendanceAttempt? @relation(fields: [attemptId], references: [id], onDelete: SetNull)
 
   @@index([userId, createdAt])
@@ -382,18 +442,18 @@ model AttendanceHistoryEvent {
 }
 
 model LecturerLocationVerification {
-  id             Int                                @id @default(autoincrement())
-  sessionId      Int                                @map("session_id")
-  lecturerId     Int                                @map("lecturer_id")
-  latitude       Decimal                            @db.Decimal(10, 7)
-  longitude      Decimal                            @db.Decimal(10, 7)
-  accuracy       Decimal                            @db.Decimal(8, 2)
-  clientTimestamp DateTime                          @map("client_timestamp")
-  serverTimestamp DateTime                          @default(now()) @map("server_timestamp")
-  distanceMeters Decimal                            @map("distance_meters") @db.Decimal(8, 2)
-  status         LecturerLocationVerificationStatus
-  reasons        String[]                           @default([])
-  createdAt      DateTime                           @default(now()) @map("created_at")
+  id              Int                                @id @default(autoincrement())
+  sessionId       Int                                @map("session_id")
+  lecturerId      Int                                @map("lecturer_id")
+  latitude        Decimal                            @db.Decimal(10, 7)
+  longitude       Decimal                            @db.Decimal(10, 7)
+  accuracy        Decimal                            @db.Decimal(8, 2)
+  clientTimestamp DateTime                           @map("client_timestamp")
+  serverTimestamp DateTime                           @default(now()) @map("server_timestamp")
+  distanceMeters  Decimal                            @map("distance_meters") @db.Decimal(8, 2)
+  status          LecturerLocationVerificationStatus
+  reasons         String[]                           @default([])
+  createdAt       DateTime                           @default(now()) @map("created_at")
 
   session  AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   lecturer User              @relation(fields: [lecturerId], references: [id], onDelete: Restrict)
@@ -404,54 +464,54 @@ model LecturerLocationVerification {
 }
 
 model AcademicTerm {
-  id           Int             @id @default(autoincrement())
-  name         String          @db.VarChar(100)
-  academicYear String          @map("academic_year") @db.VarChar(20)
+  id           Int      @id @default(autoincrement())
+  name         String   @db.VarChar(100)
+  academicYear String   @map("academic_year") @db.VarChar(20)
   semester     Int
-  startDate    DateTime        @map("start_date") @db.Date
-  endDate      DateTime        @map("end_date") @db.Date
-  createdAt    DateTime        @default(now()) @map("created_at")
-  updatedAt    DateTime        @updatedAt @map("updated_at")
+  startDate    DateTime @map("start_date") @db.Date
+  endDate      DateTime @map("end_date") @db.Date
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
-  sections     CourseSection[]
+  sections CourseSection[]
 
   @@unique([academicYear, semester])
   @@map("academic_terms")
 }
 
 model Course {
-  id          Int             @id @default(autoincrement())
-  code        String          @unique @db.VarChar(30)
-  name        String          @db.VarChar(180)
-  credits     Int?
-  unitId      Int?            @map("unit_id")
-  isActive    Boolean         @default(true) @map("is_active")
-  createdAt   DateTime        @default(now()) @map("created_at")
-  updatedAt   DateTime        @updatedAt @map("updated_at")
+  id        Int      @id @default(autoincrement())
+  code      String   @unique @db.VarChar(30)
+  name      String   @db.VarChar(180)
+  credits   Int?
+  unitId    Int?     @map("unit_id")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  unit        Unit?           @relation(fields: [unitId], references: [id], onDelete: SetNull)
-  sections    CourseSection[]
+  unit     Unit?           @relation(fields: [unitId], references: [id], onDelete: SetNull)
+  sections CourseSection[]
 
   @@index([unitId])
   @@map("courses")
 }
 
 model Room {
-  id        Int             @id @default(autoincrement())
-  code      String          @unique @db.VarChar(50)
-  name      String          @db.VarChar(100)
-  building  String?         @db.VarChar(100)
-  buildingId Int?           @map("building_id")
-  floor     String?         @db.VarChar(30)
-  status    RoomStatus      @default(ACTIVE)
-  latitude  Decimal?        @db.Decimal(10, 7)
-  longitude Decimal?        @db.Decimal(10, 7)
-  createdAt DateTime        @default(now()) @map("created_at")
-  updatedAt DateTime        @updatedAt @map("updated_at")
+  id         Int        @id @default(autoincrement())
+  code       String     @unique @db.VarChar(50)
+  name       String     @db.VarChar(100)
+  building   String?    @db.VarChar(100)
+  buildingId Int?       @map("building_id")
+  floor      String?    @db.VarChar(30)
+  status     RoomStatus @default(ACTIVE)
+  latitude   Decimal?   @db.Decimal(10, 7)
+  longitude  Decimal?   @db.Decimal(10, 7)
+  createdAt  DateTime   @default(now()) @map("created_at")
+  updatedAt  DateTime   @updatedAt @map("updated_at")
 
-  sections  CourseSection[]
-  slots     TimetableSlot[]
-  registryBuilding Building? @relation(fields: [buildingId], references: [id], onDelete: SetNull)
+  sections           CourseSection[]
+  slots              TimetableSlot[]
+  registryBuilding   Building?           @relation(fields: [buildingId], references: [id], onDelete: SetNull)
   attendanceSessions AttendanceSession[]
 
   @@index([buildingId, floor, status])
@@ -459,22 +519,22 @@ model Room {
 }
 
 model CourseSection {
-  id         Int             @id @default(autoincrement())
-  code       String          @db.VarChar(50)
-  courseId   Int             @map("course_id")
-  termId     Int             @map("term_id")
-  lecturerId Int?            @map("lecturer_id")
-  roomId     Int?            @map("room_id")
+  id         Int      @id @default(autoincrement())
+  code       String   @db.VarChar(50)
+  courseId   Int      @map("course_id")
+  termId     Int      @map("term_id")
+  lecturerId Int?     @map("lecturer_id")
+  roomId     Int?     @map("room_id")
   capacity   Int?
-  createdAt  DateTime        @default(now()) @map("created_at")
-  updatedAt  DateTime        @updatedAt @map("updated_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
 
-  course     Course          @relation(fields: [courseId], references: [id], onDelete: Restrict)
-  term       AcademicTerm    @relation(fields: [termId], references: [id], onDelete: Restrict)
-  lecturer   User?           @relation("SectionLecturer", fields: [lecturerId], references: [id], onDelete: SetNull)
-  room       Room?           @relation(fields: [roomId], references: [id], onDelete: SetNull)
-  enrollments ClassEnrollment[]
-  timetable  TimetableSlot[]
+  course             Course              @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  term               AcademicTerm        @relation(fields: [termId], references: [id], onDelete: Restrict)
+  lecturer           User?               @relation("SectionLecturer", fields: [lecturerId], references: [id], onDelete: SetNull)
+  room               Room?               @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  enrollments        ClassEnrollment[]
+  timetable          TimetableSlot[]
   attendanceSessions AttendanceSession[]
 
   @@unique([termId, code])
@@ -485,14 +545,14 @@ model CourseSection {
 }
 
 model ClassEnrollment {
-  courseSectionId Int             @map("course_section_id")
-  userId          Int             @map("user_id")
+  courseSectionId Int              @map("course_section_id")
+  userId          Int              @map("user_id")
   status          EnrollmentStatus @default(active)
-  enrolledAt      DateTime        @default(now()) @map("enrolled_at")
-  updatedAt       DateTime        @updatedAt @map("updated_at")
+  enrolledAt      DateTime         @default(now()) @map("enrolled_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
 
-  courseSection   CourseSection   @relation(fields: [courseSectionId], references: [id], onDelete: Cascade)
-  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courseSection CourseSection @relation(fields: [courseSectionId], references: [id], onDelete: Cascade)
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([courseSectionId, userId])
   @@index([courseSectionId, status])
@@ -501,18 +561,18 @@ model ClassEnrollment {
 }
 
 model TimetableSlot {
-  id              Int           @id @default(autoincrement())
-  courseSectionId Int           @map("course_section_id")
-  dayOfWeek       Int           @map("day_of_week")
-  scheduledDate   DateTime?       @map("scheduled_date") @db.Date
-  startMinute     Int             @map("start_minute")
-  endMinute       Int           @map("end_minute")
-  roomId          Int?          @map("room_id")
-  createdAt       DateTime      @default(now()) @map("created_at")
-  updatedAt       DateTime      @updatedAt @map("updated_at")
+  id              Int       @id @default(autoincrement())
+  courseSectionId Int       @map("course_section_id")
+  dayOfWeek       Int       @map("day_of_week")
+  scheduledDate   DateTime? @map("scheduled_date") @db.Date
+  startMinute     Int       @map("start_minute")
+  endMinute       Int       @map("end_minute")
+  roomId          Int?      @map("room_id")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
 
-  courseSection   CourseSection @relation(fields: [courseSectionId], references: [id], onDelete: Cascade)
-  room            Room?         @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  courseSection      CourseSection       @relation(fields: [courseSectionId], references: [id], onDelete: Cascade)
+  room               Room?               @relation(fields: [roomId], references: [id], onDelete: SetNull)
   attendanceSessions AttendanceSession[]
 
   @@index([courseSectionId, dayOfWeek])
@@ -521,17 +581,17 @@ model TimetableSlot {
 }
 
 model Notification {
-  id          Int               @id @default(autoincrement())
-  type        NotificationType
-  title       String            @db.VarChar(180)
-  message     String            @db.VarChar(1000)
-  sessionId   Int?              @map("session_id")
-  createdBy   Int?              @map("created_by")
-  createdAt   DateTime          @default(now()) @map("created_at")
+  id        Int              @id @default(autoincrement())
+  type      NotificationType
+  title     String           @db.VarChar(180)
+  message   String           @db.VarChar(1000)
+  sessionId Int?             @map("session_id")
+  createdBy Int?             @map("created_by")
+  createdAt DateTime         @default(now()) @map("created_at")
 
-  session     AttendanceSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
-  creator     User?             @relation("NotificationCreator", fields: [createdBy], references: [id], onDelete: SetNull)
-  recipients  UserNotificationState[]
+  session    AttendanceSession?      @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  creator    User?                   @relation("NotificationCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  recipients UserNotificationState[]
 
   @@index([createdAt])
   @@index([sessionId])
@@ -539,14 +599,14 @@ model Notification {
 }
 
 model UserNotificationState {
-  notificationId Int          @map("notification_id")
-  userId         Int          @map("user_id")
-  readAt         DateTime?    @map("read_at")
-  deliveredAt    DateTime?    @map("delivered_at")
-  createdAt      DateTime     @default(now()) @map("created_at")
+  notificationId Int       @map("notification_id")
+  userId         Int       @map("user_id")
+  readAt         DateTime? @map("read_at")
+  deliveredAt    DateTime? @map("delivered_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
 
-  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([notificationId, userId])
   @@index([userId, readAt, createdAt])
@@ -562,26 +622,26 @@ model PushToken {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@map("push_tokens")
 }
 
 model RegisteredDevice {
-  id          Int              @id @default(autoincrement())
-  userId      Int              @map("user_id")
-  deviceId    String           @map("device_id") @db.VarChar(255)
-  platform    String           @db.VarChar(20)
-  model       String?          @db.VarChar(150)
+  id          Int               @id @default(autoincrement())
+  userId      Int               @map("user_id")
+  deviceId    String            @map("device_id") @db.VarChar(255)
+  platform    String            @db.VarChar(20)
+  model       String?           @db.VarChar(150)
   trustStatus DeviceTrustStatus @default(UNVERIFIED) @map("trust_status")
-  firstSeenAt DateTime         @default(now()) @map("first_seen_at")
-  lastSeenAt  DateTime         @default(now()) @map("last_seen_at")
-  blockedAt   DateTime?        @map("blocked_at")
-  createdAt   DateTime         @default(now()) @map("created_at")
-  updatedAt   DateTime         @updatedAt @map("updated_at")
+  firstSeenAt DateTime          @default(now()) @map("first_seen_at")
+  lastSeenAt  DateTime          @default(now()) @map("last_seen_at")
+  blockedAt   DateTime?         @map("blocked_at")
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
 
-  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user            User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   integrityChecks DeviceIntegrityCheck[]
 
   @@unique([userId, deviceId])
@@ -600,9 +660,9 @@ model DeviceIntegrityCheck {
   reasons            String[]          @default([])
   checkedAt          DateTime          @default(now()) @map("checked_at")
 
-  user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  registeredDevice   RegisteredDevice? @relation(fields: [registeredDeviceId], references: [id], onDelete: SetNull)
-  session            AttendanceSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  user             User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  registeredDevice RegisteredDevice?  @relation(fields: [registeredDeviceId], references: [id], onDelete: SetNull)
+  session          AttendanceSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
 
   @@index([userId, checkedAt])
   @@index([registeredDeviceId, checkedAt])
@@ -611,17 +671,17 @@ model DeviceIntegrityCheck {
 }
 
 model AuditLog {
-  id          Int       @id @default(autoincrement())
-  sourceKey   String?   @unique @map("source_key") @db.VarChar(100)
-  actorUserId Int?      @map("actor_user_id")
-  action      String    @db.VarChar(100)
-  entityType  String    @map("entity_type") @db.VarChar(100)
-  entityId    String?   @map("entity_id") @db.VarChar(100)
+  id          Int      @id @default(autoincrement())
+  sourceKey   String?  @unique @map("source_key") @db.VarChar(100)
+  actorUserId Int?     @map("actor_user_id")
+  action      String   @db.VarChar(100)
+  entityType  String   @map("entity_type") @db.VarChar(100)
+  entityId    String?  @map("entity_id") @db.VarChar(100)
   metadata    Json?
-  requestId   String?   @map("request_id") @db.VarChar(100)
-  createdAt   DateTime  @default(now()) @map("created_at")
+  requestId   String?  @map("request_id") @db.VarChar(100)
+  createdAt   DateTime @default(now()) @map("created_at")
 
-  actor       User?     @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  actor User? @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
 
   @@index([actorUserId, createdAt])
   @@index([entityType, entityId])

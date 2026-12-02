@@ -96,7 +96,7 @@ describe('parseAttendanceSessionList', () => {
 
 describe('isAttendanceParticipant', () => {
   it('từ chối role cũ trong response', () => {
-    for (const role of ['organizer', 'participant']) {
+    for (const role of ['organizer', 'student']) {
       assert.equal(
         isAttendanceParticipant(
           buildParticipant({

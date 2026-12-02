@@ -1,21 +1,23 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm, useWatch, type FieldPath } from 'react-hook-form';
 import {
   MdAccessTime,
   MdArrowBack,
   MdArrowForward,
   MdCheckCircle,
+  MdDomain,
   MdGroups,
   MdLocationOn,
   MdOutlineTitle,
+  MdSchool,
 } from 'react-icons/md';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 
 import { attendanceSessionsApi } from '../api/attendance-sessions.api';
+import type { TeachingSectionOption } from '../api/attendance-sessions.api';
 import { PageActionBarPortal } from '../components/layout/page-action-bar';
-import { SessionLocationFields } from '../components/sessions/SessionLocationFields';
-import { SessionLocationPickerModal } from '../components/sessions/SessionLocationPickerModal';
+import { SessionLocationMap } from '../components/sessions/SessionLocationMap';
 import { ParticipantCriteriaEditor } from '../components/sessions/ParticipantCriteriaEditor';
 
 import {
@@ -46,8 +48,6 @@ import {
   LONGITUDE_MIN,
   parseParticipantCodes,
   RADIUS_MIN,
-  resolveGeolocationErrorKey,
-  snapRadius,
   type SessionFormValues,
 } from '../utils/attendance-sessions/session-form';
 
@@ -68,13 +68,35 @@ const DETAILS_STEP_FIELDS: FieldPath<SessionFormValues>[] = [
 const INPUT_CLASS =
   'w-full rounded-lg border border-line bg-surface px-3 py-2 text-base text-ink placeholder:text-muted-soft focus:border-accent-strong focus:outline-none focus:ring-2 focus:ring-accent-soft';
 
+const weekdayForDate = (date: string): number => {
+  const weekday = new Date(`${date}T12:00:00`).getDay();
+  return weekday === 0 ? 7 : weekday;
+};
+
+const nextDateForWeekday = (date: string, weekday: number): string => {
+  const result = new Date(`${date}T12:00:00`);
+  const delta = (weekday - weekdayForDate(date) + 7) % 7;
+  result.setDate(result.getDate() + delta);
+  return `${result.getFullYear()}-${String(result.getMonth() + 1).padStart(2, '0')}-${String(result.getDate()).padStart(2, '0')}`;
+};
+
+const formatSlotTime = (minutes: number): string =>
+  `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
+const formatSlotWeekday = (weekday: number): string =>
+  weekday === 7 ? 'Chủ nhật' : `Thứ ${weekday + 1}`;
+
 const SessionCreatePage = () => {
   const { locale, t } = useTranslation();
   const navigate = useNavigate();
 
   const [currentStep, setCurrentStep] = useState(DETAILS_STEP_INDEX);
-  const [isMapOpen, setIsMapOpen] = useState(false);
-  const [isLocating, setIsLocating] = useState(false);
+  const [sections, setSections] = useState<TeachingSectionOption[]>([]);
+  const [isLoadingSections, setIsLoadingSections] = useState(false);
+  const [selectedSectionId, setSelectedSectionId] = useState<number | null>(
+    null,
+  );
+  const [selectedSlotId, setSelectedSlotId] = useState<number | null>(null);
 
   const {
     control,
@@ -105,6 +127,69 @@ const SessionCreatePage = () => {
   const codeIncludeText = useWatch({ control, name: 'codeIncludeText' });
   const codeExcludeText = useWatch({ control, name: 'codeExcludeText' });
 
+  useEffect(() => {
+    let active = true;
+    setIsLoadingSections(true);
+    attendanceSessionsApi
+      .getTeachingSections()
+      .then((items) => {
+        if (active) setSections(items);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : 'Không tải được danh sách lớp học phần',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoadingSections(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const selectedSection = sections.find(
+    (section) => section.id === selectedSectionId,
+  );
+  const selectedSlot = selectedSection?.timetable.find(
+    (slot) => slot.id === selectedSlotId,
+  );
+  const selectedRoom = selectedSlot?.room ?? selectedSection?.room;
+  const selectedBuilding = selectedRoom?.building;
+  const isSelectedLocationReady =
+    selectedRoom?.status === 'ACTIVE' &&
+    selectedBuilding?.type === 'BUILDING' &&
+    selectedBuilding.status === 'ACTIVE' &&
+    selectedBuilding.verified &&
+    selectedBuilding.geofenceRadius !== null &&
+    selectedBuilding.gpsAccuracyThreshold !== null;
+
+  useEffect(() => {
+    if (!selectedBuilding) {
+      setValue('latitude', Number.NaN, { shouldValidate: true });
+      setValue('longitude', Number.NaN, { shouldValidate: true });
+      return;
+    }
+    setValue('latitude', selectedBuilding.latitude, {
+      shouldValidate: true,
+    });
+    setValue('longitude', selectedBuilding.longitude, {
+      shouldValidate: true,
+    });
+    if (selectedBuilding.geofenceRadius !== null) {
+      setValue('radius', selectedBuilding.geofenceRadius, {
+        shouldValidate: true,
+      });
+    } else {
+      setValue('radius', Number.NaN, { shouldValidate: true });
+    }
+  }, [selectedBuilding, setValue]);
+
   const hasCoordinates =
     Number.isFinite(latitude) &&
     latitude >= LATITUDE_MIN &&
@@ -114,37 +199,6 @@ const SessionCreatePage = () => {
     longitude <= LONGITUDE_MAX;
   const canOpenMap =
     hasCoordinates && Number.isFinite(radius) && radius >= RADIUS_MIN;
-
-  const locateCurrentPosition = useCallback(
-    (notifySuccess: boolean) => {
-      if (!navigator.geolocation) {
-        setIsLocating(false);
-        toast.error(t('sessions.form.locationError'));
-        return;
-      }
-      setIsLocating(true);
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          setValue('latitude', Number(position.coords.latitude.toFixed(6)), {
-            shouldDirty: true,
-            shouldValidate: true,
-          });
-          setValue('longitude', Number(position.coords.longitude.toFixed(6)), {
-            shouldDirty: true,
-            shouldValidate: true,
-          });
-          setIsLocating(false);
-          if (notifySuccess) toast.success(t('sessions.form.locationSuccess'));
-        },
-        (error) => {
-          setIsLocating(false);
-          toast.error(t(resolveGeolocationErrorKey(error)));
-        },
-        { enableHighAccuracy: true },
-      );
-    },
-    [setValue, t],
-  );
 
   const participantRuleCount =
     unitInclude.length +
@@ -157,26 +211,6 @@ const SessionCreatePage = () => {
   useEffect(() => {
     if (participantRuleCount > 0) clearErrors('codeIncludeText');
   }, [clearErrors, participantRuleCount]);
-
-  const applyLocation = (next: {
-    latitude: number;
-    longitude: number;
-    radius: number;
-  }) => {
-    setValue('latitude', next.latitude, {
-      shouldDirty: true,
-      shouldValidate: true,
-    });
-    setValue('longitude', next.longitude, {
-      shouldDirty: true,
-      shouldValidate: true,
-    });
-    setValue('radius', snapRadius(next.radius), {
-      shouldDirty: true,
-      shouldValidate: true,
-    });
-    setIsMapOpen(false);
-  };
 
   const validateTimeRange = (values: SessionFormValues): boolean => {
     const openAt = combineLocalDateTime(values.openDate, values.openTime);
@@ -193,6 +227,15 @@ const SessionCreatePage = () => {
   };
 
   const handleNextStep = async () => {
+    if (!selectedSection || !selectedSlot) {
+      toast.error('Vui lòng chọn lớp học phần và ca học');
+      return;
+    }
+    if (!isSelectedLocationReady) {
+      toast.error('Phòng học chưa liên kết với Building đã hiệu chuẩn GPS');
+      return;
+    }
+
     const isDetailsValid = await trigger(DETAILS_STEP_FIELDS, {
       shouldFocus: true,
     });
@@ -216,28 +259,22 @@ const SessionCreatePage = () => {
       toast.error(t('sessions.form.mapNeedsCoordinates'));
       return;
     }
-
-    if (!validateTimeRange(values)) return;
-
-    const hasAnyCriteria =
-      values.unitInclude.length > 0 ||
-      values.unitExclude.length > 0 ||
-      values.tagInclude.length > 0 ||
-      values.tagExclude.length > 0 ||
-      values.codeIncludeText.trim().length > 0 ||
-      values.codeExcludeText.trim().length > 0;
-
-    if (!hasAnyCriteria) {
-      setError('codeIncludeText', {
-        type: 'validate',
-        message: t('sessions.form.participantCodesRequired'),
-      });
+    if (!selectedSection || !selectedSlot || !isSelectedLocationReady) {
+      toast.error('Vui lòng chọn lớp học phần có phòng đã hiệu chuẩn GPS và ca học');
+      setCurrentStep(DETAILS_STEP_INDEX);
       return;
     }
 
+    if (!validateTimeRange(values)) return;
+
     try {
+      const request = buildCreateSessionRequest(values);
       const created: unknown = await attendanceSessionsApi.create(
-        buildCreateSessionRequest(values),
+        {
+          ...request,
+          courseSectionId: selectedSection.id,
+          timetableSlotId: selectedSlot.id,
+        },
       );
       if (!isAttendanceSession(created)) {
         throw new Error('Unexpected attendance session response');
@@ -342,23 +379,136 @@ const SessionCreatePage = () => {
                       )}
                     </div>
 
-                    {/* Vị trí GPS gọn */}
-                    <SessionLocationFields
-                      latitude={latitude}
-                      longitude={longitude}
-                      isLocating={isLocating}
-                      register={register}
-                      errors={errors}
-                      onUseCurrentLocation={() => locateCurrentPosition(true)}
-                      onOpenMap={() => {
-                        if (!hasCoordinates) {
-                          toast.error(t('sessions.form.mapNeedsCoordinates'));
-                          return;
-                        }
-                        setIsMapOpen(true);
-                      }}
-                      disableOpenMap={!canOpenMap}
-                    />
+                    <section className="space-y-4 rounded-xl border border-line bg-surface-subtle p-4">
+                      <div className="flex items-center gap-2">
+                        <MdSchool
+                          aria-hidden="true"
+                          className="text-accent-strong"
+                        />
+                        <div>
+                          <h2 className="text-sm font-bold text-ink">
+                            Lớp học phần và địa điểm
+                          </h2>
+                          <p className="text-xs text-muted">
+                            Vị trí điểm danh được lấy từ Building đã xác minh trong Location Registry.
+                          </p>
+                        </div>
+                      </div>
+
+                      <label className="block text-xs font-medium text-muted">
+                        Lớp học phần <span className="text-danger">*</span>
+                        <select
+                          value={selectedSectionId ?? ''}
+                          onChange={(event) => {
+                            setSelectedSectionId(
+                              event.target.value
+                                ? Number(event.target.value)
+                                : null,
+                            );
+                            setSelectedSlotId(null);
+                          }}
+                          disabled={isLoadingSections || sections.length === 0}
+                          className={`${INPUT_CLASS} mt-1.5`}
+                        >
+                          <option value="">
+                            {isLoadingSections
+                              ? 'Đang tải lớp học phần…'
+                              : 'Chọn lớp học phần'}
+                          </option>
+                          {sections.map((section) => (
+                            <option key={section.id} value={section.id}>
+                              {section.course.code} — {section.course.name} ({section.code})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      {selectedSection && (
+                        <>
+                          <label className="block text-xs font-medium text-muted">
+                            Ca học trong thời khóa biểu{' '}
+                            <span className="text-danger">*</span>
+                            <select
+                              value={selectedSlotId ?? ''}
+                              onChange={(event) => {
+                                const slotId = event.target.value
+                                  ? Number(event.target.value)
+                                  : null;
+                                setSelectedSlotId(slotId);
+                                const slot = selectedSection.timetable.find(
+                                  (item) => item.id === slotId,
+                                );
+                                if (!slot) return;
+
+                                const date = slot.scheduledDate
+                                  ? slot.scheduledDate.slice(0, 10)
+                                  : nextDateForWeekday(
+                                      openDate,
+                                      slot.dayOfWeek,
+                                    );
+                                setValue('openDate', date, {
+                                  shouldDirty: true,
+                                });
+                                setValue('closeDate', date, {
+                                  shouldDirty: true,
+                                });
+                                setValue('openTime', formatSlotTime(slot.startMinute), {
+                                  shouldDirty: true,
+                                });
+                                setValue('closeTime', formatSlotTime(slot.endMinute), {
+                                  shouldDirty: true,
+                                });
+                              }}
+                              disabled={selectedSection.timetable.length === 0}
+                              className={`${INPUT_CLASS} mt-1.5`}
+                            >
+                              <option value="">Chọn ca học</option>
+                              {selectedSection.timetable.map((slot) => (
+                                <option key={slot.id} value={slot.id}>
+                                  {slot.scheduledDate
+                                    ? `${slot.scheduledDate.slice(0, 10)} · `
+                                    : `${formatSlotWeekday(slot.dayOfWeek)} hằng tuần · `}
+                                  {formatSlotTime(slot.startMinute)}–{formatSlotTime(slot.endMinute)}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <p className="text-xs text-muted">
+                            {selectedSection.activeEnrollmentCount} sinh viên active trong roster của lớp.
+                            {selectedRoom
+                              ? ` Phòng ${selectedRoom.code} — ${selectedRoom.name}.`
+                              : ' Chưa gán phòng học.'}
+                          </p>
+                        </>
+                      )}
+
+                      {selectedBuilding &&
+                        isSelectedLocationReady &&
+                        hasCoordinates &&
+                        canOpenMap && (
+                        <div className="space-y-2">
+                          <p className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                            <MdDomain aria-hidden="true" />
+                            {selectedBuilding.code} — {selectedBuilding.name}
+                            {selectedBuilding.verified
+                              ? ' · Đã xác minh'
+                              : ' · Chưa xác minh'}
+                          </p>
+                          <SessionLocationMap
+                            latitude={latitude}
+                            longitude={longitude}
+                            radius={radius}
+                            readOnly
+                            containerClassName="relative z-0 h-[320px] w-full overflow-hidden rounded-xl border border-line"
+                            onChange={() => undefined}
+                          />
+                          <p className="text-[11px] text-muted">
+                            Tâm {latitude.toFixed(6)}, {longitude.toFixed(6)} · Bán kính {radius} m.
+                            Muốn hiệu chỉnh, hãy cập nhật Building trong Location Registry.
+                          </p>
+                        </div>
+                      )}
+                    </section>
 
                     {/* Thời gian — gọn 1 card, 2 hàng */}
                     <div className="rounded-xl border border-line bg-surface-subtle p-4">
@@ -622,15 +772,6 @@ const SessionCreatePage = () => {
         </PanelFooter>
       </Panel>
 
-      {isMapOpen && canOpenMap && (
-        <SessionLocationPickerModal
-          initialLatitude={latitude}
-          initialLongitude={longitude}
-          initialRadius={radius}
-          onCancel={() => setIsMapOpen(false)}
-          onConfirm={applyLocation}
-        />
-      )}
     </>
   );
 };

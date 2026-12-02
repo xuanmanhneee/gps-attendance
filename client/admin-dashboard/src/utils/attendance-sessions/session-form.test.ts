@@ -11,6 +11,7 @@ import {
   isCloseAfterOpen,
   parseParticipantCodes,
   resolveGeolocationErrorKey,
+  snapRadius,
   validateSessionForm,
   type SessionFormValues,
 } from './session-form.ts';
@@ -169,6 +170,21 @@ describe('buildCreateSessionRequest', () => {
         },
       },
     });
+
+    it('omits empty criteria when the section roster is the participant source', () => {
+      assert.equal(
+        buildCreateSessionRequest({
+          ...VALID_VALUES,
+          unitInclude: [],
+          unitExclude: [],
+          tagInclude: [],
+          tagExclude: [],
+          codeIncludeText: '',
+          codeExcludeText: '',
+        }).participantCriteria,
+        undefined,
+      );
+    });
   });
 });
 
@@ -197,6 +213,26 @@ describe('buildUpdateSessionRequest', () => {
       ),
       { closeAt: '2026-09-20T10:00' },
     );
+  });
+
+  it('phiên open không gửi field nào nếu closeAt không thay đổi', () => {
+    assert.deepEqual(
+      buildUpdateSessionRequest(VALID_VALUES, { title: true, radius: true }, 'open'),
+      {},
+    );
+  });
+});
+
+describe('snapRadius', () => {
+  it('làm tròn bán kính theo bước 10 m và giữ mức tối thiểu', () => {
+    assert.equal(snapRadius(24), 20);
+    assert.equal(snapRadius(26), 30);
+    assert.equal(snapRadius(2), 10);
+  });
+
+  it('dùng bước tối thiểu cho giá trị không hữu hạn', () => {
+    assert.equal(snapRadius(Number.NaN), 10);
+    assert.equal(snapRadius(Number.POSITIVE_INFINITY), 10);
   });
 });
 

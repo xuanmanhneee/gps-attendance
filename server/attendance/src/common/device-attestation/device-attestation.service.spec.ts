@@ -52,6 +52,7 @@ describe('DeviceAttestationService', () => {
           deviceRecognitionVerdict: ['MEETS_DEVICE_INTEGRITY'],
           securityChecks: { offlineAttestation: true },
         }),
+        'expected-nonce',
       ),
     ).resolves.toEqual({
       isValid: false,
@@ -76,12 +77,14 @@ describe('DeviceAttestationService', () => {
       client_email: 'test@example.invalid',
       private_key: 'test-only-private-key',
     });
+
     const decodeIntegrityToken = jest.fn().mockResolvedValue({
       data: {
         tokenPayloadExternal: {
           requestDetails: {
             requestPackageName: 'com.example.attendance',
             timestampMillis: String(Date.now()),
+            requestHash: 'nonce-1',
           },
           appIntegrity: { appRecognitionVerdict: 'PLAY_RECOGNIZED' },
           deviceIntegrity: {
@@ -95,7 +98,9 @@ describe('DeviceAttestationService', () => {
       v1: { decodeIntegrityToken },
     } as never);
 
-    await expect(service.verify('android', 'google-issued-token')).resolves.toEqual({
+    await expect(
+      service.verify('android', 'google-issued-token', 'nonce-1'),
+    ).resolves.toEqual({
       isValid: true,
       verdict: 'PLAY_INTEGRITY_VERIFIED',
       reasons: [],
@@ -103,6 +108,39 @@ describe('DeviceAttestationService', () => {
     expect(decodeIntegrityToken).toHaveBeenCalledWith({
       packageName: 'com.example.attendance',
       requestBody: { integrityToken: 'google-issued-token' },
+    });
+  });
+
+  it('rejects a Google token whose request hash does not match the issued nonce', async () => {
+    process.env.GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME = 'com.example.attendance';
+    process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON = JSON.stringify({
+      type: 'service_account',
+      project_id: 'test-project',
+      client_email: 'test@example.invalid',
+      private_key: 'test-only-private-key',
+    });
+    playIntegrity.mockReturnValue({
+      v1: {
+        decodeIntegrityToken: jest.fn().mockResolvedValue({
+          data: {
+            tokenPayloadExternal: {
+              requestDetails: {
+                requestPackageName: 'com.example.attendance',
+                timestampMillis: String(Date.now()),
+                requestHash: 'another-nonce',
+              },
+            },
+          },
+        }),
+      },
+    } as never);
+
+    await expect(
+      service.verify('android', 'google-issued-token', 'expected-nonce'),
+    ).resolves.toEqual({
+      isValid: false,
+      verdict: 'ATTESTATION_NONCE_MISMATCH',
+      reasons: ['ATTESTATION_NONCE_MISMATCH'],
     });
   });
 

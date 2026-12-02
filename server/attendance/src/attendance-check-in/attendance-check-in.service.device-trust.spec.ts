@@ -24,20 +24,21 @@ const request = {
     isMockLocation: false,
   },
   device: { deviceId: 'install-1', platform: 'android', model: 'Pixel' },
-  integrity: { integrityToken: null },
+  integrity: { integrityToken: null, nonce: 'one-time-nonce' },
 };
 
 describe('AttendanceCheckInService device trust', () => {
   const sessions = {
-    findById: jest.fn().mockResolvedValue(openSession),
+    findCachedByIdForCheckIn: jest.fn().mockResolvedValue(openSession),
     findLatestLecturerVerification: jest.fn().mockResolvedValue(null),
+    recordCheckInDatabaseRead: jest.fn().mockResolvedValue(undefined),
   };
   const validation = {
     distanceToCenter: jest.fn().mockReturnValue(0),
     validate: jest.fn().mockReturnValue({ status: 'VALID', reasons: [], distance: 0 }),
   };
   const records = {
-    getBySessionAndUser: jest.fn().mockResolvedValue({ status: 'absent' }),
+    getBufferedBySessionAndUser: jest.fn().mockResolvedValue({ status: 'absent' }),
     markPresent: jest.fn().mockResolvedValue(undefined),
   };
   const attemptCheck = {
@@ -59,28 +60,39 @@ describe('AttendanceCheckInService device trust', () => {
       verdict: 'TOKEN_MISSING',
       reasons: ['TOKEN_MISSING'],
     }),
+    isAuthorizedLoadTestToken: jest.fn().mockReturnValue(false),
+  };
+  const challengeService = {
+    consume: jest.fn().mockResolvedValue(true),
   };
   const prisma = {
     registeredDevice: { findUnique: jest.fn() },
   };
+  const redis = {
+    pipelineRead: jest.fn(),
+  };
 
-  const makeService = () => new AttendanceCheckInService(
-    sessions as never,
-    validation as never,
-    records as never,
-    attemptCheck as never,
-    deviceCheck as never,
-    deviceUsage as never,
-    attemptRepository as never,
-    prisma as never,
-    attestation as never,
-  );
+  const makeService = (withRedis = false) => new AttendanceCheckInService(
+      sessions as never,
+      validation as never,
+      records as never,
+      attemptCheck as never,
+      deviceCheck as never,
+      deviceUsage as never,
+      attemptRepository as never,
+      prisma as never,
+      attestation as never,
+      undefined,
+      undefined,
+      challengeService as never,
+      withRedis ? redis as never : undefined,
+    );
 
   beforeEach(() => {
     jest.clearAllMocks();
-    sessions.findById.mockResolvedValue(openSession);
+    sessions.findCachedByIdForCheckIn.mockResolvedValue(openSession);
     sessions.findLatestLecturerVerification.mockResolvedValue(null);
-    records.getBySessionAndUser.mockResolvedValue({ status: 'absent' });
+    records.getBufferedBySessionAndUser.mockResolvedValue({ status: 'absent' });
     attemptCheck.evaluate.mockResolvedValue({
       attemptId: 'attempt-10',
       isTooMany: false,
@@ -92,6 +104,39 @@ describe('AttendanceCheckInService device trust', () => {
       isValid: false,
       verdict: 'TOKEN_MISSING',
       reasons: ['TOKEN_MISSING'],
+    });
+    attestation.isAuthorizedLoadTestToken.mockReturnValue(false);
+    challengeService.consume.mockResolvedValue(true);
+    redis.pipelineRead.mockResolvedValue([
+      JSON.stringify(openSession),
+      '-',
+      'TRUSTED',
+      '1',
+    ]);
+  });
+
+  it('preloads session, anchor and device trust reads in one Redis pipeline', async () => {
+    await makeService(true).checkIn(request as never, 31);
+
+    expect(redis.pipelineRead).toHaveBeenCalledTimes(1);
+    expect(redis.pipelineRead).toHaveBeenCalledWith([
+      { type: 'get', key: 'attendance:session:3:context' },
+      { type: 'get', key: 'attendance:session:3:lecturer-anchor' },
+      { type: 'get', key: 'attendance:device-trust:31:install-1' },
+      { type: 'get', key: 'attendance:device-trust:31:warmed' },
+    ]);
+    expect(sessions.findCachedByIdForCheckIn).toHaveBeenCalledWith(
+      3,
+      JSON.stringify(openSession),
+    );
+    expect(attemptRepository.getDeviceTrustStatus).toHaveBeenCalledWith(
+      31,
+      'install-1',
+      expect.any(Function),
+      { status: 'TRUSTED', rosterWarmed: true },
+    );
+    expect(sessions.findLatestLecturerVerification).toHaveBeenCalledWith(3, {
+      raw: '-',
     });
   });
 
@@ -121,6 +166,13 @@ describe('AttendanceCheckInService device trust', () => {
         reasons: ['DEVICE_ATTESTATION_FAILED', 'DEVICE_UNVERIFIED'],
       }),
     );
+    expect(challengeService.consume).not.toHaveBeenCalled();
+  });
+
+  it('does not consume the nonce when platform attestation is invalid', async () => {
+    await makeService().checkIn(request as never, 31);
+
+    expect(challengeService.consume).not.toHaveBeenCalled();
   });
 
   it('rejects a device explicitly blocked by an administrator', async () => {
@@ -135,6 +187,26 @@ describe('AttendanceCheckInService device trust', () => {
       'REJECTED',
       ['DEVICE_BLOCKED'],
     );
+  });
+
+  it('fails closed for iOS until App Attest verification is implemented', async () => {
+    const iosRequest = {
+      ...request,
+      device: { ...request.device, platform: 'ios' },
+    };
+
+    const result = await makeService().checkIn(iosRequest as never, 31);
+
+    expect(result).toEqual({
+      status: 'REJECTED',
+      reasons: ['DEVICE_ATTESTATION_UNSUPPORTED'],
+    });
+    expect(attemptRepository.completeAttempt).toHaveBeenCalledWith(
+      'attempt-10',
+      'REJECTED',
+      ['DEVICE_ATTESTATION_UNSUPPORTED'],
+    );
+    expect(records.markPresent).not.toHaveBeenCalled();
   });
 
   it('does not let a trusted device bypass a failed attestation', async () => {
@@ -170,10 +242,41 @@ describe('AttendanceCheckInService device trust', () => {
     const result = await makeService().checkIn(request as never, 31);
 
     expect(result).toEqual({ status: 'VALID' });
+    expect(challengeService.consume).toHaveBeenCalledWith(
+      31,
+      3,
+      'install-1',
+      'one-time-nonce',
+    );
     expect(attemptRepository.completeAttempt).toHaveBeenCalledWith(
       'attempt-10',
       'APPROVED',
       [],
+    );
+  });
+
+  it('rejects a valid token when its challenge was already consumed', async () => {
+    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    attestation.verify.mockResolvedValue({
+      isValid: true,
+      verdict: 'PLAY_INTEGRITY_VERIFIED',
+      reasons: [],
+    });
+    challengeService.consume.mockResolvedValue(false);
+
+    const result = await makeService().checkIn(request as never, 31);
+
+    expect(result).toEqual({
+      status: 'REVIEW',
+      reasons: ['DEVICE_ATTESTATION_FAILED'],
+    });
+    expect(attemptRepository.setAttestationResult).toHaveBeenCalledWith(
+      'attempt-10',
+      {
+        provider: 'PLAY_INTEGRITY',
+        verdict: 'ATTESTATION_CHALLENGE_INVALID',
+        reasons: ['ATTESTATION_CHALLENGE_INVALID'],
+      },
     );
   });
 });

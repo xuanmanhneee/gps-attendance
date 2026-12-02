@@ -1,5 +1,13 @@
 import type { DeviceIntegrity } from '@gps-attendance/shared';
 import * as Device from 'expo-device';
+import { Platform } from 'react-native';
+import {
+  isPlayIntegrityAvailable,
+  prepareStandardIntegrityTokenProvider,
+  requestStandardIntegrityToken,
+} from 'react-native-google-play-integrity';
+
+let providerPreparation: Promise<void> | null = null;
 
 export interface DeviceSecurityCheckResult {
   isRealDevice: boolean;
@@ -42,10 +50,32 @@ export async function checkDeviceSecurity(): Promise<DeviceSecurityCheckResult> 
   };
 }
 
-/**
- * Tạo token chứng thực tính toàn vẹn thiết bị ngoại tuyến (Offline Attestation Token)
- * Tuân thủ cấu trúc Play Integrity / App Attest để backend thẩm định an toàn mà không cần trả phí Google.
- */
-export async function getIntegrity(_nonce?: string): Promise<DeviceIntegrity> {
-  return { integrityToken: null };
+/** Requests an Android Standard Play Integrity token bound to the server nonce. */
+export async function getIntegrity(nonce?: string): Promise<DeviceIntegrity> {
+  if (Platform.OS !== 'android' || !nonce) {
+    return { integrityToken: null, ...(nonce ? { nonce } : {}) };
+  }
+
+  const projectNumber = process.env.EXPO_PUBLIC_GOOGLE_CLOUD_PROJECT_NUMBER;
+  if (!projectNumber || !/^\d+$/.test(projectNumber)) {
+    throw new Error(
+      'EXPO_PUBLIC_GOOGLE_CLOUD_PROJECT_NUMBER must be configured for Android attestation',
+    );
+  }
+  if (!(await isPlayIntegrityAvailable())) {
+    throw new Error('Google Play Integrity is unavailable on this device');
+  }
+
+  if (!providerPreparation) {
+    providerPreparation = prepareStandardIntegrityTokenProvider(
+      projectNumber as `${number}`,
+    ).catch((error: unknown) => {
+      providerPreparation = null;
+      throw error;
+    });
+  }
+
+  await providerPreparation;
+  const integrityToken = await requestStandardIntegrityToken(nonce);
+  return { integrityToken, nonce };
 }

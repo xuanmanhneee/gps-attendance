@@ -13,29 +13,37 @@ export class UserFilterService {
   ) {}
 
 
-  async resolveUserIds(criteria?: UserFilterCriteria | any): Promise<number[]> {
+  async resolveUserIds(
+    criteria?: UserFilterCriteria,
+    baseUserIds: number[] = [],
+  ): Promise<number[]> {
+    const result = new Set(baseUserIds);
+    if (!criteria && baseUserIds.length === 0) {
+      return this.participantIds(await this.usersService.findAll());
+    }
     if (!criteria) {
-      const allUsers = await this.usersService.findAll();
-      return allUsers.filter((u) => u.role === 'participant').map((u) => u.id);
+      const participantIds = new Set(
+        this.participantIds(await this.usersService.findByIds(baseUserIds)),
+      );
+      return baseUserIds.filter((id) => participantIds.has(id));
     }
 
-    const result = new Set<number>();
-
-    // Support legacy addCodes
     const legacyCodes: string[] = criteria?.codeFilter?.addCodes ?? [];
     if (legacyCodes.some((c) => c.toUpperCase() === 'ALL')) {
-      const allUsers = await this.usersService.findAll();
-      return allUsers.filter((u) => u.role === 'participant').map((u) => u.id);
-    }
-
-    if (legacyCodes.length > 0) {
+      const allParticipants = this.participantIds(
+        await this.usersService.findAll(),
+      );
+      allParticipants.forEach((id) => result.add(id));
+    } else if (legacyCodes.length > 0) {
       const userIds = await this.resolveCodes(legacyCodes);
       userIds.forEach((id) => result.add(id));
     }
 
     // Include: Unit
     if (criteria.unitFilter && criteria.unitFilter.include?.length) {
-      const unitIds = await this.resolveUnitFilter(criteria.unitFilter);
+      const unitIds = await this.resolveUnitSubtreeIds(
+        criteria.unitFilter.include,
+      );
       const users = await this.usersService.findByUnitIds(unitIds);
       users.forEach((user) => result.add(user.id));
     }
@@ -54,7 +62,9 @@ export class UserFilterService {
 
     // Exclude: Unit
     if (criteria.unitFilter?.exclude?.length) {
-      const unitIds = await this.resolveUnitLeafIds(criteria.unitFilter.exclude);
+      const unitIds = await this.resolveUnitSubtreeIds(
+        criteria.unitFilter.exclude,
+      );
       const users = await this.usersService.findByUnitIds(unitIds);
       users.forEach((user) => result.delete(user.id));
     }
@@ -71,12 +81,18 @@ export class UserFilterService {
       userIds.forEach((id) => result.delete(id));
     }
 
-    if (result.size === 0 && (!criteria.codeFilter && !criteria.tagFilter && !criteria.unitFilter)) {
-      const allUsers = await this.usersService.findAll();
-      return allUsers.filter((u) => u.role === 'participant').map((u) => u.id);
-    }
+    const participantIds = new Set(
+      this.participantIds(await this.usersService.findByIds([...result])),
+    );
+    return [...result].filter((id) => participantIds.has(id));
+  }
 
-    return Array.from(result);
+  private participantIds(
+    users: Awaited<ReturnType<UsersService['findAll']>>,
+  ): number[] {
+    return users
+      .filter((user) => user.role === 'participant')
+      .map((user) => user.id);
   }
 
   private async resolveTags(tagIds: number[]): Promise<number[]> {
@@ -95,32 +111,27 @@ export class UserFilterService {
       .map((user) => user.id);
   }
 
-  private async resolveUnitFilter(
-    unitFilter: NonNullable<UserFilterCriteria['unitFilter']>,
-  ): Promise<number[]> {
-    const includedLeafIds = new Set(
-      await this.resolveUnitLeafIds(unitFilter.include),
-    );
-    const excludedLeafIds = await this.resolveUnitLeafIds(unitFilter.exclude);
-    excludedLeafIds.forEach((id) => includedLeafIds.delete(id));
-    return Array.from(includedLeafIds);
-  }
-
-  private async resolveUnitLeafIds(unitIds: number[]): Promise<number[]> {
+  private async resolveUnitSubtreeIds(unitIds: number[]): Promise<number[]> {
     if (!unitIds || !unitIds.length) {
       return [];
     }
     const forest = await this.unitService.getForest();
-    const leafIds = new Set<number>();
+    const subtreeIds = new Set<number>();
 
     for (const unitId of unitIds) {
       const node = forest.find(unitId);
       if (!node) {
         continue;
       }
-      node.getLeafIds().forEach((id) => leafIds.add(id));
+
+      const pending = [node];
+      while (pending.length > 0) {
+        const current = pending.pop()!;
+        subtreeIds.add(current.id);
+        pending.push(...current.children);
+      }
     }
 
-    return Array.from(leafIds);
+    return Array.from(subtreeIds);
   }
 }

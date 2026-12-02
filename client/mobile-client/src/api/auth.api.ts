@@ -20,8 +20,15 @@ export const AuthAPI = {
   /**
    * Đăng xuất (nếu cần invalidate token trên server)
    */
-  async logout(token?: string): Promise<ApiResponse<null>> {
-    return http.post<ApiResponse<null>>('/v0/user/auth/logout', {}, token);
+  async logout(
+    token?: string,
+    refreshToken?: string,
+  ): Promise<ApiResponse<null>> {
+    return http.post<ApiResponse<null>>(
+      '/v0/user/auth/logout',
+      { refreshToken },
+      token,
+    );
   },
 
   /**
@@ -43,8 +50,8 @@ export const authApi = {
     }
     return res.data;
   },
-  async logout(token?: string): Promise<void> {
-    await AuthAPI.logout(token);
+  async logout(token?: string, refreshToken?: string): Promise<void> {
+    await AuthAPI.logout(token, refreshToken);
   },
   async refreshToken(token: string) {
     const res = await AuthAPI.refreshToken(token);

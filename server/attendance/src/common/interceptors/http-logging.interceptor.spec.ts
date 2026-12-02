@@ -1,8 +1,7 @@
 import { CallHandler, ExecutionContext } from '@nestjs/common';
-import { Response } from 'express';
 import { firstValueFrom, of } from 'rxjs';
 import { HttpLoggingInterceptor } from './http-logging.interceptor';
-import { RequestWithId } from '../middleware/request-id.middleware';
+import { RequestWithId } from '../middleware/request-id.hook';
 
 jest.mock('../logging/winston-logger.service', () => ({
   WinstonJsonLogger: jest.fn().mockImplementation(() => ({
@@ -36,14 +35,14 @@ describe('HttpLoggingInterceptor', () => {
       requestId: 'test-request',
       requestStartedAtNs: process.hrtime.bigint() - 3_000_000n,
       method: 'POST',
-      originalUrl: '/v0/attendance/check-in',
+      url: '/v0/attendance/check-in',
       ip: '127.0.0.1',
       headers: {},
     } as unknown as RequestWithId;
     const response = {
       statusCode: 200,
-      setHeader: jest.fn(),
-    } as unknown as Response;
+      header: jest.fn(),
+    };
     const context = {
       switchToHttp: () => ({
         getRequest: () => request,
@@ -56,15 +55,15 @@ describe('HttpLoggingInterceptor', () => {
       new HttpLoggingInterceptor().intercept(context, handler),
     );
 
-    expect(response.setHeader).toHaveBeenCalledWith(
+    expect(response.header).toHaveBeenCalledWith(
       'X-Server-Pre-Handler-Duration-Ms',
       expect.stringMatching(/^\d+\.\d{3}$/),
     );
-    expect(response.setHeader).toHaveBeenCalledWith(
+    expect(response.header).toHaveBeenCalledWith(
       'X-Server-Handler-Duration-Ms',
       expect.stringMatching(/^\d+\.\d{3}$/),
     );
-    expect(response.setHeader).toHaveBeenCalledWith(
+    expect(response.header).toHaveBeenCalledWith(
       'X-Server-Request-Duration-Ms',
       expect.stringMatching(/^\d+\.\d{3}$/),
     );
@@ -75,14 +74,14 @@ describe('HttpLoggingInterceptor', () => {
     process.env.LOAD_TEST_MODE = 'false';
     const request = {
       method: 'POST',
-      originalUrl: '/v0/attendance/check-in',
+      url: '/v0/attendance/check-in',
       ip: '127.0.0.1',
       headers: {},
     } as unknown as RequestWithId;
     const response = {
       statusCode: 200,
-      setHeader: jest.fn(),
-    } as unknown as Response;
+      header: jest.fn(),
+    };
     const context = {
       switchToHttp: () => ({
         getRequest: () => request,
@@ -95,7 +94,7 @@ describe('HttpLoggingInterceptor', () => {
       new HttpLoggingInterceptor().intercept(context, handler),
     );
 
-    expect(response.setHeader).not.toHaveBeenCalledWith(
+    expect(response.header).not.toHaveBeenCalledWith(
       'X-Server-Request-Duration-Ms',
       expect.anything(),
     );

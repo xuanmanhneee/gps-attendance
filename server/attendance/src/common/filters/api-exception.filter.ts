@@ -11,21 +11,27 @@ import {
   AttendanceSessionErrorCode,
   AuthErrorCode,
   CommonErrorCode,
+  IntegrationErrorCode,
   UserErrorCode,
   type ApiErrorResponse,
 } from '@gps-attendance/shared';
+import { FastifyHttpReply } from '../http/fastify-http.types';
 
 @Catch()
 export class ApiExceptionFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost) {
-    const response = host.switchToHttp().getResponse();
+    const response = host.switchToHttp().getResponse<FastifyHttpReply>();
 
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
       const raw = exception.getResponse();
       const body =
         typeof raw === 'object' && raw !== null
-          ? (raw as { code?: string; message?: string | string[] })
+          ? (raw as {
+              code?: string;
+              message?: string | string[];
+              unknownCodes?: unknown;
+            })
           : {};
 
       let code: ApiErrorResponse['code'];
@@ -44,14 +50,23 @@ export class ApiExceptionFilter implements ExceptionFilter {
         message = exception.message;
       }
 
-      response
-        .status(status)
-        .json({ success: false, code, message } satisfies ApiErrorResponse);
+      const unknownCodes = Array.isArray(body.unknownCodes)
+        ? body.unknownCodes.filter(
+            (value): value is string => typeof value === 'string',
+          )
+        : undefined;
+
+      response.code(status).send({
+        success: false,
+        code,
+        message,
+        ...(unknownCodes && { unknownCodes }),
+      } satisfies ApiErrorResponse);
       return;
     }
 
     console.error('[ApiExceptionFilter Error]:', exception);
-    response.status(500).json({
+    response.code(500).send({
       success: false,
       code: CommonErrorCode.INTERNAL_ERROR,
       message: (exception as Error)?.message || 'Internal server error',
@@ -78,13 +93,14 @@ export class ApiExceptionFilter implements ExceptionFilter {
   }
 
   private isValidErrorCode(code: string): boolean {
-    const validCodes: string[] = [
+    const validCodes: readonly string[] = [
       ...Object.values(CommonErrorCode),
       ...Object.values(AuthErrorCode),
       ...Object.values(AttendanceSessionErrorCode),
       ...Object.values(UserErrorCode),
       ...Object.values(AttendanceCheckInErrorCode),
       ...Object.values(AttendanceRecordErrorCode),
+      ...Object.values(IntegrationErrorCode),
     ];
     return validCodes.includes(code);
   }

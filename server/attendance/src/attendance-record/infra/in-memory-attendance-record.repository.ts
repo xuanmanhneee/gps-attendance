@@ -3,6 +3,7 @@ import { AttendanceRecord, MarkPresentInput } from '../attendance-record.model';
 import {
   IAttendanceRecordBuffer,
   MarkPresentResult,
+  OverrideAttendanceStatusResult,
   RequestReviewResult,
   ResolveReviewResult,
 } from '#attendance-record/attendance-record.buffer';
@@ -12,12 +13,21 @@ export class InMemoryAttendanceRecordStore implements IAttendanceRecordBuffer {
   private recordsBySession = new Map<number, Map<number, AttendanceRecord>>();
   private usedDevicesBySession = new Map<number, Set<string>>();
   private flushingSessions = new Set<number>();
+  private versions = new Map<number, number>();
+
+  private bumpVersion(sessionId: number): void {
+    this.versions.set(sessionId, (this.versions.get(sessionId) ?? 0) + 1);
+  }
 
   async getRecord(
     sessionId: number,
     userId: number,
   ): Promise<AttendanceRecord | null> {
     return this.recordsBySession.get(sessionId)?.get(userId) ?? null;
+  }
+
+  async getVersion(sessionId: number): Promise<number> {
+    return this.versions.get(sessionId) ?? 0;
   }
 
   async findByUser(userId: number): Promise<AttendanceRecord[]> {
@@ -42,6 +52,7 @@ export class InMemoryAttendanceRecordStore implements IAttendanceRecordBuffer {
       this.recordsBySession.set(record.sessionId, sessionMap);
     }
     sessionMap.set(record.userId, { ...record, updatedAt: new Date() });
+    this.bumpVersion(record.sessionId);
   }
 
   async insertRecordIfAbsent(
@@ -49,6 +60,14 @@ export class InMemoryAttendanceRecordStore implements IAttendanceRecordBuffer {
   ): Promise<void> {
     if (!(await this.getRecord(record.sessionId, record.userId))) {
       await this.upsertRecord(record);
+    }
+  }
+
+  async insertRecordsIfAbsent(
+    records: Omit<AttendanceRecord, 'updatedAt'>[],
+  ): Promise<void> {
+    for (const record of records) {
+      await this.insertRecordIfAbsent(record);
     }
   }
 
@@ -81,6 +100,7 @@ export class InMemoryAttendanceRecordStore implements IAttendanceRecordBuffer {
         updatedAt: new Date(),
         reasons: input.reasons,
       });
+      this.bumpVersion(input.sessionId);
       return 'review';
     }
 
@@ -105,6 +125,7 @@ export class InMemoryAttendanceRecordStore implements IAttendanceRecordBuffer {
       updatedAt: new Date(),
     });
     usedDevices.add(deviceId);
+    this.bumpVersion(input.sessionId);
     return 'present';
   }
 
@@ -124,6 +145,7 @@ export class InMemoryAttendanceRecordStore implements IAttendanceRecordBuffer {
       note,
       updatedAt: new Date(),
     });
+    this.bumpVersion(sessionId);
     return 'requested';
   }
 
@@ -147,7 +169,33 @@ export class InMemoryAttendanceRecordStore implements IAttendanceRecordBuffer {
       updateBy: resolverId,
       updatedAt: new Date(),
     });
+    this.bumpVersion(sessionId);
     return { status: 'resolved', previousStatus, record: { ...record } };
+  }
+
+  async overrideStatus(
+    sessionId: number,
+    userId: number,
+    status: AttendanceRecord['status'],
+    actorId: number,
+  ): Promise<OverrideAttendanceStatusResult> {
+    if (this.flushingSessions.has(sessionId))
+      return { status: 'session-flushing' };
+    const record = this.recordsBySession.get(sessionId)?.get(userId);
+    if (!record) return { status: 'record-missing' };
+
+    const previousStatus = record.status;
+    Object.assign(record, {
+      status,
+      updateBy: actorId,
+      updatedAt: new Date(),
+    });
+    this.bumpVersion(sessionId);
+    return {
+      status: 'updated',
+      previousStatus,
+      record: { ...record },
+    };
   }
 
   async beginSessionFlush(sessionId: number): Promise<AttendanceRecord[]> {
@@ -159,6 +207,7 @@ export class InMemoryAttendanceRecordStore implements IAttendanceRecordBuffer {
     this.recordsBySession.delete(sessionId);
     this.usedDevicesBySession.delete(sessionId);
     this.flushingSessions.delete(sessionId);
+    this.versions.delete(sessionId);
   }
 
   async clearSession(sessionId: number): Promise<void> {

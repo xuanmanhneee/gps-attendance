@@ -7,7 +7,7 @@ import exec from 'k6/execution';
 const fixture = JSON.parse(open('/data/load-data.json'));
 const users = new SharedArray('load users', () => fixture.users);
 const sessions = fixture.sessions || [];
-const virtualUsers = Number(__ENV.LOAD_VUS || 1200);
+const virtualUsers = Number(__ENV.LOAD_VUS || fixture.users.length);
 const defaultLecturerVus = sessions.length > 1 ? sessions.length : 0;
 const lecturerVus = Number(__ENV.LECTURER_VUS ?? defaultLecturerVus);
 const p95Ms = Number(__ENV.P95_MS || 50);

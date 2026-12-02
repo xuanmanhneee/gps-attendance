@@ -1,11 +1,9 @@
-import { ROLES } from '@gps-attendance/shared';
 import type {
   AttendanceParticipantResponse,
   AttendanceSessionDetailResponse,
   AttendanceSessionResponse,
   AttendanceStatus,
   CreateAttendanceSessionRequest,
-  Role,
   SessionStatus,
   UserResponse,
 } from '@gps-attendance/shared';
@@ -45,9 +43,6 @@ export const isSessionStatus = (value: unknown): value is SessionStatus =>
 export const isAttendanceStatus = (value: unknown): value is AttendanceStatus =>
   typeof value === 'string' &&
   (ATTENDANCE_STATUSES as readonly string[]).includes(value);
-
-export const isRole = (value: unknown): value is Role =>
-  typeof value === 'string' && (ROLES as readonly string[]).includes(value);
 
 /** Parse `:id` từ route; trả `null` khi không phải số nguyên dương. */
 export const parseSessionId = (value: string | undefined): number | null => {
@@ -120,7 +115,7 @@ const isParticipantUser = (user: unknown): user is UserResponse => {
   return (
     typeof user.code === 'string' &&
     typeof user.fullname === 'string' &&
-    isRole(user.role)
+    user.role === 'participant'
   );
 };
 

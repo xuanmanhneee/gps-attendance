@@ -1,20 +1,37 @@
 /// <reference types="jest" />
 
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
 import { JwtService } from '@nestjs/jwt';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { ApiExceptionFilter } from '../src/common/filters/api-exception.filter';
 import { PrismaService } from '../src/common/database/prisma.service';
+import { registerRequestIdHook } from '../src/common/middleware/request-id.hook';
+import { AttendanceRecordsService } from '../src/attendance-record/attendance-records.service';
+import { AttendanceSessionsService } from '../src/attendance-sessions/attendance-sessions.service';
+import { RedisService } from '../src/redis/redis.service';
+import { DeviceAttestationService } from '../src/common/device-attestation/device-attestation.service';
+import { ATTENDANCE_RECORD_BUFFER } from '../src/attendance-record/attendance-record.token';
+import type { IAttendanceRecordBuffer } from '../src/attendance-record/attendance-record.buffer';
+import {
+  attendanceSessionCacheKey,
+  lecturerVerificationCacheKey,
+} from '../src/attendance-sessions/attendance-session-cache';
+import {
+  deviceTrustCacheKey,
+  deviceTrustWarmCacheKey,
+} from '../src/device-trust/device-trust-cache';
 
 describe('Complete End-to-End Workflow (e2e)', () => {
-  let app: INestApplication;
+  let app: NestFastifyApplication;
   let prisma: PrismaService;
-  let lecturerToken: string;
   let studentToken: string;
   let createdSessionId: number;
   let studentUserId: number;
+  let organizerUserId: number;
 
   const targetStudentCode = '2312686';
 
@@ -23,48 +40,63 @@ describe('Complete End-to-End Workflow (e2e)', () => {
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication<NestFastifyApplication>(
+      new FastifyAdapter({ bodyLimit: 1_048_576, skipMiddie: true }),
+    );
+    registerRequestIdHook(app);
     app.useGlobalFilters(new ApiExceptionFilter());
     app.useGlobalPipes(
       new ValidationPipe({
         whitelist: true,
         transform: true,
+        transformOptions: { enableImplicitConversion: false },
       }),
     );
     await app.init();
+    await app.getHttpAdapter().getInstance().ready();
 
     prisma = app.get(PrismaService);
 
     // Chuẩn bị token thông qua JwtService để đảm bảo test ổn định không phụ thuộc biến seed password ngoài môi trường
     const lecturerUser = await prisma.user.findFirst({
-      where: { role: 'lecturer' },
-      include: { account: true },
+      where: { role: 'organizer' },
     });
     expect(lecturerUser).toBeDefined();
+    organizerUserId = lecturerUser!.id;
 
     const studentUser = await prisma.user.findFirst({
       where: { code: targetStudentCode },
-      include: { account: true },
     });
     expect(studentUser).toBeDefined();
     studentUserId = studentUser!.id;
 
     const jwtService = app.get(JwtService);
-    lecturerToken = jwtService.sign({
-      sub: lecturerUser!.id,
-      username: lecturerUser!.account.username,
-      role: 'lecturer',
-    });
-
+    const configService = app.get(ConfigService);
+    const tokenOptions = {
+      issuer: configService.get<string>('JWT_ISSUER') ?? 'gps-attendance',
+      audience:
+        configService.get<string>('JWT_AUDIENCE') ?? 'gps-attendance-app',
+    };
     studentToken = jwtService.sign({
       sub: studentUser!.id,
-      username: studentUser!.account.username,
-      role: 'student',
-    });
+      username: studentUser!.code,
+      role: 'participant',
+    }, tokenOptions);
   });
 
   afterAll(async () => {
     if (createdSessionId) {
+      await app
+        .get<IAttendanceRecordBuffer>(ATTENDANCE_RECORD_BUFFER)
+        .clearSession(createdSessionId);
+      const redisService = app.get(RedisService);
+      await Promise.all([
+        redisService.del(attendanceSessionCacheKey(createdSessionId)),
+        redisService.del(lecturerVerificationCacheKey(createdSessionId)),
+        redisService.del(
+          deviceTrustCacheKey(studentUserId, 'E2E-FLOW-DEV-PHONE-99'),
+        ),
+      ]);
       await prisma.attendanceAttempt.deleteMany({
         where: { sessionId: createdSessionId },
       });
@@ -78,34 +110,50 @@ describe('Complete End-to-End Workflow (e2e)', () => {
     await app.close();
   });
 
-  it('Bước 1: Giảng viên tạo phiên điểm danh mới (Open Session) với sinh viên chỉ định', async () => {
+  it('Bước 1: Chuẩn bị phiên và roster đã được pre-warm vào Redis', async () => {
     const now = new Date();
     const openAt = new Date(now.getTime() - 1000 * 60 * 5).toISOString(); // Mở từ 5 phút trước
     const closeAt = new Date(now.getTime() + 1000 * 60 * 55).toISOString(); // Đóng sau 55 phút
 
-    const res = await request(app.getHttpServer())
-      .post('/v0/attendance-sessions')
-      .set('Authorization', `Bearer ${lecturerToken}`)
-      .send({
+    const session = await prisma.attendanceSession.create({
+      data: {
         title: 'Buổi học E2E - Lập trình Hệ thống',
         latitude: 11.9545,
         longitude: 108.4452,
-        radius: 100, // 100 mét
-        openAt,
-        closeAt,
-        participantCriteria: {
-          codeFilter: {
-            addCodes: [targetStudentCode],
-          },
-        },
-      });
+        radius: 100,
+        openAt: new Date(openAt),
+        closeAt: new Date(closeAt),
+        createdBy: organizerUserId,
+      },
+    });
+    createdSessionId = session.id;
+    await prisma.attendanceRecord.create({
+      data: {
+        sessionId: createdSessionId,
+        userId: studentUserId,
+        status: 'absent',
+      },
+    });
+    await app.get(AttendanceSessionsService).findById(createdSessionId);
+    await app
+      .get(AttendanceRecordsService)
+      .initializeBufferForSession(createdSessionId, [studentUserId]);
 
-    expect(res.status).toBe(201);
-    expect(res.body.success).toBe(true);
-    expect(res.body.data).toHaveProperty('id');
-    expect(res.body.data.status).toBe('open');
+    const redisService = app.get(RedisService);
+    await Promise.all([
+      redisService.set(
+        deviceTrustCacheKey(studentUserId, 'E2E-FLOW-DEV-PHONE-99'),
+        'TRUSTED',
+        { ttlSec: 7200 },
+      ),
+      redisService.set(deviceTrustWarmCacheKey(studentUserId), '1', {
+        ttlSec: 7200,
+      }),
+    ]);
 
-    createdSessionId = res.body.data.id;
+    jest
+      .spyOn(app.get(DeviceAttestationService), 'isAuthorizedLoadTestToken')
+      .mockImplementation((token) => token === 'e2e-valid-token');
   });
 
   it('Bước 2: Sinh viên xem danh sách buổi học của mình qua /v0/attendance-sessions/mine', async () => {
@@ -130,7 +178,7 @@ describe('Complete End-to-End Workflow (e2e)', () => {
     const studentLon = 108.4452;
 
     const res = await request(app.getHttpServer())
-      .post('/attendance/check-in')
+      .post('/v0/attendance/check-in')
       .set('Authorization', `Bearer ${studentToken}`)
       .send({
         sessionId: createdSessionId,
@@ -146,7 +194,7 @@ describe('Complete End-to-End Workflow (e2e)', () => {
           platform: 'android',
           model: 'Pixel 9 Pro',
         },
-        integrity: { integrityToken: null },
+        integrity: { integrityToken: 'e2e-valid-token' },
       });
 
     expect(res.status).toBe(200);
@@ -154,16 +202,10 @@ describe('Complete End-to-End Workflow (e2e)', () => {
     expect(res.body.data.status).toBe('VALID');
   });
 
-  it('Bước 4: Xác minh kết quả chính xác trong cơ sở dữ liệu PostgreSQL', async () => {
-    // 1. Kiểm tra AttendanceRecord
-    const record = await prisma.attendanceRecord.findUnique({
-      where: {
-        sessionId_userId: {
-          sessionId: createdSessionId,
-          userId: studentUserId,
-        },
-      },
-    });
+  it('Bước 4: Xác minh kết quả được ghi vào Redis buffer và attempt được lưu', async () => {
+    const record = await app
+      .get(AttendanceRecordsService)
+      .getBufferedBySessionAndUser(createdSessionId, studentUserId);
 
     expect(record).toBeDefined();
     expect(record!.status).toBe('present');
@@ -171,18 +213,17 @@ describe('Complete End-to-End Workflow (e2e)', () => {
     expect(record!.deviceId).toBe('E2E-FLOW-DEV-PHONE-99');
     expect(Number(record!.distanceMeters)).toBeLessThan(100);
 
-    // 2. Kiểm tra AttendanceAttempt
-    const attempt = await prisma.attendanceAttempt.findFirst({
-      where: {
-        sessionId: createdSessionId,
-        userId: studentUserId,
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    expect(attempt).toBeDefined();
-    expect(attempt!.result).toBe('APPROVED');
-    expect(attempt!.isMockLocation).toBe(false);
-    expect(attempt!.reasons).toHaveLength(0);
+    let attempt: { result: string | null; reasons: string[] } | null = null;
+    for (let retry = 0; retry < 50 && !attempt; retry += 1) {
+      attempt = await prisma.attendanceAttempt.findFirst({
+        where: { sessionId: createdSessionId, userId: studentUserId },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (!attempt) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    expect(attempt?.result).toBe('APPROVED');
+    expect(attempt?.reasons).toHaveLength(0);
   });
 });

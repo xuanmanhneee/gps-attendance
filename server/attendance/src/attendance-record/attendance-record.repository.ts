@@ -19,6 +19,18 @@ export interface CreateAttendanceHistoryEventInput {
   note?: string | null;
 }
 
+export interface AttendanceStatusOverrideInput {
+  sessionId: number;
+  userId: number;
+  status: AttendanceRecord['status'];
+  actorId: number;
+  reason: string;
+}
+
+export interface BufferedAttendanceStatusOverrideInput extends AttendanceStatusOverrideInput {
+  previousStatus: AttendanceRecord['status'];
+}
+
 export interface IAttendanceRecordRepository {
   getRecord(
     sessionId: number,
@@ -34,6 +46,16 @@ export interface IAttendanceRecordRepository {
   findById(id: number): Promise<StudentAttendanceHistoryItemDto | null>;
   upsertRecord(record: Omit<AttendanceRecord, 'updatedAt'>): Promise<void>;
   upsertRecords(records: Omit<AttendanceRecord, 'updatedAt'>[]): Promise<void>;
+  upsertRecordsAndFinalize(
+    sessionId: number,
+    records: Omit<AttendanceRecord, 'updatedAt'>[],
+  ): Promise<void>;
+  overridePersistedStatus(
+    input: AttendanceStatusOverrideInput,
+  ): Promise<AttendanceRecord | null>;
+  recordBufferedStatusOverride(
+    input: BufferedAttendanceStatusOverrideInput,
+  ): Promise<void>;
 }
 
 // Alias tương thích ngược

@@ -1,6 +1,6 @@
 import { Controller, Get, HttpStatus, Res } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
-import { Response } from 'express';
+import { FastifyHttpReply } from '../common/http/fastify-http.types';
 import { HealthCheckResult, HealthService } from './health.service';
 import { MonitoringService } from './monitoring.service';
 
@@ -24,21 +24,22 @@ export class HealthController {
     description: 'Hệ thống đang gặp sự cố (ví dụ mất kết nối Database)',
   })
   @Get()
-  async getHealth(@Res() res: Response): Promise<Response<HealthCheckResult>> {
+  async getHealth(@Res() res: FastifyHttpReply): Promise<void> {
     const result = await this.healthService.check();
     const httpStatus =
       result.status === 'error'
         ? HttpStatus.SERVICE_UNAVAILABLE
         : HttpStatus.OK;
 
-    return res.status(httpStatus).json(result);
+    res.code(httpStatus).send(result);
   }
 
   @ApiOperation({ summary: 'Trả về metrics Prometheus để scrape cho Grafana' })
   @Get('metrics')
-  async getMetrics(@Res() res: Response): Promise<Response<string>> {
+  async getMetrics(@Res() res: FastifyHttpReply): Promise<void> {
     const metrics = await this.monitoringService.getMetricsText();
-    return res.type('text/plain; version=0.7.0; charset=utf-8').send(metrics);
+    res.header('Content-Type', 'text/plain; version=0.7.0; charset=utf-8');
+    res.send(metrics);
   }
 
   @ApiOperation({ summary: 'Trả về cảnh báo realtime cho tỉ lệ check-in fail cao' })

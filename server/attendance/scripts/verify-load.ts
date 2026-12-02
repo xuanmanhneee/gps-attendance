@@ -5,16 +5,13 @@ import Redis from 'ioredis';
 import { readFileSync } from 'node:fs';
 
 import { PrismaClient } from '@prisma/client';
+import { checkInDatabaseReadCountKey } from '../src/attendance-sessions/attendance-session-cache';
 
 const dataPath = process.env.LOAD_DATA_PATH ?? '/perf-data/load-data.json';
 const phase = process.env.VERIFY_PHASE ?? 'before-flush';
-const scenario = process.env.VERIFY_SCENARIO ?? 'standard';
 const VERIFY_TIMEOUT_MS = Number(process.env.VERIFY_TIMEOUT_MS ?? 180_000);
 if (phase !== 'before-flush' && phase !== 'after-flush') {
   throw new Error('VERIFY_PHASE must be before-flush or after-flush');
-}
-if (scenario !== 'standard' && scenario !== 'mixed') {
-  throw new Error('VERIFY_SCENARIO must be standard or mixed');
 }
 if (!Number.isSafeInteger(VERIFY_TIMEOUT_MS) || VERIFY_TIMEOUT_MS < 1) {
   throw new Error('VERIFY_TIMEOUT_MS must be a positive integer');
@@ -22,10 +19,16 @@ if (!Number.isSafeInteger(VERIFY_TIMEOUT_MS) || VERIFY_TIMEOUT_MS < 1) {
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required');
 
 const fixture = JSON.parse(readFileSync(dataPath, 'utf8')) as {
+  scenario?: string;
   sessionId: number;
+  integrationClientId?: number;
   sessions?: Array<{ sessionId: number; expectedUsers: number }>;
   users: Array<{ userId: number; sessionId?: number }>;
 };
+const scenario = process.env.VERIFY_SCENARIO || fixture.scenario || 'standard';
+if (scenario !== 'standard' && scenario !== 'mixed') {
+  throw new Error('VERIFY_SCENARIO must be standard or mixed');
+}
 const sessions = fixture.sessions?.length
   ? fixture.sessions
   : [{ sessionId: fixture.sessionId, expectedUsers: fixture.users.length }];
@@ -52,6 +55,15 @@ async function main(): Promise<void> {
   let pendingAttempts = -1;
   let queuedAttempts = -1;
   let persistedAttempts = 0;
+  let finalizedSessionCount = 0;
+  let webhookDeliveryCount = 0;
+  let webhookRecordCount = 0;
+  const checkInDatabaseReads = Number(
+    (await redis.get(checkInDatabaseReadCountKey)) ?? '0',
+  );
+  if (!Number.isSafeInteger(checkInDatabaseReads) || checkInDatabaseReads < 0) {
+    throw new Error('Invalid check-in database-read counter');
+  }
   let sessionResults: Array<{
     sessionId: number;
     expectedUsers: number;
@@ -62,6 +74,9 @@ async function main(): Promise<void> {
     historyEvents: number;
     auditLogs: number;
     integrityChecks: number;
+    finalized: boolean;
+    webhookDeliveries: number;
+    webhookRecordCount: number;
   }> = [];
   while (Date.now() < deadline) {
     [pendingAttempts, queuedAttempts] = await Promise.all([
@@ -70,7 +85,8 @@ async function main(): Promise<void> {
     ]);
     sessionResults = await Promise.all(
       sessions.map(async ({ sessionId, expectedUsers }) => {
-        const [buffered, persisted, attemptGroups] = await Promise.all([
+        const [buffered, persisted, attemptGroups, persistedSession, webhooks] =
+          await Promise.all([
           redis.hgetall(`attendance:buffer:${sessionId}`),
           prisma.attendanceRecord.findMany({
             where: { sessionId },
@@ -81,11 +97,22 @@ async function main(): Promise<void> {
             where: { sessionId },
             _count: { _all: true },
           }),
+          prisma.attendanceSession.findUnique({
+            where: { id: sessionId },
+            select: { finalizedAt: true },
+          }),
+          prisma.webhookDelivery.findMany({
+            where: { sessionId },
+            select: { payload: true },
+          }),
         ]);
         const attemptResults: Record<string, number> = {};
         for (const group of attemptGroups) {
           attemptResults[group.result ?? 'null'] = group._count._all;
         }
+        const webhookPayload = webhooks[0]?.payload as
+          | { data?: { records?: unknown[] } }
+          | undefined;
         return {
           sessionId,
           expectedUsers,
@@ -99,6 +126,9 @@ async function main(): Promise<void> {
           historyEvents: 0,
           auditLogs: 0,
           integrityChecks: 0,
+          finalized: Boolean(persistedSession?.finalizedAt),
+          webhookDeliveries: webhooks.length,
+          webhookRecordCount: webhookPayload?.data?.records?.length ?? 0,
         };
       }),
     );
@@ -114,6 +144,17 @@ async function main(): Promise<void> {
       (total, result) => total + result.persisted.length,
       0,
     );
+    finalizedSessionCount = sessionResults.filter(
+      (result) => result.finalized,
+    ).length;
+    webhookDeliveryCount = sessionResults.reduce(
+      (total, result) => total + result.webhookDeliveries,
+      0,
+    );
+    webhookRecordCount = sessionResults.reduce(
+      (total, result) => total + result.webhookRecordCount,
+      0,
+    );
     const expected = sessions.reduce(
       (total, session) => total + session.expectedUsers,
       0,
@@ -123,7 +164,11 @@ async function main(): Promise<void> {
       queuedAttempts === 0 &&
       persistedAttempts === expectedAttempts &&
       (phase !== 'after-flush' ||
-        (bufferedCount === 0 && persistedCount === expected))
+        (bufferedCount === 0 &&
+          persistedCount === expected &&
+          finalizedSessionCount === sessions.length &&
+          webhookDeliveryCount === sessions.length &&
+          webhookRecordCount === expected))
     ) {
       break;
     }
@@ -206,6 +251,10 @@ async function main(): Promise<void> {
       (total, result) => total + result.integrityChecks,
       0,
     ),
+    finalizedSessions: finalizedSessionCount,
+    webhookDeliveries: webhookDeliveryCount,
+    webhookRecordCount,
+    checkInDatabaseReads,
   };
   console.log(JSON.stringify(counts));
 
@@ -220,6 +269,21 @@ async function main(): Promise<void> {
   }
   if (duplicateRecords !== 0) {
     throw new Error('Duplicate attendance records were persisted');
+  }
+  if (checkInDatabaseReads !== 0) {
+    throw new Error(
+      `Expected zero PostgreSQL read fallbacks from check-in; observed ${checkInDatabaseReads}`,
+    );
+  }
+  if (
+    (phase === 'before-flush' &&
+      (finalizedSessionCount !== 0 || webhookDeliveryCount !== 0)) ||
+    (phase === 'after-flush' &&
+      (finalizedSessionCount !== sessions.length ||
+        webhookDeliveryCount !== sessions.length ||
+        webhookRecordCount !== expected))
+  ) {
+    throw new Error('Integration finalization outbox does not match the roster');
   }
 
   if (scenario === 'mixed') {

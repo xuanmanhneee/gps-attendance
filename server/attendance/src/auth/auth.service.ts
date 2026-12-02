@@ -1,16 +1,32 @@
 import * as bcrypt from 'bcryptjs';
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
+import type { SignOptions } from 'jsonwebtoken';
+import { JsonWebTokenError } from 'jsonwebtoken';
+import { createHash, randomUUID } from 'node:crypto';
 import { AccountService } from '../account/account.service';
 import { UsersService } from '../users/users.service';
 import { RedisService } from '../redis/redis.service';
 import type { AuthenticatedUser } from './types/authenticated-user.type';
 import { JwtPayload } from './strategies/jwt.strategy';
 import { AuthErrorCode, LoginResponse } from '@gps-attendance/shared';
-import { ConfigService } from '@nestjs/config';
-import type { SignOptions } from 'jsonwebtoken';
-import { randomUUID } from 'node:crypto';
 import { AuditLogService } from '../common/audit/audit-log.service';
+import { REFRESH_SESSION_REPOSITORY } from './refresh-session.repository.token';
+import type { IRefreshSessionRepository } from './refresh-session.repository';
+import { UNIT_OF_WORK } from '../common/unit-of-work/unit-of-work.token';
+import type { IUnitOfWork } from '../common/unit-of-work/unit-of-work.interface';
+
+interface IssuedTokens {
+  response: LoginResponse;
+  refreshJti: string;
+  familyId: string;
+  refreshExpiresAt: Date;
+}
 
 @Injectable()
 export class AuthService {
@@ -20,6 +36,10 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly redisService: RedisService,
+    @Inject(REFRESH_SESSION_REPOSITORY)
+    private readonly refreshSessionRepository: IRefreshSessionRepository,
+    @Inject(UNIT_OF_WORK)
+    private readonly unitOfWork: IUnitOfWork,
     private readonly auditLogService?: AuditLogService,
   ) {}
 
@@ -73,42 +93,25 @@ export class AuthService {
   }
 
   /**
-   * Cấp access token cho user đã được xác thực.
+   * Cấp token và lưu refresh session ban đầu.
    */
-  login(user: AuthenticatedUser): LoginResponse {
-    const issuer = this.configService.get<string>('JWT_ISSUER') ?? 'gps-attendance';
-    const audience = this.configService.get<string>('JWT_AUDIENCE') ?? 'gps-attendance-app';
-    const accessTokenPayload: JwtPayload = {
-      sub: user.userId,
-      username: user.username,
-      role: user.role,
-      jti: randomUUID(),
-      iat: Math.floor(Date.now() / 1000),
-    };
+  async login(user: AuthenticatedUser): Promise<LoginResponse> {
+    const account = await this.accountService.findByUserId(user.userId);
+    if (!account || account.status !== 'active') {
+      throw new UnauthorizedException({
+        code: AuthErrorCode.INVALID_CREDENTIALS,
+        message: 'Account is unavailable',
+      });
+    }
 
-    const refreshTokenPayload: JwtPayload = {
-      ...accessTokenPayload,
-      jti: randomUUID(),
-    };
-
-    const accessTokenOptions = {
-      secret: this.configService.getOrThrow<string>('JWT_SECRET'),
-      expiresIn: (this.configService.get<string>('JWT_EXPIRES_IN') ?? '15m') as SignOptions['expiresIn'],
-      issuer,
-      audience,
-    } as SignOptions & { secret: string };
-
-    const refreshTokenOptions = {
-      secret: this.configService.getOrThrow<string>('REFRESH_TOKEN_SECRET'),
-      expiresIn: (this.configService.get<string>('REFRESH_TOKEN_EXPIRES_IN') ?? '14d') as SignOptions['expiresIn'],
-      issuer,
-      audience,
-    } as SignOptions & { secret: string };
-
-    const response = {
-      accessToken: this.jwtService.sign(accessTokenPayload, accessTokenOptions),
-      refreshToken: this.jwtService.sign(refreshTokenPayload, refreshTokenOptions),
-    };
+    const issued = this.issueTokens(user);
+    await this.refreshSessionRepository.create({
+      accountId: account.id,
+      tokenHash: this.hashToken(issued.response.refreshToken),
+      jti: issued.refreshJti,
+      familyId: issued.familyId,
+      expiresAt: issued.refreshExpiresAt,
+    });
 
     void this.auditLogService?.record({
       actorUserId: user.userId,
@@ -121,80 +124,150 @@ export class AuthService {
       },
     });
 
-    return response;
+    return issued.response;
   }
 
-  async refresh(refreshToken: string): Promise<LoginResponse> {
+  async refresh(
+    refreshToken: string,
+    allowedRoles?: AuthenticatedUser['role'][],
+  ): Promise<LoginResponse> {
+    const issuer = this.issuer();
+    const audience = this.audience();
+    let payload: JwtPayload & { exp?: number };
     try {
-      const issuer = this.configService.get<string>('JWT_ISSUER') ?? 'gps-attendance';
-      const audience = this.configService.get<string>('JWT_AUDIENCE') ?? 'gps-attendance-app';
-      const isBlacklisted = await this.redisService.isTokenBlacklisted(refreshToken);
-      if (isBlacklisted) {
-        throw new UnauthorizedException({
-          code: AuthErrorCode.INVALID_TOKEN,
-          message: 'Refresh token has been revoked',
-        });
-      }
-
-      const payload = this.jwtService.verify<JwtPayload>(refreshToken, {
-        secret: this.configService.getOrThrow<string>('REFRESH_TOKEN_SECRET'),
-        issuer,
-        audience,
-      });
-
-      if (payload.jti) {
-        const isJtiRevoked = await this.redisService.isTokenBlacklisted(payload.jti, 'jti');
-        if (isJtiRevoked) {
-          throw new UnauthorizedException({
-            code: AuthErrorCode.INVALID_TOKEN,
-            message: 'Refresh token has been revoked',
-          });
-        }
-        await this.redisService.setBlacklistToken(payload.jti, 1209600, 'jti');
-      }
-
-      const refreshed = this.login({
-        userId: payload.sub,
-        username: payload.username,
-        role: payload.role,
-      });
-
-      await this.auditLogService?.record({
-        actorUserId: payload.sub,
-        action: 'USER_REFRESH_TOKEN',
-        entityType: 'auth',
-        entityId: String(payload.sub),
-        metadata: {
-          username: payload.username,
-          role: payload.role,
+      payload = this.jwtService.verify<JwtPayload & { exp?: number }>(
+        refreshToken,
+        {
+          secret: this.configService.getOrThrow<string>(
+            'REFRESH_TOKEN_SECRET',
+          ),
+          issuer,
+          audience,
         },
-      });
-
-      return refreshed;
-    } catch (err) {
-      if (err instanceof UnauthorizedException) {
-        throw err;
+      );
+    } catch (error) {
+      if (error instanceof JsonWebTokenError) {
+        throw this.invalidToken('Invalid refresh token');
       }
-      throw new UnauthorizedException({
-        code: AuthErrorCode.INVALID_TOKEN,
-        message: 'Invalid refresh token',
-      });
+      throw error;
     }
+
+    if (!payload.jti || !payload.sub || !payload.username || !payload.role) {
+      throw this.invalidToken('Refresh token is missing required claims');
+    }
+
+    const account = await this.accountService.findByUserId(payload.sub);
+    const user = await this.usersService.findById(payload.sub);
+    if (
+      !account ||
+      account.status !== 'active' ||
+      !user ||
+      (allowedRoles && !allowedRoles.includes(user.role))
+    ) {
+      throw this.invalidToken('Account is unavailable for this auth endpoint');
+    }
+
+    const identity: AuthenticatedUser = {
+      userId: user.id,
+      username: account.username,
+      role: user.role,
+    };
+    const issued = this.issueTokens(identity);
+    const result = await this.unitOfWork.runInTransaction((ctx) =>
+      this.refreshSessionRepository.rotate(
+        {
+          currentHash: this.hashToken(refreshToken),
+          currentJti: payload.jti!,
+          nextHash: this.hashToken(issued.response.refreshToken),
+          nextJti: issued.refreshJti,
+          nextExpiresAt: issued.refreshExpiresAt,
+        },
+        ctx,
+      ),
+    );
+
+    if (result.status === 'reuse-detected') {
+      await this.blacklistJtis(result.jtis, issued.refreshExpiresAt);
+      throw this.invalidToken('Refresh token reuse detected');
+    }
+    if (result.status !== 'rotated' || result.accountId !== account.id) {
+      throw this.invalidToken('Refresh session is invalid or expired');
+    }
+
+    await this.redisService.setBlacklistToken(
+      refreshToken,
+      this.tokenTtl(payload.exp, 1209600),
+    );
+    await this.redisService.setBlacklistToken(
+      payload.jti,
+      this.tokenTtl(payload.exp, 1209600),
+      'jti',
+    );
+    await this.auditLogService?.record({
+      actorUserId: identity.userId,
+      action: 'USER_REFRESH_TOKEN',
+      entityType: 'auth',
+      entityId: String(identity.userId),
+      metadata: {
+        username: identity.username,
+        role: identity.role,
+      },
+    });
+
+    return issued.response;
   }
 
-  /**
-   * Đăng xuất và thu hồi (revoke) token phía server bằng Redis.
-   */
   async logout(accessToken?: string, refreshToken?: string): Promise<void> {
+    let accessPayload: (JwtPayload & { exp?: number }) | null = null;
+    let refreshPayload: (JwtPayload & { exp?: number }) | null = null;
+    let familyJtis: string[] = [];
+
+    if (accessToken) {
+      accessPayload = this.verifyForLogout(
+        accessToken,
+        this.configService.getOrThrow<string>('JWT_SECRET'),
+      );
+    }
+
+    if (refreshToken) {
+      refreshPayload = this.verifyForLogout(
+        refreshToken,
+        this.configService.getOrThrow<string>('REFRESH_TOKEN_SECRET'),
+      );
+      familyJtis = await this.unitOfWork.runInTransaction((ctx) =>
+        this.refreshSessionRepository.revokeFamilyByTokenHash(
+          this.hashToken(refreshToken),
+          ctx,
+        ),
+      );
+    }
+
     if (accessToken) {
       await this.redisService.setBlacklistToken(accessToken, 86400);
+    }
+    if (accessPayload?.jti) {
+      await this.redisService.setBlacklistToken(
+        accessPayload.jti,
+        this.tokenTtl(accessPayload.exp, 86400),
+        'jti',
+      );
     }
     if (refreshToken) {
       await this.redisService.setBlacklistToken(refreshToken, 1209600);
     }
+    if (refreshPayload?.jti) {
+      await this.redisService.setBlacklistToken(
+        refreshPayload.jti,
+        this.tokenTtl(refreshPayload.exp, 1209600),
+        'jti',
+      );
+    }
+    await this.blacklistJtis(familyJtis, refreshPayload?.exp);
 
     if (accessToken || refreshToken) {
+      const actorUserId = accessPayload?.sub ?? refreshPayload?.sub;
       await this.auditLogService?.record({
+        ...(actorUserId ? { actorUserId } : {}),
         action: 'USER_LOGOUT',
         entityType: 'auth',
         metadata: {
@@ -207,5 +280,120 @@ export class AuthService {
 
   async isTokenBlacklisted(token: string): Promise<boolean> {
     return this.redisService.isTokenBlacklisted(token);
+  }
+
+  private issueTokens(user: AuthenticatedUser): IssuedTokens {
+    const accessTokenPayload: JwtPayload = {
+      sub: user.userId,
+      username: user.username,
+      role: user.role,
+      jti: randomUUID(),
+      iat: Math.floor(Date.now() / 1000),
+    };
+    const refreshJti = randomUUID();
+    const refreshTokenPayload: JwtPayload = {
+      ...accessTokenPayload,
+      jti: refreshJti,
+    };
+    const accessTokenOptions = {
+      secret: this.configService.getOrThrow<string>('JWT_SECRET'),
+      expiresIn: (this.configService.get<string>('EXPIRES_IN') ??
+        this.configService.get<string>('JWT_EXPIRES_IN') ??
+        '15m') as SignOptions['expiresIn'],
+      issuer: this.issuer(),
+      audience: this.audience(),
+    } as SignOptions & { secret: string };
+    const refreshTokenOptions = {
+      secret: this.configService.getOrThrow<string>('REFRESH_TOKEN_SECRET'),
+      expiresIn: (this.configService.get<string>(
+        'REFRESH_TOKEN_EXPIRES_IN',
+      ) ?? '14d') as SignOptions['expiresIn'],
+      issuer: this.issuer(),
+      audience: this.audience(),
+    } as SignOptions & { secret: string };
+    const refreshToken = this.jwtService.sign(
+      refreshTokenPayload,
+      refreshTokenOptions,
+    );
+    const decoded = this.jwtService.decode(refreshToken);
+    if (!decoded || typeof decoded === 'string' || typeof decoded.exp !== 'number') {
+      throw new Error('Signed refresh token is missing an expiration claim');
+    }
+
+    return {
+      response: {
+        accessToken: this.jwtService.sign(
+          accessTokenPayload,
+          accessTokenOptions,
+        ),
+        refreshToken,
+      },
+      refreshJti,
+      familyId: randomUUID(),
+      refreshExpiresAt: new Date(decoded.exp * 1000),
+    };
+  }
+
+  private verifyForLogout(
+    token: string,
+    secret: string,
+  ): (JwtPayload & { exp?: number }) | null {
+    try {
+      return this.jwtService.verify<JwtPayload & { exp?: number }>(token, {
+        secret,
+        issuer: this.issuer(),
+        audience: this.audience(),
+        ignoreExpiration: true,
+      });
+    } catch (error) {
+      if (error instanceof JsonWebTokenError) return null;
+      throw error;
+    }
+  }
+
+  private async blacklistJtis(
+    jtis: string[],
+    fallbackExpiresAt?: Date | number,
+  ): Promise<void> {
+    const fallbackExp =
+      fallbackExpiresAt instanceof Date
+        ? Math.floor(fallbackExpiresAt.getTime() / 1000)
+        : fallbackExpiresAt;
+    await Promise.all(
+      jtis.map((jti) =>
+        this.redisService.setBlacklistToken(
+          jti,
+          this.tokenTtl(fallbackExp, 1209600),
+          'jti',
+        ),
+      ),
+    );
+  }
+
+  private tokenTtl(exp?: number, fallbackSeconds = 86400): number {
+    return typeof exp === 'number'
+      ? Math.max(1, exp - Math.floor(Date.now() / 1000))
+      : fallbackSeconds;
+  }
+
+  private hashToken(token: string): string {
+    return createHash('sha256').update(token).digest('hex');
+  }
+
+  private issuer(): string {
+    return this.configService.get<string>('JWT_ISSUER') ?? 'gps-attendance';
+  }
+
+  private audience(): string {
+    return (
+      this.configService.get<string>('JWT_AUDIENCE') ?? 'gps-attendance-app'
+    );
+  }
+
+  private invalidToken(message: string): UnauthorizedException {
+    return new UnauthorizedException({
+      code: AuthErrorCode.INVALID_TOKEN,
+      message,
+    });
   }
 }

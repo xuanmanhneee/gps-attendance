@@ -31,6 +31,7 @@ import { COLORS } from '../../constants/theme';
 import { useAuth } from '../../context/auth-context';
 import { getStableDeviceId } from '../../services/device-id';
 import { checkDeviceSecurity, getIntegrity } from '../../services/integrity';
+import { useNow } from '../../hooks/use-now';
 import {
   LocationAccuracyError,
   sanitizeLocationAccuracy,
@@ -136,6 +137,9 @@ export default function AttendanceSessionDetailScreen() {
   const [checkInTime, setCheckInTime] = useState<string | null>(null);
   const [validationResult, setValidationResult] = useState<ValidationResult | null>(null);
   const [showResultModal, setShowResultModal] = useState(false);
+  const serverNow = useNow(
+    session ? [session.openAt, session.closeAt] : [],
+  );
 
   const loadSession = useCallback(async () => {
     if (!token || !Number.isInteger(sessionId) || sessionId <= 0) {
@@ -370,13 +374,16 @@ export default function AttendanceSessionDetailScreen() {
 
     appAlert(
       'Kiểm tra thiết bị hoàn tất',
-      'Thiết bị vượt qua các kiểm tra cục bộ. Xác minh chứng thực từ nhà cung cấp chưa được cấu hình.',
+      'Thiết bị vượt qua các kiểm tra cục bộ. Play Integrity sẽ được xác minh khi gửi yêu cầu điểm danh trên Android.',
     );
   };
 
   const handleCheckIn = async () => {
     if (!session) return;
-    if (session.status !== 'open') {
+    const isWithinSessionWindow =
+      serverNow >= Date.parse(session.openAt) &&
+      serverNow <= Date.parse(session.closeAt);
+    if (session.status !== 'open' || !isWithinSessionWindow) {
       appAlert(
         session.status === 'pending' ? 'Phiên chưa mở' : 'Phiên đã kết thúc',
         session.status === 'pending'
@@ -416,6 +423,18 @@ export default function AttendanceSessionDetailScreen() {
       setIsCheckingIn(true);
       if (!token) throw new Error('Phiên đăng nhập đã hết hạn');
       const deviceId = await getStableDeviceId();
+      const platform = Platform.OS === 'ios' ? 'ios' : 'android';
+      let nonce: string | undefined;
+      if (platform === 'android') {
+        const challenge = await AttendanceAPI.requestAttestationChallenge(
+          { sessionId: session.id, deviceId },
+          token,
+        );
+        if (!challenge.success) {
+          throw new Error(challenge.message);
+        }
+        nonce = challenge.data.nonce;
+      }
       const response = await AttendanceAPI.checkIn(
         {
           sessionId: session.id,
@@ -428,17 +447,18 @@ export default function AttendanceSessionDetailScreen() {
           },
           device: {
             deviceId,
-            platform: Platform.OS === 'ios' ? 'ios' : 'android',
+            platform,
             model: Device.modelName ?? 'unknown-model',
           },
-          integrity: await getIntegrity(),
+          integrity: await getIntegrity(nonce),
         },
         token,
       );
 
       if (!response.success) throw new Error(response.message || 'Điểm danh không thành công');
       setValidationResult(response.data);
-      setCheckInTime(new Date().toISOString());
+      const checkedInAt = new Date(serverNow).toISOString();
+      setCheckInTime(checkedInAt);
       setCheckInState(
         response.data.status === 'VALID'
           ? 'completed'
@@ -449,7 +469,7 @@ export default function AttendanceSessionDetailScreen() {
       setShowResultModal(true);
       if (response.data.status === 'VALID') {
         setSession((current) => current
-          ? { ...current, myAttendance: { status: 'present', checkedInAt: new Date().toISOString() } }
+          ? { ...current, myAttendance: { status: 'present', checkedInAt } }
           : current);
       }
     } catch (error) {

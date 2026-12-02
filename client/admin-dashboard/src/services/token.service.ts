@@ -7,16 +7,22 @@ export const tokenService = {
   },
 
   getRefresh(): string | null {
-    return localStorage.getItem(REFRESH_TOKEN_KEY);
+    return (
+      sessionStorage.getItem(REFRESH_TOKEN_KEY) ??
+      localStorage.getItem(REFRESH_TOKEN_KEY)
+    );
   },
 
-  set(accessToken: string, refreshToken?: string): void {
+  set(
+    accessToken: string,
+    refreshToken?: string,
+    rememberMe = Boolean(refreshToken),
+  ): void {
     this.remove();
+    const storage = rememberMe ? localStorage : sessionStorage;
+    storage.setItem(TOKEN_KEY, accessToken);
     if (refreshToken) {
-      localStorage.setItem(TOKEN_KEY, accessToken);
-      localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
-    } else {
-      sessionStorage.setItem(TOKEN_KEY, accessToken);
+      storage.setItem(REFRESH_TOKEN_KEY, refreshToken);
     }
   },
 
@@ -24,5 +30,6 @@ export const tokenService = {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(REFRESH_TOKEN_KEY);
     sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(REFRESH_TOKEN_KEY);
   },
 };

@@ -36,6 +36,7 @@ describe('AttendanceSessionsService flush scheduling', () => {
       attendanceRecords as unknown as AttendanceRecordsService,
       {} as PrismaService,
       scheduler,
+      { resolveUserIds: jest.fn().mockImplementation((_criteria, ids) => ids) } as never,
     );
     jest.spyOn(service as any, 'resolveSessionContext').mockResolvedValue({
       latitude: 10,
@@ -66,6 +67,12 @@ describe('AttendanceSessionsService flush scheduling', () => {
       new Date(closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS),
       { sessionId: session.id },
       'attendance-session:flush:7',
+    );
+    expect(scheduler.schedule).toHaveBeenCalledWith(
+      'attendance-session.prewarm',
+      expect.any(Date),
+      { sessionId: session.id },
+      `attendance-session:prewarm:${session.id}`,
     );
   });
 });

@@ -16,6 +16,7 @@ import type {
 import { attendanceSessionsApi } from '../api/attendance-sessions.api';
 import { PageActionBarPortal } from '../components/layout/page-action-bar';
 import { SessionLocationFields } from '../components/sessions/SessionLocationFields';
+import { SessionLocationMap } from '../components/sessions/SessionLocationMap';
 import { SessionLocationPickerModal } from '../components/sessions/SessionLocationPickerModal';
 import {
   logSessionError,
@@ -305,6 +306,7 @@ const SessionEditPage = () => {
   }
 
   const isOpen = session.status === 'open';
+  const isRegistryLocation = session.locationSource === 'BUILDING_REGISTRY';
 
   return (
     <>
@@ -426,7 +428,7 @@ const SessionEditPage = () => {
                 )}
               </section>
 
-              {!isOpen && (
+              {!isOpen && !isRegistryLocation && (
                 <SessionLocationFields
                   latitude={latitude}
                   longitude={longitude}
@@ -443,6 +445,25 @@ const SessionEditPage = () => {
                   }}
                   disableOpenMap={!canOpenMap}
                 />
+              )}
+
+              {!isOpen && isRegistryLocation && hasCoordinates && canOpenMap && (
+                <section className="space-y-2 rounded-xl border border-line bg-surface-subtle p-4">
+                  <h2 className="text-sm font-bold text-ink">
+                    Vị trí từ Location Registry
+                  </h2>
+                  <SessionLocationMap
+                    latitude={latitude}
+                    longitude={longitude}
+                    radius={radius}
+                    readOnly
+                    onChange={() => undefined}
+                  />
+                  <p className="text-xs text-muted">
+                    Tọa độ và bán kính được khóa theo Building đã xác minh.
+                    Hiệu chỉnh Building trong Location Registry để thay đổi vị trí.
+                  </p>
+                </section>
               )}
 
               <p className="flex gap-2 rounded-xl border border-line bg-surface px-4 py-3 text-xs leading-5 text-muted">

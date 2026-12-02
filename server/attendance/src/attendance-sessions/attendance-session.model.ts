@@ -1,8 +1,13 @@
 import { SessionStatus } from '@gps-attendance/shared';
+import type { UserFilterCriteria } from '@gps-attendance/shared';
 
 export interface AttendanceSession {
   id: number;
   title: string;
+  participantCriteria?: UserFilterCriteria | null;
+  integrationClientId?: number | null;
+  externalId?: string | null;
+  finalizedAt?: Date | null;
   latitude: number;
   longitude: number;
   radius: number; // đơn vị: mét
@@ -13,6 +18,15 @@ export interface AttendanceSession {
   timetableSlotId?: number | null;
   courseSectionId?: number | null;
   locationSource?: 'MANUAL' | 'BUILDING_REGISTRY';
+  geofence?: {
+    latitude: number;
+    longitude: number;
+    radius: number;
+    gpsAccuracyThreshold: number | null;
+    buildingId: number | null;
+    calibrated: boolean;
+  };
+  dualAnchorEnabled?: boolean;
   building?: { id: number; code: string; name: string } | null;
   room?: { id: number; code: string; name: string; floor: string | null } | null;
   openAt: Date;
@@ -25,6 +39,7 @@ export interface AttendanceSession {
 
 export interface CreateAttendanceSessionRecord {
   title: string;
+  participantCriteria?: UserFilterCriteria | null;
   latitude: number;
   longitude: number;
   radius: number;
@@ -38,7 +53,21 @@ export interface CreateAttendanceSessionRecord {
   openAt: Date;
   closeAt: Date;
   createdBy: number;
+  integrationClientId?: number | null;
+  externalId?: string | null;
+}
 
+export interface CreateIntegrationAttendanceSessionInput {
+  integrationClientId: number;
+  externalId: string;
+  title: string;
+  latitude: number;
+  longitude: number;
+  radius: number;
+  openAt: Date;
+  closeAt: Date;
+  createdBy: number;
+  userIds: number[];
 }
 
 export type UpdateAttendanceSessionRecord = Partial<

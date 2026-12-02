@@ -9,9 +9,11 @@ import { AttendanceSessionQueryService } from './attendance-session-query.servic
 import { GeoModule } from '../geo/geo.module';
 import { LecturerLocationVerificationController } from './lecturer-location-verification.controller';
 import { LecturerLocationVerificationService } from './lecturer-location-verification.service';
+import { SessionFlushReconcilerService } from './session-flush-reconciler.service';
+import { RedisModule } from '../redis/redis.module';
 
 @Module({
-  imports: [UsersModule, AttendanceRecordModule, GeoModule],
+  imports: [UsersModule, AttendanceRecordModule, GeoModule, RedisModule],
   controllers: [AttendanceSessionsController, LecturerLocationVerificationController],
   providers: [
     AttendanceSessionsService,
@@ -21,6 +23,7 @@ import { LecturerLocationVerificationService } from './lecturer-location-verific
     },
     AttendanceSessionQueryService,
     LecturerLocationVerificationService,
+    SessionFlushReconcilerService,
   ],
   exports: [AttendanceSessionsService],
 })

@@ -12,6 +12,7 @@ describe('LecturerLocationVerificationService', () => {
     radius: 30,
     lecturerValidationRadius: 25,
     gpsAccuracyThreshold: 15,
+    closeAt: new Date(Date.now() + 60_000),
     status: 'pending',
     createdBy: 7,
   };
@@ -61,6 +62,7 @@ describe('LecturerLocationVerificationService', () => {
         longitude: center.longitude,
         accuracy: 5,
       }),
+      session.closeAt,
     );
     expect(prisma.lecturerLocationVerification.create).toHaveBeenCalledWith({
       data: expect.objectContaining({

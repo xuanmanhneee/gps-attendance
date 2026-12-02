@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
   Pressable,
@@ -19,11 +19,12 @@ import {
   setMockLocationForced,
 } from '../services/dev-mode';
 import { colors } from '../constants/theme';
+import { isDevToolsEnabled } from '../services/dev-tools';
 
 // Trang ẩn: chỉ vào được khi bật "Chế độ dev" ở tab Profile. Hiển thị đúng dữ
 // liệu GPS/device/integrity sẽ gửi lên server, kèm các nút tuỳ chỉnh để thử
 // những nhánh xử lý khó tạo bằng tay (mock location, deviceId lạ).
-export default function DevScreen() {
+function DevToolsScreen() {
   const { location, device, integrity, error, refresh, reset } =
     useCheckInContext();
   const [mockLocation, setMockLocation] = useState(false);
@@ -99,6 +100,13 @@ export default function DevScreen() {
       </ScrollView>
     </View>
   );
+}
+
+export default function DevScreen() {
+  if (!isDevToolsEnabled()) {
+    return <Redirect href="/(tabs)" />;
+  }
+  return <DevToolsScreen />;
 }
 
 const styles = StyleSheet.create({

@@ -208,6 +208,39 @@ export const buildCreateSessionRequest = (
 ): CreateAttendanceSessionRequest => {
   const includeCodes = parseParticipantCodes(values.codeIncludeText);
   const excludeCodes = parseParticipantCodes(values.codeExcludeText);
+  const unitFilter =
+    values.unitInclude.length > 0 || values.unitExclude.length > 0
+      ? {
+          include: values.unitInclude,
+          exclude: values.unitExclude,
+        }
+      : undefined;
+  const tagFilter =
+    values.tagInclude.length > 0 || values.tagExclude.length > 0
+      ? {
+          include: values.tagInclude,
+          exclude: values.tagExclude,
+        }
+      : undefined;
+  const codeFilter =
+    includeCodes.length > 0 || excludeCodes.length > 0
+      ? {
+          ...(includeCodes.length > 0 && { include: includeCodes }),
+          ...(excludeCodes.length > 0 && { exclude: excludeCodes }),
+        }
+      : undefined;
+
+  const participantCriteria = unitFilter
+    ? {
+        unitFilter,
+        ...(tagFilter && { tagFilter }),
+        ...(codeFilter && { codeFilter }),
+      }
+    : tagFilter
+      ? { tagFilter, ...(codeFilter && { codeFilter }) }
+      : codeFilter
+        ? { codeFilter }
+        : undefined;
 
   return {
     title: values.title.trim(),
@@ -216,32 +249,7 @@ export const buildCreateSessionRequest = (
     radius: values.radius,
     openAt: combineLocalDateTime(values.openDate, values.openTime),
     closeAt: combineLocalDateTime(values.closeDate, values.closeTime),
-    participantCriteria: {
-      ...(values.unitInclude.length > 0 || values.unitExclude.length > 0
-        ? {
-            unitFilter: {
-              include: values.unitInclude,
-              exclude: values.unitExclude,
-            },
-          }
-        : {}),
-      ...(values.tagInclude.length > 0 || values.tagExclude.length > 0
-        ? {
-            tagFilter: {
-              include: values.tagInclude,
-              exclude: values.tagExclude,
-            },
-          }
-        : {}),
-      ...(includeCodes.length > 0 || excludeCodes.length > 0
-        ? {
-            codeFilter: {
-              ...(includeCodes.length > 0 && { include: includeCodes }),
-              ...(excludeCodes.length > 0 && { exclude: excludeCodes }),
-            },
-          }
-        : {}),
-    },
+    ...(participantCriteria && { participantCriteria }),
   };
 };
 
@@ -297,7 +305,7 @@ export const LONGITUDE_MIN = -180;
 export const LONGITUDE_MAX = 180;
 export const RADIUS_MIN = 1;
 
-/** Bước nhảy bán kính hiển thị trên UI — bội số của 50 m. */
+/** Bước nhảy bán kính hiển thị trên UI — bội số của 10 m. */
 export const RADIUS_STEP = 10;
 
 /**

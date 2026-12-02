@@ -23,6 +23,7 @@ import type { AuthenticatedUser } from '../types/authenticated-user.type';
 import { LoginDto } from '../dto/login.dto';
 import { Throttle } from '@nestjs/throttler';
 import { DeviceRateLimitGuard } from '../../common/guards/device-rate-limit.guard';
+import { RefreshTokenDto } from '../dto/refresh-token.dto';
 
 @ApiTags('admin-auth')
 @Controller('v0/admin/auth')
@@ -54,8 +55,14 @@ export class AdminAuthController {
   }
 
   @Post('refresh')
-  async refresh(@Body('refreshToken') refreshToken: string): Promise<ApiResponse<LoginResponse>> {
-    return { success: true, data: await this.authService.refresh(refreshToken) };
+  async refresh(@Body() body: RefreshTokenDto): Promise<ApiResponse<LoginResponse>> {
+    return {
+      success: true,
+      data: await this.authService.refresh(body.refreshToken, [
+        'admin',
+        'organizer',
+      ]),
+    };
   }
 
   @ApiOperation({

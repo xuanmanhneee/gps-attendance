@@ -7,6 +7,7 @@ import {
   IsOptional,
   IsString,
   IsNotEmpty,
+  MaxLength,
   IsLatitude,
   IsLongitude,
   Max,
@@ -111,6 +112,28 @@ export class DeviceIntegrityDto implements DeviceIntegrity {
   @IsString()
   @IsOptional()
   integrityToken!: string | null;
+
+  @ApiProperty({
+    description: 'Nonce cấp bởi server, được gắn vào token attestation',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  nonce?: string | null;
+}
+
+export class DeviceAttestationChallengeRequestDto {
+  @ApiProperty({ example: 1 })
+  @IsInt()
+  @Min(1)
+  sessionId!: number;
+
+  @ApiProperty({ example: 'install-identifier' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  deviceId!: string;
 }
 
 // -----------------------------------------------------------------------------

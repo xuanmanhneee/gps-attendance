@@ -33,5 +33,6 @@ export interface IAttendanceCheckInAttemptRepository {
     userId: number,
     deviceId: string,
     loadFromDatabase: () => Promise<string>,
+    cachedStatus?: { status: string | null; rosterWarmed: boolean },
   ): Promise<string>;
 }

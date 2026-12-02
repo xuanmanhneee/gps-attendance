@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
   Circle,
@@ -10,6 +10,7 @@ import {
 import 'leaflet/dist/leaflet.css';
 
 import { useTranslation } from '../../hooks/useTranslation';
+import { snapRadius } from '../../utils/attendance-sessions/session-form';
 
 /** Mức zoom khi mở bản đồ: đủ gần để thấy vòng bán kính vài chục mét. */
 const DEFAULT_ZOOM = 16;
@@ -73,10 +74,29 @@ const RecenterMap = ({
   return null;
 };
 
+const MapInvalidator = () => {
+  const map = useMap();
+
+  useEffect(() => {
+    const initial = window.setTimeout(() => map.invalidateSize(), 50);
+    const container = map.getContainer();
+    const observer = new ResizeObserver(() => map.invalidateSize());
+    observer.observe(container);
+
+    return () => {
+      window.clearTimeout(initial);
+      observer.disconnect();
+    };
+  }, [map]);
+
+  return null;
+};
+
 type RadiusHandleProps = {
   latitude: number;
   longitude: number;
   radius: number;
+  readOnly: boolean;
   /** Cập nhật vòng tròn ngay khi đang kéo, không ghi vào form. */
   onPreview: (radius: number) => void;
   onCommit: (radius: number) => void;
@@ -86,26 +106,44 @@ const RadiusHandle = ({
   latitude,
   longitude,
   radius,
+  readOnly,
   onPreview,
   onCommit,
 }: RadiusHandleProps) => {
   const map = useMap();
+  const markerRef = useRef<L.Marker | null>(null);
+  const isDraggingRef = useRef(false);
   const center = L.latLng(latitude, longitude);
+  const handlePosition = toRadiusHandlePosition(latitude, longitude, radius);
 
   const readRadius = (marker: L.Marker): number =>
     Math.max(MIN_RADIUS, Math.round(map.distance(center, marker.getLatLng())));
 
+  useEffect(() => {
+    if (isDraggingRef.current || !markerRef.current) return;
+    markerRef.current.setLatLng(handlePosition);
+  }, [handlePosition, latitude, longitude, radius]);
+
   return (
     <Marker
-      position={toRadiusHandlePosition(latitude, longitude, radius)}
-      draggable
+      ref={markerRef}
+      position={handlePosition}
+      draggable={!readOnly}
       icon={RADIUS_HANDLE_ICON}
-      eventHandlers={{
+      eventHandlers={readOnly ? {} : {
+        dragstart: () => {
+          isDraggingRef.current = true;
+        },
         drag: (event) => {
           onPreview(readRadius(event.target as L.Marker));
         },
         dragend: (event) => {
-          onCommit(readRadius(event.target as L.Marker));
+          isDraggingRef.current = false;
+          const nextRadius = snapRadius(readRadius(event.target as L.Marker));
+          onCommit(nextRadius);
+          (event.target as L.Marker).setLatLng(
+            toRadiusHandlePosition(latitude, longitude, nextRadius),
+          );
         },
       }}
     />
@@ -116,6 +154,8 @@ type SessionLocationMapProps = {
   latitude: number;
   longitude: number;
   radius: number;
+  readOnly?: boolean;
+  containerClassName?: string;
   onChange: (next: {
     latitude: number;
     longitude: number;
@@ -135,6 +175,8 @@ export const SessionLocationMap = ({
   latitude,
   longitude,
   radius,
+  readOnly = false,
+  containerClassName,
   onChange,
 }: SessionLocationMapProps) => {
   const { t } = useTranslation();
@@ -143,9 +185,14 @@ export const SessionLocationMap = ({
     longitude,
   ]);
   const [circleRadius, setCircleRadius] = useState(radius);
+  const centerMarkerRef = useRef<L.Marker | null>(null);
+  const isCenterDraggingRef = useRef(false);
 
   useEffect(() => {
     setCircleCenter([latitude, longitude]);
+    if (!isCenterDraggingRef.current) {
+      centerMarkerRef.current?.setLatLng([latitude, longitude]);
+    }
   }, [latitude, longitude]);
 
   useEffect(() => {
@@ -153,7 +200,12 @@ export const SessionLocationMap = ({
   }, [radius]);
 
   return (
-    <div className="relative z-0 h-[360px] w-full overflow-hidden rounded-xl border border-line">
+    <div
+      className={
+        containerClassName ??
+        'relative z-0 h-[360px] w-full overflow-hidden rounded-xl border border-line'
+      }
+    >
       <MapContainer
         center={[latitude, longitude]}
         zoom={DEFAULT_ZOOM}
@@ -165,6 +217,7 @@ export const SessionLocationMap = ({
           url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
 
+        <MapInvalidator />
         <RecenterMap latitude={latitude} longitude={longitude} />
 
         <Circle
@@ -178,15 +231,20 @@ export const SessionLocationMap = ({
         />
 
         <Marker
+          ref={centerMarkerRef}
           position={[latitude, longitude]}
-          draggable
+          draggable={!readOnly}
           icon={CENTER_ICON}
-          eventHandlers={{
+          eventHandlers={readOnly ? {} : {
+            dragstart: () => {
+              isCenterDraggingRef.current = true;
+            },
             drag: (event) => {
               const { lat, lng } = (event.target as L.Marker).getLatLng();
               setCircleCenter([lat, lng]);
             },
             dragend: (event) => {
+              isCenterDraggingRef.current = false;
               const { lat, lng } = (event.target as L.Marker).getLatLng();
               onChange({
                 latitude: roundCoordinate(lat),
@@ -201,6 +259,7 @@ export const SessionLocationMap = ({
           latitude={latitude}
           longitude={longitude}
           radius={radius}
+          readOnly={readOnly}
           onPreview={setCircleRadius}
           onCommit={(nextRadius) => {
             onChange({ latitude, longitude, radius: nextRadius });
@@ -208,9 +267,11 @@ export const SessionLocationMap = ({
         />
       </MapContainer>
 
-      <p className="pointer-events-none absolute right-2 bottom-2 left-2 z-[1000] rounded-md bg-surface/90 px-2 py-1 text-[11px] text-muted">
-        {t('sessions.form.mapHint')}
-      </p>
+      {!readOnly && (
+        <p className="pointer-events-none absolute right-2 bottom-2 left-2 z-[1000] rounded-md bg-surface/90 px-2 py-1 text-[11px] text-muted">
+          {t('sessions.form.mapHint')}
+        </p>
+      )}
     </div>
   );
 };

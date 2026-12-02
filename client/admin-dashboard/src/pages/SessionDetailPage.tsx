@@ -9,19 +9,23 @@ import {
 import { useNavigate, useParams } from 'react-router-dom';
 
 import type {
+  AttendanceParticipantResponse,
   AttendanceReviewReason,
   AttendanceSessionDetailResponse,
+  AttendanceStatus,
 } from '@gps-attendance/shared';
 
 import { attendanceSessionsApi } from '../api/attendance-sessions.api';
 import { deviceTrustApi } from '../api/device-trust.api';
 import { toast } from 'react-toastify';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { AttendanceStatusOverrideDialog } from '../components/attendance-records/AttendanceStatusOverrideDialog';
 import { Pagination } from '../components/Pagination';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorFallback } from '../components/ErrorFallback';
 import { useAuth } from '../hooks/useAuth';
+import { exportSessionRecordsToExcel } from '../utils/export-session-records-to-excel';
 
 const PARTICIPANTS_PAGE_SIZE = 10;
 const ATTEMPTS_PAGE_SIZE = 10;
@@ -88,6 +92,10 @@ const SessionDetailPage = () => {
     null,
   );
   const [deviceUpdatingId, setDeviceUpdatingId] = useState<number | null>(null);
+  const [statusOverrideParticipant, setStatusOverrideParticipant] =
+    useState<AttendanceParticipantResponse | null>(null);
+  const [isStatusOverrideSubmitting, setIsStatusOverrideSubmitting] =
+    useState(false);
 
   // Pagination states
   const [participantPage, setParticipantPage] = useState(1);
@@ -136,12 +144,22 @@ const SessionDetailPage = () => {
 
     let active = true;
     let polling = false;
+    let etag: string | null = null;
     const pollLiveSnapshot = async () => {
       if (polling) return;
       polling = true;
       try {
-        const snapshot = await attendanceSessionsApi.getLiveSnapshot(sessionId);
+        const result = await attendanceSessionsApi.getLiveSnapshot(
+          sessionId,
+          etag,
+        );
         if (!active) return;
+        etag = result.etag ?? etag;
+        if (result.notModified || !result.data) {
+          setRefreshError(null);
+          return;
+        }
+        const snapshot = result.data;
 
         const recordsByUser = new Map(
           snapshot.records.map((record) => [record.userId, record]),
@@ -353,78 +371,45 @@ const SessionDetailPage = () => {
     }
   };
 
-  const handleExportCSV = () => {
-    if (
-      !session ||
-      !session.participants ||
-      session.participants.length === 0
-    ) {
-      alert('Không có dữ liệu sinh viên để xuất.');
+  const handleStatusOverride = async (
+    status: AttendanceStatus,
+    reason: string,
+  ) => {
+    if (!session || !statusOverrideParticipant || isStatusOverrideSubmitting) {
       return;
     }
 
-    const headers = [
-      'STT',
-      'Mã SV',
-      'Họ và tên',
-      'Trạng thái',
-      'Thời gian điểm danh',
-      'Khoảng cách (m)',
-      'Mã thiết bị',
-    ];
-
-    const attemptsMap = new Map<
-      string,
-      NonNullable<typeof session.attempts>[0]
-    >();
-    for (const attempt of session.attempts ?? []) {
-      if (!attemptsMap.has(attempt.userCode)) {
-        attemptsMap.set(attempt.userCode, attempt);
-      }
+    setIsStatusOverrideSubmitting(true);
+    try {
+      await attendanceSessionsApi.overrideRecordStatus(
+        session.id,
+        statusOverrideParticipant.user.id,
+        status,
+        reason,
+      );
+      const updated = normalizeSessionDetail(
+        await attendanceSessionsApi.getDetail(session.id, true),
+      );
+      setSession(updated);
+      setStatusOverrideParticipant(null);
+      toast.success('Đã cập nhật trạng thái và ghi nhật ký kiểm toán.');
+    } catch (error) {
+      console.error('Không thể cập nhật trạng thái điểm danh:', error);
+      toast.error('Không thể cập nhật trạng thái. Vui lòng tải lại và thử lại.');
+    } finally {
+      setIsStatusOverrideSubmitting(false);
     }
+  };
 
-    const rows = (
-      Array.isArray(session.participants) ? session.participants : []
-    ).map((p, index) => {
-      const attempt = attemptsMap.get(p.user.code);
-      const isPresent = p.status === 'present';
-      const statusText = isPresent
-        ? 'Có mặt'
-        : attempt && attempt.result === 'REJECTED'
-          ? 'Bị từ chối'
-          : attempt && attempt.result === 'REVIEW'
-            ? 'Cần xem xét'
-            : 'Vắng mặt';
-
-      return [
-        (index + 1).toString(),
-        `"${p.user.code}"`,
-        `"${p.user.fullname}"`,
-        `"${statusText}"`,
-        p.checkedInAt
-          ? `"${new Date(p.checkedInAt).toLocaleString('vi-VN')}"`
-          : 'Chưa điểm danh',
-        attempt ? `${attempt.distanceToCenter}` : 'N/A',
-        `"${attempt?.deviceId ?? 'N/A'}"`,
-      ];
-    });
-
-    const csvContent =
-      '\uFEFF' +
-      [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
-
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute(
-      'download',
-      `DiemDanh_Phien_${session.id}_${new Date().toISOString().slice(0, 10)}.csv`,
-    );
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+  const handleExportExcel = () => {
+    if (!session) return;
+    try {
+      exportSessionRecordsToExcel(session);
+      toast.success('Đã xuất báo cáo Excel.');
+    } catch (error) {
+      console.error('Không thể xuất báo cáo Excel:', error);
+      toast.error('Không thể xuất báo cáo Excel.');
+    }
   };
 
   if (isLoading) {
@@ -547,11 +532,11 @@ const SessionDetailPage = () => {
 
             <button
               type="button"
-              onClick={handleExportCSV}
+              onClick={handleExportExcel}
               className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 cursor-pointer"
             >
               <MdFileDownload className="h-4 w-4" />
-              Xuất danh sách (Excel)
+              Xuất Excel
             </button>
 
             <button
@@ -712,6 +697,31 @@ const SessionDetailPage = () => {
                     studentAttempt &&
                     studentAttempt.result === 'REJECTED';
                   const isReview = studentAttempt?.result === 'REVIEW';
+                  const participantStatusLabels: Record<
+                    AttendanceStatus,
+                    string
+                  > = {
+                    present: 'Có mặt',
+                    late: 'Đi muộn',
+                    excused: 'Có phép',
+                    absent: 'Vắng',
+                  };
+                  const displayedStatus = isReview
+                    ? '⚠️ Chờ duyệt'
+                    : isRejected
+                      ? '❌ Điểm danh thất bại'
+                      : participantStatusLabels[participant.status];
+                  const displayedStatusClass = isReview
+                    ? 'bg-amber-100 text-amber-800'
+                    : isRejected
+                      ? 'bg-rose-100 text-rose-700'
+                      : participant.status === 'present'
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : participant.status === 'late'
+                          ? 'bg-amber-100 text-amber-800'
+                          : participant.status === 'excused'
+                            ? 'bg-blue-100 text-blue-700'
+                            : 'bg-slate-100 text-slate-600';
 
                   return (
                     <div
@@ -833,23 +843,9 @@ const SessionDetailPage = () => {
 
                       <div className="sm:text-right shrink-0">
                         <span
-                          className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                            isReview
-                              ? 'bg-amber-100 text-amber-800'
-                              : isPresent
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : isRejected
-                                  ? 'bg-rose-100 text-rose-700'
-                                  : 'bg-slate-100 text-slate-600'
-                          }`}
+                          className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${displayedStatusClass}`}
                         >
-                          {isReview
-                            ? '⚠️ Chờ duyệt'
-                            : isPresent
-                              ? '✅ Đã điểm danh'
-                              : isRejected
-                                ? '❌ Điểm danh thất bại'
-                                : '⏳ Chưa điểm danh'}
+                          {displayedStatus}
                         </span>
                         {participant.checkinAt && (
                           <p className="mt-1 text-xs text-slate-500 font-mono">
@@ -857,6 +853,19 @@ const SessionDetailPage = () => {
                               'vi-VN',
                             )}
                           </p>
+                        )}
+                        {(user?.role === 'admin' ||
+                          user?.role === 'organizer') && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setStatusOverrideParticipant(participant)
+                            }
+                            disabled={isStatusOverrideSubmitting}
+                            className="mt-2 rounded-md border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+                          >
+                            Sửa trạng thái
+                          </button>
                         )}
                       </div>
                     </div>
@@ -1148,6 +1157,15 @@ const SessionDetailPage = () => {
             </ol>
           )}
         </section>
+
+        {statusOverrideParticipant && (
+          <AttendanceStatusOverrideDialog
+            participant={statusOverrideParticipant}
+            isSubmitting={isStatusOverrideSubmitting}
+            onClose={() => setStatusOverrideParticipant(null)}
+            onSubmit={handleStatusOverride}
+          />
+        )}
 
         {/* Modal xác nhận Đóng / Hủy / Xóa Session */}
         <ConfirmModal

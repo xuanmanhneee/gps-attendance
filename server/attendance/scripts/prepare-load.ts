@@ -4,19 +4,26 @@ import bcrypt from 'bcryptjs';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaPg } from '@prisma/adapter-pg';
 import Redis from 'ioredis';
+import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 import { PrismaClient, Role } from '@prisma/client';
-import { deviceTrustCacheKey } from '../src/device-trust/device-trust-cache';
 import {
+  DEVICE_TRUST_CACHE_TTL_SECONDS,
+  deviceTrustCacheKey,
+  deviceTrustWarmCacheKey,
+} from '../src/device-trust/device-trust-cache';
+import {
+  checkInDatabaseReadCountKey,
   attendanceSessionCacheKey,
   lecturerVerificationCacheKey,
 } from '../src/attendance-sessions/attendance-session-cache';
 import { REVIEW_RESOLUTION_WINDOW_MS } from '../src/attendance-record/attendance-review.constants';
 
 const parsePositiveInt = (name: string, fallback: number): number => {
-  const value = Number(process.env[name] ?? fallback);
+  const raw = process.env[name];
+  const value = Number(raw === undefined || raw.trim() === '' ? fallback : raw);
   if (!Number.isSafeInteger(value) || value < 1) {
     throw new Error(`${name} must be a positive integer`);
   }
@@ -25,16 +32,37 @@ const parsePositiveInt = (name: string, fallback: number): number => {
 
 const count = parsePositiveInt('LOAD_USERS', 1200);
 const sessionCount = parsePositiveInt('LOAD_SESSIONS', 1);
+const scenario = process.env.LOAD_SCENARIO ?? 'standard';
+if (scenario !== 'standard' && scenario !== 'mixed') {
+  throw new Error('LOAD_SCENARIO must be standard or mixed');
+}
 if (count % sessionCount !== 0) {
   throw new Error('LOAD_USERS must be divisible by LOAD_SESSIONS');
 }
 const usersPerSession = count / sessionCount;
 const sessionMinutes = parsePositiveInt('LOAD_SESSION_MINUTES', 10);
-const sessionRadius = parsePositiveInt('LOAD_SESSION_RADIUS', 100);
+const sessionRadius = parsePositiveInt(
+  'LOAD_SESSION_RADIUS',
+  scenario === 'mixed' ? 25 : 100,
+);
 const lecturerValidationRadius =
-  process.env.LOAD_LECTURER_VALIDATION_RADIUS === undefined
-    ? null
+  process.env.LOAD_LECTURER_VALIDATION_RADIUS === undefined ||
+  process.env.LOAD_LECTURER_VALIDATION_RADIUS.trim() === ''
+    ? scenario === 'mixed'
+      ? 25
+      : null
     : parsePositiveInt('LOAD_LECTURER_VALIDATION_RADIUS', 25);
+if (
+  scenario === 'mixed' &&
+  (sessionRadius < 10 ||
+    sessionRadius >= 30 ||
+    lecturerValidationRadius === null ||
+    lecturerValidationRadius < 20)
+) {
+  throw new Error(
+    'Mixed scenario requires radius in [10, 30) and lecturer validation radius >= 20m',
+  );
+}
 const reviewWindowSeconds = parsePositiveInt(
   'LOAD_REVIEW_WINDOW_SECONDS',
   REVIEW_RESOLUTION_WINDOW_MS / 1000,
@@ -79,6 +107,28 @@ async function main(): Promise<void> {
   const lecturer = await prisma.user.findUniqueOrThrow({
     where: { code: 'LOAD_LECTURER' },
   });
+  const integrationApiKey =
+    process.env.LOAD_INTEGRATION_API_KEY ??
+    'load-test-integration-key-only';
+  const integrationClient = await prisma.integrationClient.upsert({
+    where: {
+      apiKeyHash: createHash('sha256').update(integrationApiKey).digest('hex'),
+    },
+    create: {
+      name: 'PERF_TEST_CLIENT',
+      apiKeyHash: createHash('sha256').update(integrationApiKey).digest('hex'),
+      webhookUrl: 'http://127.0.0.1:9',
+      webhookSecret: 'load-test-webhook-secret',
+      rateLimitPerMin: 60,
+      isActive: true,
+    },
+    update: {
+      webhookUrl: 'http://127.0.0.1:9',
+      webhookSecret: 'load-test-webhook-secret',
+      rateLimitPerMin: 60,
+      isActive: true,
+    },
+  });
 
   for (let start = 1; start <= count; start += 250) {
     const end = Math.min(start + 249, count);
@@ -113,6 +163,14 @@ async function main(): Promise<void> {
         `load-device-${String(index + 1).padStart(6, '0')}`,
       ),
       'TRUSTED',
+      'EX',
+      DEVICE_TRUST_CACHE_TTL_SECONDS,
+    );
+    trustPipeline.set(
+      deviceTrustWarmCacheKey(student.id),
+      '1',
+      'EX',
+      DEVICE_TRUST_CACHE_TTL_SECONDS,
     );
   }
   const trustResults = await trustPipeline.exec();
@@ -173,6 +231,8 @@ async function main(): Promise<void> {
     const session = await prisma.attendanceSession.create({
       data: {
         title: `PERF_TEST_${now}_${sessionIndex + 1}`,
+        integrationClientId: integrationClient.id,
+        externalId: `PERF_${now}_${sessionIndex + 1}`,
         latitude: 10,
         longitude: 106,
         radius: sessionRadius,
@@ -182,6 +242,16 @@ async function main(): Promise<void> {
         createdBy: lecturer.id,
       },
     });
+    const sessionCacheTtlSeconds = Math.max(
+      3600,
+      Math.ceil(
+        (closeAt.getTime() -
+          Date.now() +
+          reviewWindowSeconds * 1000 +
+          10 * 60_000) /
+          1000,
+      ),
+    );
     await redis.set(
       attendanceSessionCacheKey(session.id),
       JSON.stringify({
@@ -197,19 +267,37 @@ async function main(): Promise<void> {
           session.lecturerValidationRadius === null
             ? null
             : Number(session.lecturerValidationRadius),
+        locationSource: 'MANUAL',
+        geofence: {
+          latitude: Number(session.latitude),
+          longitude: Number(session.longitude),
+          radius: Number(session.radius),
+          gpsAccuracyThreshold:
+            session.gpsAccuracyThreshold === null
+              ? null
+              : Number(session.gpsAccuracyThreshold),
+          buildingId: null,
+          calibrated: false,
+        },
+        dualAnchorEnabled: session.lecturerValidationRadius !== null,
       }),
       'EX',
-      86_400,
+      sessionCacheTtlSeconds,
     );
     await redis.set(
       lecturerVerificationCacheKey(session.id),
       JSON.stringify({ verifiedAt: null }),
       'EX',
-      300,
+      sessionCacheTtlSeconds,
     );
 
     const bufferKey = `attendance:buffer:${session.id}`;
     const pipeline = redis.pipeline();
+    pipeline.set(
+      `attendance:buffer-version:${session.id}`,
+      String(roster.length),
+    );
+    pipeline.sadd('attendance:open-buffers', String(session.id));
     const updatedAt = new Date();
     for (const student of roster) {
       sessionIdByUserId.set(student.id, session.id);
@@ -261,6 +349,8 @@ async function main(): Promise<void> {
     });
   }
 
+  await redis.set(checkInDatabaseReadCountKey, '0');
+
   const jwt = new JwtService({
     secret,
     signOptions: {
@@ -286,6 +376,8 @@ async function main(): Promise<void> {
     };
   });
   const fixture = {
+    scenario,
+    integrationClientId: integrationClient.id,
     sessionId: sessions[0].sessionId,
     sessions,
     latitude: 10,

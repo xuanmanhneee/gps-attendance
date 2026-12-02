@@ -6,6 +6,8 @@ import type {
   LecturerAttendanceAnalytics,
   AttendanceReviewDecision,
   AttendanceReviewReason,
+  AttendanceStatus,
+  UpdateAttendanceSessionRequest,
 } from '@gps-attendance/shared';
 
 import { httpClient } from './http';
@@ -155,15 +157,34 @@ export const attendanceSessionsApi = {
       { decision, note, reviewReason },
     );
   },
-
-  getDetail(id: number) {
-    return httpClient.get<AttendanceSessionDetailResponse>(
-      `/v0/attendance-sessions/${id}/detail`,
+  overrideRecordStatus(
+    sessionId: number,
+    userId: number,
+    status: AttendanceStatus,
+    reason: string,
+  ) {
+    return httpClient.patch<null>(
+      `/v0/attendance-sessions/${sessionId}/records/${userId}/status`,
+      { status, reason },
     );
   },
-  getLiveSnapshot(id: number) {
-    return httpClient.getFresh<AttendanceSessionLiveSnapshot>(
+
+  getDetail(id: number, fresh = false) {
+    const path = `/v0/attendance-sessions/${id}/detail`;
+    return fresh
+      ? httpClient.getFresh<AttendanceSessionDetailResponse>(path)
+      : httpClient.get<AttendanceSessionDetailResponse>(path);
+  },
+  update(id: number, request: UpdateAttendanceSessionRequest) {
+    return httpClient.patch<AttendanceSessionResponse>(
+      `/v0/attendance-sessions/${id}`,
+      request,
+    );
+  },
+  getLiveSnapshot(id: number, etag?: string | null) {
+    return httpClient.getConditional<AttendanceSessionLiveSnapshot>(
       `/v0/attendance-sessions/${id}/live-attendance`,
+      etag,
     );
   },
   close(id: number) {

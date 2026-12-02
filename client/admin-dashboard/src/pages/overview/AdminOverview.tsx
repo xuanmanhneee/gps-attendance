@@ -33,7 +33,8 @@ const RECENT_SESSION_LIMIT = 5;
 export const AdminOverview = () => {
   const { t } = useTranslation();
   const { user } = useAuth();
-  const { sessions, isLoading, error, reload } = useAttendanceSessions();
+  const { sessions, isLoading, error, reload, deleteSession } =
+    useAttendanceSessions();
 
   const counts = countSessionsByStatus(sessions);
   const recentSessions = sortSessionsByOpenAtDesc(sessions).slice(
@@ -96,6 +97,7 @@ export const AdminOverview = () => {
             isLoading={isLoading}
             error={error}
             onRetry={reload}
+            onDelete={deleteSession}
           />
         </Panel>
 

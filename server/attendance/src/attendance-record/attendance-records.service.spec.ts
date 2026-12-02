@@ -186,7 +186,7 @@ describe('AttendanceRecordsService.getMySummary', () => {
     };
     const repository = {
       findBySession: jest.fn().mockResolvedValue([persisted]),
-      upsertRecords: jest.fn().mockResolvedValue(undefined),
+      upsertRecordsAndFinalize: jest.fn().mockResolvedValue(undefined),
     };
     const buffer = {
       beginSessionFlush: jest.fn().mockResolvedValue([buffered]),
@@ -209,9 +209,10 @@ describe('AttendanceRecordsService.getMySummary', () => {
 
     await service.flushSession(7);
 
-    expect(repository.upsertRecords).toHaveBeenCalledWith([
-      expect.objectContaining({ status: 'present', updateBy: 99 }),
-    ]);
+    expect(repository.upsertRecordsAndFinalize).toHaveBeenCalledWith(
+      7,
+      [expect.objectContaining({ status: 'present', updateBy: 99 })],
+    );
     expect(buffer.completeSessionFlush).toHaveBeenCalledWith(7);
   });
 });

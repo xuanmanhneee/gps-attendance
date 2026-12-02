@@ -12,11 +12,17 @@ import { LocalStrategy } from './strategies/local.strategy';
 import { AuditLogService } from '../common/audit/audit-log.service';
 import { DeviceRateLimitGuard } from '../common/guards/device-rate-limit.guard';
 import { RateLimitService } from '../common/rate-limit/rate-limit.service';
+import { PrismaModule } from '../prisma/prisma.module';
+import { UnitOfWorkModule } from '../common/unit-of-work/unit-of-work.module';
+import { REFRESH_SESSION_REPOSITORY } from './refresh-session.repository.token';
+import { PrismaRefreshSessionRepository } from './infra/prisma/prisma-refresh-session.repository';
 
 @Module({
   imports: [
     UsersModule,
     AccountModule,
+    PrismaModule,
+    UnitOfWorkModule,
 
     JwtModule.registerAsync({
       inject: [ConfigService],
@@ -38,6 +44,10 @@ import { RateLimitService } from '../common/rate-limit/rate-limit.service';
     AuditLogService,
     DeviceRateLimitGuard,
     RateLimitService,
+    {
+      provide: REFRESH_SESSION_REPOSITORY,
+      useClass: PrismaRefreshSessionRepository,
+    },
   ],
   exports: [AuthService, JwtModule],
 })

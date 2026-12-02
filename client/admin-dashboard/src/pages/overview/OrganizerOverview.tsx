@@ -54,9 +54,8 @@ const ReservedStat = ({
 export const OrganizerOverview = () => {
   const { t } = useTranslation();
 
-  const { sessions, isLoading, error, reload } = useAttendanceSessions({
-    scope: 'created-by-me',
-  });
+  const { sessions, isLoading, error, reload, deleteSession } =
+    useAttendanceSessions({ scope: 'created-by-me' });
 
   const counts = countSessionsByStatus(sessions);
   const recentSessions = sortSessionsByOpenAtDesc(sessions).slice(
@@ -117,6 +116,7 @@ export const OrganizerOverview = () => {
             isLoading={isLoading}
             error={error}
             onRetry={reload}
+            onDelete={deleteSession}
           />
         </section>
       </div>

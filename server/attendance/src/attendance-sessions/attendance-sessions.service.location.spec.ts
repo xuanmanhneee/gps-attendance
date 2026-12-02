@@ -71,6 +71,9 @@ describe('AttendanceSessionsService registry-backed creation', () => {
       attendanceRecordsService as unknown as AttendanceRecordsService,
       prisma as unknown as PrismaService,
       jobScheduler,
+      {
+        resolveUserIds: jest.fn().mockImplementation((_criteria, ids) => ids),
+      } as never,
     );
   });
 

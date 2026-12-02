@@ -6,7 +6,7 @@ import {
   HttpStatus,
   Inject,
 } from '@nestjs/common';
-import { Request, Response } from 'express';
+import { FastifyHttpReply, FastifyHttpRequest } from '../http/fastify-http.types';
 import {
   CommonErrorCode,
   ApiErrorCode,
@@ -19,6 +19,7 @@ import { LOGGER_FACTORY } from '../logging/logger.token';
 interface ErrorPayload {
   code?: ApiErrorCode;
   message?: string | string[];
+  unknownCodes?: unknown;
 }
 
 @Catch()
@@ -31,9 +32,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
   catch(exception: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
-    const res = ctx.getResponse<Response>();
-    const req = ctx.getRequest<Request>();
-    const requestInfo = `${req.method} ${req.originalUrl}`;
+    const res = ctx.getResponse<FastifyHttpReply>();
+    const req = ctx.getRequest<FastifyHttpRequest>();
+    const requestInfo = `${req.method} ${req.url}`;
 
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
@@ -58,11 +59,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
         : typeof payload.message === 'string'
         ? payload.message
         : exception.message;
+      const unknownCodes = Array.isArray(payload.unknownCodes)
+        ? payload.unknownCodes.filter(
+            (value): value is string => typeof value === 'string',
+          )
+        : undefined;
 
-      return res.status(status).json({
+      return res.code(status).send({
         success: false,
         code: payload.code ?? this.defaultCodeFor(status),
         message,
+        ...(unknownCodes && { unknownCodes }),
       } satisfies ApiErrorResponse);
     }
 
@@ -71,7 +78,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       (exception as Error)?.stack,
     );
 
-    return res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
+    return res.code(HttpStatus.INTERNAL_SERVER_ERROR).send({
       success: false,
       code: CommonErrorCode.UNKNOWN_ERROR,
       message: 'Đã có lỗi xảy ra, vui lòng thử lại sau',

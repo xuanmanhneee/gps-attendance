@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  NotFoundException,
   OnModuleInit,
 } from '@nestjs/common';
 
@@ -12,6 +13,7 @@ import {
   AttendanceCheckInErrorCode,
   AttendanceRecordErrorCode,
   AttendanceSessionLiveSnapshot,
+  type AttendanceStatus,
   StudentAttendanceHistoryItemDto,
   StudentAttendanceSummary,
 } from '@gps-attendance/shared';
@@ -57,8 +59,11 @@ export class AttendanceRecordsService implements OnModuleInit {
     sessionId: number,
     userIds: number[],
   ): Promise<void> {
-    for (const userId of userIds) {
-      await this.attendanceRecordBuffer.insertRecordIfAbsent({
+    const ROSTER_BATCH_SIZE = 500;
+    for (let start = 0; start < userIds.length; start += ROSTER_BATCH_SIZE) {
+      const batch = userIds.slice(start, start + ROSTER_BATCH_SIZE);
+      await this.attendanceRecordBuffer.insertRecordsIfAbsent(
+        batch.map((userId) => ({
         sessionId,
         userId,
         status: 'absent',
@@ -69,7 +74,8 @@ export class AttendanceRecordsService implements OnModuleInit {
         accuracy: null,
         distanceMeters: null,
         updateBy: null,
-      });
+        })),
+      );
     }
   }
 
@@ -83,6 +89,11 @@ export class AttendanceRecordsService implements OnModuleInit {
       checkedInAt: record.checkedInAt?.toISOString() ?? null,
       updatedAt: record.updatedAt.toISOString(),
     }));
+  }
+
+  async getRosterUserIds(sessionId: number): Promise<number[]> {
+    const records = await this.attendanceRecordBuffer.findBySession(sessionId);
+    return records.map((record) => record.userId);
   }
 
   async flushSession(sessionId: number): Promise<void> {
@@ -101,7 +112,8 @@ export class AttendanceRecordsService implements OnModuleInit {
       }
     }
 
-    await this.attendanceRecordRepository.upsertRecords(
+    await this.attendanceRecordRepository.upsertRecordsAndFinalize(
+      sessionId,
       [...recordsByUser.values()].map(
         ({ updatedAt: _updatedAt, ...record }) => record,
       ),
@@ -162,6 +174,53 @@ export class AttendanceRecordsService implements OnModuleInit {
     }
   }
 
+  async overrideStatus(
+    sessionId: number,
+    userId: number,
+    status: AttendanceStatus,
+    actorId: number,
+    reason: string,
+  ): Promise<void> {
+    const result = await this.attendanceRecordBuffer.overrideStatus(
+      sessionId,
+      userId,
+      status,
+      actorId,
+    );
+    if (result.status === 'updated') {
+      await this.attendanceRecordRepository.recordBufferedStatusOverride({
+        sessionId,
+        userId,
+        status,
+        actorId,
+        reason,
+        previousStatus: result.previousStatus,
+      });
+      return;
+    }
+
+    if (result.status === 'session-flushing') {
+      throw new ConflictException({
+        code: AttendanceRecordErrorCode.WRITE_CONFLICT,
+        message: 'Phiên đang được chốt sổ; hãy thử lại sau khi hoàn tất.',
+      });
+    }
+
+    const persisted = await this.attendanceRecordRepository.overridePersistedStatus({
+      sessionId,
+      userId,
+      status,
+      actorId,
+      reason,
+    });
+    if (!persisted) {
+      throw new NotFoundException({
+        code: AttendanceRecordErrorCode.NOT_FOUND,
+        message: 'Không tìm thấy bản ghi điểm danh của sinh viên trong phiên.',
+      });
+    }
+  }
+
   async getBySessionAndUser(
     sessionId: number,
     userId: number,
@@ -173,6 +232,17 @@ export class AttendanceRecordsService implements OnModuleInit {
     if (buffered) return buffered;
 
     return this.attendanceRecordRepository.getRecord(sessionId, userId);
+  }
+
+  async getBufferedBySessionAndUser(
+    sessionId: number,
+    userId: number,
+  ): Promise<AttendanceRecord | null> {
+    return this.attendanceRecordBuffer.getRecord(sessionId, userId);
+  }
+
+  async getBufferVersion(sessionId: number): Promise<number> {
+    return this.attendanceRecordBuffer.getVersion(sessionId);
   }
 
   async findBySessionId(sessionId: number): Promise<AttendanceRecord[]> {

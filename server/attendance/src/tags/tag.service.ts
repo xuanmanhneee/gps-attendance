@@ -31,6 +31,10 @@ export class TagService {
     return this.tagRepository.findById(id);
   }
 
+  findByIdForOwner(id: number, requesterId: number): Promise<Tag> {
+    return this.ensureOwnership(id, requesterId);
+  }
+
   findByOwner(ownerId: number): Promise<Tag[]> {
     return this.tagRepository.findByOwner(ownerId);
   }

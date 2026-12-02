@@ -24,13 +24,14 @@ describe('tokenService', () => {
     });
   });
 
-  it('không ghi nhớ: chỉ giữ access token trong tab hiện tại', () => {
-    tokenService.set('access');
+  it('không ghi nhớ: giữ cặp token trong tab hiện tại', () => {
+    tokenService.set('access', 'refresh', false);
 
     assert.equal(tokenService.get(), 'access');
     assert.equal(sessionStorage.getItem('token'), 'access');
+    assert.equal(sessionStorage.getItem('refreshToken'), 'refresh');
     assert.equal(localStorage.getItem('token'), null);
-    assert.equal(tokenService.getRefresh(), null);
+    assert.equal(tokenService.getRefresh(), 'refresh');
   });
 
   it('ghi nhớ: lưu cặp token và xoá khi đăng xuất', () => {

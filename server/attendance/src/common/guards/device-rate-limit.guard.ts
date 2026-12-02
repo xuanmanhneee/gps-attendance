@@ -5,14 +5,19 @@ import {
   HttpStatus,
   Injectable,
 } from '@nestjs/common';
-import type { Request } from 'express';
-import type { ParamsDictionary } from 'express-serve-static-core';
 import type { AuthenticatedUser } from '../../auth/types/authenticated-user.type';
 import { RateLimitService } from '../rate-limit/rate-limit.service';
 
 type DeviceRateLimitRequestBody = {
   device?: { deviceId?: string };
   deviceId?: string;
+};
+
+type DeviceRateLimitRequest = {
+  headers: Record<string, string | string[] | undefined>;
+  ip?: string;
+  body?: DeviceRateLimitRequestBody;
+  user?: AuthenticatedUser;
 };
 
 @Injectable()
@@ -27,11 +32,7 @@ export class DeviceRateLimitGuard implements CanActivate {
       return true;
     }
 
-    const req = context.switchToHttp().getRequest<
-      Request<ParamsDictionary, unknown, DeviceRateLimitRequestBody> & {
-        user?: AuthenticatedUser;
-      }
-    >();
+    const req = context.switchToHttp().getRequest<DeviceRateLimitRequest>();
     const forwarded = req.headers['x-forwarded-for'];
     const clientIp =
       (Array.isArray(forwarded) ? forwarded[0] : forwarded)

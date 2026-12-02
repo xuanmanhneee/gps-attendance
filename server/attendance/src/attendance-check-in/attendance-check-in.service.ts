@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { AttendanceSessionsService } from '../attendance-sessions/attendance-sessions.service';
 import { AttendanceValidationService } from '../attendance-validation/attendance-validation.service';
@@ -26,6 +27,16 @@ import type { IAttendanceCheckInAttemptRepository } from './repositories/attenda
 import { DeviceAttestationService } from '../common/device-attestation/device-attestation.service';
 import { MonitoringService } from '../health/monitoring.service';
 import { LocationTimestampCheck } from '../attendance-validation/checks/location-timestamp.check';
+import { DeviceAttestationChallengeService } from './device-attestation-challenge.service';
+import { RedisService } from '../redis/redis.service';
+import {
+  attendanceSessionCacheKey,
+  lecturerVerificationCacheKey,
+} from '../attendance-sessions/attendance-session-cache';
+import {
+  deviceTrustCacheKey,
+  deviceTrustWarmCacheKey,
+} from '../device-trust/device-trust-cache';
 
 @Injectable()
 export class AttendanceCheckInService {
@@ -44,6 +55,10 @@ export class AttendanceCheckInService {
     private readonly monitoringService?: MonitoringService,
     private readonly locationTimestampCheck: LocationTimestampCheck =
       new LocationTimestampCheck(),
+    @Optional()
+    private readonly deviceAttestationChallengeService?: DeviceAttestationChallengeService,
+    @Optional()
+    private readonly redisService?: RedisService,
   ) {}
 
   async checkIn(
@@ -57,7 +72,13 @@ export class AttendanceCheckInService {
     // 1. Guard layer: kiểm tra phiên điểm danh
     // -------------------------------------------------------------------------
 
-    const session = await this.attendanceSessionsService.findById(dto.sessionId);
+    const preloadedCache = this.redisService
+      ? await this.readCheckInCache(dto.sessionId, userId, dto.device.deviceId)
+      : undefined;
+    const session = await this.attendanceSessionsService.findCachedByIdForCheckIn(
+      dto.sessionId,
+      preloadedCache?.sessionContext,
+    );
 
     if (!session) {
       throw new NotFoundException({
@@ -98,7 +119,10 @@ export class AttendanceCheckInService {
         platform: dto.device.platform,
         model: dto.device.model,
       }),
-      this.attendanceRecordsService.getBySessionAndUser(dto.sessionId, userId),
+      this.attendanceRecordsService.getBufferedBySessionAndUser(
+        dto.sessionId,
+        userId,
+      ),
     ]);
 
     if (!existingRecord) {
@@ -145,6 +169,7 @@ export class AttendanceCheckInService {
         userId,
         dto.device.deviceId,
         async () => {
+          await this.attendanceSessionsService.recordCheckInDatabaseRead();
           const registeredDevice =
             await this.prisma.registeredDevice.findUnique({
               where: {
@@ -154,6 +179,12 @@ export class AttendanceCheckInService {
             });
           return registeredDevice?.trustStatus ?? 'UNVERIFIED';
         },
+        preloadedCache
+            ? {
+                status: preloadedCache.deviceTrust,
+                rosterWarmed: preloadedCache.rosterWarmed,
+              }
+            : undefined,
       ),
       this.deviceCheck.evaluate({
         sessionId: dto.sessionId,
@@ -162,19 +193,74 @@ export class AttendanceCheckInService {
       }),
     ]);
 
-    const attestation = await attestationService.verify(
-      dto.device.platform,
-      dto.integrity?.integrityToken,
-    );
+    const integrityToken = dto.integrity?.integrityToken;
+    const nonce = dto.integrity?.nonce;
+    const isLoadTestToken =
+      attestationService.isAuthorizedLoadTestToken(integrityToken);
+    const nonceValue =
+      typeof nonce === 'string' && nonce.length > 0 ? nonce : undefined;
+    const challengeService = this.deviceAttestationChallengeService;
+    let attestation =
+      dto.device.platform !== 'android' ||
+      isLoadTestToken ||
+      (nonceValue !== undefined && challengeService !== undefined)
+        ? await attestationService.verify(
+            dto.device.platform,
+            integrityToken,
+            nonce,
+          )
+        : {
+            isValid: false,
+            verdict: 'ATTESTATION_CHALLENGE_INVALID',
+            reasons: ['ATTESTATION_CHALLENGE_INVALID'],
+          };
+
+    if (
+      dto.device.platform === 'android' &&
+      !isLoadTestToken &&
+      attestation.isValid
+    ) {
+      const challengeConsumed =
+        nonceValue !== undefined &&
+        challengeService !== undefined &&
+        (await challengeService.consume(
+          userId,
+          dto.sessionId,
+          dto.device.deviceId,
+          nonceValue,
+        ));
+      if (!challengeConsumed) {
+        attestation = {
+          isValid: false,
+          verdict: 'ATTESTATION_CHALLENGE_INVALID',
+          reasons: ['ATTESTATION_CHALLENGE_INVALID'],
+        };
+      }
+    }
     await this.attemptRepository.setAttestationResult(attempt.attemptId, {
       provider: dto.device.platform === 'ios' ? 'APP_ATTEST' : 'PLAY_INTEGRITY',
       verdict: attestation.verdict,
       reasons: attestation.reasons,
     });
 
+    if (dto.device.platform !== 'android' && !isLoadTestToken) {
+      await this.attemptRepository.completeAttempt(
+        attempt.attemptId,
+        'REJECTED',
+        ['DEVICE_ATTESTATION_UNSUPPORTED'],
+      );
+      return {
+        status: 'REJECTED',
+        reasons: ['DEVICE_ATTESTATION_UNSUPPORTED'],
+      };
+    }
+
     const latestLecturerVerification =
       await this.attendanceSessionsService.findLatestLecturerVerification(
         dto.sessionId,
+        preloadedCache
+          ? { raw: preloadedCache.lecturerAnchor }
+          : undefined,
       );
 
     if (!attestation.isValid) {
@@ -312,6 +398,37 @@ export class AttendanceCheckInService {
         any,
         ...any[],
       ],
+    };
+  }
+
+  private async readCheckInCache(
+    sessionId: number,
+    userId: number,
+    deviceId: string,
+  ): Promise<{
+    sessionContext: string | null;
+    lecturerAnchor: string | null;
+    deviceTrust: string | null;
+    rosterWarmed: boolean;
+  }> {
+    const values = await this.redisService!.pipelineRead([
+      { type: 'get', key: attendanceSessionCacheKey(sessionId) },
+      { type: 'get', key: lecturerVerificationCacheKey(sessionId) },
+      { type: 'get', key: deviceTrustCacheKey(userId, deviceId) },
+      { type: 'get', key: deviceTrustWarmCacheKey(userId) },
+    ]);
+    const strings = values.map((value) => {
+      if (value !== null && typeof value !== 'string') {
+        throw new Error('Redis returned a non-string value for a check-in cache read');
+      }
+      return value;
+    });
+
+    return {
+      sessionContext: strings[0],
+      lecturerAnchor: strings[1],
+      deviceTrust: strings[2],
+      rosterWarmed: strings[3] !== null,
     };
   }
 }

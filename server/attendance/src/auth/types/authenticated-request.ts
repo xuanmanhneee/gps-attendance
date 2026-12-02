@@ -1,7 +1,5 @@
-// auth/types/authenticated-request.ts
-import { Request } from 'express';
-import { AuthenticatedUser } from '../types/authenticated-user.type'; // cùng thư mục auth/types, path gọn hơn
+import { AuthenticatedUser } from './authenticated-user.type';
 
-export interface AuthenticatedRequest extends Request {
+export interface AuthenticatedRequest {
   user: AuthenticatedUser;
 }

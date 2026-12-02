@@ -5,19 +5,32 @@ import type { AttendanceSessionResponse } from '@gps-attendance/shared';
 import { attendanceSessionsApi } from '../api/attendance-sessions.api';
 import type { CreateSessionFormData } from '../components/CreateSessionModal';
 
-export const useAttendanceSessions = () => {
+interface UseAttendanceSessionsOptions {
+  scope?: 'all' | 'created-by-me';
+}
+
+export const useAttendanceSessions = ({
+  scope = 'all',
+}: UseAttendanceSessionsOptions = {}) => {
   const [sessions, setSessions] = useState<AttendanceSessionResponse[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<unknown | null>(null);
 
   const loadSessions = useCallback(async () => {
     setIsLoading(true);
+    setError(null);
     try {
-      const data = await attendanceSessionsApi.getAll();
+      const data =
+        scope === 'created-by-me'
+          ? await attendanceSessionsApi.getCreatedByMe()
+          : await attendanceSessionsApi.getAll();
       setSessions(data);
+    } catch (loadError) {
+      setError(loadError);
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [scope]);
 
   useEffect(() => {
     loadSessions();
@@ -51,6 +64,7 @@ export const useAttendanceSessions = () => {
   return {
     sessions,
     isLoading,
+    error,
     createSession,
     closeSession,
     deleteSession,

@@ -3,9 +3,12 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcryptjs';
 import { AuthService } from './auth.service';
+import { JsonWebTokenError } from 'jsonwebtoken';
 import { AccountService } from '../account/account.service';
 import { UsersService } from '../users/users.service';
 import { AuthenticatedUser } from './types/authenticated-user.type';
+import type { IRefreshSessionRepository } from './refresh-session.repository';
+import type { IUnitOfWork } from '../common/unit-of-work/unit-of-work.interface';
 
 describe('AuthService', () => {
   let authService: AuthService;
@@ -13,24 +16,53 @@ describe('AuthService', () => {
   let usersService: jest.Mocked<Partial<UsersService>>;
   let jwtService: jest.Mocked<Partial<JwtService>>;
   let configService: jest.Mocked<Partial<ConfigService>>;
-  let redisService: any;
+  let redisService: {
+    setBlacklistToken: jest.Mock;
+    isTokenBlacklisted: jest.Mock;
+  };
+  let refreshSessionRepository: jest.Mocked<IRefreshSessionRepository>;
+  let unitOfWork: jest.Mocked<IUnitOfWork>;
+  let tokenCounter: number;
 
   const mockUser: AuthenticatedUser = {
     userId: 1,
     username: 'testuser',
     role: 'participant',
   };
+  const currentPayload = {
+    sub: 1,
+    username: 'testuser',
+    role: 'participant' as const,
+    jti: '00000000-0000-4000-8000-000000000001',
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  };
 
   beforeEach(() => {
+    tokenCounter = 0;
     accountService = {
       findByUsername: jest.fn(),
+      findByUserId: jest.fn().mockResolvedValue({
+        id: 10,
+        userId: 1,
+        username: 'testuser',
+        passwordHash: 'hash',
+        status: 'active',
+      }),
     };
     usersService = {
-      findById: jest.fn(),
+      findById: jest.fn().mockResolvedValue({
+        id: 1,
+        code: '2312686',
+        role: 'participant',
+        fullname: 'Nguyen Van A',
+      }),
     };
     jwtService = {
-      sign: jest.fn().mockReturnValue('mock-jwt-token'),
-      verify: jest.fn(),
+      sign: jest.fn().mockImplementation(() => `mock-token-${++tokenCounter}`),
+      verify: jest.fn().mockReturnValue(currentPayload),
+      decode: jest.fn().mockReturnValue({
+        exp: Math.floor(Date.now() / 1000) + 1209600,
+      }),
     };
     configService = {
       getOrThrow: jest.fn().mockImplementation((key: string) => {
@@ -49,21 +81,32 @@ describe('AuthService', () => {
       setBlacklistToken: jest.fn().mockResolvedValue(undefined),
       isTokenBlacklisted: jest.fn().mockResolvedValue(false),
     };
+    refreshSessionRepository = {
+      create: jest.fn().mockResolvedValue(undefined),
+      rotate: jest.fn().mockResolvedValue({ status: 'rotated', accountId: 10 }),
+      revokeFamilyByTokenHash: jest.fn().mockResolvedValue([]),
+    };
+    unitOfWork = {
+      runInTransaction: jest.fn(
+        async (work: (ctx: object) => Promise<unknown>) => work({}),
+      ) as jest.MockedFunction<IUnitOfWork['runInTransaction']>,
+    };
 
     authService = new AuthService(
       accountService as AccountService,
       usersService as UsersService,
       jwtService as JwtService,
       configService as ConfigService,
-      redisService,
+      redisService as never,
+      refreshSessionRepository,
+      unitOfWork,
     );
   });
 
   describe('validateUser', () => {
-    it('nên trả về AuthenticatedUser khi username và password hợp lệ', async () => {
+    it('returns an authenticated user when credentials are valid', async () => {
       const rawPassword = 'password123';
       const hashedPassword = await bcrypt.hash(rawPassword, 10);
-
       accountService.findByUsername = jest.fn().mockResolvedValue({
         id: 10,
         userId: 1,
@@ -72,38 +115,26 @@ describe('AuthService', () => {
         status: 'active',
       });
 
-      usersService.findById = jest.fn().mockResolvedValue({
-        id: 1,
-        code: '2312686',
-        role: 'participant',
-        fullname: 'Nguyen Van A',
-      });
-
       const result = await authService.validateUser('testuser', rawPassword);
-      expect(result).toEqual({
-        userId: 1,
-        username: 'testuser',
-        role: 'participant',
-      });
+      expect(result).toEqual(mockUser);
     });
 
-    it('nên ném UnauthorizedException khi tài khoản không tồn tại', async () => {
-      accountService.findByUsername = jest.fn().mockResolvedValue(null);
-
+    it('rejects a username that does not exist', async () => {
+      accountService.findByUsername = jest.fn().mockResolvedValue(undefined);
       await expect(
         authService.validateUser('notfound', 'password'),
       ).rejects.toThrow(UnauthorizedException);
     });
 
-    it('nên ném UnauthorizedException khi sai mật khẩu', async () => {
+    it('rejects an incorrect password', async () => {
       const hashedPassword = await bcrypt.hash('correct_password', 10);
       accountService.findByUsername = jest.fn().mockResolvedValue({
         id: 10,
+        userId: 1,
         username: 'testuser',
         passwordHash: hashedPassword,
         status: 'active',
       });
-
       await expect(
         authService.validateUser('testuser', 'wrong_password'),
       ).rejects.toThrow(UnauthorizedException);
@@ -111,16 +142,20 @@ describe('AuthService', () => {
   });
 
   describe('login', () => {
-    it('nên sinh accessToken và refreshToken', () => {
-      const tokens = authService.login(mockUser);
-      expect(tokens).toHaveProperty('accessToken');
-      expect(tokens).toHaveProperty('refreshToken');
-      expect(jwtService.sign).toHaveBeenCalled();
-    });
+    it('issues tokens and persists the refresh session with its JTI and family', async () => {
+      const tokens = await authService.login(mockUser);
 
-    it('nên cấu hình issuer và audience khi ký JWT và gắn jti vào payload', () => {
-      authService.login(mockUser);
-
+      expect(tokens.accessToken).toBeDefined();
+      expect(tokens.refreshToken).toBeDefined();
+      expect(refreshSessionRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId: 10,
+          tokenHash: expect.any(String),
+          jti: expect.any(String),
+          familyId: expect.any(String),
+          expiresAt: expect.any(Date),
+        }),
+      );
       expect(jwtService.sign).toHaveBeenCalledWith(
         expect.objectContaining({
           sub: mockUser.userId,
@@ -137,21 +172,66 @@ describe('AuthService', () => {
   });
 
   describe('refresh', () => {
-    it('nên cấp token mới khi refreshToken hợp lệ', async () => {
-      jwtService.verify = jest.fn().mockReturnValue({
-        sub: 1,
-        username: 'testuser',
-        role: 'participant',
-      });
+    it('rotates a refresh session in a unit-of-work transaction', async () => {
+      const tokens = await authService.refresh('valid-refresh-token', [
+        'participant',
+      ]);
 
-      const tokens = await authService.refresh('valid-refresh-token');
-      expect(tokens).toHaveProperty('accessToken');
-      expect(tokens).toHaveProperty('refreshToken');
+      expect(tokens.refreshToken).toBeDefined();
+      expect(unitOfWork.runInTransaction).toHaveBeenCalledTimes(1);
+      expect(refreshSessionRepository.rotate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          currentHash: expect.any(String),
+          currentJti: currentPayload.jti,
+          nextHash: expect.any(String),
+          nextJti: expect.any(String),
+          nextExpiresAt: expect.any(Date),
+        }),
+        {},
+      );
+      expect(redisService.setBlacklistToken).toHaveBeenCalledWith(
+        'valid-refresh-token',
+        expect.any(Number),
+      );
+      expect(redisService.setBlacklistToken).toHaveBeenCalledWith(
+        currentPayload.jti,
+        expect.any(Number),
+        'jti',
+      );
     });
 
-    it('nên ném UnauthorizedException khi refreshToken không hợp lệ', async () => {
-      jwtService.verify = jest.fn().mockImplementation(() => {
-        throw new Error('invalid token');
+    it('revokes and blacklists the whole token family on replay', async () => {
+      refreshSessionRepository.rotate.mockResolvedValue({
+        status: 'reuse-detected',
+        jtis: [currentPayload.jti, '00000000-0000-4000-8000-000000000002'],
+      });
+
+      await expect(authService.refresh('replayed-token')).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(redisService.setBlacklistToken).toHaveBeenCalledWith(
+        currentPayload.jti,
+        expect.any(Number),
+        'jti',
+      );
+      expect(redisService.setBlacklistToken).toHaveBeenCalledWith(
+        '00000000-0000-4000-8000-000000000002',
+        expect.any(Number),
+        'jti',
+      );
+    });
+
+    it('rejects a token that does not match an active refresh session', async () => {
+      refreshSessionRepository.rotate.mockResolvedValue({ status: 'invalid' });
+
+      await expect(authService.refresh('unknown-token')).rejects.toThrow(
+        UnauthorizedException,
+      );
+    });
+
+    it('rejects an invalidly signed refresh token', async () => {
+      (jwtService.verify as jest.Mock).mockImplementation(() => {
+        throw new JsonWebTokenError('invalid token');
       });
 
       await expect(authService.refresh('invalid-token')).rejects.toThrow(
@@ -159,12 +239,32 @@ describe('AuthService', () => {
       );
     });
 
-    it('nên ném UnauthorizedException khi refreshToken đã bị thu hồi (blacklisted)', async () => {
-      redisService.isTokenBlacklisted.mockResolvedValueOnce(true);
+    it('rejects refresh through a role-incompatible endpoint', async () => {
+      await expect(
+        authService.refresh('participant-token', ['admin', 'organizer']),
+      ).rejects.toThrow(UnauthorizedException);
+    });
+  });
 
-      await expect(authService.refresh('revoked-token')).rejects.toThrow(
-        UnauthorizedException,
+  describe('logout', () => {
+    it('revokes the refresh family and blacklists access and refresh JTIs', async () => {
+      refreshSessionRepository.revokeFamilyByTokenHash.mockResolvedValue([
+        currentPayload.jti,
+      ]);
+
+      await authService.logout('access-token', 'refresh-token');
+
+      expect(refreshSessionRepository.revokeFamilyByTokenHash).toHaveBeenCalled();
+      expect(redisService.setBlacklistToken).toHaveBeenCalledWith(
+        'access-token',
+        86400,
       );
+      expect(redisService.setBlacklistToken).toHaveBeenCalledWith(
+        currentPayload.jti,
+        expect.any(Number),
+        'jti',
+      );
+      expect(unitOfWork.runInTransaction).toHaveBeenCalled();
     });
   });
 });

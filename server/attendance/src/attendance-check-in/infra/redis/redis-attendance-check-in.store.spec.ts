@@ -1,6 +1,29 @@
 import { RedisAttendanceCheckInStore } from './redis-attendance-check-in.store';
 
 describe('RedisAttendanceCheckInStore', () => {
+  it('uses the warmed roster marker instead of querying PostgreSQL for an uncached device', async () => {
+    const redis = {
+      get: jest.fn().mockResolvedValue(null),
+      exists: jest.fn().mockResolvedValue(1),
+      set: jest.fn(),
+    };
+    const loadFromDatabase = jest.fn();
+    const store = new RedisAttendanceCheckInStore(redis as never, {} as never);
+
+    await expect(
+      store.getDeviceTrustStatus(24, 'new-device', loadFromDatabase),
+    ).resolves.toBe('UNVERIFIED');
+
+    expect(redis.get).toHaveBeenCalledWith(
+      'attendance:device-trust:24:new-device',
+    );
+    expect(redis.exists).toHaveBeenCalledWith(
+      'attendance:device-trust:24:warmed',
+    );
+    expect(loadFromDatabase).not.toHaveBeenCalled();
+    expect(redis.set).not.toHaveBeenCalled();
+  });
+
   it('creates a Redis-backed attempt and finalizes it for asynchronous persistence', async () => {
     const redis = {
       eval: jest.fn().mockResolvedValueOnce(2).mockResolvedValueOnce(1),

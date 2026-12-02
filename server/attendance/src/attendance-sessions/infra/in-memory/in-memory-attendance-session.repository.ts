@@ -76,6 +76,22 @@ export class InMemoryAttendanceSessionRepository implements IAttendanceSessionRe
     );
   }
 
+  async findUnfinalizedSessionsDueForFlush(
+    cutoff: Date,
+    limit: number,
+  ): Promise<number[]> {
+    return [...this.sessions.values()]
+      .filter(
+        (session) =>
+          (session.status === 'open' || session.status === 'closed') &&
+          session.closeAt <= cutoff &&
+          session.finalizedAt == null,
+      )
+      .sort((left, right) => left.closeAt.getTime() - right.closeAt.getTime())
+      .slice(0, limit)
+      .map((session) => session.id);
+  }
+
   async close(id: number): Promise<AttendanceSession> {
     const current = await this.findById(id);
     if (!current) throw new Error(`AttendanceSession ${id} not found`);

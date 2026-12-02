@@ -6,7 +6,7 @@ describe('AttendanceCheckInService', () => {
   it('rejects stale GPS timestamps before reading attempts or records', async () => {
     const now = Date.now();
     const sessionsService = {
-      findById: jest.fn().mockResolvedValue({
+      findCachedByIdForCheckIn: jest.fn().mockResolvedValue({
         id: 1,
         latitude: 11.95,
         longitude: 108.44,
@@ -20,7 +20,7 @@ describe('AttendanceCheckInService', () => {
       distanceToCenter: jest.fn(),
       validate: jest.fn(),
     };
-    const recordsService = { getBySessionAndUser: jest.fn() };
+    const recordsService = { getBufferedBySessionAndUser: jest.fn() };
     const attemptCheck = { evaluate: jest.fn() };
     const service = new AttendanceCheckInService(
       sessionsService as any,
@@ -56,7 +56,7 @@ describe('AttendanceCheckInService', () => {
     });
 
     expect(attemptCheck.evaluate).not.toHaveBeenCalled();
-    expect(recordsService.getBySessionAndUser).not.toHaveBeenCalled();
+    expect(recordsService.getBufferedBySessionAndUser).not.toHaveBeenCalled();
     expect(validationService.validate).not.toHaveBeenCalled();
   });
 
@@ -76,7 +76,7 @@ describe('AttendanceCheckInService', () => {
     };
 
     const sessionsService = {
-      findById: jest.fn().mockResolvedValue(expiredSession),
+      findCachedByIdForCheckIn: jest.fn().mockResolvedValue(expiredSession),
     };
 
     const validationService = {
@@ -85,7 +85,7 @@ describe('AttendanceCheckInService', () => {
     };
 
     const recordsService = {
-      getBySessionAndUser: jest.fn(),
+      getBufferedBySessionAndUser: jest.fn(),
       markPresent: jest.fn(),
     };
 

@@ -1,4 +1,5 @@
 import { setStored, getStored, deleteStored } from './storage';
+import { isDevToolsEnabled } from './dev-tools';
 
 const DEV_MODE_KEY = 'devMode';
 const MOCK_LOCATION_KEY = 'devMockLocation';
@@ -9,15 +10,25 @@ let devMode = false;
 let mockLocationForced = false;
 
 export function getDevMode() {
-  return devMode;
+  return isDevToolsEnabled() && devMode;
 }
 
 /** Cờ này được đọc lúc dựng payload điểm danh (services/attendance.ts). */
 export function isMockLocationForced() {
-  return mockLocationForced;
+  return isDevToolsEnabled() && mockLocationForced;
 }
 
 export async function restoreDevMode() {
+  if (!isDevToolsEnabled()) {
+    devMode = false;
+    mockLocationForced = false;
+    await Promise.all([
+      deleteStored(DEV_MODE_KEY),
+      deleteStored(MOCK_LOCATION_KEY),
+    ]);
+    return false;
+  }
+
   const [mode, mock] = await Promise.all([
     getStored(DEV_MODE_KEY),
     getStored(MOCK_LOCATION_KEY),
@@ -30,6 +41,11 @@ export async function restoreDevMode() {
 }
 
 export async function setDevMode(enabled: boolean) {
+  if (!isDevToolsEnabled()) {
+    devMode = false;
+    mockLocationForced = false;
+    return;
+  }
   devMode = enabled;
 
   if (!enabled) {
@@ -49,6 +65,10 @@ export async function setDevMode(enabled: boolean) {
  * chối (REJECTED / MOCK_LOCATION) mà không cần app giả lập GPS.
  */
 export async function setMockLocationForced(enabled: boolean) {
+  if (!isDevToolsEnabled()) {
+    mockLocationForced = false;
+    return;
+  }
   mockLocationForced = enabled;
 
   if (enabled) {

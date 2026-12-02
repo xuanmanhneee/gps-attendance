@@ -1,12 +1,32 @@
 import type { ITransactionContext } from '#common/unit-of-work/unit-of-work.interface';
 
+export type RefreshRotationResult =
+  | { status: 'rotated'; accountId: number }
+  | { status: 'reuse-detected'; jtis: string[] }
+  | { status: 'invalid' };
+
 export interface IRefreshSessionRepository {
-  create(accountId: number, tokenHash: string, expiresAt: Date): Promise<void>;
+  create(input: {
+    accountId: number;
+    tokenHash: string;
+    jti: string;
+    familyId: string;
+    expiresAt: Date;
+  }): Promise<void>;
 
   rotate(
-    currentHash: string,
-    nextHash: string,
-    nextExpiresAt: Date,
+    input: {
+      currentHash: string;
+      currentJti: string;
+      nextHash: string;
+      nextJti: string;
+      nextExpiresAt: Date;
+    },
     ctx: ITransactionContext,
-  ): Promise<number | undefined>;
+  ): Promise<RefreshRotationResult>;
+
+  revokeFamilyByTokenHash(
+    tokenHash: string,
+    ctx: ITransactionContext,
+  ): Promise<string[]>;
 }

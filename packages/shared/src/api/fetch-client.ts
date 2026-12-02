@@ -1,4 +1,8 @@
-import type { HttpClient, TokenProvider } from './http-client';
+import type {
+  ConditionalGetResult,
+  HttpClient,
+  TokenProvider,
+} from './http-client';
 import { ApiError, type ApiResponse } from './response';
 
 const API_TIMEOUT = 30000;
@@ -8,10 +12,27 @@ export class FetchHttpClient implements HttpClient {
     private readonly baseUrl: string,
     private readonly getToken?: TokenProvider,
     private readonly onUnauthorized?: () => void,
+    private readonly onServerTime?: (
+      serverTimeMs: number,
+      requestStartedAt: number,
+      responseReceivedAt: number,
+    ) => void,
   ) {}
 
   async get<T>(path: string): Promise<T> {
     return this.request<T>(path, { method: 'GET' });
+  }
+
+  async getConditional<T>(
+    path: string,
+    etag?: string | null,
+  ): Promise<ConditionalGetResult<T>> {
+    const headers = etag ? { 'If-None-Match': etag } : undefined;
+    return this.requestWithMetadata<T>(
+      path,
+      { method: 'GET', headers },
+      true,
+    );
   }
 
   async post<T>(path: string, body?: unknown): Promise<T> {
@@ -40,6 +61,18 @@ export class FetchHttpClient implements HttpClient {
   }
 
   private async request<T>(path: string, options: RequestInit): Promise<T> {
+    const result = await this.requestWithMetadata<T>(path, options, false);
+    if (result.notModified) {
+      throw new Error('Unexpected 304 response for a non-conditional request');
+    }
+    return result.data;
+  }
+
+  private async requestWithMetadata<T>(
+    path: string,
+    options: RequestInit,
+    allowNotModified: boolean,
+  ): Promise<ConditionalGetResult<T>> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'ngrok-skip-browser-warning': 'true',
@@ -52,6 +85,7 @@ export class FetchHttpClient implements HttpClient {
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), API_TIMEOUT);
+    const requestStartedAt = Date.now();
 
     try {
       const response = await fetch(`${this.baseUrl}${path}`, {
@@ -59,6 +93,23 @@ export class FetchHttpClient implements HttpClient {
         headers,
         signal: controller.signal,
       });
+      const responseReceivedAt = Date.now();
+      const serverDate = response.headers.get('date');
+      if (serverDate) {
+        const serverTimeMs = Date.parse(serverDate);
+        if (Number.isFinite(serverTimeMs)) {
+          this.onServerTime?.(
+            serverTimeMs,
+            requestStartedAt,
+            responseReceivedAt,
+          );
+        }
+      }
+
+      const responseEtag = response.headers.get('etag');
+      if (allowNotModified && response.status === 304) {
+        return { notModified: true, etag: responseEtag, data: null };
+      }
 
       const result = (await response
         .json()
@@ -76,7 +127,7 @@ export class FetchHttpClient implements HttpClient {
         throw new Error(`API request failed: ${response.status}`);
       }
 
-      return result.data;
+      return { notModified: false, etag: responseEtag, data: result.data };
     } finally {
       clearTimeout(timeout);
     }

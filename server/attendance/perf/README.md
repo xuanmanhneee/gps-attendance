@@ -13,11 +13,11 @@ docker compose -f docker-compose.perf.yml run --rm --no-deps verify
 docker compose -f docker-compose.perf.yml stats
 ```
 
-Lệnh `prepare` tái sử dụng các tài khoản/người dùng có tiền tố `LOAD`, tạo phiên học mở và roster trong Redis, lên lịch flush cho từng phiên, rồi lưu token kiểm thử vào Docker volume riêng. Mặc định tạo một phiên; `LOAD_SESSIONS` cho phép chia sinh viên đều vào nhiều phiên (ví dụ 1.200 sinh viên, 20 phiên, 60 sinh viên/phiên). Số người dùng phải chia hết cho số phiên. Lệnh bỏ qua API tạo phiên/roster để phép đo tập trung vào hot path check-in; hãy kiểm thử riêng hai luồng chuẩn bị đó.
+Lệnh `prepare` tái sử dụng các tài khoản/người dùng có tiền tố `LOAD`, tạo fixture IntegrationClient cùng phiên học/roster trong Redis, lên lịch flush cho từng phiên, rồi lưu token kiểm thử vào Docker volume riêng. Phiên fixture có `externalId` để verify kiểm tra cả `finalizedAt` và webhook outbox. URL webhook fixture trỏ tới loopback port 9 để không phát request ra dịch vụ bên ngoài. Mặc định tạo một phiên; `LOAD_SESSIONS` cho phép chia sinh viên đều vào nhiều phiên (ví dụ 1.200 sinh viên, 20 phiên, 60 sinh viên/phiên). Số người dùng phải chia hết cho số phiên. Lệnh bỏ qua API tạo phiên/roster để phép đo tập trung vào hot path check-in; hãy kiểm thử riêng hai luồng chuẩn bị đó.
 
 Các lượt thử điểm danh (attempt), kết quả xác thực integrity, sự kiện lịch sử (history) và nhật ký kiểm toán (audit) được lưu trữ bất đồng bộ bởi worker hỗ trợ Redis của từng API theo các lô idempotent. Lệnh `verify` đợi tối đa 180 giây (có thể cấu hình qua `VERIFY_TIMEOUT_MS`) để queue được ghi hết; với `VERIFY_PHASE=after-flush`, script cũng chờ buffer rỗng và đủ attendance records trong PostgreSQL.
 
-Dữ liệu phiên và mốc định vị GPS mới nhất của giảng viên được đọc từ Redis trên hot path; bước tạo phiên sẽ nạp trước dữ liệu vào bộ nhớ đệm (cache), việc đóng hoặc hủy phiên sẽ làm mới cache, và mỗi lần giảng viên xác thực vị trí thành công mới sẽ cập nhật bản ghi cache tương ứng. Nginx perf dùng `worker_connections 4096`, upstream keepalive với tối đa 10.000 request mỗi kết nối và `proxy_buffering off` cho API JSON.
+Dữ liệu phiên và mốc định vị GPS mới nhất của giảng viên được đọc từ Redis trên hot path. Khi tạo phiên, hệ thống nạp context, tọa độ geofence/Dual-Anchor, anchor âm ban đầu và trạng thái `RegisteredDevice`; một job pre-warm chạy lại tại `openAt - 5 phút` (hoặc ngay lập tức nếu phiên đã mở). Context/anchor dùng TTL dựa trên `closeAt + reviewWindow + 10 phút` và tối thiểu 1 giờ; trạng thái device trust dùng TTL 2 giờ, kèm marker roster để cache miss được coi là `UNVERIFIED` thay vì truy vấn PostgreSQL. Check-in chỉ đọc session/attendance record từ Redis và fail-closed nếu session context không có trong cache. Nginx perf dùng `worker_connections 4096`, upstream keepalive với tối đa 10.000 request mỗi kết nối và `proxy_buffering off` cho API JSON.
 
 Bài kiểm thử mặc định khởi tạo chính xác 1.200 VUs, giữ mỗi VU ở rào chắn bắt đầu 2 giây, sau đó gửi một yêu cầu check-in cho mỗi VU để tạo burst đồng thời. Số lượng fixture và `LOAD_VUS` phải khớp nhau; với bài kiểm tra nhỏ hơn, đặt cả `LOAD_USERS` và `LOAD_VUS` cùng một giá trị. Khi fixture có nhiều hơn một phiên, k6 đồng thời chạy một trình duyệt giảng viên giả lập cho mỗi phiên; mỗi trình duyệt gọi endpoint trạng thái Redis sau mỗi 5 giây trong 60 giây. Endpoint chỉ đọc session context từ Redis cache và trạng thái từ Redis attendance buffer; cache miss trả HTTP 503 thay vì truy vấn PostgreSQL. Endpoint yêu cầu JWT cùng quyền sở hữu phiên. Các ngưỡng check-in là 0 yêu cầu HTTP thất bại, 100% kiểm tra thành công và p95 dưới 50 ms (`PERF_P95_MS` có thể cấu hình theo SLA đã thống nhất).
 
@@ -31,16 +31,56 @@ docker compose -f docker-compose.perf.yml run --rm --no-deps `
   load
 ```
 
-Kết quả k6 có metric riêng `lecturer_poll_duration_ms` để tách p95 polling khỏi p95 check-in. Mặc dù lệnh k6 gọi API trực tiếp, `SessionDetailPage` của dashboard cũng cần được kiểm tra trên browser; `getLiveSnapshot` dùng GET fresh để không bị cache GET 30 giây che các lần cập nhật 5 giây.
+Kết quả k6 có metric riêng `lecturer_poll_duration_ms` để tách p95 polling khỏi p95 check-in. Live snapshot dùng version counter Redis và `ETag: "v{version}"`; khi `If-None-Match` khớp, API trả `304` trước khi đọc toàn bộ hash. `SessionDetailPage` gửi ETag ở các lần poll 5 giây tiếp theo và giữ nguyên roster khi nhận `304`.
 
-### Kịch bản mixed outcome, retry và lecturer review
-
-Script `check-in-mixed.js` yêu cầu đúng một session và mô phỏng 75% vị trí hợp lệ, 15% vùng biên, 5% ngoài geofence và 5% mock GPS. Hai nhóm cuối gửi tổng cộng bốn check-in mỗi người; một poller organizer xác thực vị trí và duyệt một phần attempt `REVIEW`. `LOAD_VUS` phải bằng `LOAD_USERS`.
+Để nghiệm thu hot path zero-DB bằng 1.000 VU, chuẩn bị fixture đúng 1.000 sinh viên rồi chạy kịch bản riêng `burst.js`. Lệnh `verify` kiểm tra bộ đếm Redis toàn cục `attendance:check-in:database-reads`, bao gồm các nhánh fallback của lecturer anchor và `RegisteredDevice`; kết quả bắt buộc bằng 0:
 
 ```powershell
 docker compose -f docker-compose.perf.yml run --rm `
   -e LOAD_USERS=1000 `
   -e LOAD_SESSIONS=1 `
+  prepare
+docker compose -f docker-compose.perf.yml up -d --scale backend=3 backend load-balancer
+docker compose -f docker-compose.perf.yml run --rm --no-deps `
+  -e API_URL=http://load-balancer `
+  -e LOAD_VUS=1000 `
+  --entrypoint k6 load run /scripts/burst.js
+docker compose -f docker-compose.perf.yml run --rm --no-deps verify
+```
+
+`prepare-load.ts` đặt lại bộ đếm trước burst, nạp trước session context/lecturer anchor, roster buffer/version, trust status cho thiết bị kiểm thử và marker cho toàn bộ sinh viên. `verify-load.ts` thất bại nếu quan sát bất kỳ lượt đọc fallback PostgreSQL nào phát sinh từ check-in. Để có báo cáo kết quả benchmark thực tế, lưu output p50/p95 của k6 cùng kết quả `checkInDatabaseReads`; build và unit test không thay thế lượt chạy benchmark này.
+
+Kết quả burst cục bộ ngày 2026-12-02: 1.000 VU, 3 replica API (2 CPU / 1 GB mỗi replica), PostgreSQL (1,5 CPU / 1.536 MB) và Redis (1 CPU / 512 MB). Cả 1.000 check-in được chấp nhận, không có lỗi HTTP; `verify` ghi nhận `checkInDatabaseReads=0`, `bufferPresent=1000`, `persistedAttempts=1000` và chưa có attendance record trong PostgreSQL ở giai đoạn `before-flush`. `server_request_ms` đạt p50 **29,87 ms**, p95 **117,18 ms**, dưới mục tiêu nội bộ 250 ms. Thời gian HTTP phía k6 đạt p50 **811,99 ms**, p95 **1,64 s** nên ngưỡng HTTP 250 ms vẫn bị vượt; số này bao gồm chờ/điều phối dưới burst và không đồng nghĩa với thời gian xử lý nội bộ của API. Khi giới hạn API xuống 1 CPU/replica, `server_request_ms` p95 tăng lên **313,31 ms**, cho thấy kết quả phụ thuộc đáng kể vào phân bổ CPU.
+
+#### Đối chứng Fastify + Redis Pipeline (2026-12-02)
+
+Lượt đo dùng 1.000 VU, 3 replica API (2 CPU / 1 GB mỗi replica), PostgreSQL (1,5 CPU / 1.536 MB), Redis (1 CPU / 512 MB), review window 10 giây. Fixture cuối có thời lượng phiên 3 phút để còn đủ cửa sổ xác minh trước và sau flush; tải check-in vẫn giữ nguyên 1.000 VU.
+
+| Chỉ số | Express baseline | Fastify + Pipeline | Thay đổi |
+|---|---:|---:|---:|
+| `server_request_ms` p50 | 29,87 ms | 31,27 ms | +4,7% |
+| `server_request_ms` p95 | 117,18 ms | 98,21 ms | -16,2% |
+| HTTP phía k6 p95 | 1,64 s | 1,97 s | +20,1% |
+| Check-in HTTP lỗi | 0% | 0% (0/1.000) | Không đổi |
+
+`server_request_ms` p95 giảm so với Express nhưng vẫn cao hơn mục tiêu 60–75 ms; ngưỡng k6 `p(95)<50` cũng không đạt vì `http_req_duration` p95 là 1,97 giây. Toàn bộ 1.000 check-in và các kiểm tra chức năng đều thành công. CPU cao nhất được lấy mẫu bằng `docker stats` trong lượt burst: backend-1 **14,39%** / **278,8 MiB**, backend-2 **13,75%** / **218,2 MiB**, backend-3 **129,51%** / **265 MiB**. Phần trăm CPU của Docker tính theo một lõi; mức cao nhất tương đương khoảng 1,30 lõi, tức 65% giới hạn 2 CPU. Không có số đo CPU Express tương đương được lưu nên chưa thể kết luận tỷ lệ giảm CPU.
+
+| Pha xác minh | Buffer Redis | PostgreSQL | Attempt đã lưu | Pending / queued | Finalized / webhook | DB reads từ check-in | Bản ghi trùng |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `before-flush` | 1.000 present | 0 | 1.000 | 0 / 0 | 0 / 0 | 0 | 0 |
+| `after-flush` | 0 | 1.000 present | 1.000 | 0 / 0 | 1 / 1 (1.000 dòng webhook) | 0 | 0 |
+
+Kết quả xác nhận integrity và Zero-DB, nhưng chưa đạt mục tiêu latency p95 nêu trên. k6 trả mã thoát 99 do ngưỡng HTTP p95 `<50 ms` bị vượt; tỷ lệ lỗi HTTP vẫn là 0% và `check_in accepted` đạt 100%.
+
+### Kịch bản mixed outcome, retry và lecturer review
+
+Script `check-in-mixed.js` yêu cầu đúng một session và mô phỏng 75% vị trí hợp lệ, 15% vùng biên, 5% ngoài geofence và 5% mock GPS. Hai nhóm cuối gửi tổng cộng bốn check-in mỗi người; một poller organizer xác thực vị trí và duyệt một phần attempt `REVIEW`. `LOAD_VUS` phải bằng `LOAD_USERS`; `LOAD_SCENARIO=mixed` chọn bán kính 25m và mốc giảng viên 25m cho fixture.
+
+```powershell
+docker compose -f docker-compose.perf.yml run --rm `
+  -e LOAD_USERS=1000 `
+  -e LOAD_SESSIONS=1 `
+  -e LOAD_SCENARIO=mixed `
   -e LOAD_SESSION_MINUTES=2 `
   -e LOAD_REVIEW_WINDOW_SECONDS=15 `
   -e LOAD_SESSION_RADIUS=25 `
@@ -65,6 +105,33 @@ docker compose -f docker-compose.perf.yml run --rm --no-deps `
 Fixture radii place the boundary cohort 20 m from the session/verified lecturer anchor; the out-of-range cohort is 50 m away. k6 checks the `REVIEW` reasons (`UNCERTAIN_BOUNDARY` and `NEAR_LECTURER`), the out-of-range/mock rejection reasons, and `TOO_MANY_ATTEMPTS` on each fourth retry. `VERIFY_SCENARIO=mixed` checks attempt, history, audit, integrity, Redis buffer and PostgreSQL record counts. Expected after-flush counts for 1,000 users are `APPROVED=800`, `REVIEW=100`, `REJECTED=400`, `postgres=1000` (`800 present`, `200 absent`), `buffer=0`, pending/queued attempts 0 and no duplicates.
 
 The current data model stores `REVIEW` on `AttendanceAttempt`, not `AttendanceRecord`. Reviews use `POST /v0/attendance-sessions/:id/attempts/:attemptId/review` and a Prisma transaction; this test does not exercise `RESOLVE_REVIEW_SCRIPT`. A local Windows/Docker run produced 1,300/1,300 check-in requests, 50/50 approvals and 1,351/1,351 checks with 0% HTTP errors; check-in p95 was 2.09 s and review p95 35.4 ms. This script reports latency but does not gate it, and the measured check-in p95 remains above the 250 ms intermediate and 50 ms final targets. If the default Compose DNS name or host port is unavailable, set `API_URL` to the reachable load-balancer address in the isolated perf network.
+
+### Chọn các bài kiểm thử k6
+
+| Tệp | Mục tiêu |
+|---|---|
+| `burst.js` / `check-in.js` | Gửi một check-in đồng thời trên mỗi VU |
+| `rate.js` | Duy trì arrival rate cố định; cần đủ user duy nhất cho toàn bộ iteration |
+| `check-in-race.js` | Kiểm tra hai user dùng chung device và hai request cùng user |
+| `read.js` | Đo API đọc session bằng token organizer |
+| `roster.js` | Đo live snapshot và xác nhận đủ số dòng roster trong Redis |
+| `check-in-mixed.js` | Dual-Anchor, VALID/REVIEW/REJECTED, retry storm và duyệt REVIEW |
+
+Ví dụ chạy các bài đọc/rate; `--entrypoint k6` chọn tệp mà không cần đổi compose:
+
+```powershell
+docker compose -f docker-compose.perf.yml run --rm --no-deps `
+  -e LOAD_VUS=1000 -e RATE_PER_SEC=100 -e RATE_DURATION_SECONDS=10 `
+  --entrypoint k6 load run /scripts/rate.js
+docker compose -f docker-compose.perf.yml run --rm --no-deps `
+  -e READ_VUS=100 -e LOAD_DURATION=30s `
+  --entrypoint k6 load run /scripts/read.js
+docker compose -f docker-compose.perf.yml run --rm --no-deps `
+  -e ROSTER_VUS=5 -e LOAD_DURATION=30s `
+  --entrypoint k6 load run /scripts/roster.js
+```
+
+Sau khi flush, `verify-load.ts` xác nhận mỗi phiên tích hợp có đúng một outbox delivery và webhook payload chứa toàn bộ roster. Việc webhook thực sự tới đích và HMAC được kiểm chứng bằng unit test của `WebhookOutboxWorker`; fixture perf không gửi request ra ngoài máy.
 
 Để chạy kịch bản đa phiên 20 lớp × 60 sinh viên, đồng thời mô phỏng 20 trình duyệt giảng viên:
 
@@ -100,7 +167,7 @@ docker compose -f docker-compose.perf.yml run --rm `
   --no-deps verify
 ```
 
-Bước xác minh `before-flush` yêu cầu tất cả sinh viên phải có bản ghi `present` trong Redis và chưa có bản ghi nào trong PostgreSQL. Bước `after-flush` yêu cầu tất cả sinh viên phải có bản ghi `present` trong PostgreSQL, bộ đệm Redis rỗng và không có attendance record trùng `userId`. Mỗi lần chạy kiểm thử cần một lần gọi `prepare` mới. Override review window chỉ thay đổi thời điểm job của perf fixture; không thay đổi cửa sổ review 24 giờ của luồng tạo phiên thông thường.
+Bước xác minh `before-flush` của kịch bản chuẩn yêu cầu tất cả sinh viên phải có bản ghi `present` trong Redis và chưa có bản ghi nào trong PostgreSQL. Riêng kịch bản mixed, duyệt `REVIEW` ghi attendance record ngay trong transaction; với 1.000 sinh viên và 50 lượt duyệt, kết quả trước flush dự kiến là `buffer=1000` (`750 present`, `250 absent`) và `postgres=50` (`50 present`). Sau flush, `after-flush` yêu cầu đủ 1.000 record trong PostgreSQL (`800 present`, `200 absent`), buffer rỗng và không có attendance record trùng `userId`. Mỗi lần chạy kiểm thử cần một lần gọi `prepare` mới. Override review window chỉ thay đổi thời điểm job của perf fixture; không thay đổi cửa sổ review 24 giờ của luồng tạo phiên thông thường.
 
 Để kiểm tra trường hợp hai người dùng đồng thời dùng chung một thiết bị và hai yêu cầu đồng thời từ một người dùng, hãy chuẩn bị một fixture riêng với ít nhất ba người dùng, sau đó chạy:
 

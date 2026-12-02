@@ -11,7 +11,10 @@ import {
   removeToken,
   saveSession,
 } from '../services/token-storage';
-import { saveToken as saveInMemoryToken } from '../services/token';
+import {
+  removeToken as removeInMemoryToken,
+  saveToken as saveInMemoryToken,
+} from '../services/token';
 
 export interface User {
   id: number;
@@ -70,6 +73,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
+  const [refreshToken, setRefreshToken] = useState<string | null>(null);
   const [lastLoginAt, setLastLoginAt] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -82,14 +86,17 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     try {
       const session = await getSession();
       const savedToken = session.accessToken;
+      const savedRefreshToken = session.refreshToken;
       const savedUser = session.user as User | null;
       const savedLastLoginAt = session.lastLoginAt;
 
       if (session.rememberLogin && savedToken && savedUser && !isTokenExpired(savedToken)) {
         setToken(savedToken);
+        setRefreshToken(savedRefreshToken);
         setUser(savedUser);
         await saveInMemoryToken(savedToken);
       } else if (savedToken || savedUser) {
+        setRefreshToken(null);
         await removeToken();
       }
 
@@ -127,6 +134,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
         setUser(userData);
         setToken(accessToken);
+        setRefreshToken(refreshToken);
         setLastLoginAt(loginAt);
 
         // Save to persistent storage and in-memory token
@@ -145,14 +153,24 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const logout = async () => {
     try {
-      if (token) {
-        await AuthAPI.logout(token).catch(() => {});
+      if (token || refreshToken) {
+        await AuthAPI.logout(
+          token ?? undefined,
+          refreshToken ?? undefined,
+        ).catch((error) => {
+          console.error('Failed to revoke the server auth session:', error);
+        });
       }
     } finally {
       setUser(null);
       setToken(null);
+      setRefreshToken(null);
       setLastLoginAt(null);
-      await removeToken();
+      try {
+        await removeToken();
+      } finally {
+        await removeInMemoryToken();
+      }
     }
   };
 

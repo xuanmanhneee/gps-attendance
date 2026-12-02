@@ -5,6 +5,8 @@ import {
 } from '@gps-attendance/shared';
 import { AttendanceRecord } from '../attendance-record.model';
 import {
+  AttendanceStatusOverrideInput,
+  BufferedAttendanceStatusOverrideInput,
   CreateAttendanceHistoryEventInput,
   IAttendanceRecordRepository,
 } from '../attendance-record.repository';
@@ -54,6 +56,44 @@ export class MockAttendanceRecordRepository
     await Promise.all(records.map((record) => this.upsertRecord(record)));
   }
 
+  async upsertRecordsAndFinalize(
+    _sessionId: number,
+    records: Omit<AttendanceRecord, 'updatedAt'>[],
+  ): Promise<void> {
+    await this.upsertRecords(records);
+  }
+
+  async overridePersistedStatus(
+    input: AttendanceStatusOverrideInput,
+  ): Promise<AttendanceRecord | null> {
+    const record = await this.getRecord(input.sessionId, input.userId);
+    if (!record) return null;
+    const previousStatus = record.status;
+    Object.assign(record, {
+      status: input.status,
+      updateBy: input.actorId,
+      updatedAt: new Date(),
+    });
+    await this.recordBufferedStatusOverride({
+      ...input,
+      previousStatus,
+    });
+    return { ...record };
+  }
+
+  async recordBufferedStatusOverride(
+    input: BufferedAttendanceStatusOverrideInput,
+  ): Promise<void> {
+    await this.createHistoryEvent({
+      sessionId: input.sessionId,
+      userId: input.userId,
+      actorId: input.actorId,
+      eventType: 'RECORD_UPDATED',
+      status: input.status,
+      note: input.reason,
+    });
+  }
+
   async findByUser(userId: number): Promise<AttendanceRecord[]> {
     return this.records.filter((r) => r.userId === userId);
   }
@@ -70,6 +110,7 @@ export class MockAttendanceRecordRepository
       event: {
         id: this.historyEvents.length + 1,
         sessionId: event.sessionId,
+        userId: event.userId,
         sessionTitle: `Session ${event.sessionId}`,
         eventType: event.eventType,
         status: event.status ?? null,

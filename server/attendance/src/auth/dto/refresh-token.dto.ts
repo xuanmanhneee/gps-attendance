@@ -6,6 +6,6 @@ export class RefreshTokenDto implements RefreshRequest {
   @ApiProperty()
   @IsString()
   @IsNotEmpty()
-  @MaxLength(128)
+  @MaxLength(4096)
   refreshToken!: string;
 }

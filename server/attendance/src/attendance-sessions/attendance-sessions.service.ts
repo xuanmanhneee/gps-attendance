@@ -6,17 +6,27 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnModuleInit,
   Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { AttendanceSessionErrorCode, SessionStatus } from '@gps-attendance/shared';
+import {
+  AttendanceSessionErrorCode,
+  type AttendanceStatus,
+  SessionStatus,
+} from '@gps-attendance/shared';
 
 import { AttendanceRecordsService } from '../attendance-record/attendance-records.service';
 import { PrismaService } from '../common/database/prisma.service';
-import { AttendanceSession } from './attendance-session.model';
+import { UserFilterService } from '../users/user-filter.service';
+import {
+  AttendanceSession,
+  CreateIntegrationAttendanceSessionInput,
+} from './attendance-session.model';
 import { IAttendanceSessionRepository } from './attendance-session.repository';
 import { ATTENDANCE_SESSION_REPOSITORY } from './attendance-session.token';
 import { CreateAttendanceSessionDto } from './dto/create-attendance-session.dto';
+import { UpdateAttendanceSessionDto } from './dto/update-attendance-session.dto';
 import { JOB_SCHEDULER } from '../job-scheduler/job-scheduler.token';
 import { IJobScheduler } from '../job-scheduler/job-scheduler.interface';
 import { REVIEW_RESOLUTION_WINDOW_MS } from '../attendance-record/attendance-review.constants';
@@ -24,32 +34,47 @@ import { RedisService } from '../redis/redis.service';
 import {
   attendanceSessionCacheKey,
   lecturerVerificationCacheKey,
+  checkInDatabaseReadCountKey,
+  NO_LECTURER_VERIFICATION,
+  parseLecturerVerification,
+  serializeLecturerVerification,
 } from './attendance-session-cache';
+import { criteriaKeyFor } from './attendance-session-keys';
+import type { UserFilterCriteria } from '@gps-attendance/shared';
+import {
+  DEVICE_TRUST_CACHE_TTL_SECONDS,
+  deviceTrustCacheKey,
+  deviceTrustWarmCacheKey,
+} from '../device-trust/device-trust-cache';
 
 const SESSION_FLUSH_JOB = 'attendance-session.flush';
-const SESSION_CACHE_TTL_SECONDS = 86_400;
-const LECTURER_VERIFICATION_CACHE_TTL_SECONDS = 300;
+const SESSION_PREWARM_JOB = 'attendance-session.prewarm';
+const SESSION_PREWARM_LEAD_MS = 5 * 60_000;
 const sessionFlushJobId = (sessionId: number) =>
   `attendance-session:flush:${sessionId}`;
+const sessionPrewarmJobId = (sessionId: number) =>
+  `attendance-session:prewarm:${sessionId}`;
 
 const UPDATE_LATEST_LECTURER_VERIFICATION_SCRIPT = `
 local raw = redis.call('GET', KEYS[1])
-local next = cjson.decode(ARGV[1])
 if not raw then
-  redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+  redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
   return 1
 end
-local current = cjson.decode(raw)
-if current.verifiedAt == nil or current.verifiedAt == cjson.null or
-   next.verifiedAt > current.verifiedAt then
-  redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+if not string.find(raw, '|', 1, true) then
+  redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
+  return 1
+end
+local currentVerifiedAt = string.match(raw, '[^|]+$')
+if currentVerifiedAt == '-' or ARGV[2] > currentVerifiedAt then
+  redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
   return 1
 end
 return 0
 `;
 
 @Injectable()
-export class AttendanceSessionsService {
+export class AttendanceSessionsService implements OnModuleInit {
   private readonly logger = new Logger(AttendanceSessionsService.name);
 
   constructor(
@@ -59,8 +84,16 @@ export class AttendanceSessionsService {
     private readonly prisma: PrismaService,
     @Inject(JOB_SCHEDULER)
     private readonly jobScheduler: IJobScheduler,
+    private readonly userFilterService: UserFilterService,
     @Optional() private readonly redisService?: RedisService,
   ) {}
+
+  onModuleInit(): void {
+    this.jobScheduler.onJob<{ sessionId: number }>(
+      SESSION_PREWARM_JOB,
+      ({ sessionId }) => this.prewarmSessionContext(sessionId),
+    );
+  }
 
   async create(
     dto: CreateAttendanceSessionDto,
@@ -77,8 +110,13 @@ export class AttendanceSessionsService {
     }
 
     const resolved = await this.resolveSessionContext(dto, createdBy, creatorRole);
+    const userIds = await this.userFilterService.resolveUserIds(
+      dto.participantCriteria,
+      resolved.userIds,
+    );
     const session = await this.attendanceSessionRepository.createWithRecords({
       title: dto.title,
+      participantCriteria: dto.participantCriteria ?? null,
       latitude: resolved.latitude,
       longitude: resolved.longitude,
       radius: resolved.radius,
@@ -92,21 +130,63 @@ export class AttendanceSessionsService {
       openAt,
       closeAt,
       createdBy,
-    }, resolved.userIds);
+    }, userIds);
 
+    return this.completeCreation(session, userIds);
+  }
+
+  async createIntegrationSession(
+    input: CreateIntegrationAttendanceSessionInput,
+  ): Promise<AttendanceSession> {
+    if (input.closeAt <= input.openAt) {
+      throw new BadRequestException({
+        code: AttendanceSessionErrorCode.INVALID_TIME_RANGE,
+        message: 'Thời gian đóng session phải sau thời gian mở',
+      });
+    }
+
+    const session = await this.attendanceSessionRepository.createWithRecords(
+      {
+        title: input.title,
+        latitude: input.latitude,
+        longitude: input.longitude,
+        radius: input.radius,
+        openAt: input.openAt,
+        closeAt: input.closeAt,
+        createdBy: input.createdBy,
+        integrationClientId: input.integrationClientId,
+        externalId: input.externalId,
+        locationSource: 'MANUAL',
+      },
+      input.userIds,
+    );
+
+    return this.completeCreation(session, input.userIds);
+  }
+
+  private async completeCreation(
+    session: AttendanceSession,
+    userIds: number[],
+  ): Promise<AttendanceSession> {
     await this.attendanceRecordsService.initializeBufferForSession(
       session.id,
-      resolved.userIds,
+      userIds,
+    );
+    await this.jobScheduler.schedule(
+      SESSION_PREWARM_JOB,
+      new Date(Math.max(Date.now(), session.openAt.getTime() - SESSION_PREWARM_LEAD_MS)),
+      { sessionId: session.id },
+      sessionPrewarmJobId(session.id),
     );
     await this.jobScheduler.schedule(
       SESSION_FLUSH_JOB,
-      new Date(closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS),
+      new Date(session.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS),
       { sessionId: session.id },
       sessionFlushJobId(session.id),
     );
 
     const result = this.withComputedStatus(session);
-    await this.cacheSession(result);
+    await this.cacheSession(result, userIds);
     return result;
   }
 
@@ -257,31 +337,73 @@ export class AttendanceSessionsService {
     if (!session) {
       throw new NotFoundException(`Không tìm thấy session id=${id}`);
     }
-    if (this.redisService) {
-      await this.redisService.set(
-        attendanceSessionCacheKey(id),
-        JSON.stringify(session),
-        { ttlSec: SESSION_CACHE_TTL_SECONDS, ifNotExists: true },
-      );
-    }
+    await this.cacheSession(session);
     return this.withComputedStatus(session);
   }
 
-  async findLatestLecturerVerification(sessionId: number): Promise<{
+  async findCachedByIdForCheckIn(
+    id: number,
+    cachedContext?: string | null,
+  ): Promise<AttendanceSession> {
+    const cached = cachedContext === undefined
+      ? await this.getCachedSession(id)
+      : await this.parseCachedSession(id, cachedContext);
+    if (!cached) {
+      throw new ServiceUnavailableException({
+        code: 'ATTENDANCE_SESSION_CONTEXT_UNAVAILABLE',
+        message: 'Session context is unavailable in Redis; retry shortly.',
+      });
+    }
+    return this.withComputedStatus(cached);
+  }
+
+  async recordCheckInDatabaseRead(): Promise<void> {
+    await this.redisService?.incr(checkInDatabaseReadCountKey);
+  }
+
+  async getParticipantCriteria(
+    id: number,
+  ): Promise<UserFilterCriteria | null> {
+    if (this.redisService) {
+      const cached = await this.redisService.get(criteriaKeyFor(id));
+      if (cached) {
+        try {
+          return JSON.parse(cached) as UserFilterCriteria;
+        } catch {
+          await this.redisService.del(criteriaKeyFor(id));
+        }
+      }
+    }
+
+    const session = await this.attendanceSessionRepository.findById(id);
+    if (!session?.participantCriteria) return null;
+    if (this.redisService) {
+      await this.redisService.set(
+        criteriaKeyFor(id),
+        JSON.stringify(session.participantCriteria),
+        { ttlSec: this.sessionCacheTtlSeconds(session.closeAt) },
+      );
+    }
+    return session.participantCriteria;
+  }
+
+  async findLatestLecturerVerification(
+    sessionId: number,
+    preloadedCache?: { raw: string | null },
+  ): Promise<{
     latitude: number;
     longitude: number;
     accuracy: number;
     verifiedAt: Date;
   } | null> {
-    if (this.redisService) {
-      const cached = await this.redisService.get(
-        lecturerVerificationCacheKey(sessionId),
-      );
-      if (cached !== null) {
-        return this.parseLecturerVerification(cached);
-      }
+    const cached = preloadedCache
+      ? preloadedCache.raw
+      : await this.redisService?.get(lecturerVerificationCacheKey(sessionId));
+    if (cached !== null && cached !== undefined) {
+      return parseLecturerVerification(cached);
     }
 
+    await this.recordCheckInDatabaseRead();
     const verification = await this.prisma.lecturerLocationVerification.findFirst({
       where: { sessionId, status: 'PASS' },
       orderBy: { createdAt: 'desc' },
@@ -295,10 +417,14 @@ export class AttendanceSessionsService {
         }
       : null;
     if (this.redisService) {
+      const session = await this.getCachedSession(sessionId);
+      const ttlSec = session
+        ? this.sessionCacheTtlSeconds(session.closeAt)
+        : 3600;
       await this.redisService.set(
         lecturerVerificationCacheKey(sessionId),
-        JSON.stringify(result ?? { verifiedAt: null }),
-        { ttlSec: LECTURER_VERIFICATION_CACHE_TTL_SECONDS, ifNotExists: true },
+        serializeLecturerVerification(result),
+        { ttlSec, ifNotExists: true },
       );
     }
     return result;
@@ -312,17 +438,21 @@ export class AttendanceSessionsService {
       accuracy: number;
       verifiedAt: Date;
     },
+    closeAt?: Date,
   ): Promise<void> {
     if (!this.redisService) return;
+    const ttlSec = closeAt
+      ? this.sessionCacheTtlSeconds(closeAt)
+      : Math.max(3600, await this.redisService.ttl(
+          attendanceSessionCacheKey(sessionId),
+        ));
     await this.redisService.eval(
       UPDATE_LATEST_LECTURER_VERIFICATION_SCRIPT,
       [lecturerVerificationCacheKey(sessionId)],
       [
-        JSON.stringify({
-          ...verification,
-          verifiedAt: verification.verifiedAt.toISOString(),
-        }),
-        String(LECTURER_VERIFICATION_CACHE_TTL_SECONDS),
+        serializeLecturerVerification(verification),
+        verification.verifiedAt.toISOString(),
+        String(ttlSec),
       ],
     );
   }
@@ -414,11 +544,51 @@ export class AttendanceSessionsService {
     }
 
     await this.jobScheduler.cancel(sessionFlushJobId(id));
+    await this.jobScheduler.cancel(sessionPrewarmJobId(id));
     await this.attendanceSessionRepository.delete(id);
     if (this.redisService) {
       await this.redisService.del(attendanceSessionCacheKey(id));
       await this.redisService.del(lecturerVerificationCacheKey(id));
+      await this.redisService.del(criteriaKeyFor(id));
     }
+  }
+
+  async overrideRecordStatus(
+    sessionId: number,
+    userId: number,
+    status: AttendanceStatus,
+    reason: string,
+    actor: { userId: number; role: string },
+  ): Promise<void> {
+    const session = await this.attendanceSessionRepository.findById(sessionId);
+    if (!session) {
+      throw new NotFoundException({
+        code: AttendanceSessionErrorCode.NOT_FOUND,
+        message: `Không tìm thấy session id=${sessionId}`,
+      });
+    }
+
+    if (actor.role !== 'admin' && session.createdBy !== actor.userId) {
+      throw new ForbiddenException({
+        code: AttendanceSessionErrorCode.FORBIDDEN,
+        message: 'Bạn không có quyền cập nhật điểm danh của phiên này',
+      });
+    }
+
+    const normalizedReason = reason.trim();
+    if (normalizedReason.length < 5 || normalizedReason.length > 500) {
+      throw new BadRequestException(
+        'Lý do cập nhật trạng thái phải dài từ 5 đến 500 ký tự.',
+      );
+    }
+
+    await this.attendanceRecordsService.overrideStatus(
+      sessionId,
+      userId,
+      status,
+      actor.userId,
+      normalizedReason,
+    );
   }
 
   async findByIds(ids: number[]): Promise<AttendanceSession[]> {
@@ -444,11 +614,118 @@ export class AttendanceSessionsService {
     }
 
     const updated = await this.attendanceSessionRepository.close(id);
+    await this.jobScheduler.cancel(sessionPrewarmJobId(id));
     await this.jobScheduler.schedule(
       SESSION_FLUSH_JOB,
       new Date(
         updated.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS,
       ),
+      { sessionId: id },
+      sessionFlushJobId(id),
+    );
+    const result = this.withComputedStatus(updated);
+    await this.cacheSession(result);
+    return result;
+  }
+
+  async update(
+    id: number,
+    dto: UpdateAttendanceSessionDto,
+    user: { userId: number; role: string },
+  ): Promise<AttendanceSession> {
+    const session = await this.attendanceSessionRepository.findById(id);
+    if (!session) {
+      throw new NotFoundException({
+        code: AttendanceSessionErrorCode.NOT_FOUND,
+        message: `Không tìm thấy session id=${id}`,
+      });
+    }
+
+    if (user.role !== 'admin' && session.createdBy !== user.userId) {
+      throw new ForbiddenException({
+        code: AttendanceSessionErrorCode.FORBIDDEN,
+        message: 'Bạn không có quyền cập nhật phiên điểm danh này',
+      });
+    }
+
+    const current = this.withComputedStatus(session);
+    if (current.status !== 'pending' && current.status !== 'open') {
+      throw new ConflictException({
+        code: AttendanceSessionErrorCode.UPDATE_INVALID_STATUS,
+        message: `Không thể cập nhật phiên đang ở trạng thái "${current.status}"`,
+      });
+    }
+
+    const input = Object.fromEntries(
+      Object.entries(dto).filter(([, value]) => value !== undefined),
+    ) as Partial<UpdateAttendanceSessionDto>;
+    const fields = Object.keys(input);
+    if (fields.length === 0) return current;
+
+    if (
+      current.status === 'open' &&
+      fields.some((field) => field !== 'closeAt')
+    ) {
+      throw new BadRequestException({
+        code: AttendanceSessionErrorCode.UPDATE_FIELD_LOCKED,
+        message: 'Phiên đang mở chỉ cho phép cập nhật thời gian đóng',
+      });
+    }
+
+    if (
+      fields.some((field) =>
+        ['participantCriteria', 'courseSectionId', 'timetableSlotId'].includes(
+          field,
+        ),
+      )
+    ) {
+      throw new ConflictException({
+        code: AttendanceSessionErrorCode.CRITERIA_LOCKED,
+        message: 'Danh sách người tham gia đã được chụp khi tạo phiên',
+      });
+    }
+
+    const locationFields = ['latitude', 'longitude', 'radius'];
+    if (
+      session.locationSource === 'BUILDING_REGISTRY' &&
+      fields.some((field) => locationFields.includes(field))
+    ) {
+      throw new BadRequestException({
+        code: AttendanceSessionErrorCode.UPDATE_FIELD_LOCKED,
+        message: 'Vị trí của phiên được quản lý bởi Location Registry',
+      });
+    }
+
+    const openAt = input.openAt
+      ? new Date(input.openAt)
+      : current.openAt;
+    const closeAt = input.closeAt
+      ? new Date(input.closeAt)
+      : current.closeAt;
+    if (
+      !Number.isFinite(openAt.getTime()) ||
+      !Number.isFinite(closeAt.getTime()) ||
+      closeAt <= openAt ||
+      (current.status === 'open' && closeAt <= new Date())
+    ) {
+      throw new BadRequestException({
+        code: AttendanceSessionErrorCode.INVALID_TIME_RANGE,
+        message: 'Thời gian đóng phải sau thời gian mở và hiện tại',
+      });
+    }
+
+    const updated = await this.attendanceSessionRepository.update(id, {
+      ...(input.title !== undefined && { title: input.title }),
+      ...(input.latitude !== undefined && { latitude: input.latitude }),
+      ...(input.longitude !== undefined && { longitude: input.longitude }),
+      ...(input.radius !== undefined && { radius: input.radius }),
+      ...(input.openAt !== undefined && { openAt }),
+      ...(input.closeAt !== undefined && { closeAt }),
+    });
+
+    await this.jobScheduler.schedule(
+      SESSION_FLUSH_JOB,
+      new Date(updated.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS),
       { sessionId: id },
       sessionFlushJobId(id),
     );
@@ -486,6 +763,7 @@ export class AttendanceSessionsService {
     }
 
     const updated = await this.attendanceSessionRepository.cancel(id);
+    await this.jobScheduler.cancel(sessionPrewarmJobId(id));
     await this.jobScheduler.schedule(
       SESSION_FLUSH_JOB,
       new Date(),
@@ -497,18 +775,90 @@ export class AttendanceSessionsService {
     return result;
   }
 
-  private async cacheSession(session: AttendanceSession): Promise<void> {
+  private async cacheSession(
+    session: AttendanceSession,
+    rosterUserIds?: number[],
+  ): Promise<void> {
     if (!this.redisService) return;
+    const ttlSec = this.sessionCacheTtlSeconds(session.closeAt);
+    const context = {
+      ...session,
+      geofence: {
+        latitude: session.latitude,
+        longitude: session.longitude,
+        radius: session.radius,
+        gpsAccuracyThreshold: session.gpsAccuracyThreshold ?? null,
+        buildingId: session.buildingId ?? null,
+        calibrated: session.locationSource === 'BUILDING_REGISTRY',
+      },
+      dualAnchorEnabled: session.lecturerValidationRadius != null,
+    };
     await this.redisService.set(
       attendanceSessionCacheKey(session.id),
-      JSON.stringify(session),
-      { ttlSec: SESSION_CACHE_TTL_SECONDS },
+      JSON.stringify(context),
+      { ttlSec },
     );
+    if (session.participantCriteria) {
+      await this.redisService.set(
+        criteriaKeyFor(session.id),
+        JSON.stringify(session.participantCriteria),
+        { ttlSec },
+      );
+    }
     await this.redisService.set(
       lecturerVerificationCacheKey(session.id),
-      JSON.stringify({ verifiedAt: null }),
-      { ttlSec: LECTURER_VERIFICATION_CACHE_TTL_SECONDS, ifNotExists: true },
+      NO_LECTURER_VERIFICATION,
+      { ttlSec, ifNotExists: true },
     );
+    if (rosterUserIds) {
+      await this.warmDeviceTrustCache(rosterUserIds);
+    }
+  }
+
+  private sessionCacheTtlSeconds(closeAt: Date): number {
+    const remainingMs =
+      closeAt.getTime() -
+      Date.now() +
+      REVIEW_RESOLUTION_WINDOW_MS +
+      10 * 60_000;
+    return Math.max(3600, Math.ceil(remainingMs / 1000));
+  }
+
+  private async warmDeviceTrustCache(rosterUserIds: number[]): Promise<void> {
+    if (!this.redisService) return;
+    const records = await this.prisma.registeredDevice.findMany({
+      where: {
+        userId: { in: rosterUserIds },
+      },
+      select: { userId: true, deviceId: true, trustStatus: true },
+    });
+    const entries: Array<{ key: string; value: string }> = records.map((device) => ({
+      key: deviceTrustCacheKey(device.userId, device.deviceId),
+      value: device.trustStatus,
+    }));
+    entries.push(
+      ...rosterUserIds.map((userId) => ({
+        key: deviceTrustWarmCacheKey(userId),
+        value: '1',
+      })),
+    );
+    if (entries.length > 0) {
+      await this.redisService.setMany(entries, DEVICE_TRUST_CACHE_TTL_SECONDS);
+    }
+  }
+
+  private async prewarmSessionContext(sessionId: number): Promise<void> {
+    const session = await this.attendanceSessionRepository.findById(sessionId);
+    if (
+      !session ||
+      session.status === 'cancelled' ||
+      session.status === 'closed'
+    ) {
+      return;
+    }
+    const rosterUserIds =
+      await this.attendanceRecordsService.getRosterUserIds(sessionId);
+    await this.cacheSession(session, rosterUserIds);
   }
 
   private async getCachedSession(
@@ -517,6 +867,13 @@ export class AttendanceSessionsService {
     if (!this.redisService) return null;
     const key = attendanceSessionCacheKey(id);
     const raw = await this.redisService.get(key);
+    return this.parseCachedSession(id, raw);
+  }
+
+  private async parseCachedSession(
+    id: number,
+    raw: string | null,
+  ): Promise<AttendanceSession | null> {
     if (raw === null) return null;
     try {
       const parsed = JSON.parse(raw) as AttendanceSession;
@@ -526,6 +883,9 @@ export class AttendanceSessionsService {
         closeAt: new Date(parsed.closeAt),
         createdAt: new Date(parsed.createdAt),
         updatedAt: new Date(parsed.updatedAt),
+        finalizedAt: parsed.finalizedAt
+          ? new Date(parsed.finalizedAt)
+          : parsed.finalizedAt,
       };
       if (
         session.id !== id ||
@@ -539,41 +899,11 @@ export class AttendanceSessionsService {
       return session;
     } catch (error) {
       this.logger.warn(
-        `Invalid cached attendance session ${id}; loading from PostgreSQL: ${(error as Error).message}`,
+        `Invalid cached attendance session ${id}; discarding cache entry: ${(error as Error).message}`,
       );
-      await this.redisService.del(key);
+      await this.redisService?.del(attendanceSessionCacheKey(id));
       return null;
     }
-  }
-
-  private parseLecturerVerification(raw: string): {
-    latitude: number;
-    longitude: number;
-    accuracy: number;
-    verifiedAt: Date;
-  } | null {
-    const parsed = JSON.parse(raw) as {
-      latitude?: unknown;
-      longitude?: unknown;
-      accuracy?: unknown;
-      verifiedAt?: unknown;
-    };
-    if (parsed.verifiedAt === null) return null;
-    const verifiedAt = new Date(String(parsed.verifiedAt));
-    if (
-      typeof parsed.latitude !== 'number' ||
-      typeof parsed.longitude !== 'number' ||
-      typeof parsed.accuracy !== 'number' ||
-      !Number.isFinite(verifiedAt.getTime())
-    ) {
-      throw new Error('Cached lecturer verification is invalid');
-    }
-    return {
-      latitude: parsed.latitude,
-      longitude: parsed.longitude,
-      accuracy: parsed.accuracy,
-      verifiedAt,
-    };
   }
 
   private withComputedStatus(session: AttendanceSession): AttendanceSession {

@@ -1,8 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../common/database/prisma.service';
 import type { SessionStatus } from '@gps-attendance/shared';
-import type { AttendanceSession, CreateAttendanceSessionRecord } from '../attendance-session.model';
+import type {
+  AttendanceSession,
+  CreateAttendanceSessionRecord,
+  UpdateAttendanceSessionRecord,
+} from '../attendance-session.model';
 import type { IAttendanceSessionRepository } from '../attendance-session.repository';
+import type { UserFilterCriteria } from '@gps-attendance/shared';
 
 const sessionLocationInclude = {
   building: { select: { id: true, code: true, name: true } },
@@ -14,9 +19,11 @@ export class PrismaAttendanceSessionRepository implements IAttendanceSessionRepo
   constructor(private readonly prisma: PrismaService) {}
 
   async create(input: CreateAttendanceSessionRecord): Promise<AttendanceSession> {
+    const { participantCriteria, ...data } = input;
     const session = await this.prisma.attendanceSession.create({
       data: {
-        ...input,
+        ...data,
+        ...(participantCriteria ? { participantCriteria } : {}),
         latitude: input.latitude,
         longitude: input.longitude,
         radius: input.radius,
@@ -31,9 +38,11 @@ export class PrismaAttendanceSessionRepository implements IAttendanceSessionRepo
     userIds: number[],
   ): Promise<AttendanceSession> {
     const session = await this.prisma.$transaction(async (transaction) => {
+      const { participantCriteria, ...data } = input;
       const createdSession = await transaction.attendanceSession.create({
         data: {
-          ...input,
+          ...data,
+          ...(participantCriteria ? { participantCriteria } : {}),
           latitude: input.latitude,
           longitude: input.longitude,
           radius: input.radius,
@@ -118,6 +127,35 @@ export class PrismaAttendanceSessionRepository implements IAttendanceSessionRepo
     return sessions.map((session) => this.toModel(session));
   }
 
+  async findUnfinalizedSessionsDueForFlush(
+    cutoff: Date,
+    limit: number,
+  ): Promise<number[]> {
+    const sessions = await this.prisma.attendanceSession.findMany({
+      where: {
+        status: { in: ['open', 'closed'] },
+        finalizedAt: null,
+        closeAt: { lte: cutoff },
+      },
+      select: { id: true },
+      orderBy: { closeAt: 'asc' },
+      take: limit,
+    });
+    return sessions.map((session) => session.id);
+  }
+
+  async update(
+    id: number,
+    data: UpdateAttendanceSessionRecord,
+  ): Promise<AttendanceSession> {
+    const session = await this.prisma.attendanceSession.update({
+      where: { id },
+      data,
+      include: sessionLocationInclude,
+    });
+    return this.toModel(session);
+  }
+
   async close(id: number): Promise<AttendanceSession> {
     const session = await this.prisma.attendanceSession.update({
       where: { id },
@@ -143,6 +181,10 @@ export class PrismaAttendanceSessionRepository implements IAttendanceSessionRepo
   private toModel(session: {
     id: number;
     title: string;
+    participantCriteria?: unknown;
+    integrationClientId?: number | null;
+    externalId?: string | null;
+    finalizedAt?: Date | null;
     latitude: unknown;
     longitude: unknown;
     radius: unknown;
@@ -152,8 +194,8 @@ export class PrismaAttendanceSessionRepository implements IAttendanceSessionRepo
     roomId: number | null;
     timetableSlotId: number | null;
     locationSource: string;
-    building: { id: number; code: string; name: string } | null;
-    room: { id: number; code: string; name: string; floor: string | null } | null;
+    building?: { id: number; code: string; name: string } | null;
+    room?: { id: number; code: string; name: string; floor: string | null } | null;
     openAt: Date;
     closeAt: Date;
     status: string;
@@ -163,6 +205,10 @@ export class PrismaAttendanceSessionRepository implements IAttendanceSessionRepo
   }): AttendanceSession {
     return {
       ...session,
+      participantCriteria:
+        session.participantCriteria == null
+          ? null
+          : (session.participantCriteria as UserFilterCriteria),
       latitude: Number(session.latitude),
       longitude: Number(session.longitude),
       radius: Number(session.radius),

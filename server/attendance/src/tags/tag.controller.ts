@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   ParseIntPipe,
@@ -56,8 +57,13 @@ export class TagController {
    */
   @Get(':id')
   @ApiOperation({ summary: 'Get tag by ID' })
-  findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.tagService.findById(id);
+  findOne(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return user.role === 'admin'
+      ? this.tagService.findById(id)
+      : this.tagService.findByIdForOwner(id, user.userId);
   }
 
   /**
@@ -77,7 +83,16 @@ export class TagController {
    */
   @Get('users/:userId/tags')
   @ApiOperation({ summary: 'Get tags assigned to a user' })
-  findTagsByUser(@Param('userId', ParseIntPipe) userId: number) {
+  findTagsByUser(
+    @Param('userId', ParseIntPipe) userId: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    if (user.userId !== userId && user.role !== 'admin') {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: "You cannot read another user's tags",
+      });
+    }
     return this.tagService.findTagsByUser(userId);
   }
 

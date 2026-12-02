@@ -18,6 +18,7 @@ export type AttendanceHistoryEventType =
 export interface AttendanceHistoryEventDto {
   id: number;
   sessionId: number;
+  userId: number;
   attemptId?: number | null;
   sessionTitle: string;
   eventType: AttendanceHistoryEventType;
@@ -36,6 +37,10 @@ export interface AttendanceParticipantResponse {
   checkedInAt: string | null;
   checkinAt?: string | null;
   updatedAt: string;
+  unitName?: string | null;
+  distanceMeters?: number | null;
+  deviceId?: string | null;
+  note?: string | null;
 }
 
 export interface StudentAttendanceHistoryItemDto {

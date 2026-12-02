@@ -4,6 +4,7 @@ import { NavLink } from 'react-router-dom';
 interface DashboardSidebarProps {
   user: UserProfileDto | null;
   onLogout: () => void;
+  isCollapsed?: boolean;
 }
 
 interface NavItemProps {
@@ -22,10 +23,18 @@ const NavItem = ({ label, to }: NavItemProps) => (
   >{label}</NavLink>
 );
 
-const DashboardSidebar = ({ user, onLogout }: DashboardSidebarProps) => (
-  <aside className="w-56 bg-[#14161f] text-gray-300 flex flex-col p-3 shrink-0">
+const DashboardSidebar = ({
+  user,
+  onLogout,
+  isCollapsed = false,
+}: DashboardSidebarProps) => (
+  <aside
+    className={`bg-[#14161f] text-gray-300 flex flex-col p-3 shrink-0 transition-[width] ${
+      isCollapsed ? 'w-16' : 'w-56'
+    }`}
+  >
     <div className="text-[15px] font-semibold px-2 pb-6 flex items-center gap-2">
-      GPS Attendance
+      {isCollapsed ? 'GPS' : 'GPS Attendance'}
     </div>
 
     <nav className="flex flex-col gap-0.5" aria-label="Điều hướng chính">
@@ -37,6 +46,7 @@ const DashboardSidebar = ({ user, onLogout }: DashboardSidebarProps) => (
       <NavItem label="Location Registry" to="/locations" />
     </nav>
 
+    {!isCollapsed && (
     <div className="mt-auto pt-4 border-t border-gray-700 text-sm flex flex-col gap-3">
       <div className="flex items-center gap-2 px-1">
         <div className="w-7 h-7 rounded-full bg-blue-600 flex items-center justify-center text-[11px] font-semibold text-white">
@@ -59,6 +69,7 @@ const DashboardSidebar = ({ user, onLogout }: DashboardSidebarProps) => (
         Đăng xuất
       </button>
     </div>
+    )}
   </aside>
 );
 

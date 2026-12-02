@@ -8,8 +8,11 @@ import {
   ParseIntPipe,
   Post,
   Query,
+  Headers,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import { FastifyHttpReply } from '../common/http/fastify-http.types';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   ApiResponse,
@@ -22,10 +25,12 @@ import { AttendanceSessionsService } from './attendance-sessions.service';
 import { AttendanceSessionQueryService } from './attendance-session-query.service';
 import { toAttendanceSessionResponse } from './attendance-session.mapper';
 import { CreateAttendanceSessionDto } from './dto/create-attendance-session.dto';
+import { UpdateAttendanceSessionDto } from './dto/update-attendance-session.dto';
 import { ReviewAttendanceAttemptDto } from './dto/review-attendance-attempt.dto';
 import { ImportSectionRosterDto } from './dto/import-section-roster.dto';
 import { CreateCourseSectionDto } from './dto/create-course-section.dto';
 import { ImportCoursesDto } from './dto/import-courses.dto';
+import { OverrideAttendanceStatusDto } from './dto/override-attendance-status.dto';
 import { CreateTimetableSlotDto } from './dto/create-timetable-slot.dto';
 import { UpdateTimetableSlotDto } from './dto/update-timetable-slot.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -372,6 +377,26 @@ export class AttendanceSessionsController {
     return { success: true, data: toAttendanceSessionResponse(session) };
   }
 
+  @ApiOperation({ summary: 'Cập nhật thủ công trạng thái điểm danh của sinh viên' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'organizer')
+  @Patch(':sessionId/records/:userId/status')
+  async overrideRecordStatus(
+    @Param('sessionId', ParseIntPipe) sessionId: number,
+    @Param('userId', ParseIntPipe) userId: number,
+    @Body() dto: OverrideAttendanceStatusDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<ApiResponse<null>> {
+    await this.attendanceSessionsService.overrideRecordStatus(
+      sessionId,
+      userId,
+      dto.status,
+      dto.reason,
+      user,
+    );
+    return { success: true, data: null };
+  }
+
   // ---- 2. CÁC ROUTE CÓ THAM SỐ PHỤ PHỤC VỤ TRUY VẤN ----
 
   @ApiOperation({ summary: 'Danh sách session theo userId' })
@@ -392,12 +417,21 @@ export class AttendanceSessionsController {
   async getLiveSnapshot(
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<ApiResponse<AttendanceSessionLiveSnapshot>> {
-    const snapshot = await this.attendanceSessionQueryService.getLiveSnapshot(
+    @Headers('if-none-match') ifNoneMatch: string | undefined,
+    @Res() response: FastifyHttpReply,
+  ): Promise<void> {
+    const result = await this.attendanceSessionQueryService.getLiveSnapshot(
       id,
       user,
+      ifNoneMatch,
     );
-    return { success: true, data: snapshot };
+    response.header('ETag', result.etag);
+    response.header('Cache-Control', 'no-cache');
+    if (result.notModified) {
+      response.code(304).send();
+      return;
+    }
+    response.code(200).send({ success: true, data: result.snapshot });
   }
 
   // ---- 3. CÁC ROUTE ĐỘNG ':id' ĐẶT Ở CUỐI CÙNG ----
@@ -415,6 +449,19 @@ export class AttendanceSessionsController {
       success: true,
       data: detail,
     };
+  }
+
+  @ApiOperation({ summary: 'Lấy thông tin cơ bản 1 session theo id' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'organizer')
+  @Patch(':id')
+  async update(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateAttendanceSessionDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<ApiResponse<AttendanceSessionResponse>> {
+    const session = await this.attendanceSessionsService.update(id, dto, user);
+    return { success: true, data: toAttendanceSessionResponse(session) };
   }
 
   @ApiOperation({ summary: 'Lấy thông tin cơ bản 1 session theo id' })

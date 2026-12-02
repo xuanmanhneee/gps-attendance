@@ -59,7 +59,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const response = await authApi.login(request);
       tokenService.set(
         response.accessToken,
-        rememberMe ? response.refreshToken : undefined,
+        response.refreshToken,
+        rememberMe,
       );
       clearGetCache();
       setUser(await usersApi.getMe());
@@ -73,10 +74,24 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
-  const logout = () => {
+  const logout = async () => {
+    const accessToken = tokenService.get();
+    const refreshToken = tokenService.getRefresh();
+    const logoutRequest =
+      accessToken || refreshToken
+        ? authApi.logout(refreshToken ?? undefined)
+        : undefined;
     tokenService.remove();
     clearGetCache();
     setUser(null);
+
+    if (logoutRequest) {
+      try {
+        await logoutRequest;
+      } catch (error) {
+        console.error('Failed to revoke the server auth session:', error);
+      }
+    }
   };
 
   return (

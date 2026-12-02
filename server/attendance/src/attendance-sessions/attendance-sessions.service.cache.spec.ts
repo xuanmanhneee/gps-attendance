@@ -16,12 +16,16 @@ describe('AttendanceSessionsService Redis cache', () => {
   };
   const repository = { findById: jest.fn().mockResolvedValue(session) };
   const prisma = {
+    registeredDevice: { findMany: jest.fn().mockResolvedValue([]) },
     lecturerLocationVerification: { findFirst: jest.fn().mockResolvedValue(null) },
   };
   const redis = {
     get: jest.fn(),
     set: jest.fn().mockResolvedValue('OK'),
     eval: jest.fn().mockResolvedValue(1),
+    incr: jest.fn().mockResolvedValue(1),
+    ttl: jest.fn().mockResolvedValue(3600),
+    setMany: jest.fn().mockResolvedValue(undefined),
     del: jest.fn().mockResolvedValue(1),
   };
   const scheduler = {
@@ -35,14 +39,17 @@ describe('AttendanceSessionsService Redis cache', () => {
       {} as never,
       prisma as never,
       scheduler,
+      { resolveUserIds: jest.fn().mockImplementation((_criteria, ids) => ids) } as never,
       redis as never,
     );
 
   beforeEach(() => {
     jest.clearAllMocks();
     repository.findById.mockResolvedValue(session);
+    prisma.registeredDevice.findMany.mockResolvedValue([]);
     prisma.lecturerLocationVerification.findFirst.mockResolvedValue(null);
     redis.set.mockResolvedValue('OK');
+    redis.setMany.mockResolvedValue(undefined);
   });
 
   it('serves a cached session and recomputes its time-derived status', async () => {
@@ -58,17 +65,104 @@ describe('AttendanceSessionsService Redis cache', () => {
     expect(repository.findById).not.toHaveBeenCalled();
   });
 
-  it('loads and seeds the session cache on a miss without overwriting a concurrent update', async () => {
+  it('loads and seeds the session cache on a miss with the session-aware TTL', async () => {
     redis.get.mockResolvedValue(null);
 
     await createService().findById(session.id);
 
     expect(repository.findById).toHaveBeenCalledWith(session.id);
-    expect(redis.set).toHaveBeenCalledWith(
-      `attendance:session:${session.id}:context`,
-      JSON.stringify(session),
-      { ttlSec: 86_400, ifNotExists: true },
-    );
+    const [contextKey, contextValue, contextOptions] =
+      redis.set.mock.calls[0];
+    const context = JSON.parse(contextValue);
+    expect(contextKey).toBe(`attendance:session:${session.id}:context`);
+    expect(context).toMatchObject({
+      id: session.id,
+      geofence: {
+        latitude: session.latitude,
+        longitude: session.longitude,
+        radius: session.radius,
+        calibrated: false,
+      },
+      dualAnchorEnabled: false,
+    });
+    expect(contextOptions.ttlSec).toBeGreaterThanOrEqual(3600);
+  });
+
+  it('fails closed on a check-in context cache miss without querying PostgreSQL', async () => {
+    redis.get.mockResolvedValue(null);
+
+    await expect(
+      createService().findCachedByIdForCheckIn(session.id),
+    ).rejects.toMatchObject({
+      response: { code: 'ATTENDANCE_SESSION_CONTEXT_UNAVAILABLE' },
+    });
+    expect(repository.findById).not.toHaveBeenCalled();
+  });
+
+  it('pre-warms device trust and negative trust-cache entries for the session roster', async () => {
+      const rosterSession = { ...session, status: 'pending' as const };
+      const createWithRecords = jest.fn().mockResolvedValue(rosterSession);
+      const attendanceRecords = {
+        initializeBufferForSession: jest.fn().mockResolvedValue(undefined),
+      };
+      const service = new AttendanceSessionsService(
+        { createWithRecords } as never,
+        attendanceRecords as never,
+        prisma as never,
+        scheduler as never,
+        {
+          resolveUserIds: jest.fn().mockImplementation((_criteria, ids) => ids),
+        } as never,
+        redis as never,
+      );
+      jest.spyOn(service as any, 'resolveSessionContext').mockResolvedValue({
+        latitude: rosterSession.latitude,
+        longitude: rosterSession.longitude,
+        radius: rosterSession.radius,
+        gpsAccuracyThreshold: null,
+        lecturerValidationRadius: null,
+        buildingId: null,
+        roomId: null,
+        timetableSlotId: null,
+        courseSectionId: null,
+        locationSource: 'MANUAL',
+        userIds: [81, 82],
+      });
+      prisma.registeredDevice.findMany.mockResolvedValue([
+        { userId: 81, deviceId: 'device-81', trustStatus: 'TRUSTED' },
+      ]);
+
+      await service.create(
+        {
+          title: rosterSession.title,
+          openAt: rosterSession.openAt.toISOString(),
+          closeAt: rosterSession.closeAt.toISOString(),
+        } as never,
+        rosterSession.createdBy,
+        'organizer',
+      );
+
+      expect(prisma.registeredDevice.findMany).toHaveBeenCalledWith({
+        where: { userId: { in: [81, 82] } },
+        select: { userId: true, deviceId: true, trustStatus: true },
+      });
+      expect(redis.setMany).toHaveBeenCalledWith(
+        [
+          {
+            key: 'attendance:device-trust:81:device-81',
+            value: 'TRUSTED',
+          },
+          { key: 'attendance:device-trust:81:warmed', value: '1' },
+          { key: 'attendance:device-trust:82:warmed', value: '1' },
+        ],
+        7200,
+      );
+      expect(scheduler.schedule).toHaveBeenCalledWith(
+        'attendance-session.prewarm',
+        expect.any(Date),
+        { sessionId: rosterSession.id },
+        `attendance-session:prewarm:${rosterSession.id}`,
+      );
   });
 
   it('serves authorized live-session context only from Redis', async () => {
@@ -100,9 +194,10 @@ describe('AttendanceSessionsService Redis cache', () => {
   });
 
   it('caches the absence of a lecturer verification to avoid repeated reads', async () => {
-    redis.get.mockResolvedValueOnce(null).mockResolvedValueOnce(
-      JSON.stringify({ verifiedAt: null }),
-    );
+    redis.get
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(JSON.stringify(session))
+      .mockResolvedValueOnce('-');
     const service = createService();
 
     await expect(service.findLatestLecturerVerification(session.id)).resolves.toBeNull();
@@ -110,9 +205,9 @@ describe('AttendanceSessionsService Redis cache', () => {
 
     expect(prisma.lecturerLocationVerification.findFirst).toHaveBeenCalledTimes(1);
     expect(redis.set).toHaveBeenCalledWith(
-      `attendance:session:${session.id}:lecturer-verification`,
-      JSON.stringify({ verifiedAt: null }),
-      { ttlSec: 300, ifNotExists: true },
+      `attendance:session:${session.id}:lecturer-anchor`,
+      '-',
+      { ttlSec: expect.any(Number), ifNotExists: true },
     );
   });
 

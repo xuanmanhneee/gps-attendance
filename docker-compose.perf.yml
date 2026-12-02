@@ -56,6 +56,7 @@ services:
       JWT_SECRET: '${PERF_JWT_SECRET:-local-performance-test-secret}'
       PORT: '3000'
       DB_POOL_MAX: '${PERF_DB_POOL_MAX:-15}'
+      HTTP_BACKLOG: '${PERF_HTTP_BACKLOG:-4096}'
       UV_THREADPOOL_SIZE: '${UV_THREADPOOL_SIZE:-64}'
       LOG_LEVEL: error
       NODE_ENV: test
@@ -125,6 +126,9 @@ services:
       LOAD_SESSIONS: '${LOAD_SESSIONS:-1}'
       LOAD_SESSION_MINUTES: '${LOAD_SESSION_MINUTES:-10}'
       LOAD_REVIEW_WINDOW_SECONDS: '${LOAD_REVIEW_WINDOW_SECONDS:-86400}'
+      LOAD_SCENARIO: '${LOAD_SCENARIO:-standard}'
+      LOAD_SESSION_RADIUS: '${LOAD_SESSION_RADIUS:-}'
+      LOAD_LECTURER_VALIDATION_RADIUS: '${LOAD_LECTURER_VALIDATION_RADIUS:-}'
       LOAD_DATA_PATH: /perf-data/load-data.json
     volumes:
       - perf_data:/perf-data
@@ -144,6 +148,7 @@ services:
       LOAD_DATA_PATH: /perf-data/load-data.json
       VERIFY_TIMEOUT_MS: '${VERIFY_TIMEOUT_MS:-180000}'
       VERIFY_PHASE: '${VERIFY_PHASE:-before-flush}'
+      VERIFY_SCENARIO: '${VERIFY_SCENARIO:-}'
     volumes:
       - perf_data:/perf-data:ro
     depends_on:
@@ -153,12 +158,19 @@ services:
   load:
     image: grafana/k6:latest
     profiles: ['load']
-    entrypoint: ['k6', 'run', '/scripts/check-in.js']
+    entrypoint: ['k6', 'run']
+    command: ['/scripts/${K6_SCRIPT:-check-in.js}']
     environment:
       API_URL: http://load-balancer
       LOAD_TIME_UNIT: '${LOAD_TIME_UNIT:-1m}'
       LOAD_VUS: '${LOAD_VUS:-1200}'
       P95_MS: '${PERF_P95_MS:-50}'
+      LECTURER_VUS: '${LECTURER_VUS:-0}'
+      RATE_PER_SEC: '${RATE_PER_SEC:-100}'
+      RATE_DURATION_SECONDS: '${RATE_DURATION_SECONDS:-10}'
+      READ_VUS: '${READ_VUS:-100}'
+      ROSTER_VUS: '${ROSTER_VUS:-5}'
+      LOAD_DURATION: '${LOAD_DURATION:-30s}'
     volumes:
       - perf_data:/data:ro
       - ./server/attendance/perf:/scripts:ro

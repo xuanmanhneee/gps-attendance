@@ -14,7 +14,7 @@ COPY server/attendance ./server/attendance
 
 RUN DATABASE_URL=postgresql://perf:perf@localhost:5432/perf \
     pnpm install --frozen-lockfile --filter @gps-attendance/attendance...
-RUN pnpm build:attendance
+RUN NODE_OPTIONS=--max-old-space-size=3072 pnpm build:attendance
 
 WORKDIR /app/server/attendance
 ENV NODE_ENV=production

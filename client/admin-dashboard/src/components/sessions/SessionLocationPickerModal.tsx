@@ -1,137 +1,9 @@
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { MdClose, MdMyLocation } from 'react-icons/md';
-import { Circle, MapContainer, Marker, TileLayer, useMap } from 'react-leaflet';
 
+import { SessionLocationMap } from './SessionLocationMap';
 import { useTranslation } from '../../hooks/useTranslation';
 import { snapRadius } from '../../utils/attendance-sessions/session-form';
-
-/** Chuyển mét sang độ vĩ (xấp xỉ — đủ cho UI). */
-const METERS_PER_DEG_LAT = 111_320;
-const metersToLatDelta = (meters: number): number =>
-  meters / METERS_PER_DEG_LAT;
-
-/** Icon mặc định của Leaflet bị lỗi đường dẫn khi bundle — tự định nghĩa. */
-const CENTER_ICON = L.divIcon({
-  className: '',
-  html: '<div style="width:18px;height:18px;border-radius:50%;background:#0ea5e9;border:3px solid white;box-shadow:0 2px 6px rgba(0,0,0,0.35)"></div>',
-  iconSize: [18, 18],
-  iconAnchor: [9, 9],
-});
-
-const RADIUS_HANDLE_ICON = L.divIcon({
-  className: '',
-  html: '<div style="width:14px;height:14px;border-radius:50%;background:white;border:3px solid #0ea5e9;box-shadow:0 1px 4px rgba(0,0,0,0.3);cursor:grab"></div>',
-  iconSize: [14, 14],
-  iconAnchor: [7, 7],
-});
-
-/** Khi modal mở, ép map invalidate để tile load đúng kích thước. */
-const MapInvalidator = () => {
-  const map = useMap();
-
-  useEffect(() => {
-    const initial = window.setTimeout(() => map.invalidateSize(), 50);
-
-    const container = map.getContainer();
-    const observer = new ResizeObserver(() => {
-      map.invalidateSize();
-    });
-    observer.observe(container);
-
-    return () => {
-      window.clearTimeout(initial);
-      observer.disconnect();
-    };
-  }, [map]);
-
-  return null;
-};
-
-/** Tính khoảng cách (mét) từ tâm tới một điểm, có xét cos(vĩ độ). */
-const computeDistanceMeters = (
-  center: [number, number],
-  point: [number, number],
-): number => {
-  const dLat = point[0] - center[0];
-  const dLng = point[1] - center[1];
-  return Math.sqrt(
-    (dLat * METERS_PER_DEG_LAT) ** 2 +
-      (dLng * METERS_PER_DEG_LAT * Math.cos((center[0] * Math.PI) / 180)) ** 2,
-  );
-};
-
-/**
- * Marker rìa — kéo để đổi radius.
- *
- * Không bind `position` liên tục trong lúc kéo: dùng ref để Leaflet tự giữ
- * vị trí marker, tránh React ép marker giật về vị trí cũ mỗi lần re-render.
- * Chỉ đồng bộ lại vị trí marker khi radius thay đổi từ bên ngoài (input tay,
- * lấy vị trí hiện tại).
- */
-const RadiusHandleMarker = ({
-  center,
-  radius,
-  onRadiusChange,
-}: {
-  center: [number, number];
-  radius: number;
-  onRadiusChange: (next: number) => void;
-}) => {
-  const markerRef = useRef<L.Marker | null>(null);
-  const isDraggingRef = useRef(false);
-
-  const initialPosition: [number, number] = [
-    center[0] + metersToLatDelta(radius),
-    center[1],
-  ];
-
-  // Khi radius/center đổi từ bên ngoài → đặt lại vị trí marker (không làm khi đang kéo)
-  useEffect(() => {
-    if (isDraggingRef.current) return;
-    const m = markerRef.current;
-    if (!m) return;
-    m.setLatLng([center[0] + metersToLatDelta(radius), center[1]]);
-  }, [center, radius]);
-
-  return (
-    <Marker
-      ref={markerRef}
-      position={initialPosition}
-      draggable
-      icon={RADIUS_HANDLE_ICON}
-      eventHandlers={{
-        dragstart: () => {
-          isDraggingRef.current = true;
-        },
-        drag: (e) => {
-          const latlng = (e.target as L.Marker).getLatLng();
-          const meters = computeDistanceMeters(center, [
-            latlng.lat,
-            latlng.lng,
-          ]);
-          onRadiusChange(snapRadius(meters));
-        },
-        dragend: (e) => {
-          isDraggingRef.current = false;
-          const latlng = (e.target as L.Marker).getLatLng();
-          const meters = computeDistanceMeters(center, [
-            latlng.lat,
-            latlng.lng,
-          ]);
-          const snapped = snapRadius(meters);
-          onRadiusChange(snapped);
-          // Đặt lại vị trí marker khớp chính xác với radius đã snap
-          (e.target as L.Marker).setLatLng([
-            center[0] + metersToLatDelta(snapped),
-            center[1],
-          ]);
-        },
-      }}
-    />
-  );
-};
 
 type Props = {
   initialLatitude: number;
@@ -213,56 +85,16 @@ export const SessionLocationPickerModal = ({
 
         {/* Map */}
         <div className="relative min-h-0 flex-1">
-          <MapContainer
-            center={center}
-            zoom={16}
-            style={{ height: '100%', width: '100%' }}
-            scrollWheelZoom
-          >
-            <TileLayer
-              url="https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png"
-              attribution="&copy; OpenStreetMap contributors, Tiles style by HOT"
-              subdomains={['a', 'b']}
-              maxZoom={19}
-            />
-
-            <MapInvalidator />
-
-            {/* Vòng tròn bán kính */}
-            <Circle
-              center={center}
-              radius={radius}
-              pathOptions={{
-                color: '#0ea5e9',
-                weight: 2,
-                fillColor: '#0ea5e9',
-                fillOpacity: 0.15,
-              }}
-            />
-
-            {/* Marker tâm — kéo tự do */}
-            <Marker
-              position={center}
-              draggable
-              icon={CENTER_ICON}
-              eventHandlers={{
-                dragend: (e) => {
-                  const latlng = (e.target as L.Marker).getLatLng();
-                  setCenter([
-                    Number(latlng.lat.toFixed(6)),
-                    Number(latlng.lng.toFixed(6)),
-                  ]);
-                },
-              }}
-            />
-
-            {/* Marker rìa — kéo để đổi radius, cập nhật circle real-time */}
-            <RadiusHandleMarker
-              center={center}
-              radius={radius}
-              onRadiusChange={setRadius}
-            />
-          </MapContainer>
+          <SessionLocationMap
+            latitude={center[0]}
+            longitude={center[1]}
+            radius={radius}
+            containerClassName="relative z-0 h-full w-full overflow-hidden"
+            onChange={(next) => {
+              setCenter([next.latitude, next.longitude]);
+              setRadius(snapRadius(next.radius));
+            }}
+          />
 
           {/* Nút "Lấy vị trí hiện tại" nổi trên map */}
           <button

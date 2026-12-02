@@ -11,10 +11,13 @@ import { LoadingSkeleton } from './LoadingSkeleton';
 import { EmptyState } from './EmptyState';
 import { toast } from 'react-toastify';
 import { ApiError } from '@gps-attendance/shared';
+import { DataState } from './ui/DataState';
 
 interface SessionTableProps {
   sessions: AttendanceSessionResponse[];
   isLoading: boolean;
+  error?: unknown | null;
+  onRetry?: () => void;
   onDelete: (id: number) => Promise<void>;
   onCloseSession?: (id: number) => Promise<void>;
   onCreateNew?: () => void;
@@ -69,6 +72,8 @@ const PAGE_SIZE = 6;
 const SessionTable = ({
   sessions,
   isLoading,
+  error,
+  onRetry,
   onDelete,
   onCloseSession,
   onCreateNew,
@@ -93,6 +98,18 @@ const SessionTable = ({
       <div className="space-y-6">
         <LoadingSkeleton type="card" count={3} />
       </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <DataState
+        variant="error"
+        title="Không thể tải danh sách phiên điểm danh"
+        description="Hãy kiểm tra kết nối và thử tải lại."
+        onRetry={onRetry}
+        retryLabel="Thử lại"
+      />
     );
   }
 

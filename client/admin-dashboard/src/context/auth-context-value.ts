@@ -13,7 +13,7 @@ export interface AuthContextValue {
   user: UserProfileResponse | null;
   isLoading: boolean;
   login: (request: LoginRequest, rememberMe?: boolean) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
 }
 
 /** Context được AuthProvider cung cấp cho toàn bộ admin dashboard. */

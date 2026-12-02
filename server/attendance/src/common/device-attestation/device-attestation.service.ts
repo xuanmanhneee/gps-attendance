@@ -17,12 +17,13 @@ export class DeviceAttestationService {
   async verify(
     platform: string,
     integrityToken?: string | null,
+    expectedNonce?: string | null,
   ): Promise<{ isValid: boolean; verdict: string; reasons: string[] }> {
     if (!integrityToken?.trim()) {
       return this.invalid('TOKEN_MISSING');
     }
 
-    if (this.isLoadTestToken(integrityToken)) {
+    if (this.isAuthorizedLoadTestToken(integrityToken)) {
       return {
         isValid: true,
         verdict: 'LOAD_TEST_VERIFIED',
@@ -32,6 +33,10 @@ export class DeviceAttestationService {
 
     if (platform !== 'android') {
       return this.invalid('PLATFORM_NOT_SUPPORTED');
+    }
+
+    if (!expectedNonce) {
+      return this.invalid('ATTESTATION_NONCE_MISSING');
     }
 
     const packageName = process.env.GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME;
@@ -69,6 +74,13 @@ export class DeviceAttestationService {
       !this.isTimestampFresh(requestDetails?.timestampMillis)
     ) {
       return this.invalid('REQUEST_DETAILS_INVALID');
+    }
+
+    if (
+      requestDetails.requestHash !== expectedNonce &&
+      requestDetails.nonce !== expectedNonce
+    ) {
+      return this.invalid('ATTESTATION_NONCE_MISMATCH');
     }
 
     const appVerdict = payload.appIntegrity?.appRecognitionVerdict;
@@ -129,7 +141,7 @@ export class DeviceAttestationService {
     return credentials;
   }
 
-  private isLoadTestToken(token: string): boolean {
+  isAuthorizedLoadTestToken(token?: string | null): boolean {
     if (
       token !== LOAD_TEST_TOKEN ||
       process.env.NODE_ENV !== 'test' ||

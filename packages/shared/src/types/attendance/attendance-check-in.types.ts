@@ -41,6 +41,18 @@ export interface Device {
 export interface DeviceIntegrity {
   /** Play Integrity (Android) / App Attest (iOS) token */
   integrityToken: string | null;
+  /** Nonce issued by the server and bound into the platform attestation token. */
+  nonce?: string | null;
+}
+
+export interface DeviceAttestationChallengeRequest {
+  sessionId: number;
+  deviceId: string;
+}
+
+export interface DeviceAttestationChallengeResponse {
+  nonce: string;
+  expiresAt: string;
 }
 
 // -----------------------------------------------------------------------------
@@ -70,7 +82,8 @@ export type AttendanceCheckInReason =
   | 'DUPLICATE_DEVICE'
   | 'DEVICE_UNVERIFIED'
   | 'DEVICE_BLOCKED'
-  | 'DEVICE_ATTESTATION_FAILED';
+  | 'DEVICE_ATTESTATION_FAILED'
+  | 'DEVICE_ATTESTATION_UNSUPPORTED';
 
 export interface CheckInRequest {
   /** Phiên điểm danh */

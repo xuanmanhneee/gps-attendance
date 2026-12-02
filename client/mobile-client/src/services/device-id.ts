@@ -2,6 +2,7 @@ import * as Application from 'expo-application';
 import * as Crypto from 'expo-crypto';
 import { Platform } from 'react-native';
 import { getStored, setStored } from './storage';
+import { isDevToolsEnabled } from './dev-tools';
 
 const DEVICE_ID_KEY = 'app_device_id';
 
@@ -59,6 +60,9 @@ export async function getDeviceId(): Promise<string> {
 export const getStableDeviceId = getDeviceId;
 
 export async function resetDeviceId(): Promise<string> {
+  if (!isDevToolsEnabled()) {
+    throw new Error('Device ID reset is only available in development tools');
+  }
   const id = `debug-${Crypto.randomUUID()}`;
   await writeStored(id);
   cached = id;

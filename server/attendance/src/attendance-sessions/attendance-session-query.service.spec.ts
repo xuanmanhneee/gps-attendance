@@ -27,10 +27,11 @@ describe('AttendanceSessionQueryService', () => {
         updatedAt: '2026-12-01T10:00:00.000Z',
       },
     ]);
+    const getBufferVersion = jest.fn().mockResolvedValue(17);
     const prisma = {};
     const service = new AttendanceSessionQueryService(
       { findByIdForUser, findCachedByIdForUser } as any,
-      { findBufferedStatusesBySession } as any,
+      { findBufferedStatusesBySession, getBufferVersion } as any,
       {} as any,
       prisma as any,
     );
@@ -38,15 +39,19 @@ describe('AttendanceSessionQueryService', () => {
     await expect(
       service.getLiveSnapshot(12, { userId: 7, role: 'organizer' }),
     ).resolves.toEqual({
-      sessionStatus: 'open',
-      records: [
-        {
-          userId: 81,
-          status: 'present',
-          checkedInAt: '2026-12-01T10:00:00.000Z',
-          updatedAt: '2026-12-01T10:00:00.000Z',
-        },
-      ],
+      etag: '"v17"',
+      notModified: false,
+      snapshot: {
+        sessionStatus: 'open',
+        records: [
+          {
+            userId: 81,
+            status: 'present',
+            checkedInAt: '2026-12-01T10:00:00.000Z',
+            updatedAt: '2026-12-01T10:00:00.000Z',
+          },
+        ],
+      },
     });
     expect(findCachedByIdForUser).toHaveBeenCalledWith(12, {
       userId: 7,
@@ -55,6 +60,28 @@ describe('AttendanceSessionQueryService', () => {
     expect(findByIdForUser).not.toHaveBeenCalled();
     expect(findBufferedStatusesBySession).toHaveBeenCalledWith(12);
     expect(prisma).toEqual({});
+  });
+
+  it('returns 304 metadata without reading the full roster when the ETag matches', async () => {
+    const findBufferedStatusesBySession = jest.fn();
+    const getBufferVersion = jest.fn().mockResolvedValue(4);
+    const service = new AttendanceSessionQueryService(
+      {
+        findCachedByIdForUser: jest.fn().mockResolvedValue({
+          id: 12,
+          status: 'open',
+        }),
+      } as any,
+      { findBufferedStatusesBySession, getBufferVersion } as any,
+      {} as any,
+      {} as any,
+    );
+
+    await expect(
+      service.getLiveSnapshot(12, { userId: 7, role: 'organizer' }, '"v4"'),
+    ).resolves.toEqual({ etag: '"v4"', notModified: true });
+    expect(getBufferVersion).toHaveBeenCalledWith(12);
+    expect(findBufferedStatusesBySession).not.toHaveBeenCalled();
   });
 
   it('does not read attendance records from the buffer after the session is closed', async () => {
@@ -66,14 +93,21 @@ describe('AttendanceSessionQueryService', () => {
           status: 'closed',
         }),
       } as any,
-      { findBufferedStatusesBySession } as any,
+      {
+        findBufferedStatusesBySession,
+        getBufferVersion: jest.fn().mockResolvedValue(3),
+      } as any,
       {} as any,
       {} as any,
     );
 
     await expect(
       service.getLiveSnapshot(12, { userId: 7, role: 'organizer' }),
-    ).resolves.toEqual({ sessionStatus: 'closed', records: [] });
+    ).resolves.toEqual({
+      etag: '"v3"',
+      notModified: false,
+      snapshot: { sessionStatus: 'closed', records: [] },
+    });
     expect(findBufferedStatusesBySession).not.toHaveBeenCalled();
   });
 

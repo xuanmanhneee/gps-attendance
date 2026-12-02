@@ -896,6 +896,23 @@ export class AttendanceSessionQueryService {
     const users = await this.usersService.findByIds(
       records.map((record) => record.userId),
     );
+    const [creator, units] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: session.createdBy },
+        select: { fullname: true },
+      }),
+      this.prisma.unit.findMany({
+        where: {
+          id: {
+            in: users.flatMap((user) =>
+              user.unitId === null ? [] : [user.unitId],
+            ),
+          },
+        },
+        select: { id: true, name: true },
+      }),
+    ]);
+    const unitNames = new Map(units.map((unit) => [unit.id, unit.name]));
 
     const attempts = await this.prisma.attendanceAttempt.findMany({
       where: { sessionId },
@@ -987,6 +1004,7 @@ export class AttendanceSessionQueryService {
       (event) => ({
         id: event.id,
         sessionId: event.sessionId,
+        userId: event.userId,
         attemptId: event.attemptId,
         sessionTitle: session.title,
         eventType: event.eventType,
@@ -1006,17 +1024,35 @@ export class AttendanceSessionQueryService {
       users,
       mappedAttempts,
       mappedHistoryEvents,
+      unitNames,
+      creator?.fullname ?? null,
     );
   }
 
   async getLiveSnapshot(
     sessionId: number,
     user: { userId: number; role: string },
-  ): Promise<AttendanceSessionLiveSnapshot> {
+    ifNoneMatch?: string,
+  ): Promise<{
+    etag: string;
+    notModified: boolean;
+    snapshot?: AttendanceSessionLiveSnapshot;
+  }> {
     const session = await this.attendanceSessionsService.findCachedByIdForUser(
       sessionId,
       user,
     );
+    const version =
+      await this.attendanceRecordsService.getBufferVersion(sessionId);
+    const etag = `"v${version}"`;
+    const matches = ifNoneMatch
+      ?.split(',')
+      .map((value) => value.trim())
+      .some((value) => value === etag || value === '*');
+    if (session.status === 'open' && matches) {
+      return { etag, notModified: true };
+    }
+
     const records =
       session.status === 'open'
         ? await this.attendanceRecordsService.findBufferedStatusesBySession(
@@ -1024,7 +1060,11 @@ export class AttendanceSessionQueryService {
           )
         : [];
 
-    return { sessionStatus: session.status, records };
+    return {
+      etag,
+      notModified: false,
+      snapshot: { sessionStatus: session.status, records },
+    };
   }
 
   async getLecturerAnalytics(
@@ -1219,11 +1259,21 @@ export class AttendanceSessionQueryService {
     users: User[],
     attempts: AttendanceAttemptDto[],
     historyEvents: AttendanceHistoryEventDto[],
+    unitNames: Map<number, string>,
+    lecturerName: string | null,
   ): AttendanceSessionDetailResponse {
     const usersById = new Map(users.map((user) => [user.id, user]));
+    const notesByUser = new Map<number, string>();
+    for (const event of historyEvents) {
+      if (event.note && !notesByUser.has(event.userId)) {
+        notesByUser.set(event.userId, event.note);
+      }
+    }
 
     return {
       ...this.toSessionBase(session),
+      lecturerName,
+      plannedParticipants: null,
 
       participants: records.map((record) => {
         const user = usersById.get(record.userId);
@@ -1239,9 +1289,13 @@ export class AttendanceSessionQueryService {
             role: user.role,
             fullname: user.fullname,
           },
+          unitName: user.unitId === null ? null : (unitNames.get(user.unitId) ?? null),
           status: record.status,
           checkedInAt: record.checkedInAt?.toISOString() ?? null,
           updatedAt: record.updatedAt.toISOString(),
+          distanceMeters: record.distanceMeters,
+          deviceId: record.deviceId,
+          note: notesByUser.get(record.userId) ?? null,
         };
       }),
 

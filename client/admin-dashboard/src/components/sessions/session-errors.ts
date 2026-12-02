@@ -24,6 +24,8 @@ export const sessionErrorKeyByCode: Record<string, TranslationKey> = {
   [CommonErrorCode.UNKNOWN_ERROR]: 'sessions.error.unknown',
 
   [AttendanceSessionErrorCode.NOT_FOUND]: 'sessions.error.notFound',
+  [AttendanceSessionErrorCode.CREATION_FORBIDDEN]: 'sessions.error.forbidden',
+  [AttendanceSessionErrorCode.CANCEL_FORBIDDEN]: 'sessions.error.forbidden',
   [AttendanceSessionErrorCode.INVALID_TIME_RANGE]:
     'sessions.error.invalidTimeRange',
   [AttendanceSessionErrorCode.INVALID_RADIUS]: 'sessions.error.invalidRadius',

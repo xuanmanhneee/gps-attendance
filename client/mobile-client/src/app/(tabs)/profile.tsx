@@ -28,6 +28,7 @@ import { COLORS } from '../../constants/theme';
 import { useAuth } from '../../context/auth-context';
 import { userApi } from '../../api/user.api';
 import { checkDeviceSecurity } from '../../services/integrity';
+import { withExponentialBackoff } from '../../services/retry';
 import { appAlert } from '../../utils/app-alert';
 
 type PermissionState = 'granted' | 'denied' | 'disabled' | 'unknown';
@@ -128,7 +129,7 @@ export default function ProfileScreen() {
 
   const loadProfile = useCallback(async () => {
     try {
-      setProfile(await userApi.getProfile());
+      setProfile(await withExponentialBackoff(() => userApi.getProfile()));
     } catch (error) {
       console.warn('Unable to load profile:', error);
       setProfile(null);

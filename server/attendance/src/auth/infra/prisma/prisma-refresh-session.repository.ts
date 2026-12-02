@@ -1,8 +1,12 @@
 import { Injectable } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '#prisma/prisma.service';
 import type { ITransactionContext } from '#common/unit-of-work/unit-of-work.interface';
 import { PrismaTransactionContext } from '#common/unit-of-work/prisma-transaction-context';
-import type { IRefreshSessionRepository } from '../../refresh-session.repository';
+import type {
+  IRefreshSessionRepository,
+  RefreshRotationResult,
+} from '../../refresh-session.repository';
 
 @Injectable()
 export class PrismaRefreshSessionRepository implements IRefreshSessionRepository {
@@ -16,26 +20,46 @@ export class PrismaRefreshSessionRepository implements IRefreshSessionRepository
   }
 
   async create(
-    accountId: number,
-    tokenHash: string,
-    expiresAt: Date,
+    input: {
+      accountId: number;
+      tokenHash: string;
+      jti: string;
+      familyId: string;
+      expiresAt: Date;
+    },
   ): Promise<void> {
     await this.prisma.refreshSession.create({
-      data: { accountId, tokenHash, expiresAt },
+      data: input,
     });
   }
 
   async rotate(
-    currentHash: string,
-    nextHash: string,
-    nextExpiresAt: Date,
+    input: {
+      currentHash: string;
+      currentJti: string;
+      nextHash: string;
+      nextJti: string;
+      nextExpiresAt: Date;
+    },
     ctx: ITransactionContext,
-  ): Promise<number | undefined> {
+  ): Promise<RefreshRotationResult> {
     const tx = this.client(ctx);
     const current = await tx.refreshSession.findUnique({
-      where: { tokenHash: currentHash },
+      where: { tokenHash: input.currentHash },
     });
-    if (!current) return undefined;
+    if (!current || current.jti !== input.currentJti) {
+      return { status: 'invalid' };
+    }
+
+    if (current.revokedAt) {
+      return {
+        status: 'reuse-detected',
+        jtis: await this.revokeFamily(current.familyId, tx),
+      };
+    }
+    if (current.expiresAt <= new Date()) {
+      return { status: 'invalid' };
+    }
 
     const result = await tx.refreshSession.updateMany({
       where: {
@@ -45,15 +69,71 @@ export class PrismaRefreshSessionRepository implements IRefreshSessionRepository
       },
       data: { revokedAt: new Date() },
     });
-    if (result.count !== 1) return undefined;
+    if (result.count !== 1) {
+      const latest = await tx.refreshSession.findUnique({
+        where: { id: current.id },
+      });
+      if (latest?.revokedAt) {
+        return {
+          status: 'reuse-detected',
+          jtis: await this.revokeFamily(current.familyId, tx),
+        };
+      }
+      return { status: 'invalid' };
+    }
 
-    await tx.refreshSession.create({
+    const replacement = await tx.refreshSession.create({
       data: {
         accountId: current.accountId,
-        tokenHash: nextHash,
-        expiresAt: nextExpiresAt,
+        tokenHash: input.nextHash,
+        jti: input.nextJti,
+        familyId: current.familyId,
+        expiresAt: input.nextExpiresAt,
       },
+      select: { id: true },
     });
-    return current.accountId;
+
+    await tx.refreshSession.update({
+      where: { id: current.id },
+      data: { replacedBySessionId: replacement.id },
+    });
+
+    return { status: 'rotated', accountId: current.accountId };
+  }
+
+  async revokeFamilyByTokenHash(
+    tokenHash: string,
+    ctx: ITransactionContext,
+  ): Promise<string[]> {
+    const tx = this.client(ctx);
+    const session = await tx.refreshSession.findUnique({
+      where: { tokenHash },
+      select: { familyId: true },
+    });
+    if (!session) return [];
+
+    return this.revokeFamily(session.familyId, tx);
+  }
+
+  private async revokeFamily(
+    familyId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<string[]> {
+    await tx.refreshSession.updateMany({
+      where: { familyId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    return this.jtisForFamily(familyId, tx);
+  }
+
+  private async jtisForFamily(
+    familyId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<string[]> {
+    const sessions = await tx.refreshSession.findMany({
+      where: { familyId },
+      select: { jti: true },
+    });
+    return sessions.map((session) => session.jti);
   }
 }

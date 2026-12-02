@@ -1,5 +1,5 @@
 // infra/redis/redis-attendance-record.buffer.ts
-import { Injectable } from '@nestjs/common';
+import { Injectable, OnModuleInit } from '@nestjs/common';
 
 import {
   AttendanceRecord,
@@ -8,16 +8,20 @@ import {
 import {
   IAttendanceRecordBuffer,
   MarkPresentResult,
+  OverrideAttendanceStatusResult,
   RequestReviewResult,
   ResolveReviewResult,
 } from '../../attendance-record.buffer';
 import { RedisService } from '../../../redis/redis.service'; // chỉnh path đúng theo project
 
 const keyFor = (sessionId: number) => `attendance:buffer:${sessionId}`;
+const versionKeyFor = (sessionId: number) =>
+  `attendance:buffer-version:${sessionId}`;
 const flushingKeyFor = (sessionId: number) =>
   `attendance:buffer-flushing:${sessionId}`;
 const deviceKeyFor = (sessionId: number, deviceId: string) =>
   `attendance:device:${sessionId}:${deviceId}`;
+const OPEN_BUFFERS_KEY = 'attendance:open-buffers';
 
 // Kiểm tra record và giữ device trong cùng một thao tác Redis. Hai request
 // đồng thời không thể cùng ghi present hoặc dùng chung một device.
@@ -30,11 +34,13 @@ if rec.status == 'present' then return 1 end
 if rec.status ~= 'absent' or (rec.updateBy ~= nil and rec.updateBy ~= cjson.null) then return 5 end
 if ARGV[4] == 'REVIEW' then
   redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+  redis.call('INCR', KEYS[4])
   return 6
 end
 if redis.call('EXISTS', KEYS[2]) == 1 then return 2 end
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
 redis.call('SET', KEYS[2], ARGV[1], 'EX', ARGV[3])
+redis.call('INCR', KEYS[4])
 return 3
 `;
 
@@ -49,6 +55,7 @@ rec.reviewRequested = true
 if ARGV[2] == '' then rec.note = nil else rec.note = ARGV[2] end
 rec.updatedAt = ARGV[3]
 redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(rec))
+redis.call('INCR', KEYS[3])
 return 3
 `;
 
@@ -64,7 +71,23 @@ if ARGV[2] == 'approve' then rec.status = 'present' else rec.status = 'absent' e
 rec.updateBy = tonumber(ARGV[3])
 rec.updatedAt = ARGV[4]
 redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(rec))
+redis.call('INCR', KEYS[3])
 return {3, previousStatus, cjson.encode(rec)}
+`;
+
+const OVERRIDE_STATUS_SCRIPT = `
+if redis.call('EXISTS', KEYS[2]) == 1 then return {2} end
+local existing = redis.call('HGET', KEYS[1], ARGV[1])
+if not existing then return {0} end
+local rec = cjson.decode(existing)
+local previousStatus = rec.status
+rec.status = ARGV[2]
+rec.updateBy = tonumber(ARGV[3])
+rec.updatedAt = ARGV[4]
+local updated = cjson.encode(rec)
+redis.call('HSET', KEYS[1], ARGV[1], updated)
+redis.call('INCR', KEYS[3])
+return {1, existing, updated, previousStatus}
 `;
 
 const BEGIN_SESSION_FLUSH_SCRIPT = `
@@ -73,12 +96,55 @@ return redis.call('HVALS', KEYS[1])
 `;
 
 const COMPLETE_SESSION_FLUSH_SCRIPT = `
-return redis.call('DEL', KEYS[1], KEYS[2])
+redis.call('SREM', KEYS[3], ARGV[1])
+return redis.call('DEL', KEYS[1], KEYS[2], KEYS[4])
 `;
 
+const INSERT_RECORDS_IF_ABSENT_SCRIPT = `
+redis.call('SADD', KEYS[2], ARGV[1])
+local inserted = 0
+for i = 2, #ARGV, 2 do
+  inserted = inserted + redis.call('HSETNX', KEYS[1], ARGV[i], ARGV[i + 1])
+end
+if inserted > 0 then
+  redis.call('INCRBY', KEYS[3], inserted)
+end
+return inserted
+`;
+
+const FIND_BY_USER_SCRIPT = `
+local result = {}
+for i, key in ipairs(KEYS) do
+  result[i] = redis.call('HGET', key, ARGV[1]) or ''
+end
+return result
+`;
+
+const INSERT_BATCH_SIZE = 500;
+
 @Injectable()
-export class RedisAttendanceRecordBuffer implements IAttendanceRecordBuffer {
+export class RedisAttendanceRecordBuffer
+  implements IAttendanceRecordBuffer, OnModuleInit
+{
   constructor(private readonly redisService: RedisService) {}
+
+  async onModuleInit(): Promise<void> {
+    let cursor = '0';
+    do {
+      const [next, keys] = await this.redisService.scan(
+        cursor,
+        'attendance:buffer:[0-9]*',
+        1000,
+      );
+      cursor = next;
+      const sessionIds = keys.map((key) =>
+        key.slice('attendance:buffer:'.length),
+      );
+      if (sessionIds.length > 0) {
+        await this.redisService.sadd(OPEN_BUFFERS_KEY, ...sessionIds);
+      }
+    } while (cursor !== '0');
+  }
 
   async getRecord(
     sessionId: number,
@@ -88,28 +154,31 @@ export class RedisAttendanceRecordBuffer implements IAttendanceRecordBuffer {
     return raw ? this.deserialize(raw) : null;
   }
 
+  async getVersion(sessionId: number): Promise<number> {
+    const raw = await this.redisService.get(versionKeyFor(sessionId));
+    if (raw === null) return 0;
+    const version = Number(raw);
+    if (!Number.isSafeInteger(version) || version < 0) {
+      throw new Error(`Invalid live attendance buffer version: ${raw}`);
+    }
+    return version;
+  }
+
   async findByUser(userId: number): Promise<AttendanceRecord[]> {
-    // Không có index theo userId trong buffer; quét toàn bộ session key
-    // đang mở. Chấp nhận được vì số session mở cùng lúc luôn nhỏ, và
-    // buffer chỉ tồn tại tạm thời (bị xoá ngay sau flush).
-    const result: AttendanceRecord[] = [];
-    let cursor = '0';
-
-    do {
-      const [next, keys] = await this.redisService.scan(
-        cursor,
-        'attendance:buffer:[0-9]*',
-        100,
-      );
-      cursor = next;
-
-      for (const key of keys) {
-        const raw = await this.redisService.hget(key, String(userId));
-        if (raw) result.push(this.deserialize(raw));
-      }
-    } while (cursor !== '0');
-
-    return result;
+    const sessionIds = await this.redisService.smembers(OPEN_BUFFERS_KEY);
+    if (sessionIds.length === 0) return [];
+    const result = await this.redisService.eval(
+      FIND_BY_USER_SCRIPT,
+      sessionIds.map((sessionId) => keyFor(Number(sessionId))),
+      [String(userId)],
+    );
+    if (!Array.isArray(result)) {
+      throw new Error(`Unexpected find-by-user result: ${String(result)}`);
+    }
+    return result
+      .map(String)
+      .filter((raw) => raw !== '')
+      .map((raw) => this.deserialize(raw));
   }
 
   async findBySession(sessionId: number): Promise<AttendanceRecord[]> {
@@ -121,22 +190,45 @@ export class RedisAttendanceRecordBuffer implements IAttendanceRecordBuffer {
     record: Omit<AttendanceRecord, 'updatedAt'>,
   ): Promise<void> {
     const full: AttendanceRecord = { ...record, updatedAt: new Date() };
-    await this.redisService.hset(
-      keyFor(record.sessionId),
-      String(record.userId),
-      JSON.stringify(full),
+    await this.redisService.eval(
+      `redis.call('HSET', KEYS[1], ARGV[1], ARGV[2]); return redis.call('INCR', KEYS[2])`,
+      [keyFor(record.sessionId), versionKeyFor(record.sessionId)],
+      [String(record.userId), JSON.stringify(full)],
     );
+    await this.redisService.sadd(OPEN_BUFFERS_KEY, String(record.sessionId));
   }
 
   async insertRecordIfAbsent(
     record: Omit<AttendanceRecord, 'updatedAt'>,
   ): Promise<void> {
     const full: AttendanceRecord = { ...record, updatedAt: new Date() };
-    await this.redisService.hsetnx(
-      keyFor(record.sessionId),
-      String(record.userId),
-      JSON.stringify(full),
-    );
+    await this.insertRecordsIfAbsent([record]);
+  }
+
+  async insertRecordsIfAbsent(
+    records: Omit<AttendanceRecord, 'updatedAt'>[],
+  ): Promise<void> {
+    if (records.length === 0) return;
+    const updatedAt = new Date();
+    const bySession = new Map<number, string[]>();
+    for (const record of records) {
+      const args = bySession.get(record.sessionId) ?? [];
+      args.push(
+        String(record.userId),
+        JSON.stringify({ ...record, updatedAt }),
+      );
+      bySession.set(record.sessionId, args);
+    }
+
+    for (const [sessionId, args] of bySession) {
+      for (let index = 0; index < args.length; index += INSERT_BATCH_SIZE * 2) {
+        await this.redisService.eval(
+          INSERT_RECORDS_IF_ABSENT_SCRIPT,
+          [keyFor(sessionId), OPEN_BUFFERS_KEY, versionKeyFor(sessionId)],
+          [String(sessionId), ...args.slice(index, index + INSERT_BATCH_SIZE * 2)],
+        );
+      }
+    }
   }
 
   async tryMarkPresentAndClaimDevice(
@@ -174,6 +266,7 @@ export class RedisAttendanceRecordBuffer implements IAttendanceRecordBuffer {
         keyFor(input.sessionId),
         deviceKeyFor(input.sessionId, deviceId),
         flushingKeyFor(input.sessionId),
+        versionKeyFor(input.sessionId),
       ],
       [
         String(input.userId),
@@ -210,7 +303,7 @@ export class RedisAttendanceRecordBuffer implements IAttendanceRecordBuffer {
   ): Promise<RequestReviewResult> {
     const result = await this.redisService.eval(
       REQUEST_REVIEW_SCRIPT,
-      [keyFor(sessionId), flushingKeyFor(sessionId)],
+      [keyFor(sessionId), flushingKeyFor(sessionId), versionKeyFor(sessionId)],
       [String(userId), note ?? '', new Date().toISOString()],
     );
 
@@ -235,7 +328,7 @@ export class RedisAttendanceRecordBuffer implements IAttendanceRecordBuffer {
   ): Promise<ResolveReviewResult> {
     const result = await this.redisService.eval(
       RESOLVE_REVIEW_SCRIPT,
-      [keyFor(sessionId), flushingKeyFor(sessionId)],
+      [keyFor(sessionId), flushingKeyFor(sessionId), versionKeyFor(sessionId)],
       [String(userId), decision, String(resolverId), new Date().toISOString()],
     );
     if (!Array.isArray(result)) {
@@ -262,6 +355,37 @@ export class RedisAttendanceRecordBuffer implements IAttendanceRecordBuffer {
     return { status };
   }
 
+  async overrideStatus(
+    sessionId: number,
+    userId: number,
+    status: AttendanceRecord['status'],
+    actorId: number,
+  ): Promise<OverrideAttendanceStatusResult> {
+    const result = await this.redisService.eval(
+      OVERRIDE_STATUS_SCRIPT,
+      [keyFor(sessionId), flushingKeyFor(sessionId), versionKeyFor(sessionId)],
+      [String(userId), status, String(actorId), new Date().toISOString()],
+    );
+    if (!Array.isArray(result)) {
+      throw new Error(`Unexpected status override result: ${String(result)}`);
+    }
+
+    switch (Number(result[0])) {
+      case 0:
+        return { status: 'record-missing' };
+      case 1:
+        return {
+          status: 'updated',
+          previousStatus: String(result[3]) as AttendanceRecord['status'],
+          record: this.deserialize(String(result[2])),
+        };
+      case 2:
+        return { status: 'session-flushing' };
+      default:
+        throw new Error(`Unexpected status override result: ${String(result)}`);
+    }
+  }
+
   async beginSessionFlush(sessionId: number): Promise<AttendanceRecord[]> {
     const result = await this.redisService.eval(
       BEGIN_SESSION_FLUSH_SCRIPT,
@@ -278,8 +402,13 @@ export class RedisAttendanceRecordBuffer implements IAttendanceRecordBuffer {
   async completeSessionFlush(sessionId: number): Promise<void> {
     await this.redisService.eval(
       COMPLETE_SESSION_FLUSH_SCRIPT,
-      [keyFor(sessionId), flushingKeyFor(sessionId)],
-      [],
+      [
+        keyFor(sessionId),
+        flushingKeyFor(sessionId),
+        OPEN_BUFFERS_KEY,
+        versionKeyFor(sessionId),
+      ],
+      [String(sessionId)],
     );
   }
 

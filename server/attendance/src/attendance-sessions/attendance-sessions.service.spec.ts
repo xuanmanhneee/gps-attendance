@@ -42,6 +42,7 @@ describe('AttendanceSessionsService.cancel', () => {
         cancel: jest.fn().mockResolvedValue(undefined),
         onJob: jest.fn(),
       },
+      { resolveUserIds: jest.fn().mockImplementation((_criteria, ids) => ids) } as never,
     );
   });
 

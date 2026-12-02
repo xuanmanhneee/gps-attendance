@@ -67,4 +67,161 @@ describe('PrismaAttendanceRecordRepository.findDetailedHistoryByUser', () => {
       attemptReviewNote: null,
     });
   });
+
+  describe('PrismaAttendanceRecordRepository.upsertRecordsAndFinalize', () => {
+    it('creates a finalized webhook containing the complete persisted roster', async () => {
+      const finalizedRecords = [
+        {
+          status: 'present',
+          checkedInAt: new Date('2026-12-04T10:00:00.000Z'),
+          user: { code: 'S1', fullname: 'Student One' },
+        },
+        {
+          status: 'absent',
+          checkedInAt: null,
+          user: { code: 'S2', fullname: 'Student Two' },
+        },
+      ];
+      const transaction = {
+        attendanceRecord: {
+          upsert: jest.fn().mockResolvedValue(undefined),
+          findMany: jest.fn().mockResolvedValue(finalizedRecords),
+        },
+        attendanceSession: {
+          findUnique: jest.fn().mockResolvedValue({
+            status: 'closed',
+            finalizedAt: null,
+            externalId: 'CLASS-1',
+            integrationClientId: 7,
+          }),
+          update: jest.fn().mockResolvedValue(undefined),
+        },
+        webhookDelivery: {
+          create: jest.fn().mockResolvedValue(undefined),
+        },
+      };
+      const prisma = {
+        $transaction: jest.fn(
+          async (callback: (tx: typeof transaction) => Promise<void>) =>
+            callback(transaction),
+        ),
+      };
+      const repository = new PrismaAttendanceRecordRepository(prisma as any);
+
+      await repository.upsertRecordsAndFinalize(3, [
+        {
+          sessionId: 3,
+          userId: 2,
+          status: 'present',
+          deviceId: 'device-2',
+          checkedInAt: new Date('2026-12-04T10:00:00.000Z'),
+          latitude: 10,
+          longitude: 106,
+          accuracy: 10,
+          distanceMeters: 8,
+          updateBy: 2,
+        },
+      ]);
+
+      expect(transaction.webhookDelivery.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            eventType: 'session.finalized',
+            integrationClientId: 7,
+            sessionId: 3,
+            payload: expect.objectContaining({
+              data: expect.objectContaining({
+                externalId: 'CLASS-1',
+                records: [
+                  expect.objectContaining({ code: 'S1', status: 'present' }),
+                  expect.objectContaining({ code: 'S2', status: 'absent' }),
+                ],
+              }),
+            }),
+          }),
+        }),
+      );
+    });
+  });
+
+  describe('PrismaAttendanceRecordRepository status overrides', () => {
+    it('updates a persisted record and writes audit/history in the same transaction', async () => {
+      const current = {
+        id: 21,
+        sessionId: 3,
+        userId: 9,
+        status: 'absent',
+        deviceId: null,
+        checkedInAt: null,
+        latitude: null,
+        longitude: null,
+        accuracy: null,
+        distanceMeters: null,
+        updatedBy: null,
+        updatedAt: new Date('2026-12-01T00:00:00.000Z'),
+      };
+      const updated = {
+        ...current,
+        status: 'excused',
+        updatedBy: 4,
+        updatedAt: new Date('2026-12-02T00:00:00.000Z'),
+      };
+      const transaction = {
+        attendanceRecord: {
+          findUnique: jest.fn().mockResolvedValue(current),
+          update: jest.fn().mockResolvedValue(updated),
+        },
+        auditLog: { create: jest.fn().mockResolvedValue(undefined) },
+        attendanceHistoryEvent: {
+          create: jest.fn().mockResolvedValue(undefined),
+        },
+      };
+      const prisma = {
+        $transaction: jest.fn(
+          async (callback: (tx: typeof transaction) => Promise<unknown>) =>
+            callback(transaction),
+        ),
+      };
+      const repository = new PrismaAttendanceRecordRepository(prisma as any);
+
+      await expect(
+        repository.overridePersistedStatus({
+          sessionId: 3,
+          userId: 9,
+          status: 'excused',
+          actorId: 4,
+          reason: 'Medical excuse',
+        }),
+      ).resolves.toMatchObject({
+        sessionId: 3,
+        userId: 9,
+        status: 'excused',
+        updateBy: 4,
+      });
+
+      expect(transaction.auditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          actorUserId: 4,
+          action: 'ATTENDANCE_STATUS_OVERRIDDEN',
+          entityType: 'AttendanceRecord',
+          entityId: '3:9',
+          metadata: {
+            oldValue: { status: 'absent' },
+            newValue: { status: 'excused', updatedBy: 4 },
+            reason: 'Medical excuse',
+          },
+        }),
+      });
+      expect(transaction.attendanceHistoryEvent.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          sessionId: 3,
+          userId: 9,
+          actorId: 4,
+          eventType: 'RECORD_UPDATED',
+          status: 'excused',
+          note: 'Medical excuse',
+        }),
+      });
+    });
+  });
 });

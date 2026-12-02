@@ -4,7 +4,10 @@ import { PrismaService } from '../common/database/prisma.service';
 import { UpdateDeviceTrustDto } from './dto/update-device-trust.dto';
 import { ReplaceDeviceDto } from './dto/replace-device.dto';
 import { RedisService } from '../redis/redis.service';
-import { deviceTrustCacheKey } from './device-trust-cache';
+import {
+  DEVICE_TRUST_CACHE_TTL_SECONDS,
+  deviceTrustCacheKey,
+} from './device-trust-cache';
 
 @Injectable()
 export class DeviceTrustService {
@@ -123,6 +126,7 @@ export class DeviceTrustService {
     await this.redisService.set(
       deviceTrustCacheKey(existing.userId, existing.deviceId),
       result.trustStatus,
+      { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
     );
     return result;
   }
@@ -204,11 +208,13 @@ export class DeviceTrustService {
       await this.redisService.set(
         deviceTrustCacheKey(existing.userId, existing.deviceId),
         DeviceTrustStatus.UNVERIFIED,
+        { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
       );
     }
     await this.redisService.set(
       deviceTrustCacheKey(existing.userId, newDeviceId),
       result.trustStatus,
+      { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
     );
     return result;
   }
@@ -255,6 +261,7 @@ export class DeviceTrustService {
     await this.redisService.set(
       deviceTrustCacheKey(existing.userId, existing.deviceId),
       DeviceTrustStatus.UNVERIFIED,
+      { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
     );
     return result;
   }

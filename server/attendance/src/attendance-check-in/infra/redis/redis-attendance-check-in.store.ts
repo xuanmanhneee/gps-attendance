@@ -12,7 +12,11 @@ import type {
 
 import { PrismaService } from '../../../common/database/prisma.service';
 import { RedisService } from '../../../redis/redis.service';
-import { deviceTrustCacheKey } from '../../../device-trust/device-trust-cache';
+import {
+  DEVICE_TRUST_CACHE_TTL_SECONDS,
+  deviceTrustCacheKey,
+  deviceTrustWarmCacheKey,
+} from '../../../device-trust/device-trust-cache';
 import type { AttendanceAttemptInput, IAttendanceCheckInAttemptRepository } from '../../repositories/attendance-check-in-attempt.repository';
 import type { IAttendanceCheckInDeviceUsageRepository } from '../../repositories/attendance-check-in-device-usage.repository';
 
@@ -205,14 +209,29 @@ export class RedisAttendanceCheckInStore
     userId: number,
     deviceId: string,
     loadFromDatabase: () => Promise<string>,
+    cachedStatus?: { status: string | null; rosterWarmed: boolean },
   ): Promise<string> {
     const key = deviceTrustCacheKey(userId, deviceId);
-    const cached = await this.redisService.get(key);
+    const cached = cachedStatus
+      ? cachedStatus.status
+      : await this.redisService.get(key);
     if (cached) return cached;
 
+    const rosterWarmed = cachedStatus
+      ? cachedStatus.rosterWarmed
+      : (await this.redisService.exists(deviceTrustWarmCacheKey(userId))) === 1;
+    if (rosterWarmed) {
+      return 'UNVERIFIED';
+    }
+
     const trustStatus = await loadFromDatabase();
-    await this.redisService.set(key, trustStatus, { ifNotExists: true });
-    return (await this.redisService.get(key)) ?? trustStatus;
+    const stored = await this.redisService.set(key, trustStatus, {
+      ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS,
+      ifNotExists: true,
+    });
+    return stored === 'OK'
+      ? trustStatus
+      : (await this.redisService.get(key)) ?? trustStatus;
   }
 
   async setDeviceTrustStatus(
@@ -223,6 +242,7 @@ export class RedisAttendanceCheckInStore
     await this.redisService.set(
       deviceTrustCacheKey(userId, deviceId),
       trustStatus,
+      { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
     );
   }
 

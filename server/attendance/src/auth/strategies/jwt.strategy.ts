@@ -37,14 +37,24 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
   async validate(req: any, payload: JwtPayload): Promise<AuthenticatedUser> {
     const rawToken = ExtractJwt.fromAuthHeaderAsBearerToken()(req);
-    if (rawToken && (await this.redisService.isTokenBlacklisted(rawToken))) {
+    const blacklistChecks: Array<{
+      token: string;
+      namespace: 'token' | 'jti';
+    }> = [];
+    if (rawToken) blacklistChecks.push({ token: rawToken, namespace: 'token' });
+    if (payload.jti) blacklistChecks.push({ token: payload.jti, namespace: 'jti' });
+    const blacklistResults =
+      await this.redisService.areTokensBlacklisted(blacklistChecks);
+
+    if (rawToken && blacklistResults[0]) {
       throw new UnauthorizedException({
         code: AuthErrorCode.INVALID_TOKEN,
         message: 'Token has been revoked',
       });
     }
 
-    if (payload.jti && (await this.redisService.isTokenBlacklisted(payload.jti, 'jti'))) {
+    const jtiResultIndex = rawToken ? 1 : 0;
+    if (payload.jti && blacklistResults[jtiResultIndex]) {
       throw new UnauthorizedException({
         code: AuthErrorCode.INVALID_TOKEN,
         message: 'Session token has been revoked',

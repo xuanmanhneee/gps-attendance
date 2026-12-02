@@ -84,6 +84,7 @@ export class LecturerLocationVerificationService {
           accuracy: dto.accuracy,
           verifiedAt: verification.createdAt,
         },
+        session.closeAt,
       );
     }
 
