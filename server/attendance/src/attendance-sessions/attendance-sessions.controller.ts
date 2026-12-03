@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -19,10 +20,12 @@ import {
   AttendanceSessionDetailResponse,
   AttendanceSessionLiveSnapshot,
   AttendanceSessionResponse,
+  AttendanceSessionErrorCode,
   MyAttendanceSessionResponse,
 } from '@gps-attendance/shared';
 import { AttendanceSessionsService } from './attendance-sessions.service';
 import { AttendanceSessionQueryService } from './attendance-session-query.service';
+import { DynamicQrService } from './dynamic-qr.service';
 import { toAttendanceSessionResponse } from './attendance-session.mapper';
 import { CreateAttendanceSessionDto } from './dto/create-attendance-session.dto';
 import { UpdateAttendanceSessionDto } from './dto/update-attendance-session.dto';
@@ -46,6 +49,7 @@ export class AttendanceSessionsController {
   constructor(
     private readonly attendanceSessionsService: AttendanceSessionsService,
     private readonly attendanceSessionQueryService: AttendanceSessionQueryService,
+    private readonly dynamicQrService: DynamicQrService = new DynamicQrService(),
   ) {}
 
   @ApiOperation({ summary: 'Tạo session điểm danh mới (lecturer)' })
@@ -432,6 +436,36 @@ export class AttendanceSessionsController {
       return;
     }
     response.code(200).send({ success: true, data: result.snapshot });
+  }
+
+  @ApiOperation({ summary: 'Lấy token QR động của phiên đang mở' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('organizer', 'admin')
+  @Get(':id/dynamic-qr')
+  async getDynamicQr(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<ApiResponse<{ token: string; expiresAt: string }>> {
+    const session = await this.attendanceSessionsService.findByIdForUser(
+      id,
+      user,
+    );
+    const now = new Date();
+    if (
+      session.status !== 'open' ||
+      now < session.openAt ||
+      now > session.closeAt
+    ) {
+      throw new BadRequestException({
+        code: AttendanceSessionErrorCode.SESSION_NOT_OPEN,
+        message: 'Chỉ phiên đang mở mới có mã QR động',
+      });
+    }
+
+    return {
+      success: true,
+      data: this.dynamicQrService.issue(id, now.getTime()),
+    };
   }
 
   // ---- 3. CÁC ROUTE ĐỘNG ':id' ĐẶT Ở CUỐI CÙNG ----

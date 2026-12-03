@@ -82,6 +82,11 @@ export interface LecturerGpsEvidence {
   timestamp: string;
 }
 
+export interface DynamicQrToken {
+  token: string;
+  expiresAt: string;
+}
+
 export const attendanceSessionsApi = {
   create(request: CreateAttendanceSessionRequest) {
     return httpClient.post<AttendanceSessionResponse>(
@@ -174,6 +179,11 @@ export const attendanceSessionsApi = {
     return fresh
       ? httpClient.getFresh<AttendanceSessionDetailResponse>(path)
       : httpClient.get<AttendanceSessionDetailResponse>(path);
+  },
+  getDynamicQr(id: number) {
+    return httpClient.get<DynamicQrToken>(
+      `/v0/attendance-sessions/${id}/dynamic-qr`,
+    );
   },
   update(id: number, request: UpdateAttendanceSessionRequest) {
     return httpClient.patch<AttendanceSessionResponse>(

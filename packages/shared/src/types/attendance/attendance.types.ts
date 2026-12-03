@@ -41,6 +41,10 @@ export interface DevicePayload {
 export interface DeviceIntegrityPayload {
   /** Play Integrity (Android) / App Attest (iOS) token */
   integrityToken: string | null;
+  nonce?: string | null;
+  appAttestKeyId?: string | null;
+  appAttestObject?: string | null;
+  appAttestAssertion?: string | null;
 }
 
 // -----------------------------------------------------------------------------
@@ -54,12 +58,14 @@ export type AttendanceValidationReason =
   | 'LOW_LOCATION_ACCURACY'
   | 'MOCK_LOCATION'
   | 'DUPLICATE_DEVICE'
-  | 'OUT_OF_RANGE';
+  | 'OUT_OF_RANGE'
+  | 'INDOOR_QR_VERIFIED';
 
 export interface CheckInRequestPayload {
   /** Phiên điểm danh */
   sessionId: number;
 
+  qrToken?: string;
   location: LocationPayload;
   device: DevicePayload;
   integrity: DeviceIntegrityPayload;

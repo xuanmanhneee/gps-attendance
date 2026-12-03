@@ -7,6 +7,7 @@ export const CHECK_IN_REQUEST_SCHEMA: FastifySchema = {
     additionalProperties: false,
     properties: {
       sessionId: { type: 'integer' },
+      qrToken: { type: 'string', maxLength: 2048 },
       location: {
         type: 'object',
         required: [
@@ -47,6 +48,15 @@ export const CHECK_IN_REQUEST_SCHEMA: FastifySchema = {
               { type: 'string', maxLength: 128 },
               { type: 'null' },
             ],
+          },
+          appAttestKeyId: {
+            anyOf: [{ type: 'string', maxLength: 256 }, { type: 'null' }],
+          },
+          appAttestObject: {
+            anyOf: [{ type: 'string', maxLength: 32768 }, { type: 'null' }],
+          },
+          appAttestAssertion: {
+            anyOf: [{ type: 'string', maxLength: 32768 }, { type: 'null' }],
           },
         },
       },

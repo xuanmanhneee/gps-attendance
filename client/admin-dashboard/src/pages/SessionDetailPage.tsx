@@ -5,8 +5,10 @@ import {
   MdCancel,
   MdDeleteForever,
   MdFileDownload,
+  MdQrCode2,
 } from 'react-icons/md';
 import { useNavigate, useParams } from 'react-router-dom';
+import { QRCodeSVG } from 'qrcode.react';
 
 import type {
   AttendanceParticipantResponse,
@@ -42,6 +44,7 @@ const reasonLabels: Record<string, string> = {
   NEAR_LECTURER: '🎯 Ở gần giảng viên (Khuyến nghị duyệt)',
   FAR_FROM_LECTURER: '⚠️ Ở xa vị trí giảng viên',
   NO_LECTURER_LOCATION: 'Chưa có GPS đối chiếu từ giảng viên',
+  INDOOR_QR_VERIFIED: 'Đã xác minh bằng mã QR động trong lớp',
   DEVICE_UNVERIFIED: 'Thiết bị chưa được admin xác minh',
   DEVICE_BLOCKED: 'Thiết bị đã bị admin chặn',
 };
@@ -96,6 +99,14 @@ const SessionDetailPage = () => {
     useState<AttendanceParticipantResponse | null>(null);
   const [isStatusOverrideSubmitting, setIsStatusOverrideSubmitting] =
     useState(false);
+  const [showDynamicQr, setShowDynamicQr] = useState(false);
+  const [dynamicQr, setDynamicQr] = useState<{
+    token: string;
+    expiresAt: string;
+  } | null>(null);
+  const [dynamicQrError, setDynamicQrError] = useState<string | null>(null);
+  const [dynamicQrLoading, setDynamicQrLoading] = useState(false);
+  const [qrClock, setQrClock] = useState(Date.now());
 
   // Pagination states
   const [participantPage, setParticipantPage] = useState(1);
@@ -133,9 +144,60 @@ const SessionDetailPage = () => {
     }
   };
 
+  const dynamicQrSessionId = session?.id;
+  const dynamicQrSessionStatus = session?.status;
+
   useEffect(() => {
     loadSession();
   }, [id]);
+
+  useEffect(() => {
+    if (
+      !showDynamicQr ||
+      dynamicQrSessionId === undefined ||
+      dynamicQrSessionStatus !== 'open'
+    ) {
+      return;
+    }
+
+    let active = true;
+    let refreshTimeout: number | undefined;
+    const refresh = async () => {
+      try {
+        const result =
+          await attendanceSessionsApi.getDynamicQr(dynamicQrSessionId);
+        if (!active) return;
+        setDynamicQr(result);
+        setDynamicQrError(null);
+        refreshTimeout = window.setTimeout(
+          () => void refresh(),
+          Math.max(100, Date.parse(result.expiresAt) - Date.now() + 100),
+        );
+      } catch (unknownError) {
+        if (!active) return;
+        setDynamicQrError(
+          unknownError instanceof Error
+            ? unknownError.message
+            : 'Không thể tải mã QR động.',
+        );
+        refreshTimeout = window.setTimeout(() => void refresh(), 5_000);
+      } finally {
+        if (active) setDynamicQrLoading(false);
+      }
+    };
+
+    void refresh();
+    return () => {
+      active = false;
+      if (refreshTimeout !== undefined) window.clearTimeout(refreshTimeout);
+    };
+  }, [dynamicQrSessionId, dynamicQrSessionStatus, showDynamicQr]);
+
+  useEffect(() => {
+    if (!dynamicQr) return;
+    const clockInterval = window.setInterval(() => setQrClock(Date.now()), 500);
+    return () => window.clearInterval(clockInterval);
+  }, [dynamicQr]);
 
   useEffect(() => {
     const sessionId = session?.id;
@@ -499,6 +561,22 @@ const SessionDetailPage = () => {
             {session.status === 'open' && (
               <button
                 type="button"
+                onClick={() => {
+                  setShowDynamicQr((shown) => !shown);
+                  setDynamicQr(null);
+                  setDynamicQrError(null);
+                  setDynamicQrLoading(!showDynamicQr);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 transition hover:bg-indigo-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              >
+                <MdQrCode2 className="h-4 w-4" />
+                {showDynamicQr ? 'Ẩn mã QR' : 'Chiếu mã QR động'}
+              </button>
+            )}
+
+            {session.status === 'open' && (
+              <button
+                type="button"
                 onClick={() =>
                   setModalState({
                     isOpen: true,
@@ -561,6 +639,49 @@ const SessionDetailPage = () => {
             </button>
           </div>
         </div>
+
+        {showDynamicQr && session.status === 'open' && (
+          <section
+            aria-label="Mã QR điểm danh động"
+            className="flex flex-col items-center gap-4 rounded-xl border border-indigo-200 bg-white p-5 text-center shadow-xs"
+          >
+            <div>
+              <h2 className="text-lg font-semibold text-slate-900">
+                Mã QR điểm danh
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Mã tự đổi sau mỗi 15 giây. Chiếu mã này để sinh viên quét tại lớp.
+              </p>
+            </div>
+            {dynamicQr && Date.parse(dynamicQr.expiresAt) > qrClock ? (
+              <>
+                <QRCodeSVG
+                  value={dynamicQr.token}
+                  size={256}
+                  level="M"
+                  includeMargin
+                  aria-label="Mã QR động của phiên"
+                />
+                <p className="text-sm font-medium text-indigo-700">
+                  Mã làm mới sau{' '}
+                  {Math.ceil(
+                    (Date.parse(dynamicQr.expiresAt) - qrClock) / 1000,
+                  )}{' '}
+                  giây
+                </p>
+              </>
+            ) : (
+              <div className="grid h-64 w-64 place-items-center rounded-lg bg-slate-100 text-sm text-slate-500">
+                {dynamicQrLoading ? 'Đang tạo mã QR...' : 'Đang làm mới mã QR...'}
+              </div>
+            )}
+            {dynamicQrError && (
+              <p role="alert" className="text-sm text-rose-700">
+                {dynamicQrError}
+              </p>
+            )}
+          </section>
+        )}
 
         {/* Section: Session Information Card */}
         <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">

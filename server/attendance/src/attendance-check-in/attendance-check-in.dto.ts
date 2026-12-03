@@ -21,6 +21,7 @@ import {
   Location,
   Device,
   DeviceIntegrity,
+  AppAttestRegistrationRequest,
 } from '@gps-attendance/shared';
 
 // -----------------------------------------------------------------------------
@@ -121,6 +122,21 @@ export class DeviceIntegrityDto implements DeviceIntegrity {
   @IsString()
   @MaxLength(128)
   nonce?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  appAttestKeyId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32768)
+  appAttestObject?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32768)
+  appAttestAssertion?: string | null;
 }
 
 export class DeviceAttestationChallengeRequestDto {
@@ -136,6 +152,43 @@ export class DeviceAttestationChallengeRequestDto {
   deviceId!: string;
 }
 
+export class AppAttestRegistrationDto implements AppAttestRegistrationRequest {
+  @ApiProperty({ example: 1 })
+  @IsInt()
+  @Min(1)
+  sessionId!: number;
+
+  @ApiProperty({ example: 'install-identifier' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  deviceId!: string;
+
+  @ApiProperty({ example: 'iPhone 16' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(150)
+  model!: string;
+
+  @ApiProperty({ description: 'Base64 App Attest key identifier' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(256)
+  keyId!: string;
+
+  @ApiProperty({ description: 'Base64-encoded Apple attestationObject' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(32768)
+  attestationObject!: string;
+
+  @ApiProperty({ description: 'Nonce returned by the challenge endpoint' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  nonce!: string;
+}
+
 // -----------------------------------------------------------------------------
 // Check-in
 // -----------------------------------------------------------------------------
@@ -147,6 +200,12 @@ export class CheckInRequestDto implements CheckInRequest {
   })
   @IsInt()
   sessionId!: number;
+
+  @ApiProperty({ required: false, maxLength: 2048 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  qrToken?: string;
 
   @ApiProperty({
     type: LocationDto,

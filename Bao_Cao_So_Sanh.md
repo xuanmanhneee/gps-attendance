@@ -76,7 +76,7 @@ Hệ thống hiện tại bổ sung và làm rõ:
 
 Nguồn đối chiếu: [`attendance-check-in.service.ts`](./server/attendance/src/attendance-check-in/attendance-check-in.service.ts), [`device-attestation.service.ts`](./server/attendance/src/common/device-attestation/device-attestation.service.ts), [`device-attestation-challenge.service.ts`](./server/attendance/src/attendance-check-in/device-attestation-challenge.service.ts), [`attendance-validation.service.ts`](./server/attendance/src/attendance-validation/attendance-validation.service.ts).
 
-**Khác biệt quan trọng với câu “Integrity chỉ là stub”:** server hiện thực sự xác minh Android Play Integrity ở luồng check-in. Tuy vậy, `IntegrityCheck.evaluate()` là lớp chấm hệ số riêng và có logic phân tích hình dạng token; không nên khẳng định hệ số score hiện phản ánh đầy đủ verdict đã được Google xác minh. iOS App Attest chưa được triển khai end-to-end; không dùng `deviceId` làm bằng chứng integrity.
+**Khác biệt quan trọng với câu “Integrity chỉ là stub”:** server hiện xác minh Android Play Integrity ở luồng check-in và có verifier Apple App Attest cho iOS với lưu public key/counter và kiểm tra assertion. Tuy vậy, `IntegrityCheck.evaluate()` là lớp chấm hệ số riêng và có logic phân tích hình dạng token; không nên khẳng định hệ số score hiện phản ánh đầy đủ verdict đã được provider xác minh. App Attest chưa được kiểm chứng bằng fixture Apple hợp lệ hoặc thiết bị iOS thật; không dùng `deviceId` làm bằng chứng integrity.
 
 ### 4.4. Học vụ và Location Registry
 

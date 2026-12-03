@@ -18,6 +18,7 @@ import { HealthModule } from '../health/health.module';
 import { LocationTimestampCheck } from '../attendance-validation/checks/location-timestamp.check';
 import { RedisModule } from '../redis/redis.module';
 import { DeviceAttestationChallengeService } from './device-attestation-challenge.service';
+import { AppAttestRegistrationService } from '../common/device-attestation/app-attest-registration.service';
 
 @Module({
   imports: [
@@ -44,6 +45,7 @@ import { DeviceAttestationChallengeService } from './device-attestation-challeng
     LocationTimestampCheck,
     DeviceAttestationService,
     DeviceAttestationChallengeService,
+    AppAttestRegistrationService,
     DeviceRateLimitGuard,
     RateLimitService,
   ],

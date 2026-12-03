@@ -11,6 +11,7 @@ import { LecturerLocationVerificationController } from './lecturer-location-veri
 import { LecturerLocationVerificationService } from './lecturer-location-verification.service';
 import { SessionFlushReconcilerService } from './session-flush-reconciler.service';
 import { RedisModule } from '../redis/redis.module';
+import { DynamicQrService } from './dynamic-qr.service';
 
 @Module({
   imports: [UsersModule, AttendanceRecordModule, GeoModule, RedisModule],
@@ -24,7 +25,8 @@ import { RedisModule } from '../redis/redis.module';
     AttendanceSessionQueryService,
     LecturerLocationVerificationService,
     SessionFlushReconcilerService,
+    DynamicQrService,
   ],
-  exports: [AttendanceSessionsService],
+  exports: [AttendanceSessionsService, DynamicQrService],
 })
 export class AttendanceSessionsModule {}

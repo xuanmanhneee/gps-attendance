@@ -43,11 +43,28 @@ export interface DeviceIntegrity {
   integrityToken: string | null;
   /** Nonce issued by the server and bound into the platform attestation token. */
   nonce?: string | null;
+  appAttestKeyId?: string | null;
+  appAttestObject?: string | null;
+  appAttestAssertion?: string | null;
 }
 
 export interface DeviceAttestationChallengeRequest {
   sessionId: number;
   deviceId: string;
+}
+
+export interface AppAttestRegistrationRequest {
+  sessionId: number;
+  deviceId: string;
+  model: string;
+  keyId: string;
+  attestationObject: string;
+  nonce: string;
+}
+
+export interface AppAttestRegistrationResponse {
+  keyId: string;
+  verdict: 'APP_ATTEST_REGISTERED';
 }
 
 export interface DeviceAttestationChallengeResponse {
@@ -70,7 +87,8 @@ export type AttendanceValidationReason =
   | 'NEAR_LECTURER'
   | 'FAR_FROM_LECTURER'
   | 'NO_LECTURER_LOCATION'
-  | 'INVALID_LOCATION_TIMESTAMP';
+  | 'INVALID_LOCATION_TIMESTAMP'
+  | 'INDOOR_QR_VERIFIED';
 
 // -----------------------------------------------------------------------------
 // Attendance Check-in
@@ -89,6 +107,8 @@ export interface CheckInRequest {
   /** Phiên điểm danh */
   sessionId: number;
 
+  /** Token QR động được quét tại lớp học (tùy chọn). */
+  qrToken?: string;
   location: Location;
   device: Device;
   integrity: DeviceIntegrity;

@@ -5,6 +5,8 @@ import type {
   CheckInResponsePayload,
   DeviceAttestationChallengeRequest,
   DeviceAttestationChallengeResponse,
+  AppAttestRegistrationRequest,
+  AppAttestRegistrationResponse,
   AttendanceSessionResponse,
   MyAttendanceSessionResponse,
   StudentAttendanceHistoryItemDto,
@@ -75,6 +77,17 @@ export const AttendanceAPI = {
   ): Promise<ApiResponse<DeviceAttestationChallengeResponse>> {
     return http.post<ApiResponse<DeviceAttestationChallengeResponse>>(
       '/v0/attendance/attestation-challenge',
+      payload,
+      token,
+    );
+  },
+
+  async registerAppleAppAttest(
+    payload: AppAttestRegistrationRequest,
+    token: string,
+  ): Promise<ApiResponse<AppAttestRegistrationResponse>> {
+    return http.post<ApiResponse<AppAttestRegistrationResponse>>(
+      '/v0/attendance/app-attest/register',
       payload,
       token,
     );

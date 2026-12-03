@@ -34,6 +34,8 @@ Quyền: iOS `NSLocationWhenInUseUsageDescription`; Android `ACCESS_FINE_LOCATIO
 ```text
 client/mobile-client/
 ├── app.json / expo-env.d.ts / metro.config.js / eslint.config.js
+├── modules/apple-app-attest/ # Native iOS App Attest Expo module
+├── plugins/                 # Expo config plugins, including App Attest entitlement
 ├── .env.example
 ├── scripts/reset-project.js
 ├── assets/images/ …  assets/expo.icon/
@@ -108,7 +110,9 @@ Native: `expo-secure-store`. Web: `localStorage`. Keys: `accessToken`, `refreshT
 | `getSessions` | `GET /v0/attendance-sessions/me` |
 | `getMySummary` | `GET /v0/attendance/records/summary` |
 | `getSession` | `GET /v0/attendance-sessions/:id/detail`; backend hiện yêu cầu role `admin` hoặc `lecturer`, nên tài khoản student có thể nhận 403 |
-| `checkIn` | `POST /v0/attendance/check-in` |
+| `requestAttestationChallenge` | `POST /v0/attendance/attestation-challenge` |
+| `registerAppleAppAttest` | `POST /v0/attendance/app-attest/register` (iOS key enrollment) |
+| `checkIn` | `POST /v0/attendance/check-in`; gửi Play Integrity (Android) hoặc App Attest assertion (iOS) |
 | `getAttendanceHistory` | `GET /v0/attendance/records/mine` |
 | `getAttendanceHistoryEvents` | `GET /v0/attendance/records/events/mine` |
 | `getAttendanceRecord(id)` | `GET /v0/attendance/records/:id` |
@@ -122,8 +126,9 @@ Native: `expo-secure-store`. Web: `localStorage`. Keys: `accessToken`, `refreshT
 1. Xin quyền location, theo dõi vị trí
 2. Load session được gán
 3. `getStableDeviceId()` + `expo-device` + `isMockLocation` từ GPS
-4. `POST` payload `{ sessionId, location, device, integrity }`
-5. `AttendanceModal` hiện VALID / REVIEW / REJECTED
+4. Android xin challenge rồi gửi Play Integrity; iOS đăng ký App Attest key lần đầu và gửi assertion theo nonce cho mỗi check-in
+5. Sinh viên có thể quét QR động của phiên; token chỉ hỗ trợ một số trường hợp `REVIEW` về GPS/accuracy
+6. `AttendanceModal` hiện VALID / REVIEW / REJECTED
 
 ### `services/device-id.ts`
 
@@ -176,9 +181,12 @@ Vẫn trong repo, chủ yếu phục vụ `explore.tsx` hoặc file đã comment
 
 ```env
 EXPO_PUBLIC_API_URL=
+APPLE_APP_ATTEST_ENVIRONMENT=development
 ```
 
 Khi để trống, app lấy host từ Expo Metro và gọi backend ở cổng `3000`, dùng được khi điện thoại và máy chạy backend cùng Wi-Fi. Khi dùng điện thoại ở mạng khác, đặt `EXPO_PUBLIC_API_URL` thành URL HTTPS của ngrok; dùng static domain để URL không đổi giữa các lần chạy. Khởi động lại Expo sau khi đổi biến môi trường.
+
+`APPLE_APP_ATTEST_ENVIRONMENT` phải khớp với backend (`development` hoặc `production`) và Apple App ID/entitlement tương ứng. Thay đổi Expo native module hoặc entitlement cần rebuild development/production client (không hoạt động trong Expo Go). App Attest cần thiết bị iOS được Apple hỗ trợ; tích hợp chưa được xác nhận bằng thiết bị thật và fixture attestation Apple hợp lệ.
 
 Trên màn hình đăng nhập, chọn **Ghi nhớ đăng nhập** để phiên đăng nhập được giữ an toàn trong SecureStore và tự khôi phục khi mở lại ứng dụng. Nếu bỏ chọn, token chỉ giữ trong bộ nhớ và ứng dụng yêu cầu đăng nhập lại sau khi đóng. Mật khẩu không được lưu.
 

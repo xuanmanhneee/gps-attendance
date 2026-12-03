@@ -28,7 +28,22 @@ import { DeviceAttestationService } from '../common/device-attestation/device-at
 import { MonitoringService } from '../health/monitoring.service';
 import { LocationTimestampCheck } from '../attendance-validation/checks/location-timestamp.check';
 import { DeviceAttestationChallengeService } from './device-attestation-challenge.service';
-import { RedisService } from '../redis/redis.service';
+import {
+  RedisPipelineReadCommand,
+  RedisService,
+} from '../redis/redis.service';
+import { DynamicQrService } from '../attendance-sessions/dynamic-qr.service';
+import {
+  AppAttestRegistrationService,
+} from '../common/device-attestation/app-attest-registration.service';
+import {
+  AppAttestProof,
+  DeviceAttestationResult,
+} from '../common/device-attestation/device-attestation.service';
+import {
+  appAttestCacheKey,
+  CachedAppAttestKey,
+} from '../common/device-attestation/app-attest-cache';
 import {
   attendanceSessionCacheKey,
   lecturerVerificationCacheKey,
@@ -59,6 +74,10 @@ export class AttendanceCheckInService {
     private readonly deviceAttestationChallengeService?: DeviceAttestationChallengeService,
     @Optional()
     private readonly redisService?: RedisService,
+    @Optional()
+    private readonly dynamicQrService?: DynamicQrService,
+    @Optional()
+    private readonly appAttestRegistrationService?: AppAttestRegistrationService,
   ) {}
 
   async checkIn(
@@ -73,7 +92,12 @@ export class AttendanceCheckInService {
     // -------------------------------------------------------------------------
 
     const preloadedCache = this.redisService
-      ? await this.readCheckInCache(dto.sessionId, userId, dto.device.deviceId)
+      ? await this.readCheckInCache(
+          dto.sessionId,
+          userId,
+          dto.device.deviceId,
+          dto.device.platform,
+        )
       : undefined;
     const session = await this.attendanceSessionsService.findCachedByIdForCheckIn(
       dto.sessionId,
@@ -200,14 +224,25 @@ export class AttendanceCheckInService {
     const nonceValue =
       typeof nonce === 'string' && nonce.length > 0 ? nonce : undefined;
     const challengeService = this.deviceAttestationChallengeService;
-    let attestation =
-      dto.device.platform !== 'android' ||
+    const registeredAppAttestKey = preloadedCache?.appAttestKey;
+    const appAttestProof: AppAttestProof | undefined =
+      dto.device.platform === 'ios'
+        ? {
+            keyId: dto.integrity.appAttestKeyId,
+            assertion: dto.integrity.appAttestAssertion,
+            registeredKeyId: registeredAppAttestKey?.keyId,
+            registeredPublicKeyPem: registeredAppAttestKey?.publicKeyPem,
+            registeredCounter: registeredAppAttestKey?.counter,
+          }
+        : undefined;
+    let attestation: DeviceAttestationResult =
       isLoadTestToken ||
       (nonceValue !== undefined && challengeService !== undefined)
         ? await attestationService.verify(
             dto.device.platform,
             integrityToken,
             nonce,
+            appAttestProof,
           )
         : {
             isValid: false,
@@ -216,7 +251,8 @@ export class AttendanceCheckInService {
           };
 
     if (
-      dto.device.platform === 'android' &&
+      (dto.device.platform === 'android' ||
+        dto.device.platform === 'ios') &&
       !isLoadTestToken &&
       attestation.isValid
     ) {
@@ -237,13 +273,38 @@ export class AttendanceCheckInService {
         };
       }
     }
+
+    if (dto.device.platform === 'ios' && attestation.isValid) {
+      const counterConsumed =
+        attestation.keyId !== undefined &&
+        attestation.counter !== undefined &&
+        this.appAttestRegistrationService !== undefined &&
+        (await this.appAttestRegistrationService.consumeAssertionCounter(
+          userId,
+          dto.device.deviceId,
+          attestation.keyId,
+          attestation.counter,
+        ));
+      if (!counterConsumed) {
+        attestation = {
+          isValid: false,
+          verdict: 'APP_ATTEST_COUNTER_REPLAY',
+          reasons: ['APP_ATTEST_COUNTER_REPLAY'],
+        };
+      }
+    }
+
     await this.attemptRepository.setAttestationResult(attempt.attemptId, {
       provider: dto.device.platform === 'ios' ? 'APP_ATTEST' : 'PLAY_INTEGRITY',
       verdict: attestation.verdict,
       reasons: attestation.reasons,
     });
 
-    if (dto.device.platform !== 'android' && !isLoadTestToken) {
+    if (
+      dto.device.platform !== 'android' &&
+      dto.device.platform !== 'ios' &&
+      !isLoadTestToken
+    ) {
       await this.attemptRepository.completeAttempt(
         attempt.attemptId,
         'REJECTED',
@@ -323,12 +384,25 @@ export class AttendanceCheckInService {
     });
 
     const reasons: AttendanceCheckInReason[] = [...validation.reasons];
+    const qrTokenVerified =
+      dto.qrToken !== undefined &&
+      this.dynamicQrService?.verify(dto.qrToken, dto.sessionId) === true;
+    const indoorQrOverride =
+      qrTokenVerified &&
+      validation.status === 'REVIEW' &&
+      (validation.reasons.includes('UNCERTAIN_BOUNDARY') ||
+        (dto.location.accuracy > 25 &&
+          validation.reasons.includes('LOW_LOCATION_ACCURACY')));
+    const validationStatus = indoorQrOverride ? 'VALID' : validation.status;
     const finalStatus: 'VALID' | 'REVIEW' =
-      validation.status === 'VALID' &&
+      validationStatus === 'VALID' &&
       attestation.isValid &&
       deviceTrustStatus !== 'UNVERIFIED'
         ? 'VALID'
         : 'REVIEW';
+    if (finalStatus === 'VALID' && indoorQrOverride) {
+      reasons.push('INDOOR_QR_VERIFIED');
+    }
     if (!attestation.isValid) {
       reasons.push('DEVICE_ATTESTATION_FAILED');
     }
@@ -405,18 +479,28 @@ export class AttendanceCheckInService {
     sessionId: number,
     userId: number,
     deviceId: string,
+    platform: string,
   ): Promise<{
     sessionContext: string | null;
     lecturerAnchor: string | null;
     deviceTrust: string | null;
     rosterWarmed: boolean;
+    appAttestKey: CachedAppAttestKey | null;
   }> {
-    const values = await this.redisService!.pipelineRead([
+    const commands: RedisPipelineReadCommand[] = [
       { type: 'get', key: attendanceSessionCacheKey(sessionId) },
       { type: 'get', key: lecturerVerificationCacheKey(sessionId) },
       { type: 'get', key: deviceTrustCacheKey(userId, deviceId) },
       { type: 'get', key: deviceTrustWarmCacheKey(userId) },
-    ]);
+    ];
+    const values = await this.redisService!.pipelineRead(
+      platform === 'ios'
+        ? [
+            ...commands,
+            { type: 'get', key: appAttestCacheKey(userId, deviceId) },
+          ]
+        : commands,
+    );
     const strings = values.map((value) => {
       if (value !== null && typeof value !== 'string') {
         throw new Error('Redis returned a non-string value for a check-in cache read');
@@ -429,6 +513,41 @@ export class AttendanceCheckInService {
       lecturerAnchor: strings[1],
       deviceTrust: strings[2],
       rosterWarmed: strings[3] !== null,
+      appAttestKey:
+        platform === 'ios' ? this.parseCachedAppAttestKey(strings[4]) : null,
+    };
+  }
+
+  private parseCachedAppAttestKey(
+    raw: string | null,
+  ): CachedAppAttestKey | null {
+    if (raw === null) return null;
+    let value: unknown;
+    try {
+      value = JSON.parse(raw) as unknown;
+    } catch (error) {
+      throw new Error('Redis contains invalid App Attest key cache data', {
+        cause: error,
+      });
+    }
+    if (
+      typeof value !== 'object' ||
+      value === null ||
+      !('keyId' in value) ||
+      typeof value.keyId !== 'string' ||
+      !('publicKeyPem' in value) ||
+      typeof value.publicKeyPem !== 'string' ||
+      !('counter' in value) ||
+      typeof value.counter !== 'number' ||
+      !Number.isSafeInteger(value.counter) ||
+      value.counter < 0
+    ) {
+      throw new Error('Redis contains invalid App Attest key cache data');
+    }
+    return {
+      keyId: value.keyId,
+      publicKeyPem: value.publicKeyPem,
+      counter: value.counter,
     };
   }
 }

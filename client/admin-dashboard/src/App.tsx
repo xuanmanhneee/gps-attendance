@@ -1,14 +1,24 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import type { ReactNode } from 'react';
-import LoginPage from './pages/LoginPage';
-import DashboardPage from './pages/DashboardPage';
-import SessionDetailPage from './pages/SessionDetailPage';
-import LocationRegistryPage from './pages/LocationRegistryPage';
-import CourseSectionsPage from './pages/CourseSectionsPage';
-import DevicesPage from './pages/DevicesPage';
+import { lazy, Suspense } from 'react';
 import { ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import { useAuth } from './hooks/useAuth';
+
+const LoginPage = lazy(() => import('./pages/LoginPage'));
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const SessionDetailPage = lazy(() => import('./pages/SessionDetailPage'));
+const LocationRegistryPage = lazy(() => import('./pages/LocationRegistryPage'));
+const CourseSectionsPage = lazy(() => import('./pages/CourseSectionsPage'));
+const DevicesPage = lazy(() => import('./pages/DevicesPage'));
+
+function PageLoadingState() {
+  return (
+    <div className="grid min-h-screen place-items-center text-sm text-slate-500">
+      Đang tải trang...
+    </div>
+  );
+}
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, isLoading } = useAuth();
@@ -29,7 +39,8 @@ function App() {
     <BrowserRouter>
       <ToastContainer position="top-right" autoClose={3000} />
 
-      <Routes>
+      <Suspense fallback={<PageLoadingState />}>
+        <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route
           path="/dashboard"
@@ -74,7 +85,8 @@ function App() {
 
         <Route path="/" element={<Navigate to="/login" replace />} />
         <Route path="*" element={<Navigate to="/login" replace />} />
-      </Routes>
+        </Routes>
+      </Suspense>
     </BrowserRouter>
   );
 }

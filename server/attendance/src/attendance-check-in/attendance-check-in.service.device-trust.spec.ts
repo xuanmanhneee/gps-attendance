@@ -71,8 +71,11 @@ describe('AttendanceCheckInService device trust', () => {
   const redis = {
     pipelineRead: jest.fn(),
   };
+  const dynamicQr = {
+    verify: jest.fn().mockReturnValue(false),
+  };
 
-  const makeService = (withRedis = false) => new AttendanceCheckInService(
+  const makeService = (withRedis = false, withQr = false) => new AttendanceCheckInService(
       sessions as never,
       validation as never,
       records as never,
@@ -86,6 +89,7 @@ describe('AttendanceCheckInService device trust', () => {
       undefined,
       challengeService as never,
       withRedis ? redis as never : undefined,
+      withQr ? dynamicQr as never : undefined,
     );
 
   beforeEach(() => {
@@ -107,6 +111,7 @@ describe('AttendanceCheckInService device trust', () => {
     });
     attestation.isAuthorizedLoadTestToken.mockReturnValue(false);
     challengeService.consume.mockResolvedValue(true);
+    dynamicQr.verify.mockReturnValue(false);
     redis.pipelineRead.mockResolvedValue([
       JSON.stringify(openSession),
       '-',
@@ -189,7 +194,71 @@ describe('AttendanceCheckInService device trust', () => {
     );
   });
 
-  it('fails closed for iOS until App Attest verification is implemented', async () => {
+  it('uses a valid dynamic QR to upgrade an uncertain indoor check-in', async () => {
+    const checkInRequest = {
+      ...request,
+      integrity: {
+        integrityToken: 'google-issued-token',
+        nonce: 'one-time-nonce',
+      },
+      qrToken: 'signed-dynamic-qr',
+    };
+    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    attestation.verify.mockResolvedValue({
+      isValid: true,
+      verdict: 'PLAY_INTEGRITY_VERIFIED',
+      reasons: [],
+    });
+    dynamicQr.verify.mockReturnValue(true);
+    validation.validate.mockReturnValue({
+      status: 'REVIEW',
+      reasons: ['UNCERTAIN_BOUNDARY'],
+      distance: 39,
+    });
+
+    await expect(
+      makeService(false, true).checkIn(checkInRequest as never, 31),
+    ).resolves.toEqual({ status: 'VALID' });
+    expect(records.markPresent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        validationStatus: 'VALID',
+        reasons: ['UNCERTAIN_BOUNDARY', 'INDOOR_QR_VERIFIED'],
+      }),
+    );
+  });
+
+  it('does not use a QR token to override rejected GPS evidence', async () => {
+    const checkInRequest = {
+      ...request,
+      integrity: {
+        integrityToken: 'google-issued-token',
+        nonce: 'one-time-nonce',
+      },
+      qrToken: 'signed-dynamic-qr',
+    };
+    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    attestation.verify.mockResolvedValue({
+      isValid: true,
+      verdict: 'PLAY_INTEGRITY_VERIFIED',
+      reasons: [],
+    });
+    dynamicQr.verify.mockReturnValue(true);
+    validation.validate.mockReturnValue({
+      status: 'REJECTED',
+      reasons: ['OUT_OF_RANGE'],
+      distance: 90,
+    });
+
+    await expect(
+      makeService(false, true).checkIn(checkInRequest as never, 31),
+    ).resolves.toMatchObject({
+      status: 'REJECTED',
+      reasons: ['OUT_OF_RANGE'],
+    });
+    expect(records.markPresent).not.toHaveBeenCalled();
+  });
+
+  it('keeps an iOS check-in in review without an App Attest assertion', async () => {
     const iosRequest = {
       ...request,
       device: { ...request.device, platform: 'ios' },
@@ -198,15 +267,17 @@ describe('AttendanceCheckInService device trust', () => {
     const result = await makeService().checkIn(iosRequest as never, 31);
 
     expect(result).toEqual({
-      status: 'REJECTED',
-      reasons: ['DEVICE_ATTESTATION_UNSUPPORTED'],
+      status: 'REVIEW',
+      reasons: ['DEVICE_ATTESTATION_FAILED', 'DEVICE_UNVERIFIED'],
     });
-    expect(attemptRepository.completeAttempt).toHaveBeenCalledWith(
+    expect(attemptRepository.setAttestationResult).toHaveBeenCalledWith(
       'attempt-10',
-      'REJECTED',
-      ['DEVICE_ATTESTATION_UNSUPPORTED'],
+      {
+        provider: 'APP_ATTEST',
+        verdict: 'TOKEN_MISSING',
+        reasons: ['TOKEN_MISSING'],
+      },
     );
-    expect(records.markPresent).not.toHaveBeenCalled();
   });
 
   it('does not let a trusted device bypass a failed attestation', async () => {

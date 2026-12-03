@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   AppState,
   Linking,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -13,6 +14,7 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { CameraView, useCameraPermissions } from 'expo-camera';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Device from 'expo-device';
 import * as IntentLauncher from 'expo-intent-launcher';
@@ -29,8 +31,8 @@ import { Button } from '../../components/ui/button';
 import { Card } from '../../components/ui/card';
 import { COLORS } from '../../constants/theme';
 import { useAuth } from '../../context/auth-context';
-import { getStableDeviceId } from '../../services/device-id';
-import { checkDeviceSecurity, getIntegrity } from '../../services/integrity';
+import { checkDeviceSecurity } from '../../services/integrity';
+import { buildCheckInPayload } from '../../services/attendance';
 import { useNow } from '../../hooks/use-now';
 import {
   LocationAccuracyError,
@@ -137,6 +139,10 @@ export default function AttendanceSessionDetailScreen() {
   const [checkInTime, setCheckInTime] = useState<string | null>(null);
   const [validationResult, setValidationResult] = useState<ValidationResult | null>(null);
   const [showResultModal, setShowResultModal] = useState(false);
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
+  const [scannedQrToken, setScannedQrToken] = useState<string | null>(null);
+  const qrScanHandled = useRef(false);
   const serverNow = useNow(
     session ? [session.openAt, session.closeAt] : [],
   );
@@ -378,7 +384,7 @@ export default function AttendanceSessionDetailScreen() {
     );
   };
 
-  const handleCheckIn = async () => {
+  const handleCheckIn = async (qrToken = scannedQrToken ?? undefined) => {
     if (!session) return;
     const isWithinSessionWindow =
       serverNow >= Date.parse(session.openAt) &&
@@ -422,36 +428,16 @@ export default function AttendanceSessionDetailScreen() {
     try {
       setIsCheckingIn(true);
       if (!token) throw new Error('Phiên đăng nhập đã hết hạn');
-      const deviceId = await getStableDeviceId();
-      const platform = Platform.OS === 'ios' ? 'ios' : 'android';
-      let nonce: string | undefined;
-      if (platform === 'android') {
-        const challenge = await AttendanceAPI.requestAttestationChallenge(
-          { sessionId: session.id, deviceId },
-          token,
-        );
-        if (!challenge.success) {
-          throw new Error(challenge.message);
-        }
-        nonce = challenge.data.nonce;
-      }
+      const payload = await buildCheckInPayload(session.id, {
+        latitude,
+        longitude,
+        accuracy: currentAccuracy,
+        timestamp: currentLocation.timestamp,
+        isMockLocation: currentLocation.mocked ?? false,
+      }, token);
+      if (qrToken) payload.qrToken = qrToken;
       const response = await AttendanceAPI.checkIn(
-        {
-          sessionId: session.id,
-          location: {
-            latitude,
-            longitude,
-            accuracy: currentAccuracy,
-            timestamp: currentLocation.timestamp,
-            isMockLocation: currentLocation.mocked ?? false,
-          },
-          device: {
-            deviceId,
-            platform,
-            model: Device.modelName ?? 'unknown-model',
-          },
-          integrity: await getIntegrity(nonce),
-        },
+        payload,
         token,
       );
 
@@ -485,7 +471,28 @@ export default function AttendanceSessionDetailScreen() {
       );
     } finally {
       setIsCheckingIn(false);
+      setScannedQrToken(null);
     }
+  };
+
+  const openQrScanner = async () => {
+    if (!cameraPermission?.granted) {
+      const permission = await requestCameraPermission();
+      if (!permission.granted) {
+        appAlert('Cần quyền camera', 'Cho phép camera để quét mã QR điểm danh.');
+        return;
+      }
+    }
+    qrScanHandled.current = false;
+    setIsQrScannerOpen(true);
+  };
+
+  const handleQrScanned = ({ data }: { data: string }) => {
+    if (!data || data.length > 2048 || !isQrScannerOpen || qrScanHandled.current) return;
+    qrScanHandled.current = true;
+    setIsQrScannerOpen(false);
+    setScannedQrToken(data);
+    void handleCheckIn(data);
   };
 
   const distanceMeters = useMemo(() => {
@@ -715,6 +722,17 @@ export default function AttendanceSessionDetailScreen() {
           <MaterialCommunityIcons name="map-marker-radius-outline" size={18} color={COLORS.primary} />
           <Text style={styles.mapButtonText}>Xem vị trí điểm danh</Text>
         </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => void openQrScanner()}
+          disabled={checkInDisabled}
+          style={[styles.qrButton, checkInDisabled && styles.qrButtonDisabled]}
+        >
+          <MaterialCommunityIcons name="qrcode-scan" size={18} color={COLORS.primary} />
+          <Text style={styles.qrButtonText}>
+            {scannedQrToken ? 'Quét lại mã QR lớp học' : 'Quét mã QR lớp học'}
+          </Text>
+        </Pressable>
         <TouchableOpacity
           accessibilityRole="button"
           activeOpacity={0.85}
@@ -742,6 +760,34 @@ export default function AttendanceSessionDetailScreen() {
         result={validationResult}
         onClose={() => setShowResultModal(false)}
       />
+      <Modal
+        visible={isQrScannerOpen}
+        animationType="slide"
+        onRequestClose={() => setIsQrScannerOpen(false)}
+      >
+        <View style={styles.qrScanner}>
+          <CameraView
+            style={StyleSheet.absoluteFill}
+            facing="back"
+            barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+            onBarcodeScanned={handleQrScanned}
+          />
+          <View style={[styles.qrScannerHeader, { paddingTop: Math.max(insets.top, 16) }]}>
+            <Text style={styles.qrScannerTitle}>Quét mã QR điểm danh</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setIsQrScannerOpen(false)}
+              style={styles.qrScannerClose}
+            >
+              <MaterialCommunityIcons name="close" size={22} color="#FFFFFF" />
+            </Pressable>
+          </View>
+          <View style={styles.qrScannerTarget} />
+          <Text style={[styles.qrScannerHint, { marginBottom: Math.max(insets.bottom, 20) }]}>
+            Đưa mã QR đang hiển thị trên màn hình giảng viên vào khung
+          </Text>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -786,6 +832,15 @@ const styles = StyleSheet.create({
   bottomActions: { gap: 9, paddingHorizontal: 16, paddingTop: 10, backgroundColor: '#F5F7F6', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E3E9E5' },
   mapButton: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: '#A9D6BE', borderRadius: 10, backgroundColor: '#FFFFFF' },
   mapButtonText: { color: COLORS.primary, fontSize: 13, fontWeight: '700' },
+  qrButton: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: '#A9D6BE', borderRadius: 10, backgroundColor: '#FFFFFF' },
+  qrButtonDisabled: { opacity: 0.55 },
+  qrButtonText: { color: COLORS.primary, fontSize: 13, fontWeight: '700' },
+  qrScanner: { flex: 1, alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#000000' },
+  qrScannerHeader: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
+  qrScannerTitle: { flex: 1, color: '#FFFFFF', fontSize: 17, fontWeight: '700', textAlign: 'center' },
+  qrScannerClose: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  qrScannerTarget: { width: 250, height: 250, borderWidth: 3, borderColor: '#FFFFFF', borderRadius: 22 },
+  qrScannerHint: { marginHorizontal: 30, color: '#FFFFFF', fontSize: 14, lineHeight: 20, textAlign: 'center' },
   checkInButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 11, backgroundColor: COLORS.primary },
   checkInButtonDisabled: { backgroundColor: '#AAB8B0' },
   checkInButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },

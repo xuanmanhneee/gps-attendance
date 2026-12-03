@@ -162,7 +162,8 @@ Theo quy ước [`docs/conventions/roles.md`](./docs/conventions/roles.md), hệ
 - Riêng route check-in gắn Fastify JSON Schema đã biên dịch trước khi vào Nest pipeline; `coerceTypes` tắt để giữ hành vi không ép kiểu ngầm, dữ liệu sai vẫn trả `ApiResponse` với mã `COMMON_VALIDATION_ERROR`.
 - Rate limit production của check-in là **5 request/phút cho mỗi tài khoản** và **5 request/phút cho mỗi cặp tài khoản/thiết bị**; không giới hạn theo IP Wi-Fi dùng chung. Hai bộ đếm được cập nhật bằng một Redis Lua evaluation. Các endpoint đăng nhập chưa xác thực vẫn giữ giới hạn IP/thiết bị.
 - Mobile Android xin nonce gắn với user/session/device rồi yêu cầu Google Play Integrity Standard token. Backend xác minh token, package, request hash/nonce, thời gian và verdict thiết bị/app; nonce được consume một lần. Android attestation thất bại không trở thành `VALID`; một số verdict nghiêm trọng bị từ chối, còn thiết bị chưa được xác minh có thể được giữ ở `REVIEW`. Play Integrity cần cấu hình project và chưa được chứng minh trên thiết bị/staging thật trong các benchmark local.
-- iOS App Attest hiện chưa được triển khai end-to-end; API check-in từ platform không hỗ trợ attestation sẽ bị từ chối, ngoại trừ load-test token được giới hạn cấu hình. `deviceId` chỉ nhận diện thiết bị, không thay thế chứng thực phần cứng.
+- iOS dùng native Expo module gọi Apple App Attest: tạo khóa trong Secure Enclave, đăng ký attestation object một lần, rồi ký assertion gắn nonce cho mỗi check-in. Backend lưu public key/counter trên `RegisteredDevice` và từ chối assertion không hợp lệ hoặc counter bị phát lại. Cần cấu hình App ID, Apple Root CA và entitlement đúng môi trường; luồng này vẫn cần được xác nhận bằng fixture Apple hợp lệ và thiết bị iOS thật trước production.
+- Giảng viên có thể hiển thị QR HMAC ngắn hạn tại `GET /v0/attendance-sessions/:id/dynamic-qr`; app mobile quét và gửi `qrToken` cùng check-in. QR chỉ nâng một số verdict `REVIEW` do vùng biên/accuracy thấp thành `VALID`; không bỏ qua GPS bị từ chối, mock location, device block hoặc attestation.
 - Kiểm tra timestamp GPS cho phép dữ liệu cũ tối đa 120 giây và lệch tương lai tối đa 30 giây.
 - Lua script bảo đảm tính nguyên tử của thao tác Redis; điều đó **không đồng nghĩa** toàn bộ request có độ trễ sub-millisecond. Kết quả benchmark hiện tại được ghi ở mục 8.
 - Redis Compose bật AOF `appendfsync everysec`, RDB snapshot `save 300 100` và `maxmemory-policy noeviction`. `/v0/health` báo trạng thái `degraded` cùng cảnh báo nếu `attendance:attempts:queue` vượt 2.000 phần tử; lỗi không truy vấn được queue được báo là `error`.
@@ -494,7 +495,7 @@ docker compose -f docker-compose.perf.yml run --rm --no-deps `
 `prepare-load.ts` đánh dấu fixture là phiên tích hợp để `verify-load.ts` đối chiếu `finalizedAt`, số outbox event và số record có trong payload; endpoint webhook trong fixture chỉ loopback và không gửi dữ liệu ra dịch vụ ngoài.
 
 ### Trạng thái production
-Chưa nghiệm thu production: cần benchmark Linux native và xác minh truy vấn DB/telemetry tích hợp. Google Play Integrity trên thiết bị thật chưa được xác nhận; Apple App Attest chưa tích hợp. Không bật `LOAD_TEST_MODE` ngoài stack test và không dùng `deviceId` thay cho chứng thực phần cứng.
+Chưa nghiệm thu production: cần benchmark Linux native và xác minh truy vấn DB/telemetry tích hợp. Google Play Integrity và Apple App Attest đã có luồng tích hợp nhưng chưa được xác nhận trên thiết bị thật/staging; riêng App Attest còn cần kiểm chứng attestation chain với fixture hợp lệ. Không bật `LOAD_TEST_MODE` ngoài stack test và không dùng `deviceId` thay cho chứng thực phần cứng.
 
 ---
 

@@ -19,14 +19,17 @@ import {
   AttendanceCheckInResult,
   DeviceAttestationChallengeResponse,
   CheckInRequest,
+  AppAttestRegistrationResponse,
 } from '@gps-attendance/shared';
 
 import { AttendanceCheckInService } from './attendance-check-in.service';
 import {
   CheckInRequestDto,
+  AppAttestRegistrationDto,
   DeviceAttestationChallengeRequestDto,
 } from './attendance-check-in.dto';
 import { DeviceAttestationChallengeService } from './device-attestation-challenge.service';
+import { AppAttestRegistrationService } from '../common/device-attestation/app-attest-registration.service';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -43,6 +46,7 @@ export class AttendanceCheckInController {
   constructor(
     private readonly attendanceCheckInService: AttendanceCheckInService,
     private readonly deviceAttestationChallengeService: DeviceAttestationChallengeService,
+    private readonly appAttestRegistrationService: AppAttestRegistrationService,
   ) {}
 
   @ApiOperation({ summary: 'Cấp nonce một lần cho device attestation' })
@@ -61,6 +65,23 @@ export class AttendanceCheckInController {
       dto.deviceId,
     );
     return { success: true, data: challenge };
+  }
+
+  @ApiOperation({ summary: 'Đăng ký khóa Apple App Attest của thiết bị iOS' })
+  @UseGuards(JwtAuthGuard, DeviceRateLimitGuard, RolesGuard)
+  @Roles('participant')
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @Post('app-attest/register')
+  async registerAppleAppAttest(
+    @Body() dto: AppAttestRegistrationDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<ApiResponse<AppAttestRegistrationResponse>> {
+    const data = await this.appAttestRegistrationService.register(
+      user.userId,
+      dto,
+    );
+    return { success: true, data };
   }
 
   @ApiOperation({ summary: 'Sinh viên thực hiện điểm danh (Check-in GPS)' })

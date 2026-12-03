@@ -47,6 +47,7 @@
       "expo-web-browser",
       "expo-location",
       "./plugins/with-google-play-integrity",
+      "./plugins/with-apple-app-attest",
       [
         "expo-camera",
         {

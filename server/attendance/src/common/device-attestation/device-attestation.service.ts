@@ -1,5 +1,24 @@
 import { Injectable } from '@nestjs/common';
 import { google } from 'googleapis';
+import { AppleAppAttestVerifier } from './apple-app-attest-verifier';
+
+export interface AppAttestProof {
+  keyId?: string | null;
+  attestationObject?: string | null;
+  assertion?: string | null;
+  registeredKeyId?: string | null;
+  registeredPublicKeyPem?: string | null;
+  registeredCounter?: number;
+}
+
+export type DeviceAttestationResult = {
+  isValid: boolean;
+  verdict: string;
+  reasons: string[];
+  keyId?: string;
+  publicKeyPem?: string;
+  counter?: number;
+};
 
 const LOAD_TEST_TOKEN = 'gps-attendance-loadtest-attestation';
 const MAX_TOKEN_AGE_MS = 120_000;
@@ -14,11 +33,43 @@ type ServiceAccountCredentials = {
 
 @Injectable()
 export class DeviceAttestationService {
+  private readonly appleAppAttestVerifier = new AppleAppAttestVerifier();
+
   async verify(
     platform: string,
     integrityToken?: string | null,
     expectedNonce?: string | null,
-  ): Promise<{ isValid: boolean; verdict: string; reasons: string[] }> {
+    appAttestProof?: AppAttestProof,
+  ): Promise<DeviceAttestationResult> {
+    if (platform === 'ios') {
+      if (!expectedNonce) {
+        return this.invalid('ATTESTATION_NONCE_MISSING');
+      }
+      if (appAttestProof?.attestationObject && appAttestProof.keyId) {
+        return this.appleAppAttestVerifier.verifyAttestation(
+          appAttestProof.attestationObject,
+          appAttestProof.keyId,
+          expectedNonce,
+        );
+      }
+      if (
+        appAttestProof?.assertion &&
+        appAttestProof.keyId &&
+        appAttestProof.registeredPublicKeyPem &&
+        appAttestProof.registeredCounter !== undefined
+      ) {
+        return this.appleAppAttestVerifier.verifyAssertion(
+          appAttestProof.assertion,
+          appAttestProof.keyId,
+          appAttestProof.registeredPublicKeyPem,
+          appAttestProof.registeredCounter,
+          expectedNonce,
+          appAttestProof.registeredKeyId,
+        );
+      }
+      return this.invalid('APP_ATTEST_PROOF_MISSING');
+    }
+
     if (!integrityToken?.trim()) {
       return this.invalid('TOKEN_MISSING');
     }

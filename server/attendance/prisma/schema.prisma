@@ -635,6 +635,9 @@ model RegisteredDevice {
   platform    String            @db.VarChar(20)
   model       String?           @db.VarChar(150)
   trustStatus DeviceTrustStatus @default(UNVERIFIED) @map("trust_status")
+  appAttestKeyId String?        @map("app_attest_key_id") @db.VarChar(256)
+  appAttestPublicKey String?    @map("app_attest_public_key") @db.Text
+  appAttestCounter BigInt       @default(0) @map("app_attest_counter")
   firstSeenAt DateTime          @default(now()) @map("first_seen_at")
   lastSeenAt  DateTime          @default(now()) @map("last_seen_at")
   blockedAt   DateTime?         @map("blocked_at")

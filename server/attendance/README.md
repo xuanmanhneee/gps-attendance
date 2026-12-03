@@ -160,7 +160,7 @@ Route HTTP: xem mục 5.
 | `attendance-validation.types.ts` | input/result nội bộ |
 | `checks/location.check.ts` | Haversine + accuracy vs radius |
 | `checks/mock-location.check.ts` | `isMockLocation` |
-| `checks/integrity.check.ts` | Heuristic parse payload/token và trả coefficient; **không verify chữ ký/provider Play Integrity hoặc App Attest** |
+| `checks/integrity.check.ts` | Tính điểm tin cậy; xác minh token Android/iOS được thực hiện riêng trong `common/device-attestation/` |
 | `*.spec.ts` | unit test service + location |
 
 ### 4.7 `attendance-record/` — bản ghi điểm danh
@@ -424,7 +424,7 @@ Nếu dùng PostgreSQL của Docker Compose lần đầu, `docker compose up -d 
 
 - Global rate limit: 120 request/phút; login 5/phút; check-in 3/phút. Các mức này cấu hình trong `src/app.module.ts` và controller tương ứng.
 - CORS mặc định giới hạn localhost; thêm origin bằng `CORS_ORIGIN`. Không dùng wildcard cho credentialed production traffic.
-- GPS/device integrity pipeline có scoring/review; presence of an integrity token không đồng nghĩa với xác thực trực tiếp qua Google Play Integrity hoặc Apple App Attest provider.
+- Google Play Integrity và Apple App Attest được xác minh trong `common/device-attestation/`; cấu hình provider/root certificate phải đúng môi trường. App Attest cần kiểm thử bằng fixture Apple hợp lệ và thiết bị thật trước khi được xem là production-validated.
 - `/v0/users/test-filter` hiện không có auth guard; chỉ dùng trong môi trường tin cậy và cần bảo vệ/gỡ nếu không phục vụ production.
 - `src/prisma/prisma.seed.ts` là seed flow khác, không phải seed được `prisma.config.ts` cấu hình; seed chuẩn hiện tại là `prisma/seed.ts`.
 - `AttendanceSessionSeeder` và response interceptor tồn tại trong source nhưng không được gắn runtime trong `AppModule`.

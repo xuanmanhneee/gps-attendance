@@ -79,3 +79,29 @@ export async function getIntegrity(nonce?: string): Promise<DeviceIntegrity> {
   const integrityToken = await requestStandardIntegrityToken(nonce);
   return { integrityToken, nonce };
 }
+
+export async function isAppleAppAttestSupported(): Promise<boolean> {
+  const appAttest = await import('../../modules/apple-app-attest');
+  return appAttest.isSupported();
+}
+
+export async function generateAppleAppAttestKey(): Promise<string> {
+  const appAttest = await import('../../modules/apple-app-attest');
+  return appAttest.generateKey();
+}
+
+export async function attestAppleAppAttestKey(
+  keyId: string,
+  nonce: string,
+): Promise<string> {
+  const appAttest = await import('../../modules/apple-app-attest');
+  return appAttest.attestKey(keyId, nonce);
+}
+
+export async function generateAppleAppAttestAssertion(
+  keyId: string,
+  nonce: string,
+): Promise<string> {
+  const appAttest = await import('../../modules/apple-app-attest');
+  return appAttest.generateAssertion(keyId, nonce);
+}

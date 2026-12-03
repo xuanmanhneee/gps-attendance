@@ -384,7 +384,7 @@ Kết quả JSON after-flush của kịch bản mixed (`VERIFY_SCENARIO=mixed`):
 | Post-flush integrity | Lượt 20 × 60 và 1 × 1.000 đều đủ record, buffer/queue rỗng, không duplicate. Mixed: `postgres=1000` (`800 present`, `200 absent`), `attempts=1300`, pending/queued 0, duplicate 0. | ✅ Đạt cho các fixture local đã chạy. |
 | Latency/throughput | 1 × 1.000 cùng 10 poller: 0% lỗi HTTP, check-in p95 2,99 giây, polling p95 67,27 ms; mixed 1 × 1.000: 0% lỗi HTTP, check-in p95 2,09 giây, review p95 35,4 ms; 20 × 60: check-in p95 4,01 giây. | 🔴 Check-in chưa đạt checkpoint <250 ms hoặc final <50 ms. |
 | Multi-session & live polling | 20 phiên × 60 sinh viên: 1.200 check-in và 240/240 poll thành công. Lượt 1 × 1.000 cùng 10 poller: 1.000 check-in và 120/120 poll thành công. Browser tải roster 1.000 sinh viên, hiển thị 10 dòng/trang và phát poll khoảng 5 giây/lần sau khi bypass GET cache. | 🟡 Kịch bản và UI đã chạy; chưa có query telemetry tích hợp để chứng minh số lần đọc PostgreSQL bằng 0. |
-| Production configuration | Có `UV_THREADPOOL_SIZE=64` cấu hình được, pool mặc định 15/API, Redis AOF `everysec` + `noeviction`, secrets Compose bắt buộc và rate limit user/device. Chưa chạy trên hạ tầng production; Apple App Attest chưa tích hợp; Android device thật/credentials chưa nghiệm thu. | 🟡 Một phần; chưa production-ready. |
+| Production configuration | Có `UV_THREADPOOL_SIZE=64` cấu hình được, pool mặc định 15/API, Redis AOF `everysec` + `noeviction`, secrets Compose bắt buộc và rate limit user/device. Apple App Attest và QR động đã có luồng tích hợp; chưa chạy trên hạ tầng production, chưa kiểm chứng App Attest bằng fixture Apple hợp lệ/thiết bị iOS thật, Android device thật/credentials cũng chưa nghiệm thu. | 🟡 Một phần; chưa production-ready. |
 | Operations runbook | Đã có câu lệnh theo dõi Redis CPU, queue/pending và PostgreSQL connections; có profile staging khởi điểm 12 vCPU/16 GiB/NVMe cho kịch bản 1.200 VU. Đây là khuyến nghị thử tải, không phải capacity đã được chứng minh; tổng sinh viên và peak thực tế chưa được cung cấp. | 🟡 Có runbook sơ bộ; sizing/production metrics cần xác minh. |
 
 ---
@@ -398,8 +398,9 @@ Các thành phần hợp nhất cốt lõi đã được tích hợp, nhưng v�
 - **Xác minh Device Integrity trên thiết bị thật:**
   - Backend có tích hợp luồng Google Play Integrity qua `googleapis`, nhưng cấu hình credentials production và kiểm chứng token trên Android thật chưa được xác nhận trong benchmark local.
   - Trạng thái integrity Android chưa được cache 24 giờ: luồng hiện kiểm tra token với Google trên request có token. Không cache verdict chỉ theo `deviceId` vì request hiện chưa có nonce/request-hash binding đủ để ngăn replay an toàn.
-  - Apple App Attest chưa được tích hợp. iOS không được tin cậy chỉ bằng `deviceId`; verdict chưa hỗ trợ được trả về trạng thái `REVIEW` để xử lý thủ công, không bypass thành `VALID`.
-  - *Kế hoạch:* bổ sung nonce/request-hash binding, cấu hình credentials an toàn, kiểm thử trên Android thật và triển khai/xác minh chuỗi App Attest cho iOS trước khi bật xác thực production.
+  - iOS dùng native Expo module đăng ký Apple App Attest key, gửi assertion gắn nonce cho mỗi check-in; backend lưu public key/counter trên `RegisteredDevice` và chặn counter phát lại. Luồng cần `APPLE_APP_ATTEST_APP_ID`, Apple Root CA và entitlement khớp môi trường; chưa được xác minh bằng fixture attestation Apple hợp lệ hoặc thiết bị iOS thật.
+  - QR HMAC ngắn hạn có thể hỗ trợ một số verdict `REVIEW` do vùng biên/accuracy thấp; không vượt qua kết quả GPS `REJECTED`, mock location hoặc attestation/device trust thất bại.
+  - *Kế hoạch:* cấu hình credentials an toàn, kiểm thử Play Integrity trên Android thật và xác minh chuỗi App Attest trên thiết bị iOS thật trước khi bật xác thực production.
 
 ---
 

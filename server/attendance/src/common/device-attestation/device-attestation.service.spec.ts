@@ -1,5 +1,34 @@
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { google } from 'googleapis';
 import { DeviceAttestationService } from './device-attestation.service';
+
+const encodeCborLength = (major: number, length: number): Buffer => {
+  if (length < 24) return Buffer.from([(major << 5) | length]);
+  if (length < 256) return Buffer.from([(major << 5) | 24, length]);
+  const result = Buffer.alloc(3);
+  result[0] = (major << 5) | 25;
+  result.writeUInt16BE(length, 1);
+  return result;
+};
+
+const encodeCborBytes = (value: Buffer) =>
+  Buffer.concat([encodeCborLength(2, value.length), value]);
+
+const encodeCborText = (value: string) => {
+  const bytes = Buffer.from(value);
+  return Buffer.concat([encodeCborLength(3, bytes.length), bytes]);
+};
+
+const encodeAssertion = (authenticatorData: Buffer, signature: Buffer) => {
+  const entries = [
+    [encodeCborText('authenticatorData'), encodeCborBytes(authenticatorData)],
+    [encodeCborText('signature'), encodeCborBytes(signature)],
+  ];
+  return Buffer.concat([
+    encodeCborLength(5, entries.length),
+    ...entries.flat(),
+  ]).toString('base64url');
+};
 
 describe('DeviceAttestationService', () => {
   const service = new DeviceAttestationService();
@@ -8,6 +37,8 @@ describe('DeviceAttestationService', () => {
   const originalNodeEnv = process.env.NODE_ENV;
   const originalLoadTestMode = process.env.LOAD_TEST_MODE;
   const originalDatabaseUrl = process.env.DATABASE_URL;
+  const originalAppleAppId = process.env.APPLE_APP_ATTEST_APP_ID;
+  const originalAppleRoot = process.env.APPLE_APP_ATTEST_ROOT_CA_PEM;
   const playIntegrity = jest.spyOn(google, 'playintegrity');
 
   beforeEach(() => {
@@ -41,6 +72,16 @@ describe('DeviceAttestationService', () => {
     } else {
       process.env.DATABASE_URL = originalDatabaseUrl;
     }
+    if (originalAppleAppId === undefined) {
+      delete process.env.APPLE_APP_ATTEST_APP_ID;
+    } else {
+      process.env.APPLE_APP_ATTEST_APP_ID = originalAppleAppId;
+    }
+    if (originalAppleRoot === undefined) {
+      delete process.env.APPLE_APP_ATTEST_ROOT_CA_PEM;
+    } else {
+      process.env.APPLE_APP_ATTEST_ROOT_CA_PEM = originalAppleRoot;
+    }
     playIntegrity.mockRestore();
   });
 
@@ -61,11 +102,78 @@ describe('DeviceAttestationService', () => {
     });
   });
 
-  it('does not trust a client-asserted iOS token', async () => {
-    await expect(service.verify('ios', 'client-asserted-token')).resolves.toEqual({
+  it('does not trust an iOS token without an App Attest proof', async () => {
+    await expect(service.verify('ios', 'client-asserted-token', 'nonce')).resolves.toEqual({
       isValid: false,
-      verdict: 'PLATFORM_NOT_SUPPORTED',
-      reasons: ['PLATFORM_NOT_SUPPORTED'],
+      verdict: 'APP_ATTEST_PROOF_MISSING',
+      reasons: ['APP_ATTEST_PROOF_MISSING'],
+    });
+  });
+
+  it('verifies a signed App Attest assertion and enforces its monotonic counter', async () => {
+    process.env.APPLE_APP_ATTEST_APP_ID = 'TEAMID.com.example.attendance';
+    const nonce = 'server-issued-challenge';
+    const { privateKey, publicKey } = generateKeyPairSync('ec', {
+      namedCurve: 'prime256v1',
+    });
+    const authenticatorData = Buffer.alloc(37);
+    const appIdHash = createHash('sha256')
+      .update(process.env.APPLE_APP_ATTEST_APP_ID)
+      .digest();
+    appIdHash.copy(authenticatorData, 0);
+    authenticatorData.writeUInt32BE(9, 33);
+    const clientDataHash = createHash('sha256').update(nonce).digest();
+    const signature = sign(
+      'sha256',
+      Buffer.concat([authenticatorData, clientDataHash]),
+      privateKey,
+    );
+    const assertion = encodeAssertion(authenticatorData, signature);
+    const publicKeyPem = publicKey
+      .export({ type: 'spki', format: 'pem' })
+      .toString();
+
+    await expect(
+      service.verify('ios', null, nonce, {
+        keyId: 'app-attest-key',
+        assertion,
+        registeredKeyId: 'app-attest-key',
+        registeredPublicKeyPem: publicKeyPem,
+        registeredCounter: 8,
+      }),
+    ).resolves.toMatchObject({
+      isValid: true,
+      verdict: 'APP_ATTEST_VERIFIED',
+      keyId: 'app-attest-key',
+      counter: 9,
+    });
+
+    await expect(
+      service.verify('ios', null, nonce, {
+        keyId: 'app-attest-key',
+        assertion,
+        registeredKeyId: 'app-attest-key',
+        registeredPublicKeyPem: publicKeyPem,
+        registeredCounter: 9,
+      }),
+    ).resolves.toMatchObject({
+      isValid: false,
+      verdict: 'ASSERTION_COUNTER_OR_APP_ID_INVALID',
+    });
+  });
+
+  it('rejects App Attest registration if the Apple trust root is not configured', async () => {
+    delete process.env.APPLE_APP_ATTEST_APP_ID;
+    delete process.env.APPLE_APP_ATTEST_ROOT_CA_PEM;
+
+    await expect(
+      service.verify('ios', null, 'nonce', {
+        keyId: 'app-attest-key',
+        attestationObject: Buffer.from('not-cbor').toString('base64url'),
+      }),
+    ).resolves.toMatchObject({
+      isValid: false,
+      verdict: 'PROVIDER_NOT_CONFIGURED',
     });
   });
 
