@@ -13,6 +13,7 @@ import type { DueWebhookDelivery } from './integration.repository';
 import type { IIntegrationRepository } from './integration.repository';
 import { INTEGRATION_REPOSITORY } from './integration.token';
 import { createWebhookSignature, stableJsonStringify } from './webhook-signature';
+import { shouldRunBackgroundWorkers } from '../app-role';
 
 const WEBHOOK_TIMEOUT_MS = 10_000;
 const MAX_WEBHOOK_ATTEMPTS = 8;
@@ -33,6 +34,7 @@ export class WebhookOutboxWorker implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit(): void {
+    if (!shouldRunBackgroundWorkers()) return;
     this.timer = setInterval(() => {
       void this.processDue().catch((error: unknown) => {
         this.logger.error(

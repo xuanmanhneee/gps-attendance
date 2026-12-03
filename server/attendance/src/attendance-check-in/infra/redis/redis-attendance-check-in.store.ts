@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import {
   Injectable,
   Logger,
+  OnModuleDestroy,
+  OnModuleInit,
 } from '@nestjs/common';
-import { Interval } from '@nestjs/schedule';
 import type {
   AttendanceAttemptResult,
   AttendanceHistoryEventType,
@@ -19,6 +20,7 @@ import {
 } from '../../../device-trust/device-trust-cache';
 import type { AttendanceAttemptInput, IAttendanceCheckInAttemptRepository } from '../../repositories/attendance-check-in-attempt.repository';
 import type { IAttendanceCheckInDeviceUsageRepository } from '../../repositories/attendance-check-in-device-usage.repository';
+import { shouldRunBackgroundWorkers } from '../../../app-role';
 
 const ATTEMPT_QUEUE_KEY = 'attendance:attempts:queue';
 const ATTEMPT_PENDING_KEY = 'attendance:attempts:pending';
@@ -132,15 +134,29 @@ return 0
 export class RedisAttendanceCheckInStore
   implements
     IAttendanceCheckInAttemptRepository,
-    IAttendanceCheckInDeviceUsageRepository
+    IAttendanceCheckInDeviceUsageRepository,
+    OnModuleInit,
+    OnModuleDestroy
 {
   private readonly logger = new Logger(RedisAttendanceCheckInStore.name);
   private processing = false;
+  private workerInterval: ReturnType<typeof setInterval> | undefined;
 
   constructor(
     private readonly redisService: RedisService,
     private readonly prisma: PrismaService,
   ) {}
+
+  onModuleInit(): void {
+    if (!shouldRunBackgroundWorkers()) return;
+    this.workerInterval = setInterval(() => {
+      void this.flushQueuedAttempts();
+    }, 250);
+  }
+
+  onModuleDestroy(): void {
+    if (this.workerInterval) clearInterval(this.workerInterval);
+  }
 
   async createAttempt(
     input: AttendanceAttemptInput,
@@ -261,7 +277,6 @@ export class RedisAttendanceCheckInStore
     // The attendance record buffer claims the device atomically with the record.
   }
 
-  @Interval(250)
   async flushQueuedAttempts(): Promise<void> {
     if (this.processing) return;
     this.processing = true;

@@ -217,7 +217,7 @@ Local dev: Vite **http://localhost:5173** (`pnpm dev:admin`) gọi backend NestJ
 - SPA `try_files` → `index.html`
 - Gzip, header X-Frame-Options / XSS / nosniff
 - Cache static 1 năm
-- Proxy `/v0/` → `http://backend:3000/v0/`
+- Proxy `/v0/` → `http://backend-api:3000/v0/`
 - Có proxy `/health` legacy, nhưng backend hiện cung cấp health tại `/v0/health`; Compose/Nginx health paths cần được đồng bộ nếu gọi trực tiếp `/health`
 - Listen 80 trong container; Compose map **8080:80**
 

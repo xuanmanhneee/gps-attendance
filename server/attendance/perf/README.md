@@ -1,13 +1,13 @@
 # Cụm kiểm thử hiệu năng cục bộ (Local Performance Stack)
 
-Stack này được cô lập hoàn toàn với `docker-compose.yml`: nó có dự án Compose riêng, các volume PostgreSQL/Redis riêng và image API riêng. PostgreSQL và Redis không mở cổng ra máy host; bộ cân bằng tải Nginx được gắn vào `127.0.0.1:3100`.
+Stack này được cô lập hoàn toàn với `docker-compose.yml`: nó có dự án Compose riêng, các volume PostgreSQL/Redis riêng và image API riêng. PostgreSQL và Redis không mở cổng ra máy host; bộ cân bằng tải Nginx được gắn vào `127.0.0.1:3100`. Compose chạy 3 replica `backend-api` (`APP_ROLE=api`) và một `backend-worker` (`APP_ROLE=worker`); API không đăng ký interval nền và worker không mở HTTP listener.
 
 Chạy từ thư mục gốc của kho lưu trữ:
 
 ```powershell
-docker compose -f docker-compose.perf.yml up --build -d --scale backend=3 load-balancer
+docker compose -f docker-compose.perf.yml up --build -d --scale backend-api=3 backend-api backend-worker load-balancer
 docker compose -f docker-compose.perf.yml run --rm prepare
-docker compose -f docker-compose.perf.yml up -d --scale backend=3 backend load-balancer
+docker compose -f docker-compose.perf.yml up -d --scale backend-api=3 backend-api backend-worker load-balancer
 docker compose -f docker-compose.perf.yml run --rm --no-deps load
 docker compose -f docker-compose.perf.yml run --rm --no-deps verify
 docker compose -f docker-compose.perf.yml stats
@@ -15,7 +15,7 @@ docker compose -f docker-compose.perf.yml stats
 
 Lệnh `prepare` tái sử dụng các tài khoản/người dùng có tiền tố `LOAD`, tạo fixture IntegrationClient cùng phiên học/roster trong Redis, lên lịch flush cho từng phiên, rồi lưu token kiểm thử vào Docker volume riêng. Phiên fixture có `externalId` để verify kiểm tra cả `finalizedAt` và webhook outbox. URL webhook fixture trỏ tới loopback port 9 để không phát request ra dịch vụ bên ngoài. Mặc định tạo một phiên; `LOAD_SESSIONS` cho phép chia sinh viên đều vào nhiều phiên (ví dụ 1.200 sinh viên, 20 phiên, 60 sinh viên/phiên). Số người dùng phải chia hết cho số phiên. Lệnh bỏ qua API tạo phiên/roster để phép đo tập trung vào hot path check-in; hãy kiểm thử riêng hai luồng chuẩn bị đó.
 
-Các lượt thử điểm danh (attempt), kết quả xác thực integrity, sự kiện lịch sử (history) và nhật ký kiểm toán (audit) được lưu trữ bất đồng bộ bởi worker hỗ trợ Redis của từng API theo các lô idempotent. Lệnh `verify` đợi tối đa 180 giây (có thể cấu hình qua `VERIFY_TIMEOUT_MS`) để queue được ghi hết; với `VERIFY_PHASE=after-flush`, script cũng chờ buffer rỗng và đủ attendance records trong PostgreSQL.
+Các lượt thử điểm danh (attempt), kết quả xác thực integrity, sự kiện lịch sử (history) và nhật ký kiểm toán (audit) được lưu bất đồng bộ theo các lô idempotent bởi replica `backend-worker` riêng. Lệnh `verify` đợi tối đa 180 giây (có thể cấu hình qua `VERIFY_TIMEOUT_MS`) để queue được ghi hết; với `VERIFY_PHASE=after-flush`, script cũng chờ buffer rỗng và đủ attendance records trong PostgreSQL.
 
 Dữ liệu phiên và mốc định vị GPS mới nhất của giảng viên được đọc từ Redis trên hot path. Khi tạo phiên, hệ thống nạp context, tọa độ geofence/Dual-Anchor, anchor âm ban đầu và trạng thái `RegisteredDevice`; một job pre-warm chạy lại tại `openAt - 5 phút` (hoặc ngay lập tức nếu phiên đã mở). Context/anchor dùng TTL dựa trên `closeAt + reviewWindow + 10 phút` và tối thiểu 1 giờ; trạng thái device trust dùng TTL 2 giờ, kèm marker roster để cache miss được coi là `UNVERIFIED` thay vì truy vấn PostgreSQL. Check-in chỉ đọc session/attendance record từ Redis và fail-closed nếu session context không có trong cache. Nginx perf dùng `worker_connections 4096`, upstream keepalive với tối đa 10.000 request mỗi kết nối và `proxy_buffering off` cho API JSON.
 
@@ -40,7 +40,7 @@ docker compose -f docker-compose.perf.yml run --rm `
   -e LOAD_USERS=1000 `
   -e LOAD_SESSIONS=1 `
   prepare
-docker compose -f docker-compose.perf.yml up -d --scale backend=3 backend load-balancer
+docker compose -f docker-compose.perf.yml up -d --scale backend-api=3 backend-api backend-worker load-balancer
 docker compose -f docker-compose.perf.yml run --rm --no-deps `
   -e API_URL=http://load-balancer `
   -e LOAD_VUS=1000 `
@@ -49,6 +49,8 @@ docker compose -f docker-compose.perf.yml run --rm --no-deps verify
 ```
 
 `prepare-load.ts` đặt lại bộ đếm trước burst, nạp trước session context/lecturer anchor, roster buffer/version, trust status cho thiết bị kiểm thử và marker cho toàn bộ sinh viên. `verify-load.ts` thất bại nếu quan sát bất kỳ lượt đọc fallback PostgreSQL nào phát sinh từ check-in. Để có báo cáo kết quả benchmark thực tế, lưu output p50/p95 của k6 cùng kết quả `checkInDatabaseReads`; build và unit test không thay thế lượt chạy benchmark này.
+
+Redis trong perf stack và Compose local bật AOF `appendfsync everysec`, RDB snapshot `save 300 100` và `maxmemory-policy noeviction`. Endpoint `/v0/health` trả `degraded` kèm warning `ATTENDANCE_ATTEMPT_QUEUE_BACKLOG_HIGH` khi `attendance:attempts:queue` vượt 2.000 items; lỗi truy vấn queue được biểu thị là health error.
 
 Kết quả burst cục bộ ngày 2026-12-02: 1.000 VU, 3 replica API (2 CPU / 1 GB mỗi replica), PostgreSQL (1,5 CPU / 1.536 MB) và Redis (1 CPU / 512 MB). Cả 1.000 check-in được chấp nhận, không có lỗi HTTP; `verify` ghi nhận `checkInDatabaseReads=0`, `bufferPresent=1000`, `persistedAttempts=1000` và chưa có attendance record trong PostgreSQL ở giai đoạn `before-flush`. `server_request_ms` đạt p50 **29,87 ms**, p95 **117,18 ms**, dưới mục tiêu nội bộ 250 ms. Thời gian HTTP phía k6 đạt p50 **811,99 ms**, p95 **1,64 s** nên ngưỡng HTTP 250 ms vẫn bị vượt; số này bao gồm chờ/điều phối dưới burst và không đồng nghĩa với thời gian xử lý nội bộ của API. Khi giới hạn API xuống 1 CPU/replica, `server_request_ms` p95 tăng lên **313,31 ms**, cho thấy kết quả phụ thuộc đáng kể vào phân bổ CPU.
 
@@ -70,7 +72,32 @@ Lượt đo dùng 1.000 VU, 3 replica API (2 CPU / 1 GB mỗi replica), PostgreS
 | `before-flush` | 1.000 present | 0 | 1.000 | 0 / 0 | 0 / 0 | 0 | 0 |
 | `after-flush` | 0 | 1.000 present | 1.000 | 0 / 0 | 1 / 1 (1.000 dòng webhook) | 0 | 0 |
 
-Kết quả xác nhận integrity và Zero-DB, nhưng chưa đạt mục tiêu latency p95 nêu trên. k6 trả mã thoát 99 do ngưỡng HTTP p95 `<50 ms` bị vượt; tỷ lệ lỗi HTTP vẫn là 0% và `check_in accepted` đạt 100%.
+`verify-load.ts` xác nhận integrity và Zero-DB ở cả hai pha; k6 không có lỗi HTTP nhưng không đạt ngưỡng latency.
+
+#### Phase 1: API/Worker split, warm-up và burst 1.000 VU (2026-12-03)
+
+Stack dùng 3 replica API (`APP_ROLE=api`, 2 CPU / 1 GB mỗi replica), một worker (`APP_ROLE=worker`, 2 CPU / 1 GB), PostgreSQL (1,5 CPU / 1.536 MB), Redis (1 CPU / 512 MB) và review window 10 giây. Cùng stack được dùng để gửi 100 request warm-up (fixture 100 users), sau đó nạp lại fixture 1.000 users mà không restart API, rồi chạy `burst.js` 1.000 VU.
+
+| Chỉ số | Warm-up (100 request) | Burst (1.000 VU) |
+|---|---:|---:|
+| `server_request_ms` p50 | 33,43 ms | 126,62 ms |
+| `server_request_ms` p95 | 43,23 ms | 401,92 ms |
+| `server_handler_ms` p95 | 39 ms | 359,3 ms |
+| HTTP phía k6 p50 | 112,53 ms | 2,26 s |
+| HTTP phía k6 p95 | 168,32 ms | 4,60 s |
+| HTTP errors | 0% (0/100) | 0% (0/1.000) |
+| Functional checks | 300/300 | 3.000/3.000 |
+
+Warm-up chạy thành công, nhưng kết quả burst **không ổn định/không đạt SLA**: `server_request_ms` p95 401,92 ms (mục tiêu `<60 ms`) và HTTP p95 4,60 giây; k6 thoát mã 99 vì ngưỡng `http_req_duration p95 < 50 ms` bị vượt. So với lượt Phase 1 trước đó (p95 nội bộ 134,38 ms, HTTP p95 2,46 giây), lần warm-up này xấu hơn rõ rệt. Không được dùng kết quả warm-up 100 request để đại diện cho tải 1.000 VU.
+
+Lấy mẫu `docker stats` trong lượt burst (CPU% tính theo một lõi): API-1 đạt đỉnh **168,07% / 236,8 MiB**, API-2 **113,19% / 236,7 MiB**, API-3 **120,18% / 216,1 MiB**; worker **101,19% / 267,4 MiB**. Không có số đo Express CPU cùng điều kiện để tính phần trăm giảm.
+
+| Pha xác minh | Buffer Redis | PostgreSQL | Attempt đã lưu | Pending / queued | Finalized / webhook | DB reads từ check-in | Bản ghi trùng |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `before-flush` | 1.000 present | 0 | 1.000 | 0 / 0 | 0 / 0 | 0 | 0 |
+| `after-flush` | 0 | 1.000 present | 1.000 | 0 / 0 | 1 / 1 (1.000 dòng webhook) | 0 | 0 |
+
+Integrity và Zero-DB đạt đủ hai pha. Cần tiếp tục tối ưu hot path/worker và chạy lại đối chứng với baseline CPU được đo cùng máy, cùng resource limits trước khi nghiệm thu mục tiêu latency hoặc mức giảm CPU.
 
 ### Kịch bản mixed outcome, retry và lecturer review
 
@@ -86,7 +113,7 @@ docker compose -f docker-compose.perf.yml run --rm `
   -e LOAD_SESSION_RADIUS=25 `
   -e LOAD_LECTURER_VALIDATION_RADIUS=25 `
   prepare
-docker compose -f docker-compose.perf.yml up -d --scale backend=3 backend load-balancer
+docker compose -f docker-compose.perf.yml up -d --scale backend-api=3 backend-api backend-worker load-balancer
 docker compose -f docker-compose.perf.yml run --rm --no-deps `
   -e API_URL=http://load-balancer `
   -e LOAD_VUS=1000 `
@@ -142,7 +169,7 @@ docker compose -f docker-compose.perf.yml run --rm `
   -e LOAD_SESSION_MINUTES=2 `
   -e LOAD_REVIEW_WINDOW_SECONDS=10 `
   prepare
-docker compose -f docker-compose.perf.yml up -d --scale backend=3 backend load-balancer
+docker compose -f docker-compose.perf.yml up -d --scale backend-api=3 backend-api backend-worker load-balancer
 docker compose -f docker-compose.perf.yml run --rm --no-deps -e LOAD_VUS=1200 load
 docker compose -f docker-compose.perf.yml run --rm --no-deps verify
 docker compose -f docker-compose.perf.yml run --rm `
@@ -159,7 +186,7 @@ docker compose -f docker-compose.perf.yml run --rm `
   -e LOAD_SESSION_MINUTES=1 `
   -e LOAD_REVIEW_WINDOW_SECONDS=10 `
   prepare
-docker compose -f docker-compose.perf.yml up -d --scale backend=3 backend load-balancer
+docker compose -f docker-compose.perf.yml up -d --scale backend-api=3 backend-api backend-worker load-balancer
 docker compose -f docker-compose.perf.yml run --rm --no-deps load
 docker compose -f docker-compose.perf.yml run --rm --no-deps verify
 docker compose -f docker-compose.perf.yml run --rm `
@@ -173,7 +200,7 @@ Bước xác minh `before-flush` của kịch bản chuẩn yêu cầu tất c�
 
 ```powershell
 docker compose -f docker-compose.perf.yml run --rm -e LOAD_USERS=3 prepare
-docker compose -f docker-compose.perf.yml up -d --scale backend=3 backend load-balancer
+docker compose -f docker-compose.perf.yml up -d --scale backend-api=3 backend-api backend-worker load-balancer
 docker compose -f docker-compose.perf.yml run --rm --no-deps --entrypoint k6 load run /scripts/check-in-race.js
 ```
 

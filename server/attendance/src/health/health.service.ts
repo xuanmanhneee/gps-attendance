@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import * as os from 'node:os';
 import { PrismaService } from '../common/database/prisma.service';
+import { RedisService } from '../redis/redis.service';
+
+const ATTEMPT_QUEUE_KEY = 'attendance:attempts:queue';
+const ATTEMPT_QUEUE_WARNING_THRESHOLD = 2_000;
 
 export interface HealthCheckResult {
   status: 'ok' | 'degraded' | 'error';
@@ -17,6 +21,13 @@ export interface HealthCheckResult {
     appliedCount: number;
     error?: string;
   };
+  attemptQueue: {
+    status: 'ok' | 'warning' | 'error';
+    backlog: number | null;
+    warningThreshold: number;
+    error?: string;
+  };
+  warnings: Array<{ code: string; message: string }>;
   system: {
     memory: {
       rssMb: number;
@@ -37,7 +48,10 @@ export interface HealthCheckResult {
 
 @Injectable()
 export class HealthService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly redisService: RedisService,
+  ) {}
 
   async check(): Promise<HealthCheckResult> {
     const startDb = Date.now();
@@ -57,6 +71,10 @@ export class HealthService {
     let migrationStatus: 'applied' | 'unknown' | 'error' = 'applied';
     let appliedCount = 0;
     let migrationError: string | undefined;
+    let attemptQueueStatus: HealthCheckResult['attemptQueue']['status'] = 'ok';
+    let attemptQueueBacklog: number | null = 0;
+    let attemptQueueError: string | undefined;
+    const warnings: HealthCheckResult['warnings'] = [];
 
     try {
       const migrations = await this.prisma.$queryRawUnsafe<any[]>(
@@ -70,6 +88,22 @@ export class HealthService {
       migrationError = err?.message;
     }
 
+    try {
+      attemptQueueBacklog = await this.redisService.zcard(ATTEMPT_QUEUE_KEY);
+      if (attemptQueueBacklog > ATTEMPT_QUEUE_WARNING_THRESHOLD) {
+        attemptQueueStatus = 'warning';
+        warnings.push({
+          code: 'ATTENDANCE_ATTEMPT_QUEUE_BACKLOG_HIGH',
+          message: `Attendance attempt queue backlog is ${attemptQueueBacklog}; warning threshold is ${ATTEMPT_QUEUE_WARNING_THRESHOLD}`,
+        });
+      }
+    } catch (error) {
+      attemptQueueStatus = 'error';
+      attemptQueueBacklog = null;
+      attemptQueueError =
+        error instanceof Error ? error.message : 'Redis queue check failed';
+    }
+
     const mem = process.memoryUsage();
     const totalMem = os.totalmem();
     const freeMem = os.freemem();
@@ -79,11 +113,13 @@ export class HealthService {
     const heapUsedPercent = Math.round((mem.heapUsed / mem.heapTotal) * 100);
 
     const overallStatus: 'ok' | 'degraded' | 'error' =
-      dbStatus === 'error'
+      dbStatus === 'error' || attemptQueueStatus === 'error'
         ? 'error'
         : latencyMs > 3000 || heapUsedPercent > 98
           ? 'degraded'
-          : 'ok';
+          : attemptQueueStatus === 'warning'
+            ? 'degraded'
+            : 'ok';
 
     return {
       status: overallStatus,
@@ -100,6 +136,13 @@ export class HealthService {
         appliedCount,
         ...(migrationError ? { error: migrationError } : {}),
       },
+      attemptQueue: {
+        status: attemptQueueStatus,
+        backlog: attemptQueueBacklog,
+        warningThreshold: ATTEMPT_QUEUE_WARNING_THRESHOLD,
+        ...(attemptQueueError ? { error: attemptQueueError } : {}),
+      },
+      warnings,
       system: {
         memory: {
           rssMb: Math.round(mem.rss / 1024 / 1024),

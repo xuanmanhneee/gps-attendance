@@ -6,6 +6,7 @@ import { ConfigService } from '@nestjs/config';
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
 import { JwtService } from '@nestjs/jwt';
 import request from 'supertest';
+import { CommonErrorCode } from '@gps-attendance/shared';
 import { AppModule } from '../src/app.module';
 import { ApiExceptionFilter } from '../src/common/filters/api-exception.filter';
 import { PrismaService } from '../src/common/database/prisma.service';
@@ -202,6 +203,34 @@ describe('Complete End-to-End Workflow (e2e)', () => {
     expect(res.body.data.status).toBe('VALID');
   });
 
+  it('returns the standard API error for an invalid check-in schema', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/v0/attendance/check-in')
+      .set('Authorization', `Bearer ${studentToken}`)
+      .send({
+        sessionId: createdSessionId,
+        location: {
+          latitude: 11.9545,
+          longitude: 108.4452,
+          accuracy: 101,
+          timestamp: Date.now(),
+          isMockLocation: false,
+        },
+        device: {
+          deviceId: 'E2E-FLOW-DEV-PHONE-99',
+          platform: 'android',
+          model: 'Pixel 9 Pro',
+        },
+        integrity: { integrityToken: 'e2e-valid-token' },
+      });
+
+    expect(response.status).toBe(400);
+    expect(response.body).toMatchObject({
+      success: false,
+      code: CommonErrorCode.VALIDATION_ERROR,
+    });
+  });
+
   it('Bước 4: Xác minh kết quả được ghi vào Redis buffer và attempt được lưu', async () => {
     const record = await app
       .get(AttendanceRecordsService)
@@ -214,7 +243,7 @@ describe('Complete End-to-End Workflow (e2e)', () => {
     expect(Number(record!.distanceMeters)).toBeLessThan(100);
 
     let attempt: { result: string | null; reasons: string[] } | null = null;
-    for (let retry = 0; retry < 50 && !attempt; retry += 1) {
+    for (let retry = 0; retry < 100 && !attempt; retry += 1) {
       attempt = await prisma.attendanceAttempt.findFirst({
         where: { sessionId: createdSessionId, userId: studentUserId },
         orderBy: { createdAt: 'desc' },
@@ -225,5 +254,5 @@ describe('Complete End-to-End Workflow (e2e)', () => {
     }
     expect(attempt?.result).toBe('APPROVED');
     expect(attempt?.reasons).toHaveLength(0);
-  });
+  }, 15_000);
 });

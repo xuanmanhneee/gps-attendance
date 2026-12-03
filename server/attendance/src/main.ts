@@ -6,6 +6,7 @@ import { AppModule } from './app.module';
 import { ApiExceptionFilter } from './common/filters/api-exception.filter';
 import { WinstonJsonLogger } from './common/logging/winston-logger.service';
 import { registerRequestIdHook } from './common/middleware/request-id.hook';
+import { getAppRole } from './app-role';
 
 function printBanner(url: string, docsUrl: string) {
   const lines = [
@@ -32,9 +33,14 @@ function printBanner(url: string, docsUrl: string) {
 }
 
 async function bootstrap() {
+  const appRole = getAppRole();
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter({ bodyLimit: 1_048_576, skipMiddie: true }),
+    new FastifyAdapter({
+      bodyLimit: 1_048_576,
+      skipMiddie: true,
+      ajv: { customOptions: { coerceTypes: false } },
+    }),
     { logger: new WinstonJsonLogger('Nest') },
   );
   registerRequestIdHook(app);
@@ -117,6 +123,10 @@ async function bootstrap() {
   const backlog = Number(process.env.HTTP_BACKLOG ?? 4096);
   if (!Number.isSafeInteger(backlog) || backlog < 1) {
     throw new Error('HTTP_BACKLOG must be a positive integer');
+  }
+  if (appRole === 'worker') {
+    await app.init();
+    return;
   }
   await app.listen({ port: Number(port), host: '0.0.0.0', backlog });
 

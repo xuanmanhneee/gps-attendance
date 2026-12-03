@@ -71,8 +71,13 @@ describe('API Integration Tests (e2e)', () => {
         .expect(200);
 
       expect(res.headers['x-request-id']).toBeDefined();
-      expect(res.body.status).toBe('ok');
+      if (res.body.attemptQueue.status === 'error') {
+        expect(res.body.status).toBe('error');
+      } else {
+        expect(['ok', 'degraded']).toContain(res.body.status);
+      }
       expect(res.body.database.status).toBe('connected');
+      expect(res.body.attemptQueue.backlog).toEqual(expect.any(Number));
       expect(res.body.system.memory).toBeDefined();
       expect(res.body.system.cpu).toBeDefined();
     });
@@ -306,7 +311,7 @@ describe('API Integration Tests (e2e)', () => {
       expect(res.body.data.reasons).toContain('OUT_OF_RANGE');
 
       let attempt: { result: string | null } | null = null;
-      for (let retry = 0; retry < 50 && !attempt; retry += 1) {
+      for (let retry = 0; retry < 100 && !attempt; retry += 1) {
         attempt = await prisma.attendanceAttempt.findFirst({
           where: { sessionId: openSessionId, userId: studentId },
           orderBy: { createdAt: 'desc' },
@@ -316,6 +321,6 @@ describe('API Integration Tests (e2e)', () => {
         }
       }
       expect(attempt?.result).toBe('REJECTED');
-    });
+    }, 15_000);
   });
 });

@@ -10,11 +10,11 @@ import { AttendanceSessionsService } from '../attendance-sessions/attendance-ses
 import { AttendanceValidationService } from '../attendance-validation/attendance-validation.service';
 import { AttendanceRecordsService } from '../attendance-record/attendance-records.service';
 import { PrismaService } from '../common/database/prisma.service';
-import { CheckInRequestDto } from './attendance-check-in.dto';
 import {
   AttendanceCheckInErrorCode,
   AttendanceCheckInReason,
   AttendanceCheckInResult,
+  CheckInRequest,
   AttendanceSessionErrorCode,
 } from '@gps-attendance/shared';
 
@@ -62,7 +62,7 @@ export class AttendanceCheckInService {
   ) {}
 
   async checkIn(
-    dto: CheckInRequestDto,
+    dto: CheckInRequest,
     userId: number,
   ): Promise<AttendanceCheckInResult> {
     const attestationService = this.deviceAttestationService ?? new DeviceAttestationService();

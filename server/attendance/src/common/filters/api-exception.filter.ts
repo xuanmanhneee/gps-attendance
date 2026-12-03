@@ -16,11 +16,21 @@ import {
   type ApiErrorResponse,
 } from '@gps-attendance/shared';
 import { FastifyHttpReply } from '../http/fastify-http.types';
+import { isFastifyValidationError } from '../http/fastify-validation-error';
 
 @Catch()
 export class ApiExceptionFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost) {
     const response = host.switchToHttp().getResponse<FastifyHttpReply>();
+
+    if (isFastifyValidationError(exception)) {
+      response.code(HttpStatus.BAD_REQUEST).send({
+        success: false,
+        code: CommonErrorCode.VALIDATION_ERROR,
+        message: exception.message,
+      } satisfies ApiErrorResponse);
+      return;
+    }
 
     if (exception instanceof HttpException) {
       const status = exception.getStatus();

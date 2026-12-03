@@ -15,6 +15,7 @@ import {
 import { ILogger } from '../logging/logger.interface';
 import { ILoggerFactory } from '../logging/logger.factory';
 import { LOGGER_FACTORY } from '../logging/logger.token';
+import { isFastifyValidationError } from '../http/fastify-validation-error';
 
 interface ErrorPayload {
   code?: ApiErrorCode;
@@ -35,6 +36,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const res = ctx.getResponse<FastifyHttpReply>();
     const req = ctx.getRequest<FastifyHttpRequest>();
     const requestInfo = `${req.method} ${req.url}`;
+
+    if (isFastifyValidationError(exception)) {
+      this.logger.warn(`[400] ${requestInfo} - ${exception.message}`);
+      return res.code(HttpStatus.BAD_REQUEST).send({
+        success: false,
+        code: CommonErrorCode.VALIDATION_ERROR,
+        message: exception.message,
+      } satisfies ApiErrorResponse);
+    }
 
     if (exception instanceof HttpException) {
       const status = exception.getStatus();

@@ -1,21 +1,25 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { HealthService } from './health.service';
 import { PrismaService } from '../common/database/prisma.service';
+import { RedisService } from '../redis/redis.service';
 
 describe('HealthService', () => {
   let service: HealthService;
   let prisma: { $queryRawUnsafe: jest.Mock };
+  let redis: { zcard: jest.Mock };
   let memoryUsage: jest.SpyInstance;
 
   beforeEach(async () => {
     prisma = {
       $queryRawUnsafe: jest.fn(),
     };
+    redis = { zcard: jest.fn().mockResolvedValue(0) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         HealthService,
         { provide: PrismaService, useValue: prisma },
+        { provide: RedisService, useValue: redis },
       ],
     }).compile();
 
@@ -60,5 +64,42 @@ describe('HealthService', () => {
     expect(result.status).toBe('error');
     expect(result.database.status).toBe('error');
     expect(result.database.error).toContain('Connection timeout');
+  });
+
+  it('warns when the attempt queue exceeds 2,000 entries', async () => {
+    prisma.$queryRawUnsafe
+      .mockResolvedValueOnce([{ '?column?': 1 }])
+      .mockResolvedValueOnce([{ count: '5' }]);
+    redis.zcard.mockResolvedValueOnce(2_001);
+
+    const result = await service.check();
+
+    expect(result.status).toBe('degraded');
+    expect(result.attemptQueue).toMatchObject({
+      status: 'warning',
+      backlog: 2_001,
+      warningThreshold: 2_000,
+    });
+    expect(result.warnings).toEqual([
+      expect.objectContaining({
+        code: 'ATTENDANCE_ATTEMPT_QUEUE_BACKLOG_HIGH',
+      }),
+    ]);
+  });
+
+  it('reports an error when the Redis queue cannot be checked', async () => {
+    prisma.$queryRawUnsafe
+      .mockResolvedValueOnce([{ '?column?': 1 }])
+      .mockResolvedValueOnce([{ count: '5' }]);
+    redis.zcard.mockRejectedValueOnce(new Error('Redis unavailable'));
+
+    const result = await service.check();
+
+    expect(result.status).toBe('error');
+    expect(result.attemptQueue).toMatchObject({
+      status: 'error',
+      backlog: null,
+      error: 'Redis unavailable',
+    });
   });
 });

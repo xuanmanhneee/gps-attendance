@@ -1,12 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable, Logger } from '@nestjs/common';
-import { Interval } from '@nestjs/schedule';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 
 import { REVIEW_RESOLUTION_WINDOW_MS } from '../attendance-record/attendance-review.constants';
 import { AttendanceRecordsService } from '../attendance-record/attendance-records.service';
 import { RedisService } from '../redis/redis.service';
 import { ATTENDANCE_SESSION_REPOSITORY } from './attendance-session.token';
 import type { IAttendanceSessionRepository } from './attendance-session.repository';
+import { shouldRunBackgroundWorkers } from '../app-role';
 
 const RECONCILIATION_GRACE_MS = 2 * 60 * 1000;
 const RECONCILIATION_BATCH_SIZE = 50;
@@ -25,9 +31,12 @@ return redis.call('DEL', KEYS[1])
 `;
 
 @Injectable()
-export class SessionFlushReconcilerService {
+export class SessionFlushReconcilerService
+  implements OnModuleInit, OnModuleDestroy
+{
   private readonly logger = new Logger(SessionFlushReconcilerService.name);
   private running = false;
+  private workerInterval: ReturnType<typeof setInterval> | undefined;
 
   constructor(
     @Inject(ATTENDANCE_SESSION_REPOSITORY)
@@ -36,7 +45,17 @@ export class SessionFlushReconcilerService {
     private readonly redisService: RedisService,
   ) {}
 
-  @Interval(60_000)
+  onModuleInit(): void {
+    if (!shouldRunBackgroundWorkers()) return;
+    this.workerInterval = setInterval(() => {
+      void this.reconcileOnInterval();
+    }, 60_000);
+  }
+
+  onModuleDestroy(): void {
+    if (this.workerInterval) clearInterval(this.workerInterval);
+  }
+
   async reconcileOnInterval(): Promise<void> {
     try {
       await this.reconcileDueSessions();

@@ -3,7 +3,7 @@
 
 [![Build status](https://img.shields.io/badge/build-backend%20%2B%20admin%20verified-brightgreen.svg)]()
 [![Architecture](https://img.shields.io/badge/architecture-Unified%20V2.5-blue.svg)]()
-[![Performance](https://img.shields.io/badge/k6%20single--session-1.000%20VUs%20%7C%20HTTP%20p95%201.97s-orange.svg)]()
+[![Performance](https://img.shields.io/badge/k6%20single--session-1.000%20VUs%20%7C%20HTTP%20p95%202.46s-orange.svg)]()
 
 ---
 
@@ -34,7 +34,7 @@
 
 Hệ thống hiện có **27 Prisma models**, ba role `admin` / `organizer` / `participant`, Location Registry, đối chiếu vị trí Dual-Anchor, Google Play Integrity trên Android, Redis check-in buffer, Async Staging Queue, scheduler/reconciler chốt phiên và Integration API kèm webhook outbox. Đây là mô tả cấu trúc hiện tại; không phải cam kết SLA hay xác nhận đã nghiệm thu production.
 
-Các phép đo local Docker Desktop xác nhận tính toàn vẹn dữ liệu trước/sau flush và Zero-DB trên hot path đã pre-warm. Lượt Fastify + Redis Pipeline mới nhất có HTTP p95 **1,97 giây** và `server_request_ms` p95 **98,21 ms**; vẫn chưa đạt checkpoint `<250 ms` hoặc mục tiêu `<50 ms`. Các lượt benchmark cũ hơn có p95 **4,50–4,89 giây**; xem đối chiếu và giới hạn phép đo ở mục 8.
+Các phép đo local Docker Desktop xác nhận tính toàn vẹn dữ liệu trước/sau flush và Zero-DB trên hot path. Trong lượt Phase 1 mới nhất (3 API + 1 worker), warm-up 100 request đạt `server_request_ms` p95 **43,23 ms**, nhưng burst 1.000 VU tăng lên **401,92 ms** (HTTP p95 **4,60 giây**); 0% lỗi HTTP và integrity/Zero-DB đạt, nhưng SLA latency `<250 ms` và mục tiêu nội bộ `<60 ms` chưa đạt. Xem giới hạn phép đo và các lượt đối chứng trước đó ở mục 8.
 
 ---
 
@@ -158,11 +158,14 @@ Theo quy ước [`docs/conventions/roles.md`](./docs/conventions/roles.md), hệ
 - Check-in được đánh giá thành `VALID`, `REVIEW` hoặc `REJECTED`. `AttendanceAttempt` lưu trạng thái và lý do thẩm định; `REVIEW` là kết quả cần người tổ chức xử lý, không phải trạng thái của `AttendanceRecord`.
 - Lua scripts bảo vệ thao tác atomic trên buffer, chống ghi trùng thiết bị và quản lý snapshot/flush. Các index Redis như `attendance:open-buffers` và lookup theo user giúp phục vụ danh sách phiên/trạng thái đang mở; Redis không thay thế ràng buộc unique và dữ liệu roster trong PostgreSQL.
 - Tham số runtime mặc định: `HTTP_BACKLOG=4096`, `DB_POOL_MAX=15` **mỗi API replica**, Nginx upstream keepalive `128`. Tăng pool làm tăng tổng connection theo số replica; benchmark local chưa chứng minh tăng pool giải quyết được latency burst.
+- `APP_ROLE=api | worker | all` tách vòng đời tiến trình: `api` chỉ phục vụ HTTP, `worker` chạy queue attempt, scheduler/reconciler và webhook outbox mà không mở listener, `all` là mặc định khi chạy local trực tiếp. Docker Compose chạy API và worker thành service riêng.
+- Riêng route check-in gắn Fastify JSON Schema đã biên dịch trước khi vào Nest pipeline; `coerceTypes` tắt để giữ hành vi không ép kiểu ngầm, dữ liệu sai vẫn trả `ApiResponse` với mã `COMMON_VALIDATION_ERROR`.
 - Rate limit production của check-in là **5 request/phút cho mỗi tài khoản** và **5 request/phút cho mỗi cặp tài khoản/thiết bị**; không giới hạn theo IP Wi-Fi dùng chung. Hai bộ đếm được cập nhật bằng một Redis Lua evaluation. Các endpoint đăng nhập chưa xác thực vẫn giữ giới hạn IP/thiết bị.
 - Mobile Android xin nonce gắn với user/session/device rồi yêu cầu Google Play Integrity Standard token. Backend xác minh token, package, request hash/nonce, thời gian và verdict thiết bị/app; nonce được consume một lần. Android attestation thất bại không trở thành `VALID`; một số verdict nghiêm trọng bị từ chối, còn thiết bị chưa được xác minh có thể được giữ ở `REVIEW`. Play Integrity cần cấu hình project và chưa được chứng minh trên thiết bị/staging thật trong các benchmark local.
 - iOS App Attest hiện chưa được triển khai end-to-end; API check-in từ platform không hỗ trợ attestation sẽ bị từ chối, ngoại trừ load-test token được giới hạn cấu hình. `deviceId` chỉ nhận diện thiết bị, không thay thế chứng thực phần cứng.
 - Kiểm tra timestamp GPS cho phép dữ liệu cũ tối đa 120 giây và lệch tương lai tối đa 30 giây.
 - Lua script bảo đảm tính nguyên tử của thao tác Redis; điều đó **không đồng nghĩa** toàn bộ request có độ trễ sub-millisecond. Kết quả benchmark hiện tại được ghi ở mục 8.
+- Redis Compose bật AOF `appendfsync everysec`, RDB snapshot `save 300 100` và `maxmemory-policy noeviction`. `/v0/health` báo trạng thái `degraded` cùng cảnh báo nếu `attendance:attempts:queue` vượt 2.000 phần tử; lỗi không truy vấn được queue được báo là `error`.
 
 ### 4.2. Hàng đợi bất đồng bộ Async Staging Queue
 Các attempt và bằng chứng liên quan được stage vào Redis để worker ghi theo batch. Redis queue là luồng ghi bất đồng bộ, tách biệt với các lượt đọc context đã được pipeline hóa trên hot path:
@@ -277,6 +280,7 @@ pnpm build:shared
 Local backend đọc `server/attendance/.env`; tạo file này từ mẫu `server/attendance/.env.example` và thay các placeholder bằng giá trị local. Root Compose đọc `.env` tại thư mục gốc; tạo từ `.env.example` và đặt `POSTGRES_PASSWORD`, `JWT_SECRET` riêng. Không commit file `.env` hoặc credentials.
 ```ini
 PORT=3000
+APP_ROLE=all
 NODE_ENV=development
 DATABASE_URL="postgresql://postgres:postgres@localhost:5432/gps_attendance?schema=public"
 REDIS_HOST="localhost"
@@ -313,6 +317,8 @@ pnpm dev:admin
 # 3. Chạy Mobile Client (Expo Router - Cổng 8081)
 pnpm dev:mobile
 ```
+
+Chạy backend trực tiếp mặc định `APP_ROLE=all` để tiện phát triển local. Trong Docker Compose, API và worker được tách thành `backend-api` và `backend-worker`; chỉ API mở HTTP listener.
 
 ---
 
@@ -381,7 +387,7 @@ Hệ thống tích hợp sẵn bộ kiểm thử hiệu năng độc lập trong
 
 ```powershell
 # 1. Khởi động cụm cô lập với 3 API replicas và Nginx trên cổng 3100
-docker compose -f docker-compose.perf.yml up --build -d --scale backend=3 load-balancer
+docker compose -f docker-compose.perf.yml up --build -d --scale backend-api=3 backend-api backend-worker load-balancer
 
 # 2. Tạo fixture 20 lớp × 60 sinh viên; rút ngắn thời gian chỉ trong perf test
 docker compose -f docker-compose.perf.yml run --rm `
@@ -392,7 +398,7 @@ docker compose -f docker-compose.perf.yml run --rm `
   prepare
 
 # `run prepare` có thể scale API xuống một replica; khôi phục 3 replicas trước khi bắn tải
-docker compose -f docker-compose.perf.yml up -d --scale backend=3 backend load-balancer
+docker compose -f docker-compose.perf.yml up -d --scale backend-api=3 backend-api backend-worker load-balancer
 
 # 3. Kích hoạt k6; ngưỡng 250 ms là checkpoint trung gian
 docker compose -f docker-compose.perf.yml run --rm --no-deps `
@@ -460,6 +466,16 @@ Lượt đối chứng dùng 1.000 VU, 3 API replicas (2 CPU / 1 GB mỗi replic
 - `docker stats` trong burst ghi nhận CPU/RAM peak: backend-1 **14,39% / 278,8 MiB**, backend-2 **13,75% / 218,2 MiB**, backend-3 **129,51% / 265 MiB**. Không có CPU peak Express được lưu trong cùng điều kiện tải nên chưa thể khẳng định mức giảm 30–40%. Chi tiết nằm trong [perf benchmark report](./server/attendance/perf/README.md).
 - Kết luận: Zero-DB và integrity đạt; latency nội bộ p95 có cải thiện so với baseline nhưng vẫn cao hơn mục tiêu 60–75 ms, p50 vẫn trên 20 ms và end-to-end p95 chưa cải thiện.
 
+### Kết quả Phase 1: warm-up và tách API/Worker (local Docker Desktop, 03/12/2026)
+
+- **Cấu hình:** 3 API (`APP_ROLE=api`, 2 CPU / 1 GB mỗi replica) và 1 worker (`APP_ROLE=worker`), PostgreSQL 1,5 CPU / 1.536 MB, Redis 1 CPU / 512 MB, review window 10 giây.
+- **Warm-up:** 100/100 check-in thành công, 0% lỗi, 300/300 checks; `server_request_ms` p50 **33,43 ms**, p95 **43,23 ms**; HTTP p50 **112,53 ms**, p95 **168,32 ms**.
+- **Burst 1.000 VU sau warm-up:** 1.000/1.000 thành công, 0% lỗi, 3.000/3.000 checks. `server_request_ms` p50 **126,62 ms**, p95 **401,92 ms**; `server_handler_ms` p95 **359,3 ms**; HTTP p50 **2,26 giây**, p95 **4,60 giây**. k6 trả mã 99 vì ngưỡng latency p95 `<50 ms` không đạt; mục tiêu Phase 1 `<60 ms` cũng không đạt.
+- **Tài nguyên lấy mẫu bằng `docker stats`:** API-1 peak **168,07% / 236,8 MiB**, API-2 **113,19% / 236,7 MiB**, API-3 **120,18% / 216,1 MiB**; worker **101,19% / 267,4 MiB**. Không có số đo Express cùng lượt/resource limit để kết luận mức giảm CPU.
+- **Before-flush:** `bufferPresent=1000`, `persistedAttempts=1000`, `postgres=0`, pending/queued = 0, `checkInDatabaseReads=0`.
+- **After-flush:** `postgres=1000`, `postgresPresent=1000`, `buffer=0`, pending/queued = 0, `duplicateRecords=0`, 1 finalized session và 1 webhook delivery có 1.000 records.
+- Warm-up đạt nhưng không dự đoán được tải burst: p95 của lượt 1.000 VU cao hơn lượt Phase 1 trước đó. Toàn vẹn dữ liệu đạt; **latency chưa nghiệm thu**. Chi tiết ở [báo cáo perf](./server/attendance/perf/README.md).
+
 ### Các kịch bản k6 có sẵn
 Trong stack cô lập, `check-in.js`/`burst.js` bắn burst, `rate.js` tạo arrival rate ổn định, `check-in-race.js` kiểm tra race, `read.js` đo đọc session và `roster.js` đo live snapshot 1.000 dòng. Chọn script bằng `--entrypoint k6`; ví dụ:
 
@@ -503,8 +519,10 @@ Admin Dashboard có các file unit test dùng Node test runner nhưng hiện ch�
 
 ### Kết quả xác minh gần nhất
 
-- Backend unit tests: **218 passed, 3 skipped**; **19/19 E2E tests passed**; build thành công.
-- Admin Dashboard: production build thành công; Node test runner **125 passed, 0 failed**.
+- Backend unit tests: **222 passed, 3 skipped**; backend build thành công.
+- Backend E2E: **20/20 passed** (5/5 suites) khi đặt `APP_ROLE=all` và dùng Redis test cô lập ở cổng 6380; Redis hiện hữu không bị xóa hoặc reset.
+- Docker Compose configs và perf image build thành công; kiểm thử perf ghi nhận 0% lỗi HTTP và toàn vẹn dữ liệu/Zero-DB đạt trước, sau flush, nhưng không đạt mục tiêu latency.
+- Admin Dashboard lần xác minh trước: production build thành công; Node test runner **125 passed, 0 failed** (không chạy lại trong lượt Phase 1 này).
 - `git diff --check` sạch tại thời điểm xác minh.
 - Build Admin phát ra cảnh báo non-fatal về một bundle chunk lớn hơn 500 kB. Đây là cảnh báo tối ưu hóa tải trang, không phải lỗi build.
 - Kết quả trên xác nhận backend/Admin và Package 5A theo workspace hiện tại; không được diễn giải thành mobile device acceptance, production deployment, hoặc đạt SLA hiệu năng.

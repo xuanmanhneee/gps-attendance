@@ -135,6 +135,10 @@ export class RedisService implements OnModuleDestroy {
     return this.redis.hgetall(key);
   }
 
+  zcard(key: string): Promise<number> {
+    return this.redis.zcard(key);
+  }
+
   smembers(key: string): Promise<string[]> {
     return this.redis.smembers(key);
   }

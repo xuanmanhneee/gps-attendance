@@ -9,13 +9,16 @@ import {
 import { Throttle } from '@nestjs/throttler';
 import {
   ApiBearerAuth,
+  ApiBody,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import { RouteSchema } from '@nestjs/platform-fastify';
 import {
   ApiResponse,
   AttendanceCheckInResult,
   DeviceAttestationChallengeResponse,
+  CheckInRequest,
 } from '@gps-attendance/shared';
 
 import { AttendanceCheckInService } from './attendance-check-in.service';
@@ -31,6 +34,7 @@ import { SkipThrottle } from '@nestjs/throttler';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { DeviceRateLimitGuard } from '../common/guards/device-rate-limit.guard';
+import { CHECK_IN_REQUEST_SCHEMA } from './attendance-check-in.schema';
 
 @ApiTags('attendance-check-in')
 @ApiBearerAuth()
@@ -60,13 +64,15 @@ export class AttendanceCheckInController {
   }
 
   @ApiOperation({ summary: 'Sinh viên thực hiện điểm danh (Check-in GPS)' })
+  @ApiBody({ type: CheckInRequestDto })
+  @RouteSchema(CHECK_IN_REQUEST_SCHEMA)
   @UseGuards(JwtAuthGuard, DeviceRateLimitGuard, RolesGuard)
   @Roles('participant')
   @SkipThrottle()
   @HttpCode(HttpStatus.OK)
   @Post('check-in')
   async checkIn(
-    @Body() dto: CheckInRequestDto,
+    @Body() dto: CheckInRequest,
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<ApiResponse<AttendanceCheckInResult>> {
     const result = await this.attendanceCheckInService.checkIn(

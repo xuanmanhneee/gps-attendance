@@ -1,7 +1,11 @@
 // job-scheduler/redis-job-scheduler.service.ts
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
-import { Interval } from '@nestjs/schedule';
+import {
+  Inject,
+  Injectable,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 
 import { IJobScheduler } from './job-scheduler.interface';
 import { JobEnvelope } from './redis-job-scheduler.types';
@@ -9,6 +13,7 @@ import { LOGGER_FACTORY } from '../common/logging/logger.token';
 import { ILogger } from '../common/logging/logger.interface';
 import { ILoggerFactory } from '../common/logging/logger.factory';
 import { RedisService } from '../redis/redis.service';
+import { shouldRunBackgroundWorkers } from '../app-role';
 
 const INDEX_KEY = 'scheduler:index';
 const DATA_KEY = 'scheduler:data';
@@ -80,19 +85,33 @@ const CANCEL_SCRIPT = `
 `;
 
 @Injectable()
-export class RedisJobSchedulerService implements IJobScheduler {
+export class RedisJobSchedulerService
+  implements IJobScheduler, OnModuleInit, OnModuleDestroy
+{
   private readonly logger: ILogger;
   private readonly handlers = new Map<
     string,
     (payload: any) => Promise<void>
   >();
   private ticking = false; // chặn tick chồng tick nếu 1 lượt xử lý lâu hơn interval
+  private workerInterval: ReturnType<typeof setInterval> | undefined;
 
   constructor(
     private readonly redisService: RedisService,
     @Inject(LOGGER_FACTORY) loggerFactory: ILoggerFactory,
   ) {
     this.logger = loggerFactory.create(RedisJobSchedulerService.name);
+  }
+
+  onModuleInit(): void {
+    if (!shouldRunBackgroundWorkers()) return;
+    this.workerInterval = setInterval(() => {
+      void this.tick();
+    }, 10_000);
+  }
+
+  onModuleDestroy(): void {
+    if (this.workerInterval) clearInterval(this.workerInterval);
   }
 
   onJob<T>(type: string, handler: (payload: T) => Promise<void>): void {
@@ -127,7 +146,6 @@ export class RedisJobSchedulerService implements IJobScheduler {
     await this.redisService.eval(CANCEL_SCRIPT, [INDEX_KEY, DATA_KEY], [id]);
   }
 
-  @Interval(10_000)
   private async tick(): Promise<void> {
     if (this.ticking) return; // lượt trước chưa xong, bỏ qua để tránh chạy chồng
     this.ticking = true;
