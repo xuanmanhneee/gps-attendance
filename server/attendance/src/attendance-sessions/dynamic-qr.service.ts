@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 
-const ROTATION_SECONDS = 15;
+const ROTATION_SECONDS = 30;
 const JWT_HEADER = Buffer.from(
   JSON.stringify({ alg: 'HS256', typ: 'JWT' }),
 ).toString('base64url');
@@ -20,8 +20,7 @@ export class DynamicQrService {
     expiresAt: string;
   } {
     const nowSeconds = Math.floor(nowMs / 1000);
-    const issuedAt =
-      Math.floor(nowSeconds / ROTATION_SECONDS) * ROTATION_SECONDS;
+    const issuedAt = nowSeconds;
     const expiresAt = issuedAt + ROTATION_SECONDS;
     const claims: DynamicQrClaims = {
       sessionId,
@@ -75,9 +74,6 @@ export class DynamicQrService {
 
     const qrClaims = claims as Record<string, unknown>;
     const nowSeconds = Math.floor(nowMs / 1000);
-    const currentSlot =
-      Math.floor(nowSeconds / ROTATION_SECONDS) * ROTATION_SECONDS;
-
     return (
       typeof qrClaims.sessionId === 'number' &&
       Number.isSafeInteger(qrClaims.sessionId) &&
@@ -88,8 +84,9 @@ export class DynamicQrService {
       typeof qrClaims.exp === 'number' &&
       Number.isSafeInteger(qrClaims.exp) &&
       qrClaims.nonce === this.nonce(sessionId, qrClaims.iat) &&
-      qrClaims.iat === currentSlot &&
+      qrClaims.iat <= nowSeconds &&
       qrClaims.exp === qrClaims.iat + ROTATION_SECONDS &&
+      nowSeconds - qrClaims.iat < ROTATION_SECONDS &&
       qrClaims.exp > nowSeconds
     );
   }

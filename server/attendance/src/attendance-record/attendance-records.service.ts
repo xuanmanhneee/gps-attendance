@@ -152,6 +152,10 @@ export class AttendanceRecordsService implements OnModuleInit {
     }
   }
 
+  async clearSessionBuffer(sessionId: number): Promise<void> {
+    await this.attendanceRecordBuffer.clearSession(sessionId);
+  }
+
   async markPresent(input: MarkPresentInput): Promise<void> {
     if (!input.deviceId) {
       throw new BadRequestException({

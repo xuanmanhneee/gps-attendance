@@ -17,16 +17,18 @@ describe('DynamicQrService', () => {
     }
   });
 
-  it('issues a signed token that expires at the next 15-second boundary', () => {
-    const now = 1_800_000_007_000;
+  it('issues a signed token valid for 30 seconds from its issue time', () => {
+    const now = 1_800_000_014_000;
     const result = service.issue(42, now);
 
     expect(result.expiresAt).toBe(
-      new Date((Math.floor(now / 15_000) + 1) * 15_000).toISOString(),
+      new Date((Math.floor(now / 1_000) + 30) * 1_000).toISOString(),
     );
     expect(service.verify(result.token, 42, now)).toBe(true);
     expect(service.verify(result.token, 43, now)).toBe(false);
-    expect(service.verify(result.token, 42, now + 15_000)).toBe(false);
+    expect(service.verify(result.token, 42, now + 15_000)).toBe(true);
+    expect(service.verify(result.token, 42, now + 29_999)).toBe(true);
+    expect(service.verify(result.token, 42, now + 30_000)).toBe(false);
   });
 
   it('rejects modified or malformed tokens', () => {

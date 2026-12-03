@@ -44,6 +44,17 @@ type Session = MyAttendanceSessionResponse;
 type DeviceSetting = 'gps' | 'wifi' | 'app';
 type CheckInState = 'completed' | 'review' | 'failed' | null;
 type IconName = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
+type SessionWindowStatus = 'pending' | 'open' | 'closed' | 'cancelled';
+
+function getSessionWindowStatus(
+  session: Pick<Session, 'status' | 'openAt' | 'closeAt'>,
+  now: number,
+): SessionWindowStatus {
+  if (session.status === 'cancelled') return 'cancelled';
+  if (now < Date.parse(session.openAt)) return 'pending';
+  if (now <= Date.parse(session.closeAt)) return 'open';
+  return 'closed';
+}
 
 function formatDate(value: string): string {
   const date = new Date(value);
@@ -386,13 +397,11 @@ export default function AttendanceSessionDetailScreen() {
 
   const handleCheckIn = async (qrToken = scannedQrToken ?? undefined) => {
     if (!session) return;
-    const isWithinSessionWindow =
-      serverNow >= Date.parse(session.openAt) &&
-      serverNow <= Date.parse(session.closeAt);
-    if (session.status !== 'open' || !isWithinSessionWindow) {
+    const windowStatus = getSessionWindowStatus(session, serverNow);
+    if (windowStatus !== 'open') {
       appAlert(
-        session.status === 'pending' ? 'Phiên chưa mở' : 'Phiên đã kết thúc',
-        session.status === 'pending'
+        windowStatus === 'pending' ? 'Phiên chưa mở' : 'Phiên đã kết thúc',
+        windowStatus === 'pending'
           ? 'Buổi điểm danh chưa tới giờ mở. Bạn có thể quay lại khi phiên bắt đầu.'
           : 'Phiên điểm danh này không còn nhận điểm danh.',
       );
@@ -581,15 +590,16 @@ export default function AttendanceSessionDetailScreen() {
 
   const alreadyAttended = session.myAttendance.checkedInAt !== null ||
     session.myAttendance.status !== 'absent';
-  const checkInDisabled = isCheckingIn || session.status !== 'open' || alreadyAttended;
+  const windowStatus = getSessionWindowStatus(session, serverNow);
+  const checkInDisabled = isCheckingIn || windowStatus !== 'open' || alreadyAttended;
   const isWithinRange = distanceMeters !== null && distanceMeters <= session.radius;
-  const statusColor = checkInState === 'failed' || session.status === 'closed'
+  const statusColor = checkInState === 'failed' || windowStatus === 'closed' || windowStatus === 'cancelled'
     ? '#C2413A'
     : checkInState === 'review'
       ? '#A56A00'
       : alreadyAttended || checkInState === 'completed'
         ? '#16834B'
-        : session.status === 'open'
+        : windowStatus === 'open'
           ? '#16834B'
           : '#A56A00';
 
@@ -624,9 +634,9 @@ export default function AttendanceSessionDetailScreen() {
                   Phiên #{session.id} · {session.location?.room?.code ?? 'Chưa gán phòng'} · Bán kính {session.radius} m
                 </Text>
             </View>
-            <View style={[styles.statusBadge, session.status === 'open' ? styles.openBadge : styles.pendingBadge]}>
-              <Text style={[styles.statusBadgeText, session.status === 'open' ? styles.openText : styles.pendingText]}>
-                {session.status === 'open' ? 'Đang mở' : session.status === 'pending' ? 'Sắp mở' : 'Đã kết thúc'}
+            <View style={[styles.statusBadge, windowStatus === 'open' ? styles.openBadge : styles.pendingBadge]}>
+              <Text style={[styles.statusBadgeText, windowStatus === 'open' ? styles.openText : styles.pendingText]}>
+                {windowStatus === 'open' ? 'Đang mở' : windowStatus === 'pending' ? 'Sắp mở' : 'Đã kết thúc'}
               </Text>
             </View>
           </View>
@@ -746,9 +756,9 @@ export default function AttendanceSessionDetailScreen() {
               ? 'Đang điểm danh...'
               : alreadyAttended
                 ? 'Đã điểm danh'
-                : session.status === 'pending'
+                : windowStatus === 'pending'
                   ? 'Chưa đến giờ điểm danh'
-                  : session.status !== 'open'
+                  : windowStatus !== 'open'
                     ? 'Phiên đã kết thúc'
                     : 'Điểm danh'}
           </Text>

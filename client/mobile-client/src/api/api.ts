@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import { observeServerTime } from '../services/server-clock';
 
 const configuredApiUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
 const metroHost = Constants.expoConfig?.hostUri?.split(':')[0];
@@ -42,6 +43,7 @@ async function request<T>(
   const url = `${BASE_URL}${path}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), API_TIMEOUT);
+  const requestStartedAt = Date.now();
 
   try {
     const response = await fetch(url, {
@@ -49,6 +51,14 @@ async function request<T>(
       headers,
       signal: controller.signal,
     });
+    const responseReceivedAt = Date.now();
+    const serverDate = response.headers.get('date');
+    if (serverDate) {
+      const serverTimeMs = Date.parse(serverDate);
+      if (Number.isFinite(serverTimeMs)) {
+        observeServerTime(serverTimeMs, requestStartedAt, responseReceivedAt);
+      }
+    }
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));

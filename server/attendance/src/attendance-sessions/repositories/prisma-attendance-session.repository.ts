@@ -175,7 +175,12 @@ export class PrismaAttendanceSessionRepository implements IAttendanceSessionRepo
   }
 
   async delete(id: number): Promise<void> {
-    await this.prisma.attendanceSession.delete({ where: { id } });
+    await this.prisma.$transaction(async (transaction) => {
+      await transaction.webhookDelivery.deleteMany({
+        where: { sessionId: id },
+      });
+      await transaction.attendanceSession.delete({ where: { id } });
+    });
   }
 
   private toModel(session: {

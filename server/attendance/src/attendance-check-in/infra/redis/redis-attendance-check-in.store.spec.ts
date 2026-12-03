@@ -111,6 +111,9 @@ describe('RedisAttendanceCheckInStore', () => {
       hget: jest.fn().mockResolvedValue(JSON.stringify(queuedAttempt)),
     };
     const prisma = {
+      attendanceSession: {
+        findMany: jest.fn().mockResolvedValue([{ id: 8 }]),
+      },
       registeredDevice: {
         createMany: jest.fn().mockResolvedValue({ count: 1 }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -176,5 +179,62 @@ describe('RedisAttendanceCheckInStore', () => {
     );
     expect(acknowledgeIndex).toBeGreaterThan(0);
     expect(releaseIndex).toBeGreaterThan(acknowledgeIndex);
+  });
+
+  it('parks attempts for deleted sessions so they do not block later batches', async () => {
+    const attemptId = 'c8c0b9cf-34d6-4b6c-8738-c34543901739';
+    const queuedAttempt = {
+      id: attemptId,
+      input: {
+        sessionId: 99,
+        userId: 24,
+        latitude: 11.95,
+        longitude: 108.44,
+        accuracy: 10,
+        distanceToCenter: 20,
+        deviceId: 'device-24',
+        isMockLocation: false,
+        platform: 'android',
+        model: 'Pixel',
+      },
+      createdAt: '2026-11-08T19:00:00.000Z',
+      result: 'REJECTED',
+      reasonsJson: '[]',
+    };
+    const redis = {
+      set: jest.fn().mockResolvedValue('OK'),
+      eval: jest.fn().mockResolvedValue(1),
+      zrangebyscore: jest.fn().mockResolvedValue([attemptId]),
+      hget: jest.fn().mockResolvedValue(JSON.stringify(queuedAttempt)),
+    };
+    const prisma = {
+      attendanceSession: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      attendanceAttempt: {
+        createMany: jest.fn(),
+      },
+    };
+    const store = new RedisAttendanceCheckInStore(
+      redis as never,
+      prisma as never,
+    );
+
+    await store.flushQueuedAttempts();
+
+    expect(prisma.attendanceSession.findMany).toHaveBeenCalledWith({
+      where: { id: { in: [99] } },
+      select: { id: true },
+    });
+    expect(redis.eval).toHaveBeenCalledWith(
+      expect.stringContaining("redis.call('HSET', KEYS[3]"),
+      [
+        'attendance:attempts:pending',
+        'attendance:attempts:queue',
+        'attendance:attempts:dead-letter',
+      ],
+      [attemptId, '99', expect.any(String)],
+    );
+    expect(prisma.attendanceAttempt.createMany).not.toHaveBeenCalled();
   });
 });

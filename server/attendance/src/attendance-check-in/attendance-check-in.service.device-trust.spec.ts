@@ -1,4 +1,5 @@
 import { AttendanceCheckInService } from './attendance-check-in.service';
+import { EXPO_GO_DEMO_ATTESTATION_TOKEN } from '@gps-attendance/shared';
 
 const openSession = {
   id: 3,
@@ -180,6 +181,48 @@ describe('AttendanceCheckInService device trust', () => {
     expect(challengeService.consume).not.toHaveBeenCalled();
   });
 
+  it('consumes the one-time challenge and records the explicit Expo Go demo verdict', async () => {
+    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    attestation.verify.mockResolvedValue({
+      isValid: false,
+      verdict: 'EXPO_GO_DEMO_ATTESTATION_BYPASSED',
+      reasons: ['EXPO_GO_DEMO_ATTESTATION_BYPASSED'],
+    });
+    const demoRequest = {
+      ...request,
+      integrity: {
+        integrityToken: EXPO_GO_DEMO_ATTESTATION_TOKEN,
+        nonce: 'one-time-nonce',
+      },
+    };
+
+    const result = await makeService().checkIn(demoRequest as never, 31);
+
+    expect(challengeService.consume).toHaveBeenCalledWith(
+      31,
+      3,
+      'install-1',
+      'one-time-nonce',
+    );
+    expect(attemptRepository.setAttestationResult).toHaveBeenCalledWith(
+      'attempt-10',
+      {
+        provider: 'PLAY_INTEGRITY',
+        verdict: 'EXPO_GO_DEMO_ATTESTATION_BYPASSED',
+        reasons: ['EXPO_GO_DEMO_ATTESTATION_BYPASSED'],
+      },
+    );
+    expect(result).toEqual({
+      status: 'VALID',
+    });
+    expect(records.markPresent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        validationStatus: 'VALID',
+        reasons: ['EXPO_GO_DEMO_ATTESTATION_BYPASSED'],
+      }),
+    );
+  });
+
   it('rejects a device explicitly blocked by an administrator', async () => {
     attemptRepository.getDeviceTrustStatus.mockResolvedValue('BLOCKED');
 
@@ -280,35 +323,8 @@ describe('AttendanceCheckInService device trust', () => {
     );
   });
 
-  it('does not let a trusted device bypass a failed attestation', async () => {
+  it('allows an admin-trusted device through failed attestation and records the override', async () => {
     attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
-
-    const result = await makeService().checkIn(request as never, 31);
-
-    expect(result).toEqual({
-      status: 'REVIEW',
-      reasons: ['DEVICE_ATTESTATION_FAILED'],
-    });
-    expect(attemptRepository.completeAttempt).toHaveBeenCalledWith(
-      'attempt-10',
-      'REVIEW',
-      ['DEVICE_ATTESTATION_FAILED'],
-    );
-    expect(records.markPresent).toHaveBeenCalledWith(
-      expect.objectContaining({
-        validationStatus: 'REVIEW',
-        reasons: ['DEVICE_ATTESTATION_FAILED'],
-      }),
-    );
-  });
-
-  it('allows a trusted device when its attestation is verified', async () => {
-    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
-    attestation.verify.mockResolvedValue({
-      isValid: true,
-      verdict: 'PLAY_INTEGRITY_VERIFIED',
-      reasons: [],
-    });
 
     const result = await makeService().checkIn(request as never, 31);
 
@@ -322,11 +338,44 @@ describe('AttendanceCheckInService device trust', () => {
     expect(attemptRepository.completeAttempt).toHaveBeenCalledWith(
       'attempt-10',
       'APPROVED',
-      [],
+      [
+        'DEVICE_ATTESTATION_FAILED',
+        'DEVICE_ATTESTATION_WAIVED_BY_ADMIN',
+      ],
+    );
+    expect(records.markPresent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        validationStatus: 'VALID',
+        reasons: [
+          'DEVICE_ATTESTATION_FAILED',
+          'DEVICE_ATTESTATION_WAIVED_BY_ADMIN',
+        ],
+      }),
     );
   });
 
-  it('rejects a valid token when its challenge was already consumed', async () => {
+  it('allows an admin-trusted device through an explicit rooted-device attestation verdict', async () => {
+    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    attestation.verify.mockResolvedValue({
+      isValid: false,
+      verdict: 'DEVICE_ROOTED',
+      reasons: ['DEVICE_ROOTED'],
+    });
+
+    await expect(
+      makeService().checkIn(request as never, 31),
+    ).resolves.toEqual({ status: 'VALID' });
+    expect(attemptRepository.completeAttempt).toHaveBeenCalledWith(
+      'attempt-10',
+      'APPROVED',
+      [
+        'DEVICE_ATTESTATION_FAILED',
+        'DEVICE_ATTESTATION_WAIVED_BY_ADMIN',
+      ],
+    );
+  });
+
+  it('allows a trusted device even when its attestation challenge cannot be consumed', async () => {
     attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
     attestation.verify.mockResolvedValue({
       isValid: true,
@@ -337,10 +386,35 @@ describe('AttendanceCheckInService device trust', () => {
 
     const result = await makeService().checkIn(request as never, 31);
 
-    expect(result).toEqual({
-      status: 'REVIEW',
-      reasons: ['DEVICE_ATTESTATION_FAILED'],
+    expect(result).toEqual({ status: 'VALID' });
+    expect(challengeService.consume).toHaveBeenCalledWith(
+      31,
+      3,
+      'install-1',
+      'one-time-nonce',
+    );
+    expect(attemptRepository.completeAttempt).toHaveBeenCalledWith(
+      'attempt-10',
+      'APPROVED',
+      [
+        'DEVICE_ATTESTATION_FAILED',
+        'DEVICE_ATTESTATION_WAIVED_BY_ADMIN',
+      ],
+    );
+  });
+
+  it('records an invalid challenge when an admin-trusted device overrides it', async () => {
+    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    attestation.verify.mockResolvedValue({
+      isValid: true,
+      verdict: 'PLAY_INTEGRITY_VERIFIED',
+      reasons: [],
     });
+    challengeService.consume.mockResolvedValue(false);
+
+    const result = await makeService().checkIn(request as never, 31);
+
+    expect(result).toEqual({ status: 'VALID' });
     expect(attemptRepository.setAttestationResult).toHaveBeenCalledWith(
       'attempt-10',
       {
@@ -348,6 +422,14 @@ describe('AttendanceCheckInService device trust', () => {
         verdict: 'ATTESTATION_CHALLENGE_INVALID',
         reasons: ['ATTESTATION_CHALLENGE_INVALID'],
       },
+    );
+    expect(attemptRepository.completeAttempt).toHaveBeenCalledWith(
+      'attempt-10',
+      'APPROVED',
+      [
+        'DEVICE_ATTESTATION_FAILED',
+        'DEVICE_ATTESTATION_WAIVED_BY_ADMIN',
+      ],
     );
   });
 });

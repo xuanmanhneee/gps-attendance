@@ -497,6 +497,11 @@ docker compose -f docker-compose.perf.yml run --rm --no-deps `
 ### Trạng thái production
 Chưa nghiệm thu production: cần benchmark Linux native và xác minh truy vấn DB/telemetry tích hợp. Google Play Integrity và Apple App Attest đã có luồng tích hợp nhưng chưa được xác nhận trên thiết bị thật/staging; riêng App Attest còn cần kiểm chứng attestation chain với fixture hợp lệ. Không bật `LOAD_TEST_MODE` ngoài stack test và không dùng `deviceId` thay cho chứng thực phần cứng.
 
+### Demo check-in trên Expo Go
+Expo Go không có native module Play Integrity. Client tự nhận diện Expo Go và chỉ trong `__DEV__` mới dùng demo token; không cần cờ mobile riêng. Để backend chấp nhận token demo, đặt `ENABLE_EXPO_GO_DEMO_ATTESTATION_BYPASS=true` trong môi trường backend development rồi khởi động lại backend. Backend chỉ chấp nhận token khi `NODE_ENV` chưa đặt hoặc là `development`, và dừng bootstrap nếu cờ này bật trong production. Bản ghi sẽ có verdict/lý do `EXPO_GO_DEMO_ATTESTATION_BYPASSED`; đây không phải bằng chứng Play Integrity, chỉ dành cho demo và không dùng cho staging/production. Khi chạy custom dev client hoặc bản phát hành, cần cấu hình project number thật và dùng Play Integrity thật.
+
+Thiết bị có trạng thái `TRUSTED` do admin duyệt được miễn mọi lỗi attestation để tiếp tục check-in, ngoại trừ trạng thái thiết bị `BLOCKED`. Lượt điểm danh vẫn lưu verdict attestation gốc cùng `DEVICE_ATTESTATION_FAILED` và `DEVICE_ATTESTATION_WAIVED_BY_ADMIN` để đối soát quyết định duyệt.
+
 ---
 
 ## 9. HƯỚNG DẪN KIỂM THỬ & TRẠNG THÁI NGHIỆM THU

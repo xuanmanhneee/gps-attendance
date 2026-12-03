@@ -8,6 +8,7 @@ import { WinstonJsonLogger } from './common/logging/winston-logger.service';
 import { registerRequestIdHook } from './common/middleware/request-id.hook';
 import { getAppRole } from './app-role';
 import { assertLoadTestModeAllowed } from './load-test-mode.guard';
+import { assertExpoGoDemoAttestationBypassAllowed } from './expo-go-demo-attestation.guard';
 
 function printBanner(url: string, docsUrl: string) {
   const lines = [
@@ -35,6 +36,7 @@ function printBanner(url: string, docsUrl: string) {
 
 async function bootstrap() {
   assertLoadTestModeAllowed();
+  assertExpoGoDemoAttestationBypassAllowed();
   const appRole = getAppRole();
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,

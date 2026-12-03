@@ -47,6 +47,9 @@ const reasonLabels: Record<string, string> = {
   INDOOR_QR_VERIFIED: 'Đã xác minh bằng mã QR động trong lớp',
   DEVICE_UNVERIFIED: 'Thiết bị chưa được admin xác minh',
   DEVICE_BLOCKED: 'Thiết bị đã bị admin chặn',
+  DEVICE_ATTESTATION_FAILED: 'Attestation thiết bị không hợp lệ',
+  DEVICE_ATTESTATION_WAIVED_BY_ADMIN:
+    'Admin đã miễn attestation cho thiết bị đã tin cậy',
 };
 
 const reviewReasonLabels: Record<AttendanceReviewReason, string> = {
@@ -135,7 +138,7 @@ const SessionDetailPage = () => {
     try {
       setIsLoading(true);
       setError(null);
-      const data = await attendanceSessionsApi.getDetail(sessionId);
+      const data = await attendanceSessionsApi.getDetail(sessionId, true);
       setSession(normalizeSessionDetail(data));
     } catch {
       setError('Không thể tải thông tin phiên điểm danh. Vui lòng thử lại.');
@@ -264,7 +267,7 @@ const SessionDetailPage = () => {
     };
   }, [session?.id, session?.status]);
 
-  const handleRefreshParticipants = async () => {
+  const handleRefreshSession = async () => {
     if (!session || isRefreshing) return;
 
     setIsRefreshing(true);
@@ -272,12 +275,12 @@ const SessionDetailPage = () => {
 
     try {
       const data = normalizeSessionDetail(
-        await attendanceSessionsApi.getDetail(session.id),
+        await attendanceSessionsApi.getDetail(session.id, true),
       );
       setSession((current) => (current?.id === data.id ? data : current));
     } catch {
       setRefreshError(
-        'Không thể tải lại danh sách sinh viên. Vui lòng thử lại.',
+        'Không thể tải lại dữ liệu phiên điểm danh. Vui lòng thử lại.',
       );
     } finally {
       setIsRefreshing(false);
@@ -524,8 +527,8 @@ const SessionDetailPage = () => {
   );
 
   const attemptsList = session.attempts ?? [];
-  const hasAuditEvidence =
-    attemptsList.length > 0 || (session.historyEvents?.length ?? 0) > 0;
+  const canDeleteSession =
+    user?.role === 'admin' || user?.role === 'organizer';
   const totalAttemptPages = Math.ceil(attemptsList.length / ATTEMPTS_PAGE_SIZE);
   const pagedAttempts = attemptsList.slice(
     (attemptPage - 1) * ATTEMPTS_PAGE_SIZE,
@@ -617,26 +620,23 @@ const SessionDetailPage = () => {
               Xuất Excel
             </button>
 
-            <button
-              type="button"
-              disabled={hasAuditEvidence}
-              title={
-                hasAuditEvidence
-                  ? 'Session có audit/evidence nên không thể xóa'
-                  : 'Xóa phiên chưa có evidence'
-              }
-              onClick={() =>
-                setModalState({
-                  isOpen: true,
-                  type: 'delete',
-                  isSubmitting: false,
-                })
-              }
-              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <MdDeleteForever className="h-4 w-4" />
-              {hasAuditEvidence ? 'Giữ audit' : 'Xóa phiên'}
-            </button>
+            {canDeleteSession && (
+              <button
+                type="button"
+                title="Xóa phiên và dữ liệu điểm danh liên quan vĩnh viễn"
+                onClick={() =>
+                  setModalState({
+                    isOpen: true,
+                    type: 'delete',
+                    isSubmitting: false,
+                  })
+                }
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+              >
+                <MdDeleteForever className="h-4 w-4" />
+                Xóa phiên
+              </button>
+            )}
           </div>
         </div>
 
@@ -650,7 +650,7 @@ const SessionDetailPage = () => {
                 Mã QR điểm danh
               </h2>
               <p className="mt-1 text-sm text-slate-500">
-                Mã tự đổi sau mỗi 15 giây. Chiếu mã này để sinh viên quét tại lớp.
+                Mã tự đổi sau mỗi 30 giây. Chiếu mã này để sinh viên quét tại lớp.
               </p>
             </div>
             {dynamicQr && Date.parse(dynamicQr.expiresAt) > qrClock ? (
@@ -775,9 +775,9 @@ const SessionDetailPage = () => {
               </span>
               <button
                 type="button"
-                onClick={handleRefreshParticipants}
+                onClick={handleRefreshSession}
                 disabled={isRefreshing}
-                aria-label="Tải lại danh sách sinh viên"
+                aria-label="Tải lại dữ liệu phiên điểm danh"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-600 transition hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <MdRefresh
@@ -1019,9 +1019,19 @@ const SessionDetailPage = () => {
                 chối để đối soát khiếu nại
               </p>
             </div>
-            <span className="text-xs font-semibold text-slate-600">
-              {attemptsList.length} lượt nỗ lực
-            </span>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={handleRefreshSession}
+                disabled={isRefreshing}
+                className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+              >
+                {isRefreshing ? 'Đang tải...' : 'Làm mới nhật ký'}
+              </button>
+              <span className="text-xs font-semibold text-slate-600">
+                {attemptsList.length} lượt nỗ lực
+              </span>
+            </div>
           </div>
 
           {attemptsList.length === 0 ? (
@@ -1300,7 +1310,7 @@ const SessionDetailPage = () => {
           }
           message={
             modalState.type === 'delete'
-              ? `Bạn có chắc chắn muốn xóa phiên "${session.title}"? Toàn bộ dữ liệu điểm danh và nhật ký đối soát sẽ bị xóa vĩnh viễn.`
+              ? `Bạn có chắc chắn muốn xóa phiên "${session.title}"? Các bản ghi điểm danh, lượt thử, lịch sử phiên và webhook delivery liên quan sẽ bị xóa vĩnh viễn. Nhật ký audit hệ thống được giữ lại.`
               : modalState.type === 'cancel'
                 ? `Bạn có chắc chắn muốn hủy phiên "${session.title}"? Phiên sẽ không thể tiếp tục nhận điểm danh.`
                 : `Bạn có chắc chắn muốn đóng phiên "${session.title}" ngay bây giờ? Sinh viên sẽ không thể tiếp tục gửi yêu cầu điểm danh cho phiên này.`

@@ -59,6 +59,7 @@
     "typescript": "~5.9.2"
   },
   "scripts": {
+    "eas-build-post-install": "cd ../.. && pnpm build:shared",
     "dev": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",

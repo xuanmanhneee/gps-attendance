@@ -32,6 +32,7 @@ describe('DeviceRateLimitGuard', () => {
       guard.canActivate(
         contextFor({
           headers: { 'x-forwarded-for': '192.0.2.1' },
+          routeOptions: { url: '/v0/attendance/check-in' },
           body: { device: { deviceId: 'phone-1' } },
           user: { userId: 42, username: 'student', role: 'participant' },
         }),
@@ -39,8 +40,58 @@ describe('DeviceRateLimitGuard', () => {
     ).resolves.toBe(true);
 
     expect(rateLimitService.allowRequests).toHaveBeenCalledWith([
-      { key: 'user:42', limit: 5, ttlSeconds: 60 },
-      { key: 'device:42:phone-1', limit: 5, ttlSeconds: 60 },
+      { key: 'user:42:/v0/attendance/check-in', limit: 5, ttlSeconds: 60 },
+      {
+        key: 'device:42:phone-1:/v0/attendance/check-in',
+        limit: 5,
+        ttlSeconds: 60,
+      },
+    ]);
+  });
+
+  it('keeps challenge, registration, and check-in limits in separate buckets', async () => {
+    const user = {
+      userId: 42,
+      username: 'student',
+      role: 'participant',
+    } as const;
+
+    await guard.canActivate(
+      contextFor({
+        headers: {},
+        routeOptions: { url: '/v0/attendance/attestation-challenge' },
+        body: { deviceId: 'phone-1' },
+        user,
+      }),
+    );
+    await guard.canActivate(
+      contextFor({
+        headers: {},
+        routeOptions: { url: '/v0/attendance/check-in' },
+        body: { device: { deviceId: 'phone-1' } },
+        user,
+      }),
+    );
+
+    expect(rateLimitService.allowRequests).toHaveBeenNthCalledWith(1, [
+      {
+        key: 'user:42:/v0/attendance/attestation-challenge',
+        limit: 5,
+        ttlSeconds: 60,
+      },
+      {
+        key: 'device:42:phone-1:/v0/attendance/attestation-challenge',
+        limit: 5,
+        ttlSeconds: 60,
+      },
+    ]);
+    expect(rateLimitService.allowRequests).toHaveBeenNthCalledWith(2, [
+      { key: 'user:42:/v0/attendance/check-in', limit: 5, ttlSeconds: 60 },
+      {
+        key: 'device:42:phone-1:/v0/attendance/check-in',
+        limit: 5,
+        ttlSeconds: 60,
+      },
     ]);
   });
 

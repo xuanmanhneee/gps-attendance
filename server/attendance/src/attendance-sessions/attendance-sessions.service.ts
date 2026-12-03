@@ -39,7 +39,10 @@ import {
   parseLecturerVerification,
   serializeLecturerVerification,
 } from './attendance-session-cache';
-import { criteriaKeyFor } from './attendance-session-keys';
+import {
+  criteriaKeyFor,
+  rosterInitializedKeyFor,
+} from './attendance-session-keys';
 import type { UserFilterCriteria } from '@gps-attendance/shared';
 import {
   DEVICE_TRUST_CACHE_TTL_SECONDS,
@@ -524,32 +527,23 @@ export class AttendanceSessionsService implements OnModuleInit {
       throw new NotFoundException(`Không tìm thấy session id=${id}`);
     }
 
-    if (user.role !== 'admin' && session.createdBy !== user.userId) {
+    if (user.role !== 'admin' && user.role !== 'organizer') {
       throw new ForbiddenException(
-        'Bạn không có quyền xóa phiên điểm danh này',
-      );
-    }
-
-    const [attemptCount, historyEventCount, auditLogCount] = await Promise.all([
-      this.prisma.attendanceAttempt.count({ where: { sessionId: id } }),
-      this.prisma.attendanceHistoryEvent.count({ where: { sessionId: id } }),
-      this.prisma.auditLog.count({
-        where: { entityType: 'AttendanceSession', entityId: String(id) },
-      }),
-    ]);
-    if (attemptCount > 0 || historyEventCount > 0 || auditLogCount > 0) {
-      throw new ConflictException(
-        'Session đã có evidence/audit history; hãy đóng hoặc hủy thay vì xóa dữ liệu đối soát',
+        'Chỉ admin hoặc giảng viên mới có quyền xóa phiên điểm danh',
       );
     }
 
     await this.jobScheduler.cancel(sessionFlushJobId(id));
     await this.jobScheduler.cancel(sessionPrewarmJobId(id));
+    await this.attendanceRecordsService.clearSessionBuffer(id);
     await this.attendanceSessionRepository.delete(id);
     if (this.redisService) {
-      await this.redisService.del(attendanceSessionCacheKey(id));
-      await this.redisService.del(lecturerVerificationCacheKey(id));
-      await this.redisService.del(criteriaKeyFor(id));
+      await Promise.all([
+        this.redisService.del(attendanceSessionCacheKey(id)),
+        this.redisService.del(lecturerVerificationCacheKey(id)),
+        this.redisService.del(criteriaKeyFor(id)),
+        this.redisService.del(rosterInitializedKeyFor(id)),
+      ]);
     }
   }
 

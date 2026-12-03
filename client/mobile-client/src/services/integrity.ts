@@ -1,11 +1,10 @@
-import type { DeviceIntegrity } from '@gps-attendance/shared';
+import {
+  EXPO_GO_DEMO_ATTESTATION_TOKEN,
+  type DeviceIntegrity,
+} from '@gps-attendance/shared';
+import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Device from 'expo-device';
 import { Platform } from 'react-native';
-import {
-  isPlayIntegrityAvailable,
-  prepareStandardIntegrityTokenProvider,
-  requestStandardIntegrityToken,
-} from 'react-native-google-play-integrity';
 
 let providerPreparation: Promise<void> | null = null;
 
@@ -54,6 +53,29 @@ export async function checkDeviceSecurity(): Promise<DeviceSecurityCheckResult> 
 export async function getIntegrity(nonce?: string): Promise<DeviceIntegrity> {
   if (Platform.OS !== 'android' || !nonce) {
     return { integrityToken: null, ...(nonce ? { nonce } : {}) };
+  }
+
+  const isExpoGo =
+    Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
+  if (__DEV__ && isExpoGo) {
+    return { integrityToken: EXPO_GO_DEMO_ATTESTATION_TOKEN, nonce };
+  }
+
+  const {
+    isPlayIntegrityAvailable,
+    prepareStandardIntegrityTokenProvider,
+    requestStandardIntegrityToken,
+  } = await import('react-native-google-play-integrity');
+  if (
+    typeof isPlayIntegrityAvailable !== 'function' ||
+    typeof prepareStandardIntegrityTokenProvider !== 'function' ||
+    typeof requestStandardIntegrityToken !== 'function'
+  ) {
+    throw new Error(
+      isExpoGo
+        ? 'Play Integrity is unavailable in this Expo Go runtime. Use Expo Go in development mode for the demo fallback, or use a custom development build.'
+        : 'Play Integrity native module is unavailable. Use a custom development build that includes the module.',
+    );
   }
 
   const projectNumber = process.env.EXPO_PUBLIC_GOOGLE_CLOUD_PROJECT_NUMBER;

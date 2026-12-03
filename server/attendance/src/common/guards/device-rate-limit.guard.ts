@@ -16,6 +16,7 @@ type DeviceRateLimitRequestBody = {
 type DeviceRateLimitRequest = {
   headers: Record<string, string | string[] | undefined>;
   ip?: string;
+  routeOptions?: { url?: string };
   body?: DeviceRateLimitRequestBody;
   user?: AuthenticatedUser;
 };
@@ -48,11 +49,18 @@ export class DeviceRateLimitGuard implements CanActivate {
       'anonymous-device';
 
     const userId = req.user?.userId;
+    const routeScope = req.routeOptions?.url
+      ? `:${req.routeOptions.url}`
+      : '';
     const limits = userId
       ? await this.rateLimitService.allowRequests([
-          { key: `user:${userId}`, limit: 5, ttlSeconds: 60 },
           {
-            key: `device:${userId}:${String(deviceId)}`,
+            key: `user:${userId}${routeScope}`,
+            limit: 5,
+            ttlSeconds: 60,
+          },
+          {
+            key: `device:${userId}:${String(deviceId)}${routeScope}`,
             limit: 5,
             ttlSeconds: 60,
           },

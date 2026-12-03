@@ -74,7 +74,9 @@ export class FetchHttpClient implements HttpClient {
     allowNotModified: boolean,
   ): Promise<ConditionalGetResult<T>> {
     const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
+      ...(options.body !== undefined
+        ? { 'Content-Type': 'application/json' }
+        : {}),
       'ngrok-skip-browser-warning': 'true',
       ...(options.headers as Record<string, string>),
     };

@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import { EXPO_GO_DEMO_ATTESTATION_TOKEN } from '@gps-attendance/shared';
 import { google } from 'googleapis';
 import { AppleAppAttestVerifier } from './apple-app-attest-verifier';
+import { isExpoGoDemoAttestationBypassEnabled } from '../../expo-go-demo-attestation.guard';
 
 export interface AppAttestProof {
   keyId?: string | null;
@@ -88,6 +90,16 @@ export class DeviceAttestationService {
 
     if (!expectedNonce) {
       return this.invalid('ATTESTATION_NONCE_MISSING');
+    }
+
+    if (
+      integrityToken === EXPO_GO_DEMO_ATTESTATION_TOKEN &&
+      isExpoGoDemoAttestationBypassEnabled()
+    ) {
+      return this.invalid(
+        'EXPO_GO_DEMO_ATTESTATION_BYPASSED',
+        'EXPO_GO_DEMO_ATTESTATION_BYPASSED',
+      );
     }
 
     const packageName = process.env.GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME;

@@ -25,6 +25,7 @@ import { shouldRunBackgroundWorkers } from '../../../app-role';
 const ATTEMPT_QUEUE_KEY = 'attendance:attempts:queue';
 const ATTEMPT_PENDING_KEY = 'attendance:attempts:pending';
 const ATTEMPT_PENDING_INDEX_KEY = 'attendance:attempts:pending-index';
+const ATTEMPT_DEAD_LETTER_KEY = 'attendance:attempts:dead-letter';
 const WORKER_LOCK_KEY = 'attendance:attempts:worker-lock';
 const DEVICE_TTL_SECONDS = 86_400;
 const ATTEMPT_WINDOW_MS = 120_000;
@@ -121,6 +122,24 @@ for i = 1, #ARGV do
   redis.call('HDEL', KEYS[2], ARGV[i])
 end
 return #ARGV
+`;
+
+const PARK_ORPHANED_ATTEMPTS_SCRIPT = `
+for i = 1, #ARGV, 3 do
+  local id = ARGV[i]
+  local raw = redis.call('HGET', KEYS[1], id)
+  if raw then
+    redis.call('HSET', KEYS[3], id, cjson.encode({
+      reason = 'SESSION_NOT_FOUND',
+      sessionId = ARGV[i + 1],
+      parkedAt = ARGV[i + 2],
+      payload = raw
+    }))
+  end
+  redis.call('ZREM', KEYS[2], id)
+  redis.call('HDEL', KEYS[1], id)
+end
+return #ARGV / 3
 `;
 
 const RELEASE_LOCK_SCRIPT = `
@@ -307,11 +326,43 @@ export class RedisAttendanceCheckInStore
         return this.decodeQueuedAttempt(raw, ids[index]);
       });
 
-      await this.persistBatch(attempts);
+      const sessionIds = [
+        ...new Set(attempts.map(({ input }) => input.sessionId)),
+      ];
+      const existingSessions = await this.prisma.attendanceSession.findMany({
+        where: { id: { in: sessionIds } },
+        select: { id: true },
+      });
+      const existingSessionIds = new Set(existingSessions.map(({ id }) => id));
+      const orphanedAttempts = attempts.filter(
+        ({ input }) => !existingSessionIds.has(input.sessionId),
+      );
+      if (orphanedAttempts.length > 0) {
+        const parkedAt = new Date().toISOString();
+        await this.redisService.eval(
+          PARK_ORPHANED_ATTEMPTS_SCRIPT,
+          [ATTEMPT_PENDING_KEY, ATTEMPT_QUEUE_KEY, ATTEMPT_DEAD_LETTER_KEY],
+          orphanedAttempts.flatMap(({ id, input }) => [
+            id,
+            String(input.sessionId),
+            parkedAt,
+          ]),
+        );
+        this.logger.warn(
+          `Parked ${orphanedAttempts.length} queued check-in attempt(s) for missing sessions`,
+        );
+      }
+
+      const persistableAttempts = attempts.filter(({ input }) =>
+        existingSessionIds.has(input.sessionId),
+      );
+      if (persistableAttempts.length === 0) return;
+
+      await this.persistBatch(persistableAttempts);
       await this.redisService.eval(
         ACK_ATTEMPTS_SCRIPT,
         [ATTEMPT_QUEUE_KEY, ATTEMPT_PENDING_KEY],
-        ids,
+        persistableAttempts.map(({ id }) => id),
       );
     } catch (error) {
       this.logger.error(

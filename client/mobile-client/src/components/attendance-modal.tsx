@@ -34,6 +34,8 @@ export const AttendanceModal = ({
       MOCK_LOCATION: 'Hệ thống phát hiện vị trí giả mạo. Vui lòng tắt vị trí giả hoặc dùng GPS thật.',
       DUPLICATE_DEVICE: 'Thiết bị này đã được dùng để điểm danh cho buổi học này.',
       OUT_OF_RANGE: 'Vị trí nằm ngoài phạm vi điểm danh ngay cả khi đã tính đến sai số GPS.',
+      DEVICE_ATTESTATION_FAILED: 'Không xác minh được attestation của thiết bị.',
+      DEVICE_ATTESTATION_WAIVED_BY_ADMIN: 'Admin đã duyệt thiết bị; lỗi attestation được miễn.',
     };
 
     return mapped[reason] ?? reason;

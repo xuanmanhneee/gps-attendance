@@ -250,11 +250,14 @@ export class AttendanceCheckInService {
             reasons: ['ATTESTATION_CHALLENGE_INVALID'],
           };
 
+    const isTrustedDevice = deviceTrustStatus === 'TRUSTED';
     if (
       (dto.device.platform === 'android' ||
         dto.device.platform === 'ios') &&
       !isLoadTestToken &&
-      attestation.isValid
+      (attestation.isValid ||
+        attestation.verdict === 'EXPO_GO_DEMO_ATTESTATION_BYPASSED' ||
+        isTrustedDevice)
     ) {
       const challengeConsumed =
         nonceValue !== undefined &&
@@ -294,6 +297,9 @@ export class AttendanceCheckInService {
       }
     }
 
+    const isDemoAttestationBypassed =
+      attestation.verdict === 'EXPO_GO_DEMO_ATTESTATION_BYPASSED';
+
     await this.attemptRepository.setAttestationResult(attempt.attemptId, {
       provider: dto.device.platform === 'ios' ? 'APP_ATTEST' : 'PLAY_INTEGRITY',
       verdict: attestation.verdict,
@@ -324,7 +330,7 @@ export class AttendanceCheckInService {
           : undefined,
       );
 
-    if (!attestation.isValid) {
+    if (!attestation.isValid && !isTrustedDevice) {
       if (attestation.verdict === 'DEVICE_ROOTED' || attestation.verdict === 'EMULATOR_DETECTED') {
         await this.attemptRepository.completeAttempt(
           attempt.attemptId,
@@ -396,14 +402,21 @@ export class AttendanceCheckInService {
     const validationStatus = indoorQrOverride ? 'VALID' : validation.status;
     const finalStatus: 'VALID' | 'REVIEW' =
       validationStatus === 'VALID' &&
-      attestation.isValid &&
+      (attestation.isValid || isDemoAttestationBypassed || isTrustedDevice) &&
       deviceTrustStatus !== 'UNVERIFIED'
         ? 'VALID'
         : 'REVIEW';
     if (finalStatus === 'VALID' && indoorQrOverride) {
       reasons.push('INDOOR_QR_VERIFIED');
     }
-    if (!attestation.isValid) {
+    if (isDemoAttestationBypassed) {
+      reasons.push('EXPO_GO_DEMO_ATTESTATION_BYPASSED');
+    } else if (!attestation.isValid && isTrustedDevice) {
+      reasons.push(
+        'DEVICE_ATTESTATION_FAILED',
+        'DEVICE_ATTESTATION_WAIVED_BY_ADMIN',
+      );
+    } else if (!attestation.isValid) {
       reasons.push('DEVICE_ATTESTATION_FAILED');
     }
     if (deviceTrustStatus === 'UNVERIFIED') {

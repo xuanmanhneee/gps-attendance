@@ -1,4 +1,5 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { EXPO_GO_DEMO_ATTESTATION_TOKEN } from '@gps-attendance/shared';
 import { google } from 'googleapis';
 import { DeviceAttestationService } from './device-attestation.service';
 
@@ -39,11 +40,14 @@ describe('DeviceAttestationService', () => {
   const originalDatabaseUrl = process.env.DATABASE_URL;
   const originalAppleAppId = process.env.APPLE_APP_ATTEST_APP_ID;
   const originalAppleRoot = process.env.APPLE_APP_ATTEST_ROOT_CA_PEM;
+  const originalExpoGoDemoBypass =
+    process.env.ENABLE_EXPO_GO_DEMO_ATTESTATION_BYPASS;
   const playIntegrity = jest.spyOn(google, 'playintegrity');
 
   beforeEach(() => {
     delete process.env.GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME;
     delete process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON;
+    delete process.env.ENABLE_EXPO_GO_DEMO_ATTESTATION_BYPASS;
   });
 
   afterAll(() => {
@@ -82,7 +86,45 @@ describe('DeviceAttestationService', () => {
     } else {
       process.env.APPLE_APP_ATTEST_ROOT_CA_PEM = originalAppleRoot;
     }
+    if (originalExpoGoDemoBypass === undefined) {
+      delete process.env.ENABLE_EXPO_GO_DEMO_ATTESTATION_BYPASS;
+    } else {
+      process.env.ENABLE_EXPO_GO_DEMO_ATTESTATION_BYPASS =
+        originalExpoGoDemoBypass;
+    }
     playIntegrity.mockRestore();
+  });
+
+  it('marks Expo Go demo attestation as bypassed only when explicitly enabled in development', async () => {
+    process.env.NODE_ENV = 'development';
+    process.env.ENABLE_EXPO_GO_DEMO_ATTESTATION_BYPASS = 'true';
+
+    await expect(
+      service.verify(
+        'android',
+        EXPO_GO_DEMO_ATTESTATION_TOKEN,
+        'server-issued-challenge',
+      ),
+    ).resolves.toEqual({
+      isValid: false,
+      verdict: 'EXPO_GO_DEMO_ATTESTATION_BYPASSED',
+      reasons: ['EXPO_GO_DEMO_ATTESTATION_BYPASSED'],
+    });
+  });
+
+  it('does not accept the Expo Go demo marker when the bypass is disabled', async () => {
+    process.env.NODE_ENV = 'development';
+
+    await expect(
+      service.verify(
+        'android',
+        EXPO_GO_DEMO_ATTESTATION_TOKEN,
+        'server-issued-challenge',
+      ),
+    ).resolves.toMatchObject({
+      isValid: false,
+      verdict: 'PROVIDER_NOT_CONFIGURED',
+    });
   });
 
   it('does not trust client-asserted Android integrity without a configured provider', async () => {

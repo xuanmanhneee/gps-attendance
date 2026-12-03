@@ -79,7 +79,7 @@ export default function DevicesPage() {
   ) => {
     const promptMsg =
       newStatus === 'TRUSTED'
-        ? 'Xác nhận DUYỆT TIN CẬY thiết bị này? Nhập ghi chú nếu có:'
+        ? 'Xác nhận DUYỆT TIN CẬY thiết bị này? Trạng thái TRUSTED sẽ miễn mọi lỗi attestation (kể cả nonce không hợp lệ hoặc phát hiện root/emulator); thiết bị BLOCKED vẫn bị từ chối. Nhập ghi chú nếu có:'
         : newStatus === 'BLOCKED'
           ? 'Xác nhận CHẶN thiết bị này? Nhập lý do chặn:'
           : 'Chuyển về trạng thái CHƯA DUYỆT?';

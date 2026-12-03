@@ -38,6 +38,9 @@ export interface Device {
 // Device Integrity
 // -----------------------------------------------------------------------------
 
+export const EXPO_GO_DEMO_ATTESTATION_TOKEN =
+  'gps-attendance-expo-go-demo-attestation';
+
 export interface DeviceIntegrity {
   /** Play Integrity (Android) / App Attest (iOS) token */
   integrityToken: string | null;
@@ -101,6 +104,8 @@ export type AttendanceCheckInReason =
   | 'DEVICE_UNVERIFIED'
   | 'DEVICE_BLOCKED'
   | 'DEVICE_ATTESTATION_FAILED'
+  | 'DEVICE_ATTESTATION_WAIVED_BY_ADMIN'
+  | 'EXPO_GO_DEMO_ATTESTATION_BYPASSED'
   | 'DEVICE_ATTESTATION_UNSUPPORTED';
 
 export interface CheckInRequest {

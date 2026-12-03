@@ -1,5 +1,8 @@
 // integrity.check.ts
-import { DeviceIntegrity } from '@gps-attendance/shared';
+import {
+  DeviceIntegrity,
+  EXPO_GO_DEMO_ATTESTATION_TOKEN,
+} from '@gps-attendance/shared';
 import { IntegrityCheckResult } from '../attendance-validation.types';
 
 export class IntegrityCheck {
@@ -12,6 +15,10 @@ export class IntegrityCheck {
 
     if (!token) {
       // Thiết bị không gửi kèm token bảo vệ
+      return { coefficient: 0.5 };
+    }
+
+    if (token === EXPO_GO_DEMO_ATTESTATION_TOKEN) {
       return { coefficient: 0.5 };
     }
 
