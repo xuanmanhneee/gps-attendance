@@ -3,7 +3,7 @@
 
 [![Build status](https://img.shields.io/badge/build-backend%20%2B%20admin%20verified-brightgreen.svg)]()
 [![Architecture](https://img.shields.io/badge/architecture-Unified%20V2.5-blue.svg)]()
-[![Performance](https://img.shields.io/badge/k6%20single--session-1.000%20VUs%20%7C%20HTTP%20p95%202.46s-orange.svg)]()
+[![Performance](https://img.shields.io/badge/Phase%201%20burst-1.000%20VU%20%7C%20HTTP%20p95%204.60s-orange.svg)]()
 
 ---
 
@@ -19,6 +19,7 @@
    - [4.4. Thẩm định Geofence & Mỏ neo kép (Dual-Anchor)](#44-thẩm-định-geofence--mỏ-neo-kép-dual-anchor)
    - [4.5. Reconciler phục hồi phiên chưa chốt](#45-reconciler-phục-hồi-phiên-chưa-chốt)
    - [4.6. Sửa trạng thái thủ công & AuditLog](#46-sửa-trạng-thái-thủ-công--auditlog)
+   - [4.7. Hạ tầng triển khai & Cách hệ thống hấp thụ tải](#47-hạ-tầng-triển-khai--cách-hệ-thống-hấp-thụ-tải)
 5. [5. Cấu trúc thư mục Monorepo](#5-cấu-trúc-thư-mục-monorepo)
 6. [6. Hướng dẫn cài đặt & Khởi chạy Local Development](#6-hướng-dẫn-cài-đặt--khởi-chạy-local-development)
 7. [7. Danh mục API Endpoints & Chuẩn phản hồi](#7-danh-mục-api-endpoints--chuẩn-phản-hồi)
@@ -154,7 +155,7 @@ Theo quy ước [`docs/conventions/roles.md`](./docs/conventions/roles.md), hệ
 `POST /v0/attendance/check-in` thực hiện xác thực JWT, kiểm tra session/timestamp GPS, geofence, attempt/device và integrity; attendance record được ghi vào Redis buffer bằng thao tác nguyên tử.
 
 - Người dùng phải nằm trong roster của phiên; mỗi cặp `(sessionId, userId)` có một attendance record. Check-in lặp lại sau khi đã có mặt trả conflict; giới hạn attempt, device reuse, device trust và attestation được xét trước khi ghi nhận.
-- Trước check-in, một Redis pipeline đọc session context, lecturer anchor, device-trust state và roster-warmed marker trong một lượt mạng. Lecturer anchor và device trust dùng compact string; context phiên cùng roster/device trust được pre-warm. Với fixture 1.000 VU đã pre-warm, telemetry ghi nhận `checkInDatabaseReads = 0`; cache miss ngoài kịch bản này vẫn phải theo fallback/fail-closed policy tương ứng.
+- Trước check-in, một Redis pipeline đọc session context, lecturer anchor, device-trust state và roster-warmed marker trong một lượt mạng. Lecturer anchor và device trust dùng compact string; context phiên cùng roster/device trust được pre-warm. Với fixture 1.000 VU đã pre-warm, bộ đếm fallback DB của check-in ghi `checkInDatabaseReads = 0`; đây là telemetry cho các fallback lookup được instrument, không phải phép đo tổng mọi câu SQL của toàn hệ thống. Cache miss ngoài kịch bản này vẫn phải theo fallback/fail-closed policy tương ứng.
 - Check-in được đánh giá thành `VALID`, `REVIEW` hoặc `REJECTED`. `AttendanceAttempt` lưu trạng thái và lý do thẩm định; `REVIEW` là kết quả cần người tổ chức xử lý, không phải trạng thái của `AttendanceRecord`.
 - Lua scripts bảo vệ thao tác atomic trên buffer, chống ghi trùng thiết bị và quản lý snapshot/flush. Các index Redis như `attendance:open-buffers` và lookup theo user giúp phục vụ danh sách phiên/trạng thái đang mở; Redis không thay thế ràng buộc unique và dữ liệu roster trong PostgreSQL.
 - Tham số runtime mặc định: `HTTP_BACKLOG=4096`, `DB_POOL_MAX=15` **mỗi API replica**, Nginx upstream keepalive `128`. Tăng pool làm tăng tổng connection theo số replica; benchmark local chưa chứng minh tăng pool giải quyết được latency burst.
@@ -202,6 +203,73 @@ Các attempt và bằng chứng liên quan được stage vào Redis để worke
 - Nếu đã ở PostgreSQL, repository cập nhật trong transaction.
 - Cả hai đường ghi audit event bất biến `ATTENDANCE_STATUS_OVERRIDDEN` với giá trị cũ/mới, actor và lý do. Có thể truy nguyên thay đổi qua AuditLog/history.
 - Admin Dashboard cung cấp dialog sửa trạng thái và export `.xlsx` hai sheet: `Tong_Hop_Phien` (tên phiên, giảng viên, thời gian, địa điểm/tọa độ, số lượng theo status và tỷ lệ chuyên cần) và `Danh_Sach_Diem_Danh` (STT, mã SV, họ tên, đơn vị, trạng thái, giờ check-in, khoảng cách GPS, thiết bị, ghi chú/review note).
+
+### 4.7. Hạ tầng triển khai & Cách hệ thống hấp thụ tải
+
+#### Sơ đồ luồng request và luồng ghi
+
+```text
+Mobile Client / Admin Dashboard
+              |
+              v
+     Nginx Load Balancer
+   backlog=4096, keepalive=128
+              |
+              v
+      +--------------------+
+      | backend-api x N    |
+      | APP_ROLE=api       |
+      | Fastify / NestJS   |
+      +--------------------+
+              |
+      Redis pipeline + Lua
+      /        |         \
+ session    attendance   attempt queue
+ context    hot buffer   + rate-limit/cache
+      \        |         /
+              |
+       backend-worker
+       APP_ROLE=worker
+       /              \
+ attempt/audit      session flush,
+ batch persistence  scheduler/reconcile
+       \              /
+        PostgreSQL
+```
+
+Sơ đồ thể hiện cách triển khai Compose hiện có, không phải topology HA production. `docker-compose.yml` khởi chạy một service `backend-api`, một `backend-worker`, một PostgreSQL, một Redis và một Nginx; không cấu hình tự động scale hoặc failover cho database/proxy. Stack benchmark tách biệt dùng ba API replica và một worker để đo khả năng scale ngang của lớp HTTP. Nginx dùng DNS Docker động, upstream keepalive và chuyển tiếp tới API; worker không mở HTTP listener.
+
+#### Tải được tiếp nhận và xử lý như thế nào
+
+1. **Tiếp nhận kết nối:** Nginx chấp nhận kết nối qua `listen backlog=4096`, phân phối request đến các địa chỉ API trong upstream và tái sử dụng tối đa 128 kết nối keepalive. `HTTP_BACKLOG=4096` cấu hình hàng đợi accept của API. Đây là giới hạn hàng đợi/kết nối, không phải cam kết 4.096 request/giây hay một mức VU cố định.
+2. **Xác thực và kiểm tra payload:** API chạy Fastify/NestJS, JWT, rate limit và Fastify JSON Schema đã biên dịch cho route check-in. JSON sai kiểu không bị âm thầm ép kiểu. Rate limit check-in production là 5 request/phút theo tài khoản và 5 request/phút theo cặp tài khoản/thiết bị; các bộ đếm dùng Redis.
+3. **Đọc context trên hot path:** API đọc session context, lecturer anchor, device trust và roster marker bằng một Redis pipeline. Với fixture benchmark đã pre-warm, các fallback DB được instrument bằng `checkInDatabaseReads` bằng 0. Cache miss không được hiểu là dữ liệu hợp lệ: một số đường fail-closed, còn fallback lecturer anchor được đếm riêng.
+4. **Ghi nhận đồng bộ vào Redis:** Check-in cập nhật attempt và attendance hot buffer qua Redis/Lua scripts có tính nguyên tử, chống ghi trùng và giữ trạng thái nhất quán giữa các request cạnh tranh. API không chờ mỗi attempt/audit evidence được ghi tuần tự vào PostgreSQL trước khi hoàn thành luồng staging.
+5. **Ghi bền vững bất đồng bộ:** Worker đọc attempt queue mỗi 250 ms, tối đa 250 attempt/lô, rồi batch insert các attempt, history, device-integrity và audit evidence vào PostgreSQL. `queueId` cùng `skipDuplicates` hỗ trợ retry idempotent. Một Redis lock toàn cục giới hạn việc flush để thông thường chỉ một worker xử lý queue tại một thời điểm; scale API không làm tăng tốc độ drain queue. Tăng thêm worker không đồng nghĩa tăng throughput flush cho đến khi cơ chế khóa/partition được thiết kế lại.
+6. **Chốt attendance record:** Attendance records đang mở được giữ trong Redis hot buffer; sau khi session đóng và review window kết thúc, scheduler bắt đầu two-phase flush sang PostgreSQL theo lô 100. PostgreSQL giữ roster/default `absent` và là nguồn dữ liệu bền vững; Redis phục vụ đường nóng và staging.
+
+#### Cấu hình đo tải Phase 1 và ý nghĩa số liệu
+
+| Thành phần trong perf stack | Cấu hình lượt đo Phase 1 |
+|---|---|
+| Nginx | Một load balancer; upstream tới 3 API; backlog 4.096, keepalive 128 |
+| Backend API | 3 replica, mỗi replica giới hạn 2 CPU / 1 GiB RAM; `DB_POOL_MAX=15` mỗi process |
+| Background worker | 1 process `APP_ROLE=worker`, giới hạn 2 CPU / 1 GiB RAM |
+| PostgreSQL | Một container, giới hạn 1,5 CPU / 1.536 MiB RAM |
+| Redis | Một container, giới hạn 1 CPU / 512 MiB RAM; AOF `everysec`, RDB `save 300 100`, `noeviction` |
+| Workload | 100 request warm-up, sau đó burst 1.000 VU; review window rút ngắn chỉ trong perf fixture |
+
+`1.000 VU` là 1.000 virtual users đồng thời trong kịch bản k6, **không đồng nghĩa 1.000 request/giây**. Kết quả lượt Phase 1 local: warm-up 100/100 thành công với `server_request_ms` p95 43,23 ms; burst 1.000 VU thành công 1.000/1.000, 0% lỗi HTTP và 3.000/3.000 checks, nhưng `server_request_ms` p95 tăng lên 401,92 ms và HTTP p95 là 4,60 giây — vượt checkpoint p95 250 ms và mục tiêu nội bộ 60 ms. CPU peak API quan sát khoảng 113–168% trên mỗi replica theo giới hạn 2 CPU. Kết quả này chứng minh luồng xử lý và tính toàn vẹn dữ liệu dưới workload đó, **không chứng minh SLA latency đạt hoặc xác lập công suất production an toàn**.
+
+Trước/sau flush, verifier xác nhận đủ 1.000 attempt/attendance record, `checkInDatabaseReads=0` trong counter được theo dõi, không còn buffer/queue tồn đọng và không có record trùng. Đây là phép đo trên Docker Desktop local; overhead proxy, scheduler của host, CPU contention và cấu hình máy có thể ảnh hưởng đáng kể đến end-to-end p95. Các số liệu từng lượt khác nhau không nên so sánh như A/B nếu cấu hình và điều kiện chạy không đồng nhất; bảng kết quả chi tiết nằm ở mục 8 và [báo cáo perf](./server/attendance/perf/README.md).
+
+#### Giới hạn chịu tải và vận hành
+
+- **API scale ngang được, nhưng chưa có auto-scaling:** benchmark Compose chủ động scale ba API replica. Root Compose và cấu hình triển khai hiện tại chưa khai báo autoscaler, health-based orchestration nhiều node hoặc multi-zone failover.
+- **Database connection pool tăng theo process:** `DB_POOL_MAX=15` áp dụng cho từng API process. Ba API có thể tạo tối đa 45 connection từ pool API nếu các pool mở hết; worker và migration process còn có thể cần thêm connection. Không tăng pool chỉ dựa trên một lượt benchmark: pool 30 chưa loại bỏ p95 burst cao.
+- **Queue warning không phải backpressure:** `/v0/health` chuyển `degraded` và phát warning khi attempt queue vượt 2.000; hiện ngưỡng này cảnh báo vận hành, không tự động từ chối check-in hay điều chỉnh tốc độ nhận request.
+- **Redis persistence không phải HA:** AOF `appendfsync everysec` và RDB hỗ trợ phục hồi sau restart, nhưng Compose chỉ có một Redis instance. `noeviction` tránh loại bỏ key im lặng khi chạm ngưỡng memory; khi Redis hết bộ nhớ, ghi mới có thể lỗi và cần monitoring/xử lý. Chưa cấu hình Redis replication/Sentinel/Cluster.
+- **Công suất hiện được xác nhận có giới hạn phạm vi:** benchmark chạy local Docker Desktop, không phải Linux native hoặc staging/production. Cần nhiều lượt lặp có điều kiện đồng nhất, telemetry CPU/queue/DB đầy đủ và kiểm thử trên Linux trước khi công bố ngưỡng VU/RPS hoặc SLA production.
 
 ---
 
