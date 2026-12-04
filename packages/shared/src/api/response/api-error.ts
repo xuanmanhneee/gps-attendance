@@ -5,6 +5,7 @@ export class ApiError extends Error {
     public readonly code: ApiErrorCode | null,
     message: string,
     public readonly status: number,
+    public readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = 'ApiError';

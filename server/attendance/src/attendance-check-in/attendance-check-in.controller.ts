@@ -11,6 +11,7 @@ import {
   ApiBearerAuth,
   ApiBody,
   ApiOperation,
+  ApiResponse as SwaggerApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
 import { RouteSchema } from '@nestjs/platform-fastify';
@@ -37,6 +38,7 @@ import { SkipThrottle } from '@nestjs/throttler';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { DeviceRateLimitGuard } from '../common/guards/device-rate-limit.guard';
+import { BackpressureGuard } from '../common/guards/backpressure.guard';
 import { CHECK_IN_REQUEST_SCHEMA } from './attendance-check-in.schema';
 
 @ApiTags('attendance-check-in')
@@ -85,9 +87,14 @@ export class AttendanceCheckInController {
   }
 
   @ApiOperation({ summary: 'Sinh viên thực hiện điểm danh (Check-in GPS)' })
+  @SwaggerApiResponse({
+    status: 503,
+    description:
+      'Hệ thống đang quá tải; thử lại theo giá trị của header Retry-After',
+  })
   @ApiBody({ type: CheckInRequestDto })
   @RouteSchema(CHECK_IN_REQUEST_SCHEMA)
-  @UseGuards(JwtAuthGuard, DeviceRateLimitGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, DeviceRateLimitGuard, RolesGuard, BackpressureGuard)
   @Roles('participant')
   @SkipThrottle()
   @HttpCode(HttpStatus.OK)

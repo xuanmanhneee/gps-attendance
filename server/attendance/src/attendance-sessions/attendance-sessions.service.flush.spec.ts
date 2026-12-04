@@ -1,8 +1,8 @@
 import { AttendanceRecordsService } from '../attendance-record/attendance-records.service';
-import { REVIEW_RESOLUTION_WINDOW_MS } from '../attendance-record/attendance-review.constants';
 import { PrismaService } from '../common/database/prisma.service';
 import { AttendanceSessionsService } from './attendance-sessions.service';
 import { IAttendanceSessionRepository } from './attendance-session.repository';
+import { DEFAULT_ATTENDANCE_POLICY } from '../common/policy/policy-loader.service';
 
 describe('AttendanceSessionsService flush scheduling', () => {
   it('schedules the Redis flush after the review-resolution window', async () => {
@@ -31,12 +31,23 @@ describe('AttendanceSessionsService flush scheduling', () => {
       cancel: jest.fn(),
       onJob: jest.fn(),
     };
+    const reviewWindowMs = 36 * 60 * 60 * 1000;
+    const policyLoaderService = {
+      policy: {
+        ...DEFAULT_ATTENDANCE_POLICY,
+        reviewResolution: { windowMs: reviewWindowMs },
+      },
+    };
     const service = new AttendanceSessionsService(
       repository as unknown as IAttendanceSessionRepository,
       attendanceRecords as unknown as AttendanceRecordsService,
       {} as PrismaService,
       scheduler,
-      { resolveUserIds: jest.fn().mockImplementation((_criteria, ids) => ids) } as never,
+      {
+        resolveUserIds: jest.fn().mockImplementation((_criteria, ids) => ids),
+      } as never,
+      undefined,
+      policyLoaderService as never,
     );
     jest.spyOn(service as any, 'resolveSessionContext').mockResolvedValue({
       latitude: 10,
@@ -64,7 +75,7 @@ describe('AttendanceSessionsService flush scheduling', () => {
 
     expect(scheduler.schedule).toHaveBeenCalledWith(
       'attendance-session.flush',
-      new Date(closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS),
+      new Date(closeAt.getTime() + reviewWindowMs),
       { sessionId: session.id },
       'attendance-session:flush:7',
     );

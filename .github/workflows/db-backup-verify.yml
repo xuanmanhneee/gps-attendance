@@ -1,0 +1,75 @@
+name: PostgreSQL Backup Restore Verification
+
+'on':
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  backup-restore:
+    name: Verify PostgreSQL backup and restore
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: gps_attendance_backup_source
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: gps_attendance_backup_source
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client-16
+      - name: Seed backup source database
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE backup_restore_probe (
+            id integer PRIMARY KEY,
+            marker text NOT NULL
+          );
+          INSERT INTO backup_restore_probe (id, marker)
+          VALUES (1, 'backup-restore-verified');
+          SQL
+      - name: Create and validate backup
+        id: backup
+        env:
+          BACKUP_DIR: ${{ runner.temp }}/postgres-backups
+        run: |
+          bash scripts/backup-postgres.sh
+          backup_file="$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'gps-attendance-*.dump' -print -quit)"
+          test -n "$backup_file"
+          echo "backup_file=$backup_file" >> "$GITHUB_OUTPUT"
+      - name: Restore into a temporary verification database
+        env:
+          BACKUP_FILE: ${{ steps.backup.outputs.backup_file }}
+          PGDATABASE: gps_attendance_restore_verify
+          RESTORE_CONFIRM: gps_attendance_restore_verify
+        run: |
+          createdb --maintenance-db=postgres gps_attendance_restore_verify
+          bash scripts/restore-postgres.sh
+          restored_marker="$(
+            psql \
+              -XAt \
+              -v ON_ERROR_STOP=1 \
+              -c 'SELECT marker FROM backup_restore_probe WHERE id = 1'
+          )"
+          test "$restored_marker" = 'backup-restore-verified'

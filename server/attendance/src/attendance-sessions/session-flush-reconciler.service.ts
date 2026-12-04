@@ -13,6 +13,7 @@ import { RedisService } from '../redis/redis.service';
 import { ATTENDANCE_SESSION_REPOSITORY } from './attendance-session.token';
 import type { IAttendanceSessionRepository } from './attendance-session.repository';
 import { shouldRunBackgroundWorkers } from '../app-role';
+import { PolicyLoaderService } from '../common/policy/policy-loader.service';
 
 const RECONCILIATION_GRACE_MS = 2 * 60 * 1000;
 const RECONCILIATION_BATCH_SIZE = 50;
@@ -43,6 +44,7 @@ export class SessionFlushReconcilerService
     private readonly sessionRepository: IAttendanceSessionRepository,
     private readonly attendanceRecordsService: AttendanceRecordsService,
     private readonly redisService: RedisService,
+    private readonly policyLoaderService?: PolicyLoaderService,
   ) {}
 
   onModuleInit(): void {
@@ -74,20 +76,20 @@ export class SessionFlushReconcilerService
     let leaseOwned = false;
 
     try {
-      const acquired = await this.redisService.set(
-        LEASE_KEY,
-        leaseToken,
-        { ttlSec: LEASE_TTL_SECONDS, ifNotExists: true },
-      );
+      const acquired = await this.redisService.set(LEASE_KEY, leaseToken, {
+        ttlSec: LEASE_TTL_SECONDS,
+        ifNotExists: true,
+      });
       if (acquired !== 'OK') return 0;
       leaseOwned = true;
 
       renewal = setInterval(() => {
         void this.redisService
-          .eval(RENEW_LEASE_SCRIPT, [LEASE_KEY], [
-            leaseToken,
-            String(LEASE_TTL_SECONDS * 1000),
-          ])
+          .eval(
+            RENEW_LEASE_SCRIPT,
+            [LEASE_KEY],
+            [leaseToken, String(LEASE_TTL_SECONDS * 1000)],
+          )
           .then((result) => {
             if (Number(result) !== 1) leaseOwned = false;
           })
@@ -102,7 +104,8 @@ export class SessionFlushReconcilerService
 
       const cutoff = new Date(
         now.getTime() -
-          REVIEW_RESOLUTION_WINDOW_MS -
+          (this.policyLoaderService?.policy.reviewResolution.windowMs ??
+            REVIEW_RESOLUTION_WINDOW_MS) -
           RECONCILIATION_GRACE_MS,
       );
       const dueSessionIds =

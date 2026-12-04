@@ -152,6 +152,7 @@ Theo quy ước [`docs/conventions/roles.md`](./docs/conventions/roles.md), hệ
 ## 4. ĐỘNG CƠ CHỊU TẢI CAO & QUY TRÌNH XỬ LÝ DỮ LIỆU
 
 ### 4.1. Luồng check-in và giới hạn độ trễ
+
 `POST /v0/attendance/check-in` thực hiện xác thực JWT, kiểm tra session/timestamp GPS, geofence, attempt/device và integrity; attendance record được ghi vào Redis buffer bằng thao tác nguyên tử.
 
 - Người dùng phải nằm trong roster của phiên; mỗi cặp `(sessionId, userId)` có một attendance record. Check-in lặp lại sau khi đã có mặt trả conflict; giới hạn attempt, device reuse, device trust và attestation được xét trước khi ghi nhận.
@@ -170,13 +171,16 @@ Theo quy ước [`docs/conventions/roles.md`](./docs/conventions/roles.md), hệ
 - Redis Compose bật AOF `appendfsync everysec`, RDB snapshot `save 300 100` và `maxmemory-policy noeviction`. `/v0/health` báo trạng thái `degraded` cùng cảnh báo nếu `attendance:attempts:queue` vượt 2.000 phần tử; lỗi không truy vấn được queue được báo là `error`.
 
 ### 4.2. Hàng đợi bất đồng bộ Async Staging Queue
+
 Các attempt và bằng chứng liên quan được stage vào Redis để worker ghi theo batch. Redis queue là luồng ghi bất đồng bộ, tách biệt với các lượt đọc context đã được pipeline hóa trên hot path:
+
 - Dữ liệu được stage tạm vào Redis Hash và Sorted Set `attendance:attempts:queue`.
 - Worker nền `@Interval(250)` quét hàng đợi mỗi 250ms, gom thành các lô 250 records và thực thi `createMany` với cờ `skipDuplicates: true` xuống PostgreSQL.
 - Store chuyển attempt cùng kết quả xử lý, history, device-integrity và audit evidence vào PostgreSQL theo các batch idempotent; `queueId` / `sourceKey` giúp nhận diện retry và tránh bản ghi phụ trùng.
 - Queue Redis là staging bất đồng bộ, không phải kho bền vững độc lập. Nếu Redis bị mất trước khi worker ghi xong, dữ liệu chưa flush khỏi queue có thể mất; persistence/AOF và monitoring Redis vẫn là yêu cầu vận hành.
 
 ### 4.3. Cơ chế Two-Phase Session Flush sang PostgreSQL
+
 - Sau `closeAt` và khi hết review window (24 giờ ở luồng thông thường), **Redis Job Scheduler** (quản lý phân tán qua Redis ZSET với cơ chế lease/heartbeat và retry) kích hoạt job `attendance-session.flush`. Perf fixture có thể rút ngắn review window chỉ để kiểm thử.
 - **Pha 1 (`BEGIN_SESSION_FLUSH_SCRIPT`):** Bật cờ `attendance:buffer-flushing:${sessionId} = 1`, từ chối mọi check-in mới và chụp snapshot toàn bộ danh sách điểm danh qua lệnh `HVALS`.
 - **Ghi dữ liệu:** Backend chia nhỏ thành các lô 100 records (`FLUSH_BATCH_SIZE = 100`) và cập nhật hàng loạt xuống bảng `attendance_records` trong PostgreSQL bên trong transaction.
@@ -186,6 +190,7 @@ Các attempt và bằng chứng liên quan được stage vào Redis để worke
 - Phiên tích hợp chỉ phát webhook `session.finalized` khi finalize thành công; bản ghi outbox được tạo trong transaction chốt sổ để không tách rời trạng thái dữ liệu với sự kiện.
 
 ### 4.4. Thẩm định Geofence & Mỏ neo kép (Dual-Anchor)
+
 - Tính khoảng cách theo công thức Haversine mặt cầu ($R = 6.371.000\text{ m}$).
 - Phân định 3 vùng hình học theo sai số GPS: $\text{INSIDE}$ ($d + \epsilon \le r$), $\text{OUTSIDE}$ ($d - \epsilon > r$), $\text{UNCERTAIN}$ ($|d - r| \le \epsilon$). Trường hợp chắc chắn ngoài geofence hoặc mock location bị từ chối.
 - **Mỏ neo kép (Dual-Anchor):** Anchor chính là geofence của Building/session; anchor hỗ trợ là vị trí mới nhất của giảng viên đã xác minh (`LecturerLocationVerification`). Với điểm đo vùng biên, verdict gần giảng viên (`NEAR`, mặc định ≤25m) có thể mở đường `REVIEW` (`NEAR_LECTURER`), không tự động chuyển thành `VALID`. Kết quả `FAR`/`NO_DATA`, GPS accuracy và integrity coefficient cùng ảnh hưởng tới `REVIEW` hoặc `REJECTED`.
@@ -245,7 +250,7 @@ Sơ đồ thể hiện cách triển khai Compose hiện có, không phải topo
 2. **Xác thực và kiểm tra payload:** API chạy Fastify/NestJS, JWT, rate limit và Fastify JSON Schema đã biên dịch cho route check-in. JSON sai kiểu không bị âm thầm ép kiểu. Rate limit check-in production là 5 request/phút theo tài khoản và 5 request/phút theo cặp tài khoản/thiết bị; các bộ đếm dùng Redis.
 3. **Đọc context trên hot path:** API đọc session context, lecturer anchor, device trust và roster marker bằng một Redis pipeline. Với fixture benchmark đã pre-warm, các fallback DB được instrument bằng `checkInDatabaseReads` bằng 0. Cache miss không được hiểu là dữ liệu hợp lệ: một số đường fail-closed, còn fallback lecturer anchor được đếm riêng.
 4. **Ghi nhận đồng bộ vào Redis:** Check-in cập nhật attempt và attendance hot buffer qua Redis/Lua scripts có tính nguyên tử, chống ghi trùng và giữ trạng thái nhất quán giữa các request cạnh tranh. API không chờ mỗi attempt/audit evidence được ghi tuần tự vào PostgreSQL trước khi hoàn thành luồng staging.
-5. **Ghi bền vững bất đồng bộ:** Worker đọc attempt queue mỗi 250 ms, tối đa 250 attempt/lô, rồi batch insert các attempt, history, device-integrity và audit evidence vào PostgreSQL. `queueId` cùng `skipDuplicates` hỗ trợ retry idempotent. Một Redis lock toàn cục giới hạn việc flush để thông thường chỉ một worker xử lý queue tại một thời điểm; scale API không làm tăng tốc độ drain queue. Tăng thêm worker không đồng nghĩa tăng throughput flush cho đến khi cơ chế khóa/partition được thiết kế lại.
+5. **Ghi bền vững bất đồng bộ:** Worker đọc attempt queue mỗi 250 ms, tối đa 250 attempt trên mỗi shard/lô, rồi batch insert các attempt, history, device-integrity và audit evidence vào PostgreSQL. `queueId` cùng `skipDuplicates` hỗ trợ retry idempotent. `WORKER_SHARDS=1` giữ hành vi một shard; khi tăng số shard, worker dùng `sessionId % WORKER_SHARDS` để phân vùng queue và khóa Redis theo shard. Mọi API và worker phải dùng cùng một giá trị `WORKER_SHARDS`; dừng toàn bộ tiến trình API/worker trước khi đổi shard count. Worker đầu tiên sẽ lập chỉ mục lại các attempt đang chờ một cách atomic từ queue toàn cục.
 6. **Chốt attendance record:** Attendance records đang mở được giữ trong Redis hot buffer; sau khi session đóng và review window kết thúc, scheduler bắt đầu two-phase flush sang PostgreSQL theo lô 100. PostgreSQL giữ roster/default `absent` và là nguồn dữ liệu bền vững; Redis phục vụ đường nóng và staging.
 
 #### Cấu hình đo tải Phase 1 và ý nghĩa số liệu
@@ -267,8 +272,8 @@ Trước/sau flush, verifier xác nhận đủ 1.000 attempt/attendance record, 
 
 - **API scale ngang được, nhưng chưa có auto-scaling:** benchmark Compose chủ động scale ba API replica. Root Compose và cấu hình triển khai hiện tại chưa khai báo autoscaler, health-based orchestration nhiều node hoặc multi-zone failover.
 - **Database connection pool tăng theo process:** `DB_POOL_MAX=15` áp dụng cho từng API process. Ba API có thể tạo tối đa 45 connection từ pool API nếu các pool mở hết; worker và migration process còn có thể cần thêm connection. Không tăng pool chỉ dựa trên một lượt benchmark: pool 30 chưa loại bỏ p95 burst cao.
-- **Queue warning không phải backpressure:** `/v0/health` chuyển `degraded` và phát warning khi attempt queue vượt 2.000; hiện ngưỡng này cảnh báo vận hành, không tự động từ chối check-in hay điều chỉnh tốc độ nhận request.
-- **Redis persistence không phải HA:** AOF `appendfsync everysec` và RDB hỗ trợ phục hồi sau restart, nhưng Compose chỉ có một Redis instance. `noeviction` tránh loại bỏ key im lặng khi chạm ngưỡng memory; khi Redis hết bộ nhớ, ghi mới có thể lỗi và cần monitoring/xử lý. Chưa cấu hình Redis replication/Sentinel/Cluster.
+- **Backpressure và telemetry:** `/v0/health` phân biệt `degraded` với `overloaded`; check-in trả HTTP 503, `ATTENDANCE_SYSTEM_OVERLOADED` và `Retry-After: 5` khi backlog vượt ngưỡng cấu hình. `/health/metrics` xuất backlog, tổng database fallback reads, batch flush duration, HTTP latency, outcome rates và Event Loop p95/p99/utilization. Mẫu Prometheus/Grafana nằm trong `infra/monitoring/`.
+- **Redis persistence không đồng nghĩa HA:** Base Compose vẫn chạy một Redis instance. `docker-compose.ha.yml` là cấu hình tham khảo riêng cho một master, hai replica và ba Sentinel; ứng dụng dùng `REDIS_SENTINELS`, `REDIS_MASTER_NAME` và tùy chọn `REDIS_SENTINEL_PASSWORD` khi kết nối qua Sentinel, còn `REDIS_HOST`/`REDIS_PORT` tiếp tục là chế độ mặc định standalone. `noeviction` tránh loại bỏ key im lặng khi chạm ngưỡng memory; khi Redis hết bộ nhớ, ghi mới có thể lỗi và cần monitoring/xử lý.
 - **Công suất hiện được xác nhận có giới hạn phạm vi:** benchmark chạy local Docker Desktop, không phải Linux native hoặc staging/production. Cần nhiều lượt lặp có điều kiện đồng nhất, telemetry CPU/queue/DB đầy đủ và kiểm thử trên Linux trước khi công bố ngưỡng VU/RPS hoặc SLA production.
 
 ---
@@ -333,20 +338,25 @@ gps-attendance/
 ## 6. HƯỚNG DẪN CÀI ĐẶT & KHỞI CHẠY LOCAL DEVELOPMENT
 
 ### 6.1. Yêu cầu môi trường
+
 - **Node.js:** $\ge 20.0.0$
 - **pnpm:** $\ge 11.0.0$
 - **Docker & Docker Compose**
 - **Git**
 
 ### 6.2. Cài đặt các gói phụ thuộc
+
 Tại thư mục gốc dự án:
+
 ```powershell
 pnpm install
 pnpm build:shared
 ```
 
 ### 6.3. Cấu hình biến môi trường
+
 Local backend đọc `server/attendance/.env`; tạo file này từ mẫu `server/attendance/.env.example` và thay các placeholder bằng giá trị local. Root Compose đọc `.env` tại thư mục gốc; tạo từ `.env.example` và đặt `POSTGRES_PASSWORD`, `JWT_SECRET` riêng. Không commit file `.env` hoặc credentials.
+
 ```ini
 PORT=3000
 APP_ROLE=all
@@ -359,9 +369,14 @@ REFRESH_TOKEN_SECRET="<replace-with-a-different-long-random-secret>"
 CORS_ORIGIN="http://localhost:5173,http://localhost:8081"
 ```
 
+Policy điểm danh được nạp một lần khi API/worker khởi động. Khi chạy backend trực tiếp, đặt `ATTENDANCE_POLICY_PATH` thành đường dẫn JSONC (mặc định local trỏ tới `config/attendance-policy.example.jsonc`). Root Docker Compose mount file từ `ATTENDANCE_POLICY_FILE` vào `/run/config/attendance-policy.jsonc`; để dùng policy tùy chỉnh, sao chép mẫu thành file riêng, cập nhật `ATTENDANCE_POLICY_FILE` trong `.env`, rồi khởi động lại API/worker. Không cần build lại image. Nếu bỏ `ATTENDANCE_POLICY_PATH`, ứng dụng dùng policy mặc định; nếu file được cấu hình nhưng không đọc được hoặc schema không hợp lệ, ứng dụng dừng khởi động. Xem [mẫu policy](./server/attendance/config/attendance-policy.example.jsonc) và [checklist nghiệm thu attestation staging](./docs/ATTESTATION_STAGING_CHECKLIST.md).
+
+Các trường đang được áp dụng từ policy gồm trọng số/ngưỡng confidence score, cửa sổ review và giới hạn request toàn cục/theo tài khoản/thiết bị. Các trường policy khác còn giữ trong mẫu để bảo toàn tài liệu trước đây nhưng chưa thay đổi hành vi runtime. Các decorator `@Throttle` theo route cụ thể vẫn giữ nguyên giới hạn riêng để không làm yếu bảo vệ hiện có.
+
 Mobile Client có [`.env.example`](./client/mobile-client/.env.example): đặt `EXPO_PUBLIC_API_URL` thành URL mà thiết bị truy cập được (IP LAN hoặc HTTPS tunnel); Android Play Integrity cần `EXPO_PUBLIC_GOOGLE_CLOUD_PROJECT_NUMBER`. Mặc định `EXPO_PUBLIC_ENABLE_DEV_TOOLS=false`. Không đưa secrets vào biến `EXPO_PUBLIC_*`; các giá trị này được đóng vào bundle client.
 
 ### 6.4. Khởi chạy Database & Áp dụng Migrations
+
 ```powershell
 # Khởi động PostgreSQL và Redis
 docker compose up -d postgres redis
@@ -374,6 +389,7 @@ pnpm seed:attendance
 ```
 
 ### 6.5. Khởi chạy ứng dụng
+
 Mở các cửa sổ terminal riêng biệt để chạy từng phân hệ:
 
 ```powershell
@@ -394,7 +410,9 @@ Chạy backend trực tiếp mặc định `APP_ROLE=all` để tiện phát tri
 ## 7. DANH MỤC API ENDPOINTS & CHUẨN PHẢN HỒI
 
 ### 7.1. Chuẩn hóa Phản hồi `ApiResponse<T>`
+
 Mọi endpoint đều trả về định dạng Discriminated Union:
+
 ```typescript
 // Thành công (HTTP 200/201)
 {
@@ -486,6 +504,7 @@ docker compose -f docker-compose.perf.yml down
 ```
 
 ### Kết quả benchmark đa phiên (local Docker Desktop, 01/12/2026):
+
 - **Kịch bản:** 20 phiên × 60 sinh viên; 1.200 check-in VU và 20 poller giảng viên, tổng tối đa 1.220 VU.
 - **HTTP:** 1.200/1.200 check-in và 240/240 polling thành công; 0% lỗi HTTP.
 - **Độ trễ:** p95 check-in **4,01 giây** (API handler 230 ms, API request 261 ms, Nginx upstream-header 4,006 giây). Kịch bản vượt ngưỡng p95 `<250 ms` và cũng chưa đạt mục tiêu cuối `<50 ms`; k6 trả mã 99 do ngưỡng latency bị vượt.
@@ -493,6 +512,7 @@ docker compose -f docker-compose.perf.yml down
 - Đây là kết quả local, không phải benchmark Linux native hoặc production; xem [báo cáo chi tiết](./Phan_Tich_He_Thong.md).
 
 ### Kết quả baseline: một phiên × 1.000 sinh viên (01/12/2026)
+
 - **HTTP:** 1.000/1.000 check-in thành công, 0% lỗi HTTP; 3.000/3.000 checks k6 đạt.
 - **Độ trễ:** p50 **1,58 giây**, p95 **3,10 giây**; API handler p95 **202,05 ms**, API request p95 **213,35 ms**, Nginx upstream-header p95 **3.096,15 ms**. Ngưỡng `<250 ms` bị vượt nên k6 trả mã 99 dù các request nghiệp vụ thành công.
 - **Tài nguyên đỉnh trong cửa sổ lấy mẫu 90 giây (29 mẫu):** Backend tối đa **154,23% CPU / 286,1 MiB RAM** trên một replica; PostgreSQL **29,53% / 60,94 MiB**; Redis **30,47% / 5,996 MiB**. Đây là peak quan sát được bằng `docker stats`, không phải mức trung bình hay cam kết sizing.
@@ -500,6 +520,7 @@ docker compose -f docker-compose.perf.yml down
 - Phép đo baseline này chạy trên Docker Desktop local với 3 API replicas; riêng lượt này tạo toàn bộ bản ghi `present`. Các trạng thái `review/absent` được kiểm thử trong kịch bản mixed bên dưới.
 
 ### Kiểm thử phục hồi và lecturer polling (01/12/2026)
+
 - **Phục hồi:** Sau 1.000/1.000 check-in thành công, đã dừng một API replica và restart Redis. AOF giữ lại đủ `buffer=1000`; sau khi phiên đóng, scheduler flush thành công với `postgres=1000`, `buffer=0`, `pendingAttempts=0`, `queuedAttempts=0`, `duplicateRecords=0`. Đây là kiểm thử restart container trên perf stack với AOF `appendfsync everysec`/`noeviction`, không phải mô phỏng mất điện máy chủ.
 - **Polling cùng tải:** 1.000/1.000 check-in và 120/120 live-poll request từ 10 VU giảng viên thành công, 0% lỗi HTTP; k6 ghi nhận 3.120/3.120 checks. Check-in p95 **2,99 giây** (vẫn vượt checkpoint 250 ms, nên k6 trả mã 99); live-poll p95 **67,27 ms**. Lượt không poller trước đó đo p95 check-in 2,73 giây; đây không phải A/B có kiểm soát nên chưa thể kết luận phần chênh lệch do polling. Post-flush cũng xác nhận đủ 1.000 bản ghi và không có queue tồn đọng hay trùng lặp.
 - **Tài nguyên trong rerun polling (28 mẫu/~90 giây):** Backend 1 đạt 176,16% CPU / 273,3 MiB; backend 2 đạt 133,48% / 251,9 MiB; backend 3 đạt 123,36% / 322 MiB; PostgreSQL 18,99% / 49,28 MiB; Redis 37,02% / 8,316 MiB. Đây là peak quan sát trên Docker Desktop, không phải sizing production.
@@ -508,6 +529,7 @@ docker compose -f docker-compose.perf.yml down
 - **Xác minh mixed trước/sau flush:** Before-flush có buffer 1.000 (750 present, 250 absent), 50 attendance records present do duyệt, 1.300 attempts đã ghi; pending/queued đều 0. After-flush có 1.000 records (800 present, 200 absent), buffer/pending/queued đều 0, `duplicateRecords=0`. Attempt outcomes: `APPROVED=800`, `REVIEW=100`, `REJECTED=400`. `AttendanceRecord` không có trạng thái `review`; 100 attempt chưa duyệt được flush thành attendance `absent`. Luồng duyệt là Prisma transaction qua endpoint hiện có, không gọi `RESOLVE_REVIEW_SCRIPT`.
 
 ### A/B đường nóng và chẩn đoán p95 (local Docker Desktop, 02/12/2026)
+
 - **Môi trường:** 1 session × 1.000 sinh viên, 3 backend replicas (giới hạn 2 CPU / 2 GiB mỗi replica), PostgreSQL giới hạn 2 CPU / 2 GiB, Redis giới hạn 1 CPU / 512 MiB. So sánh `DB_POOL_MAX=15` với `DB_POOL_MAX=30`; mỗi lượt dùng fixture mới.
 - **Burst, pool 15:** 1.000/1.000 check-in thành công, 0% lỗi HTTP, 3.000/3.000 checks; p50 **2,31 giây**, p95 **4,89 giây**. API `server_handler_ms` p95 **209 ms**, `server_request_ms` p95 **226 ms**, trong khi `X-Upstream-Header-Time` p95 **4.859 ms**.
 - **Burst, pool 30:** 1.000/1.000 thành công, 0% lỗi HTTP, 3.000/3.000 checks; p50 **1,84 giây**, p95 **4,50 giây**. API handler p95 **245 ms**, request p95 **263 ms**, upstream-header p95 **4.501 ms**. Chênh lệch p95 chỉ **0,39 giây (~8%)** trong một lượt đo mỗi cấu hình; đây chưa phải kết quả lặp đủ để khẳng định cải thiện có ý nghĩa.
@@ -546,6 +568,7 @@ Lượt đối chứng dùng 1.000 VU, 3 API replicas (2 CPU / 1 GB mỗi replic
 - Warm-up đạt nhưng không dự đoán được tải burst: p95 của lượt 1.000 VU cao hơn lượt Phase 1 trước đó. Toàn vẹn dữ liệu đạt; **latency chưa nghiệm thu**. Chi tiết ở [báo cáo perf](./server/attendance/perf/README.md).
 
 ### Các kịch bản k6 có sẵn
+
 Trong stack cô lập, `check-in.js`/`burst.js` bắn burst, `rate.js` tạo arrival rate ổn định, `check-in-race.js` kiểm tra race, `read.js` đo đọc session và `roster.js` đo live snapshot 1.000 dòng. Chọn script bằng `--entrypoint k6`; ví dụ:
 
 ```powershell
@@ -563,9 +586,11 @@ docker compose -f docker-compose.perf.yml run --rm --no-deps `
 `prepare-load.ts` đánh dấu fixture là phiên tích hợp để `verify-load.ts` đối chiếu `finalizedAt`, số outbox event và số record có trong payload; endpoint webhook trong fixture chỉ loopback và không gửi dữ liệu ra dịch vụ ngoài.
 
 ### Trạng thái production
+
 Chưa nghiệm thu production: cần benchmark Linux native và xác minh truy vấn DB/telemetry tích hợp. Google Play Integrity và Apple App Attest đã có luồng tích hợp nhưng chưa được xác nhận trên thiết bị thật/staging; riêng App Attest còn cần kiểm chứng attestation chain với fixture hợp lệ. Không bật `LOAD_TEST_MODE` ngoài stack test và không dùng `deviceId` thay cho chứng thực phần cứng.
 
 ### Demo check-in trên Expo Go
+
 Expo Go không có native module Play Integrity. Client tự nhận diện Expo Go và chỉ trong `__DEV__` mới dùng demo token; không cần cờ mobile riêng. Để backend chấp nhận token demo, đặt `ENABLE_EXPO_GO_DEMO_ATTESTATION_BYPASS=true` trong môi trường backend development rồi khởi động lại backend. Backend chỉ chấp nhận token khi `NODE_ENV` chưa đặt hoặc là `development`, và dừng bootstrap nếu cờ này bật trong production. Bản ghi sẽ có verdict/lý do `EXPO_GO_DEMO_ATTESTATION_BYPASSED`; đây không phải bằng chứng Play Integrity, chỉ dành cho demo và không dùng cho staging/production. Khi chạy custom dev client hoặc bản phát hành, cần cấu hình project number thật và dùng Play Integrity thật.
 
 Thiết bị có trạng thái `TRUSTED` do admin duyệt được miễn mọi lỗi attestation để tiếp tục check-in, ngoại trừ trạng thái thiết bị `BLOCKED`. Lượt điểm danh vẫn lưu verdict attestation gốc cùng `DEVICE_ATTESTATION_FAILED` và `DEVICE_ATTESTATION_WAIVED_BY_ADMIN` để đối soát quyết định duyệt.
@@ -610,6 +635,8 @@ Admin Dashboard có các file unit test dùng Node test runner nhưng hiện ch�
 - [Quy ước Đặt tên & Phong cách Lập trình](./docs/conventions/naming.md)
 - [Quy ước Ba Role Hệ Thống](./docs/conventions/roles.md)
 - [Hướng dẫn Chi tiết Kiểm thử Tải (Performance Testing Guide)](./server/attendance/perf/README.md)
+- [Runbook Vận hành Pilot](./docs/PILOT_RUNBOOK.md)
 
 ---
+
 *© 2026 GPS Attendance System. Bản quyền thuộc về Đồ Án Chuyên Ngành.*

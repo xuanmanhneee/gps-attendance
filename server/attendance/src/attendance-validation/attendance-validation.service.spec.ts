@@ -4,7 +4,15 @@ import { LocationCheck } from './checks/location.check';
 import { MockLocationCheck } from './checks/mock-location.check';
 import { GeoService } from '../geo/geo.service';
 import { AttendanceSession } from '../attendance-sessions/attendance-session.model';
-import { LocationPayload, DevicePayload, DeviceIntegrityPayload } from '@gps-attendance/shared';
+import {
+  LocationPayload,
+  DevicePayload,
+  DeviceIntegrityPayload,
+} from '@gps-attendance/shared';
+import {
+  DEFAULT_ATTENDANCE_POLICY,
+  PolicyLoaderService,
+} from '../common/policy/policy-loader.service';
 
 describe('AttendanceValidationService', () => {
   let validationService: AttendanceValidationService;
@@ -126,6 +134,41 @@ describe('AttendanceValidationService', () => {
       expect(result.distance).toBeLessThan(mockSession.radius);
     });
 
+    it('áp dụng ngưỡng điểm từ policy đã nạp thay vì ngưỡng mặc định', () => {
+      const policy = {
+        ...DEFAULT_ATTENDANCE_POLICY,
+        confidenceScoring: {
+          ...DEFAULT_ATTENDANCE_POLICY.confidenceScoring,
+          validMinimumScore: 98,
+        },
+      };
+      validationService = new AttendanceValidationService(
+        integrityCheck,
+        mockLocationCheck,
+        locationCheck,
+        geoService,
+        { policy } as PolicyLoaderService,
+      );
+
+      const result = validationService.validate({
+        session: mockSession,
+        userId: 10,
+        existingRecordCount: 0,
+        checkedInAt: new Date(),
+        location: {
+          latitude: mockSession.latitude,
+          longitude: mockSession.longitude,
+          accuracy: 10,
+          timestamp: Date.now(),
+          isMockLocation: false,
+        },
+        device: defaultDevice,
+        integrity: defaultIntegrity,
+      });
+
+      expect(result.status).toBe('REVIEW');
+    });
+
     it('nên gắn REVIEW hoặc REJECTED khi độ tin cậy GPS thấp và integrity yếu dù điểm vào trong bán kính', () => {
       const weakLocation: LocationPayload = {
         latitude: mockSession.latitude + 0.00015,
@@ -231,7 +274,7 @@ describe('AttendanceValidationService', () => {
 
     it('nên đánh dấu REVIEW khi khoảng cách nằm sát mép ngoài nhưng trong phạm vi sai số GPS (borderline)', () => {
       // Bán kính là 50m. Giả lập điểm cách tâm ~55m với accuracy = 15m (55 <= 50 + 15)
-      const borderlineLat = mockSession.latitude + 0.00050; // ~55m
+      const borderlineLat = mockSession.latitude + 0.0005; // ~55m
       const borderlineLocation: LocationPayload = {
         latitude: borderlineLat,
         longitude: mockSession.longitude,
@@ -256,7 +299,7 @@ describe('AttendanceValidationService', () => {
 
     it('nên từ chối với lỗi LOW_LOCATION_ACCURACY khi vị trí không chắc chắn và integrity yếu', () => {
       const weakLocation: LocationPayload = {
-        latitude: mockSession.latitude + 0.00040,
+        latitude: mockSession.latitude + 0.0004,
         longitude: mockSession.longitude,
         accuracy: 80,
         timestamp: Date.now(),
@@ -280,7 +323,7 @@ describe('AttendanceValidationService', () => {
 
     it('giữ ở trạng thái REVIEW và gắn cờ NEAR_LECTURER khi ở vùng biên UNCERTAIN nhưng gần vị trí giảng viên', () => {
       // Vị trí UNCERTAIN: khoảng cách ~55m (bán kính 50m, accuracy 15m)
-      const borderlineLat = mockSession.latitude + 0.00050;
+      const borderlineLat = mockSession.latitude + 0.0005;
       const borderlineLocation: LocationPayload = {
         latitude: borderlineLat,
         longitude: mockSession.longitude,
@@ -314,7 +357,7 @@ describe('AttendanceValidationService', () => {
     });
 
     it('gắn nhãn FAR_FROM_LECTURER khi ở vùng biên UNCERTAIN và xa vị trí giảng viên', () => {
-      const borderlineLat = mockSession.latitude + 0.00050;
+      const borderlineLat = mockSession.latitude + 0.0005;
       const borderlineLocation: LocationPayload = {
         latitude: borderlineLat,
         longitude: mockSession.longitude,
@@ -325,7 +368,7 @@ describe('AttendanceValidationService', () => {
 
       // Giảng viên ở xa (cách hơn 60m)
       const lecturerLocation = {
-        latitude: mockSession.latitude - 0.00050,
+        latitude: mockSession.latitude - 0.0005,
         longitude: mockSession.longitude,
         accuracy: 10,
       };

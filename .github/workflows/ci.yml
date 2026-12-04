@@ -1,0 +1,173 @@
+name: CI Pipeline
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend-unit:
+    name: Backend unit tests and typecheck
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: gps_attendance
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/gps_attendance?schema=public
+      JWT_SECRET: ci_test_jwt_secret_key_attendance_2026
+      PORT: 3000
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.12.0
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Push Prisma Database Schema
+        run: pnpm --filter @gps-attendance/attendance exec prisma db push
+      - name: Build Shared Package
+        run: pnpm --filter @gps-attendance/shared build
+      - name: Typecheck Server
+        run: pnpm --filter @gps-attendance/attendance exec tsc --noEmit
+      - name: Run Backend Unit Tests
+        run: pnpm --filter @gps-attendance/attendance test
+
+  backend-e2e:
+    name: Backend E2E tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: gps_attendance
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/gps_attendance?schema=public
+      JWT_SECRET: ci_test_jwt_secret_key_attendance_2026
+      PORT: 3000
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.12.0
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Push Prisma Database Schema
+        run: pnpm --filter @gps-attendance/attendance exec prisma db push
+      - name: Build Shared Package
+        run: pnpm --filter @gps-attendance/shared build
+      - name: Run Backend E2E Tests
+        run: pnpm --filter @gps-attendance/attendance test:e2e
+
+  admin-dashboard:
+    name: Admin dashboard tests and typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.12.0
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Run dashboard tests
+        run: pnpm --filter @gps-attendance/admin-dashboard test
+      - name: Typecheck dashboard
+        run: pnpm --filter @gps-attendance/admin-dashboard exec tsc --noEmit
+
+  mobile-typecheck:
+    name: Mobile client typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.12.0
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build Shared Package
+        run: pnpm --filter @gps-attendance/shared build
+      - name: Typecheck mobile client
+        run: pnpm --filter @gps-attendance/mobile-client exec tsc --noEmit
+
+  docker-images:
+    name: Build ${{ matrix.name }} production image
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            dockerfile: server/attendance/Dockerfile
+            image: gps-attendance-backend
+          - name: admin-dashboard
+            dockerfile: client/admin-dashboard/Dockerfile
+            image: gps-attendance-admin-dashboard
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Build production image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          tags: ${{ matrix.image }}:ci
+          push: false

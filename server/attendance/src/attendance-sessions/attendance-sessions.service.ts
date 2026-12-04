@@ -30,6 +30,7 @@ import { UpdateAttendanceSessionDto } from './dto/update-attendance-session.dto'
 import { JOB_SCHEDULER } from '../job-scheduler/job-scheduler.token';
 import { IJobScheduler } from '../job-scheduler/job-scheduler.interface';
 import { REVIEW_RESOLUTION_WINDOW_MS } from '../attendance-record/attendance-review.constants';
+import { PolicyLoaderService } from '../common/policy/policy-loader.service';
 import { RedisService } from '../redis/redis.service';
 import {
   attendanceSessionCacheKey,
@@ -89,6 +90,7 @@ export class AttendanceSessionsService implements OnModuleInit {
     private readonly jobScheduler: IJobScheduler,
     private readonly userFilterService: UserFilterService,
     @Optional() private readonly redisService?: RedisService,
+    @Optional() private readonly policyLoaderService?: PolicyLoaderService,
   ) {}
 
   onModuleInit(): void {
@@ -112,28 +114,35 @@ export class AttendanceSessionsService implements OnModuleInit {
       });
     }
 
-    const resolved = await this.resolveSessionContext(dto, createdBy, creatorRole);
+    const resolved = await this.resolveSessionContext(
+      dto,
+      createdBy,
+      creatorRole,
+    );
     const userIds = await this.userFilterService.resolveUserIds(
       dto.participantCriteria,
       resolved.userIds,
     );
-    const session = await this.attendanceSessionRepository.createWithRecords({
-      title: dto.title,
-      participantCriteria: dto.participantCriteria ?? null,
-      latitude: resolved.latitude,
-      longitude: resolved.longitude,
-      radius: resolved.radius,
-      gpsAccuracyThreshold: resolved.gpsAccuracyThreshold,
-      lecturerValidationRadius: resolved.lecturerValidationRadius,
-      buildingId: resolved.buildingId,
-      roomId: resolved.roomId,
-      timetableSlotId: resolved.timetableSlotId,
-      courseSectionId: resolved.courseSectionId,
-      locationSource: resolved.locationSource,
-      openAt,
-      closeAt,
-      createdBy,
-    }, userIds);
+    const session = await this.attendanceSessionRepository.createWithRecords(
+      {
+        title: dto.title,
+        participantCriteria: dto.participantCriteria ?? null,
+        latitude: resolved.latitude,
+        longitude: resolved.longitude,
+        radius: resolved.radius,
+        gpsAccuracyThreshold: resolved.gpsAccuracyThreshold,
+        lecturerValidationRadius: resolved.lecturerValidationRadius,
+        buildingId: resolved.buildingId,
+        roomId: resolved.roomId,
+        timetableSlotId: resolved.timetableSlotId,
+        courseSectionId: resolved.courseSectionId,
+        locationSource: resolved.locationSource,
+        openAt,
+        closeAt,
+        createdBy,
+      },
+      userIds,
+    );
 
     return this.completeCreation(session, userIds);
   }
@@ -177,13 +186,22 @@ export class AttendanceSessionsService implements OnModuleInit {
     );
     await this.jobScheduler.schedule(
       SESSION_PREWARM_JOB,
-      new Date(Math.max(Date.now(), session.openAt.getTime() - SESSION_PREWARM_LEAD_MS)),
+      new Date(
+        Math.max(
+          Date.now(),
+          session.openAt.getTime() - SESSION_PREWARM_LEAD_MS,
+        ),
+      ),
       { sessionId: session.id },
       sessionPrewarmJobId(session.id),
     );
     await this.jobScheduler.schedule(
       SESSION_FLUSH_JOB,
-      new Date(session.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS),
+      new Date(
+        session.closeAt.getTime() +
+          (this.policyLoaderService?.policy.reviewResolution.windowMs ??
+            REVIEW_RESOLUTION_WINDOW_MS),
+      ),
       { sessionId: session.id },
       sessionFlushJobId(session.id),
     );
@@ -215,7 +233,9 @@ export class AttendanceSessionsService implements OnModuleInit {
         where: { id: dto.courseSectionId },
         include: {
           room: { include: { registryBuilding: true } },
-          timetable: { include: { room: { include: { registryBuilding: true } } } },
+          timetable: {
+            include: { room: { include: { registryBuilding: true } } },
+          },
           enrollments: {
             where: { status: 'active' },
             select: { userId: true },
@@ -227,7 +247,9 @@ export class AttendanceSessionsService implements OnModuleInit {
         throw new NotFoundException('Không tìm thấy lớp học phần');
       }
       if (creatorRole !== 'admin' && section.lecturerId !== createdBy) {
-        throw new ForbiddenException('Bạn không được phân công giảng dạy lớp học phần này');
+        throw new ForbiddenException(
+          'Bạn không được phân công giảng dạy lớp học phần này',
+        );
       }
 
       if (section.enrollments.length === 0) {
@@ -241,14 +263,19 @@ export class AttendanceSessionsService implements OnModuleInit {
         );
       }
       if (dto.timetableSlotId === undefined) {
-        throw new BadRequestException('Lớp có thời khóa biểu; cần chọn ca học cụ thể');
+        throw new BadRequestException(
+          'Lớp có thời khóa biểu; cần chọn ca học cụ thể',
+        );
       }
 
-      const slot = dto.timetableSlotId === undefined
-        ? undefined
-        : section.timetable.find((item) => item.id === dto.timetableSlotId);
+      const slot =
+        dto.timetableSlotId === undefined
+          ? undefined
+          : section.timetable.find((item) => item.id === dto.timetableSlotId);
       if (dto.timetableSlotId !== undefined && !slot) {
-        throw new BadRequestException('Thời khóa biểu không thuộc lớp học phần đã chọn');
+        throw new BadRequestException(
+          'Thời khóa biểu không thuộc lớp học phần đã chọn',
+        );
       }
       if (slot) {
         const openAt = new Date(dto.openAt);
@@ -260,11 +287,14 @@ export class AttendanceSessionsService implements OnModuleInit {
         }).formatToParts(openAt);
         const localDatePart = (type: 'year' | 'month' | 'day') =>
           localDateParts.find((part) => part.type === type)?.value ?? '';
-        const selectedLocalDate =
-          `${localDatePart('year')}-${localDatePart('month')}-${localDatePart('day')}`;
+        const selectedLocalDate = `${localDatePart('year')}-${localDatePart('month')}-${localDatePart('day')}`;
         if (slot.scheduledDate) {
-          if (selectedLocalDate !== slot.scheduledDate.toISOString().slice(0, 10)) {
-            throw new BadRequestException('Ngày mở session không khớp ngày cụ thể của ca học đã chọn');
+          if (
+            selectedLocalDate !== slot.scheduledDate.toISOString().slice(0, 10)
+          ) {
+            throw new BadRequestException(
+              'Ngày mở session không khớp ngày cụ thể của ca học đã chọn',
+            );
           }
         } else {
           const localWeekday = new Intl.DateTimeFormat('en-US', {
@@ -281,7 +311,9 @@ export class AttendanceSessionsService implements OnModuleInit {
             Sun: 7,
           };
           if (weekdayToNumber[localWeekday] !== slot.dayOfWeek) {
-            throw new BadRequestException('Ngày mở session không khớp ngày của ca học đã chọn');
+            throw new BadRequestException(
+              'Ngày mở session không khớp ngày của ca học đã chọn',
+            );
           }
         }
       }
@@ -289,17 +321,23 @@ export class AttendanceSessionsService implements OnModuleInit {
       const room = slot?.room ?? section.room;
       const building = room?.registryBuilding;
       if (!room || room.status !== 'ACTIVE' || !building) {
-        throw new BadRequestException('Phòng học chưa được liên kết với Building trong Location Registry');
+        throw new BadRequestException(
+          'Phòng học chưa được liên kết với Building trong Location Registry',
+        );
       }
       if (building.type !== 'BUILDING' || building.status !== 'ACTIVE') {
-        throw new BadRequestException('Địa điểm của phòng không phải tòa nhà đang hoạt động');
+        throw new BadRequestException(
+          'Địa điểm của phòng không phải tòa nhà đang hoạt động',
+        );
       }
       if (
         !building.verified ||
         building.geofenceRadius === null ||
         building.gpsAccuracyThreshold === null
       ) {
-        throw new BadRequestException('Building chưa được hiệu chuẩn GPS; chưa thể tạo session');
+        throw new BadRequestException(
+          'Building chưa được hiệu chuẩn GPS; chưa thể tạo session',
+        );
       }
 
       return {
@@ -348,9 +386,10 @@ export class AttendanceSessionsService implements OnModuleInit {
     id: number,
     cachedContext?: string | null,
   ): Promise<AttendanceSession> {
-    const cached = cachedContext === undefined
-      ? await this.getCachedSession(id)
-      : await this.parseCachedSession(id, cachedContext);
+    const cached =
+      cachedContext === undefined
+        ? await this.getCachedSession(id)
+        : await this.parseCachedSession(id, cachedContext);
     if (!cached) {
       throw new ServiceUnavailableException({
         code: 'ATTENDANCE_SESSION_CONTEXT_UNAVAILABLE',
@@ -364,9 +403,7 @@ export class AttendanceSessionsService implements OnModuleInit {
     await this.redisService?.incr(checkInDatabaseReadCountKey);
   }
 
-  async getParticipantCriteria(
-    id: number,
-  ): Promise<UserFilterCriteria | null> {
+  async getParticipantCriteria(id: number): Promise<UserFilterCriteria | null> {
     if (this.redisService) {
       const cached = await this.redisService.get(criteriaKeyFor(id));
       if (cached) {
@@ -407,10 +444,11 @@ export class AttendanceSessionsService implements OnModuleInit {
     }
 
     await this.recordCheckInDatabaseRead();
-    const verification = await this.prisma.lecturerLocationVerification.findFirst({
-      where: { sessionId, status: 'PASS' },
-      orderBy: { createdAt: 'desc' },
-    });
+    const verification =
+      await this.prisma.lecturerLocationVerification.findFirst({
+        where: { sessionId, status: 'PASS' },
+        orderBy: { createdAt: 'desc' },
+      });
     const result = verification
       ? {
           latitude: Number(verification.latitude),
@@ -446,9 +484,10 @@ export class AttendanceSessionsService implements OnModuleInit {
     if (!this.redisService) return;
     const ttlSec = closeAt
       ? this.sessionCacheTtlSeconds(closeAt)
-      : Math.max(3600, await this.redisService.ttl(
-          attendanceSessionCacheKey(sessionId),
-        ));
+      : Math.max(
+          3600,
+          await this.redisService.ttl(attendanceSessionCacheKey(sessionId)),
+        );
     await this.redisService.eval(
       UPDATE_LATEST_LECTURER_VERIFICATION_SCRIPT,
       [lecturerVerificationCacheKey(sessionId)],
@@ -498,7 +537,9 @@ export class AttendanceSessionsService implements OnModuleInit {
 
   async findByUser(userId: number): Promise<AttendanceSession[]> {
     const records = await this.attendanceRecordsService.findByUser(userId);
-    const assignedSessionIds = new Set(records.map((record) => record.sessionId));
+    const assignedSessionIds = new Set(
+      records.map((record) => record.sessionId),
+    );
 
     const allSessions = await this.attendanceSessionRepository.findAll();
     const now = new Date();
@@ -511,9 +552,8 @@ export class AttendanceSessionsService implements OnModuleInit {
   }
 
   async findByCreator(createdBy: number): Promise<AttendanceSession[]> {
-    const sessions = await this.attendanceSessionRepository.findByCreator(
-      createdBy,
-    );
+    const sessions =
+      await this.attendanceSessionRepository.findByCreator(createdBy);
     return sessions.map((session) => this.withComputedStatus(session));
   }
 
@@ -596,7 +636,6 @@ export class AttendanceSessionsService implements OnModuleInit {
   ): Promise<AttendanceSession> {
     const session = await this.attendanceSessionRepository.findById(id);
 
-
     if (!session) {
       throw new NotFoundException(`Không tìm thấy session id=${id}`);
     }
@@ -612,7 +651,9 @@ export class AttendanceSessionsService implements OnModuleInit {
     await this.jobScheduler.schedule(
       SESSION_FLUSH_JOB,
       new Date(
-        updated.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS,
+        updated.closeAt.getTime() +
+          (this.policyLoaderService?.policy.reviewResolution.windowMs ??
+            REVIEW_RESOLUTION_WINDOW_MS),
       ),
       { sessionId: id },
       sessionFlushJobId(id),
@@ -690,12 +731,8 @@ export class AttendanceSessionsService implements OnModuleInit {
       });
     }
 
-    const openAt = input.openAt
-      ? new Date(input.openAt)
-      : current.openAt;
-    const closeAt = input.closeAt
-      ? new Date(input.closeAt)
-      : current.closeAt;
+    const openAt = input.openAt ? new Date(input.openAt) : current.openAt;
+    const closeAt = input.closeAt ? new Date(input.closeAt) : current.closeAt;
     if (
       !Number.isFinite(openAt.getTime()) ||
       !Number.isFinite(closeAt.getTime()) ||
@@ -719,7 +756,11 @@ export class AttendanceSessionsService implements OnModuleInit {
 
     await this.jobScheduler.schedule(
       SESSION_FLUSH_JOB,
-      new Date(updated.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS),
+      new Date(
+        updated.closeAt.getTime() +
+          (this.policyLoaderService?.policy.reviewResolution.windowMs ??
+            REVIEW_RESOLUTION_WINDOW_MS),
+      ),
       { sessionId: id },
       sessionFlushJobId(id),
     );
@@ -813,7 +854,8 @@ export class AttendanceSessionsService implements OnModuleInit {
     const remainingMs =
       closeAt.getTime() -
       Date.now() +
-      REVIEW_RESOLUTION_WINDOW_MS +
+      (this.policyLoaderService?.policy.reviewResolution.windowMs ??
+        REVIEW_RESOLUTION_WINDOW_MS) +
       10 * 60_000;
     return Math.max(3600, Math.ceil(remainingMs / 1000));
   }
@@ -826,10 +868,12 @@ export class AttendanceSessionsService implements OnModuleInit {
       },
       select: { userId: true, deviceId: true, trustStatus: true },
     });
-    const entries: Array<{ key: string; value: string }> = records.map((device) => ({
-      key: deviceTrustCacheKey(device.userId, device.deviceId),
-      value: device.trustStatus,
-    }));
+    const entries: Array<{ key: string; value: string }> = records.map(
+      (device) => ({
+        key: deviceTrustCacheKey(device.userId, device.deviceId),
+        value: device.trustStatus,
+      }),
+    );
     entries.push(
       ...rosterUserIds.map((userId) => ({
         key: deviceTrustWarmCacheKey(userId),

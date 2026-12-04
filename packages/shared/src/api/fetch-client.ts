@@ -6,6 +6,45 @@ import type {
 import { ApiError, type ApiResponse } from './response';
 
 const API_TIMEOUT = 30000;
+const OVERLOADED_ERROR_CODE = 'ATTENDANCE_SYSTEM_OVERLOADED';
+
+function parseRetryAfterMs(value: string | null, now: number): number | null {
+  if (!value) {
+    return null;
+  }
+
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.ceil(seconds * 1000);
+  }
+
+  const retryAt = Date.parse(value);
+  return Number.isFinite(retryAt) ? Math.max(0, retryAt - now) : null;
+}
+
+function waitForRetry(delayMs: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      const error = new Error('The operation was aborted');
+      error.name = 'AbortError';
+      reject(error);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, delayMs);
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      const error = new Error('The operation was aborted');
+      error.name = 'AbortError';
+      reject(error);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 export class FetchHttpClient implements HttpClient {
   constructor(
@@ -28,11 +67,7 @@ export class FetchHttpClient implements HttpClient {
     etag?: string | null,
   ): Promise<ConditionalGetResult<T>> {
     const headers = etag ? { 'If-None-Match': etag } : undefined;
-    return this.requestWithMetadata<T>(
-      path,
-      { method: 'GET', headers },
-      true,
-    );
+    return this.requestWithMetadata<T>(path, { method: 'GET', headers }, true);
   }
 
   async post<T>(path: string, body?: unknown): Promise<T> {
@@ -90,46 +125,75 @@ export class FetchHttpClient implements HttpClient {
     const requestStartedAt = Date.now();
 
     try {
-      const response = await fetch(`${this.baseUrl}${path}`, {
-        ...options,
-        headers,
-        signal: controller.signal,
-      });
-      const responseReceivedAt = Date.now();
-      const serverDate = response.headers.get('date');
-      if (serverDate) {
-        const serverTimeMs = Date.parse(serverDate);
-        if (Number.isFinite(serverTimeMs)) {
-          this.onServerTime?.(
-            serverTimeMs,
-            requestStartedAt,
-            responseReceivedAt,
-          );
-        }
-      }
-
-      const responseEtag = response.headers.get('etag');
-      if (allowNotModified && response.status === 304) {
-        return { notModified: true, etag: responseEtag, data: null };
-      }
-
-      const result = (await response
-        .json()
-        .catch(() => null)) as ApiResponse<T> | null;
-
-      if (!response.ok || !result || !result.success) {
-        if (response.status === 401) {
-          this.onUnauthorized?.();
+      let overloadRetried = false;
+      while (true) {
+        const response = await fetch(`${this.baseUrl}${path}`, {
+          ...options,
+          headers,
+          signal: controller.signal,
+        });
+        const responseReceivedAt = Date.now();
+        const serverDate = response.headers.get('date');
+        if (serverDate) {
+          const serverTimeMs = Date.parse(serverDate);
+          if (Number.isFinite(serverTimeMs)) {
+            this.onServerTime?.(
+              serverTimeMs,
+              requestStartedAt,
+              responseReceivedAt,
+            );
+          }
         }
 
-        if (result && !result.success) {
-          throw new ApiError(result.code, result.message, response.status);
+        const responseEtag = response.headers.get('etag');
+        if (allowNotModified && response.status === 304) {
+          return { notModified: true, etag: responseEtag, data: null };
         }
 
-        throw new Error(`API request failed: ${response.status}`);
-      }
+        const result = (await response
+          .json()
+          .catch(() => null)) as ApiResponse<T> | null;
 
-      return { notModified: false, etag: responseEtag, data: result.data };
+        if (!response.ok || !result || !result.success) {
+          if (
+            !overloadRetried &&
+            response.status === 503 &&
+            result &&
+            !result.success &&
+            result.code === OVERLOADED_ERROR_CODE
+          ) {
+            const retryAfterMs = parseRetryAfterMs(
+              response.headers.get('retry-after'),
+              Date.now(),
+            );
+            if (retryAfterMs !== null && retryAfterMs < API_TIMEOUT) {
+              overloadRetried = true;
+              await waitForRetry(retryAfterMs, controller.signal);
+              continue;
+            }
+          }
+
+          if (response.status === 401) {
+            this.onUnauthorized?.();
+          }
+
+          if (result && !result.success) {
+            throw new ApiError(
+              result.code,
+              result.message,
+              response.status,
+              parseRetryAfterMs(
+                response.headers.get('retry-after'),
+                Date.now(),
+              ) ?? undefined,
+            );
+          }
+
+          throw new Error(`API request failed: ${response.status}`);
+        }
+
+        return { notModified: false, etag: responseEtag, data: result.data };
+      }
     } finally {
       clearTimeout(timeout);
     }

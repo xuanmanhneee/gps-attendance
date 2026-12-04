@@ -2,6 +2,7 @@ import { CallHandler, ExecutionContext } from '@nestjs/common';
 import { firstValueFrom, of } from 'rxjs';
 import { HttpLoggingInterceptor } from './http-logging.interceptor';
 import { RequestWithId } from '../middleware/request-id.hook';
+import { MonitoringService } from '../../health/monitoring.service';
 
 jest.mock('../logging/winston-logger.service', () => ({
   WinstonJsonLogger: jest.fn().mockImplementation(() => ({
@@ -97,6 +98,41 @@ describe('HttpLoggingInterceptor', () => {
     expect(response.header).not.toHaveBeenCalledWith(
       'X-Server-Request-Duration-Ms',
       expect.anything(),
+    );
+  });
+
+  it('records HTTP latency using the route template', async () => {
+    const request = {
+      method: 'POST',
+      url: '/v0/attendance-sessions/42/check-in',
+      routeOptions: { url: '/v0/attendance-sessions/:id/check-in' },
+      ip: '127.0.0.1',
+      headers: {},
+    } as unknown as RequestWithId;
+    const response = {
+      statusCode: 200,
+      header: jest.fn(),
+    };
+    const context = {
+      switchToHttp: () => ({
+        getRequest: () => request,
+        getResponse: () => response,
+      }),
+    } as unknown as ExecutionContext;
+    const handler = { handle: () => of({ success: true }) } as CallHandler;
+    const monitoringService = {
+      recordHttpRequestDuration: jest.fn(),
+    } as unknown as MonitoringService;
+
+    await firstValueFrom(
+      new HttpLoggingInterceptor(monitoringService).intercept(context, handler),
+    );
+
+    expect(monitoringService.recordHttpRequestDuration).toHaveBeenCalledWith(
+      'POST',
+      '/v0/attendance-sessions/:id/check-in',
+      200,
+      expect.any(Number),
     );
   });
 });

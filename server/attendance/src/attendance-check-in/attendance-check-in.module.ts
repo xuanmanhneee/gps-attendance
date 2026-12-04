@@ -13,6 +13,7 @@ import { AttemptCheck } from './checks/attempt.check';
 import { DeviceCheck } from './checks/device.check';
 import { DeviceAttestationService } from '../common/device-attestation/device-attestation.service';
 import { DeviceRateLimitGuard } from '../common/guards/device-rate-limit.guard';
+import { BackpressureGuard } from '../common/guards/backpressure.guard';
 import { RateLimitService } from '../common/rate-limit/rate-limit.service';
 import { HealthModule } from '../health/health.module';
 import { LocationTimestampCheck } from '../attendance-validation/checks/location-timestamp.check';
@@ -47,6 +48,7 @@ import { AppAttestRegistrationService } from '../common/device-attestation/app-a
     DeviceAttestationChallengeService,
     AppAttestRegistrationService,
     DeviceRateLimitGuard,
+    BackpressureGuard,
     RateLimitService,
   ],
   exports: [AttendanceCheckInService],

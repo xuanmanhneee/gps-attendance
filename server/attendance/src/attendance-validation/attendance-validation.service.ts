@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import {
   AttendanceValidationReason,
   LocationPayload,
@@ -14,18 +14,19 @@ import { LocationCheck } from './checks/location.check';
 import { MockLocationCheck } from './checks/mock-location.check';
 import { GeoService } from '../geo/geo.service';
 import { AttendanceSession } from '../attendance-sessions/attendance-session.model';
+import {
+  DEFAULT_ATTENDANCE_POLICY,
+  PolicyLoaderService,
+} from '../common/policy/policy-loader.service';
 
 @Injectable()
 export class AttendanceValidationService {
-  private readonly INTEGRITY_WEIGHT = 35;
-  private readonly MOCK_LOCATION_WEIGHT = 25;
-  private readonly LOCATION_WEIGHT = 40;
-
   constructor(
     private readonly integrityCheck: IntegrityCheck,
     private readonly mockLocationCheck: MockLocationCheck,
     private readonly locationCheck: LocationCheck,
     private readonly geoService: GeoService,
+    @Optional() private readonly policyLoaderService?: PolicyLoaderService,
   ) {}
 
   distanceToCenter(
@@ -59,7 +60,8 @@ export class AttendanceValidationService {
       );
       // Bán kính lân cận giảng viên (mặc định 25m hoặc theo cấu hình phòng/phiên)
       const nearThreshold = input.session.lecturerValidationRadius ?? 25;
-      lecturerProximityVerdict = distanceToLecturer <= nearThreshold ? 'NEAR' : 'FAR';
+      lecturerProximityVerdict =
+        distanceToLecturer <= nearThreshold ? 'NEAR' : 'FAR';
     } else {
       lecturerProximityVerdict = 'NO_DATA';
     }
@@ -84,8 +86,7 @@ export class AttendanceValidationService {
       };
     }
 
-    const sessionAccuracyThreshold =
-      input.session.gpsAccuracyThreshold ?? null;
+    const sessionAccuracyThreshold = input.session.gpsAccuracyThreshold ?? null;
 
     if (
       sessionAccuracyThreshold != null &&
@@ -100,7 +101,11 @@ export class AttendanceValidationService {
       };
     }
 
-    if (locationCheck.certainty === 'INSIDE' && gpsAccuracy >= 35 && integrityCheck.coefficient < 0.8) {
+    if (
+      locationCheck.certainty === 'INSIDE' &&
+      gpsAccuracy >= 35 &&
+      integrityCheck.coefficient < 0.8
+    ) {
       return {
         status: 'REVIEW',
         reasons: ['LOW_LOCATION_ACCURACY', 'LOW_CONFIDENCE_SCORE'],
@@ -123,7 +128,10 @@ export class AttendanceValidationService {
         reasons.push('NEAR_LECTURER');
         return {
           status: 'REVIEW',
-          reasons: reasons as [AttendanceValidationReason, ...AttendanceValidationReason[]],
+          reasons: reasons as [
+            AttendanceValidationReason,
+            ...AttendanceValidationReason[],
+          ],
           distance,
           distanceToLecturer,
           lecturerProximityVerdict,
@@ -132,12 +140,16 @@ export class AttendanceValidationService {
         // Sinh viên ở xa giảng viên khi đang ở vùng biên
         reasons.push('FAR_FROM_LECTURER');
         reasons.push('LOW_LOCATION_ACCURACY');
-        const riskySignal = gpsAccuracy >= 60 || integrityCheck.coefficient < 0.7;
+        const riskySignal =
+          gpsAccuracy >= 60 || integrityCheck.coefficient < 0.7;
         if (riskySignal || nearSessionBoundary) {
           reasons.push('LOW_CONFIDENCE_SCORE');
           return {
             status: 'REJECTED',
-            reasons: reasons as [AttendanceValidationReason, ...AttendanceValidationReason[]],
+            reasons: reasons as [
+              AttendanceValidationReason,
+              ...AttendanceValidationReason[],
+            ],
             distance,
             distanceToLecturer,
             lecturerProximityVerdict,
@@ -145,7 +157,10 @@ export class AttendanceValidationService {
         }
         return {
           status: 'REVIEW',
-          reasons: reasons as [AttendanceValidationReason, ...AttendanceValidationReason[]],
+          reasons: reasons as [
+            AttendanceValidationReason,
+            ...AttendanceValidationReason[],
+          ],
           distance,
           distanceToLecturer,
           lecturerProximityVerdict,
@@ -154,12 +169,20 @@ export class AttendanceValidationService {
         // Không có dữ liệu GPS giảng viên (NO_DATA) -> fallback an toàn
         reasons.push('NO_LECTURER_LOCATION');
         reasons.push('LOW_LOCATION_ACCURACY');
-        const riskySignal = gpsAccuracy >= 60 || integrityCheck.coefficient < 0.7;
-        if (nearSessionBoundary && (riskySignal || (integrityCheck.coefficient < 0.75 && gpsAccuracy >= 35))) {
+        const riskySignal =
+          gpsAccuracy >= 60 || integrityCheck.coefficient < 0.7;
+        if (
+          nearSessionBoundary &&
+          (riskySignal ||
+            (integrityCheck.coefficient < 0.75 && gpsAccuracy >= 35))
+        ) {
           reasons.push('LOW_CONFIDENCE_SCORE');
           return {
             status: 'REJECTED',
-            reasons: reasons as [AttendanceValidationReason, ...AttendanceValidationReason[]],
+            reasons: reasons as [
+              AttendanceValidationReason,
+              ...AttendanceValidationReason[],
+            ],
             distance,
             distanceToLecturer,
             lecturerProximityVerdict,
@@ -167,7 +190,10 @@ export class AttendanceValidationService {
         }
         return {
           status: 'REVIEW',
-          reasons: reasons as [AttendanceValidationReason, ...AttendanceValidationReason[]],
+          reasons: reasons as [
+            AttendanceValidationReason,
+            ...AttendanceValidationReason[],
+          ],
           distance,
           distanceToLecturer,
           lecturerProximityVerdict,
@@ -175,10 +201,13 @@ export class AttendanceValidationService {
       }
     }
 
+    const policy =
+      this.policyLoaderService?.policy ?? DEFAULT_ATTENDANCE_POLICY;
     const score =
-      mockCheck.coefficient * this.MOCK_LOCATION_WEIGHT +
-      this.LOCATION_WEIGHT +
-      integrityCheck.coefficient * this.INTEGRITY_WEIGHT;
+      mockCheck.coefficient * policy.confidenceScoring.weights.nonMockLocation +
+      policy.confidenceScoring.weights.withinAllowedRadius +
+      integrityCheck.coefficient *
+        policy.confidenceScoring.weights.deviceIntegrity;
 
     const reasons: AttendanceValidationReason[] = [];
 
@@ -186,11 +215,14 @@ export class AttendanceValidationService {
       reasons.push('LOW_CONFIDENCE_SCORE');
     }
 
-    if (score < 80) {
+    if (score < policy.confidenceScoring.validMinimumScore) {
       reasons.push('LOW_CONFIDENCE_SCORE');
     }
 
-    if (score >= 80 && reasons.length === 0) {
+    if (
+      score >= policy.confidenceScoring.validMinimumScore &&
+      reasons.length === 0
+    ) {
       return {
         status: 'VALID',
         reasons: [],
@@ -200,7 +232,7 @@ export class AttendanceValidationService {
       };
     }
 
-    if (score >= 60) {
+    if (score >= policy.confidenceScoring.reviewMinimumScore) {
       return {
         status: 'REVIEW',
         reasons: reasons as [

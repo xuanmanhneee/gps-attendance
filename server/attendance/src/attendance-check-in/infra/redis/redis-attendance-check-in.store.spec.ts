@@ -69,12 +69,14 @@ describe('RedisAttendanceCheckInStore', () => {
         'attendance:attempts:pending',
         'attendance:attempts:pending-index',
         'attendance:attempts:queue',
+        'attendance:attempts:queue:shard:0',
       ],
       [
         attempt.id,
         'REVIEW',
         JSON.stringify(['DEVICE_UNVERIFIED']),
         expect.any(String),
+        '1',
       ],
     );
   });
@@ -117,15 +119,17 @@ describe('RedisAttendanceCheckInStore', () => {
       registeredDevice: {
         createMany: jest.fn().mockResolvedValue({ count: 1 }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
-        findMany: jest.fn().mockResolvedValue([
-          { id: 44, userId: 24, deviceId: 'device-24' },
-        ]),
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ id: 44, userId: 24, deviceId: 'device-24' }]),
       },
       attendanceAttempt: {
         createMany: jest.fn().mockResolvedValue({ count: 1 }),
-        findMany: jest.fn().mockResolvedValue([
-          { id: 91, queueId: attemptId, sessionId: 8, userId: 24 },
-        ]),
+        findMany: jest
+          .fn()
+          .mockResolvedValue([
+            { id: 91, queueId: attemptId, sessionId: 8, userId: 24 },
+          ]),
       },
       attendanceHistoryEvent: {
         createMany: jest.fn().mockResolvedValue({ count: 2 }),
@@ -137,7 +141,10 @@ describe('RedisAttendanceCheckInStore', () => {
         createMany: jest.fn().mockResolvedValue({ count: 2 }),
       },
     };
-    const store = new RedisAttendanceCheckInStore(redis as never, prisma as never);
+    const store = new RedisAttendanceCheckInStore(
+      redis as never,
+      prisma as never,
+    );
 
     await store.flushQueuedAttempts();
 
@@ -232,9 +239,193 @@ describe('RedisAttendanceCheckInStore', () => {
         'attendance:attempts:pending',
         'attendance:attempts:queue',
         'attendance:attempts:dead-letter',
+        'attendance:attempts:queue:shard:0',
       ],
-      [attemptId, '99', expect.any(String)],
+      [attemptId, '99', expect.any(String), '1'],
     );
     expect(prisma.attendanceAttempt.createMany).not.toHaveBeenCalled();
+  });
+
+  it('drains partitioned shards under separate locks without persisting duplicate queue IDs', async () => {
+    const previousWorkerShards = process.env.WORKER_SHARDS;
+    process.env.WORKER_SHARDS = '2';
+
+    try {
+      const attempts = [
+        {
+          id: 'attempt-session-8',
+          input: {
+            sessionId: 8,
+            userId: 24,
+            latitude: 11.95,
+            longitude: 108.44,
+            accuracy: 10,
+            distanceToCenter: 20,
+            deviceId: 'device-24',
+            isMockLocation: false,
+            platform: 'android',
+            model: 'Pixel',
+          },
+          createdAt: '2026-11-08T19:00:00.000Z',
+          result: 'APPROVED',
+          reasonsJson: '[]',
+        },
+        {
+          id: 'attempt-session-9',
+          input: {
+            sessionId: 9,
+            userId: 25,
+            latitude: 11.95,
+            longitude: 108.44,
+            accuracy: 10,
+            distanceToCenter: 20,
+            deviceId: 'device-25',
+            isMockLocation: false,
+            platform: 'android',
+            model: 'Pixel',
+          },
+          createdAt: '2026-11-08T19:00:00.000Z',
+          result: 'APPROVED',
+          reasonsJson: '[]',
+        },
+      ];
+      const attemptsById = new Map(
+        attempts.map((attempt) => [attempt.id, attempt]),
+      );
+      const queuedIds = new Set(attempts.map(({ id }) => id));
+      const locks = new Map<string, string>();
+      const redis = {
+        set: jest.fn(async (key: string, value: string) => {
+          if (locks.has(key)) return null;
+          locks.set(key, value);
+          return 'OK';
+        }),
+        eval: jest.fn(
+          async (script: string, keys: string[], args: string[]) => {
+            if (script.includes('return #ARGV - 1')) {
+              args.slice(1).forEach((id) => queuedIds.delete(id));
+            } else if (script.includes("if redis.call('GET', KEYS[1])")) {
+              if (locks.get(keys[0]) === args[0]) locks.delete(keys[0]);
+            }
+            return 1;
+          },
+        ),
+        zrangebyscore: jest.fn(async (key: string) => {
+          const shard = Number(key.slice(key.lastIndexOf(':') + 1));
+          return attempts
+            .filter(
+              ({ id, input }) =>
+                input.sessionId % 2 === shard && queuedIds.has(id),
+            )
+            .map(({ id }) => id);
+        }),
+        hget: jest.fn(async (_key: string, id: string) =>
+          JSON.stringify(attemptsById.get(id)),
+        ),
+      };
+      const persistedQueueIds: string[] = [];
+      const prisma = {
+        attendanceSession: {
+          findMany: jest.fn(
+            async ({ where }: { where: { id: { in: number[] } } }) =>
+              where.id.in.map((id) => ({ id })),
+          ),
+        },
+        registeredDevice: {
+          createMany: jest.fn().mockResolvedValue({ count: 2 }),
+          updateMany: jest.fn().mockResolvedValue({ count: 2 }),
+          findMany: jest.fn(
+            async ({
+              where,
+            }: {
+              where: { OR: Array<{ userId: number; deviceId: string }> };
+            }) =>
+              where.OR.map(({ userId, deviceId }, index) => ({
+                id: index + 1,
+                userId,
+                deviceId,
+              })),
+          ),
+        },
+        attendanceAttempt: {
+          createMany: jest.fn(
+            async ({ data }: { data: Array<{ queueId: string }> }) => {
+              persistedQueueIds.push(...data.map(({ queueId }) => queueId));
+              return { count: data.length };
+            },
+          ),
+          findMany: jest.fn(
+            async ({ where }: { where: { queueId: { in: string[] } } }) =>
+              where.queueId.in.map((queueId, index) => {
+                const attempt = attemptsById.get(queueId)!;
+                return {
+                  id: index + 1,
+                  queueId,
+                  sessionId: attempt.input.sessionId,
+                  userId: attempt.input.userId,
+                };
+              }),
+          ),
+        },
+        attendanceHistoryEvent: {
+          createMany: jest.fn().mockResolvedValue({ count: 2 }),
+        },
+        deviceIntegrityCheck: {
+          createMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        auditLog: {
+          createMany: jest.fn().mockResolvedValue({ count: 2 }),
+        },
+      };
+      const firstWorker = new RedisAttendanceCheckInStore(
+        redis as never,
+        prisma as never,
+      );
+      const secondWorker = new RedisAttendanceCheckInStore(
+        redis as never,
+        prisma as never,
+      );
+
+      await Promise.all([
+        firstWorker.flushQueuedAttempts(),
+        secondWorker.flushQueuedAttempts(),
+      ]);
+
+      expect(redis.set).toHaveBeenCalledWith(
+        'attendance:attempts:worker-lock:0',
+        expect.any(String),
+        expect.objectContaining({ ifNotExists: true }),
+      );
+      expect(redis.set).toHaveBeenCalledWith(
+        'attendance:attempts:worker-lock:1',
+        expect.any(String),
+        expect.objectContaining({ ifNotExists: true }),
+      );
+      expect(redis.zrangebyscore).toHaveBeenCalledWith(
+        'attendance:attempts:queue:shard:0',
+        '-inf',
+        '+inf',
+        0,
+        250,
+      );
+      expect(redis.zrangebyscore).toHaveBeenCalledWith(
+        'attendance:attempts:queue:shard:1',
+        '-inf',
+        '+inf',
+        0,
+        250,
+      );
+      expect(persistedQueueIds.sort()).toEqual([
+        'attempt-session-8',
+        'attempt-session-9',
+      ]);
+      expect(queuedIds.size).toBe(0);
+    } finally {
+      if (previousWorkerShards === undefined) {
+        delete process.env.WORKER_SHARDS;
+      } else {
+        process.env.WORKER_SHARDS = previousWorkerShards;
+      }
+    }
   });
 });

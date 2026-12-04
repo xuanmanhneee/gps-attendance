@@ -1,9 +1,9 @@
-import { REVIEW_RESOLUTION_WINDOW_MS } from '../attendance-record/attendance-review.constants';
 import { AttendanceRecordsService } from '../attendance-record/attendance-records.service';
 import type { AttendanceRecord } from '../attendance-record/attendance-record.model';
 import { RedisService } from '../redis/redis.service';
 import type { IAttendanceSessionRepository } from './attendance-session.repository';
 import { SessionFlushReconcilerService } from './session-flush-reconciler.service';
+import { DEFAULT_ATTENDANCE_POLICY } from '../common/policy/policy-loader.service';
 
 describe('SessionFlushReconcilerService', () => {
   it('flushes the durable roster when the Redis scheduler job and buffer are missing', async () => {
@@ -57,16 +57,25 @@ describe('SessionFlushReconcilerService', () => {
       set: jest.fn().mockResolvedValue('OK'),
       eval: jest.fn().mockResolvedValue(1),
     } as unknown as RedisService;
+    const reviewWindowMs = 36 * 60 * 60 * 1000;
     const reconciler = new SessionFlushReconcilerService(
       sessionRepository,
       recordsService,
       redisService,
+      {
+        policy: {
+          ...DEFAULT_ATTENDANCE_POLICY,
+          reviewResolution: { windowMs: reviewWindowMs },
+        },
+      } as never,
     );
 
     await expect(reconciler.reconcileDueSessions(now)).resolves.toBe(1);
 
-    expect(sessionRepository.findUnfinalizedSessionsDueForFlush).toHaveBeenCalledWith(
-      new Date(now.getTime() - REVIEW_RESOLUTION_WINDOW_MS - 120_000),
+    expect(
+      sessionRepository.findUnfinalizedSessionsDueForFlush,
+    ).toHaveBeenCalledWith(
+      new Date(now.getTime() - reviewWindowMs - 120_000),
       50,
     );
     expect(recordRepository.upsertRecordsAndFinalize).toHaveBeenCalledWith(
@@ -99,7 +108,9 @@ describe('SessionFlushReconcilerService', () => {
     );
 
     await expect(reconciler.reconcileDueSessions()).resolves.toBe(0);
-    expect(sessionRepository.findUnfinalizedSessionsDueForFlush).not.toHaveBeenCalled();
+    expect(
+      sessionRepository.findUnfinalizedSessionsDueForFlush,
+    ).not.toHaveBeenCalled();
     expect(recordsService.flushSession).not.toHaveBeenCalled();
   });
 });

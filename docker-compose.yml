@@ -75,18 +75,27 @@ services:
       DB_POOL_MAX: ${DB_POOL_MAX:-15}
       HTTP_BACKLOG: ${HTTP_BACKLOG:-4096}
       UV_THREADPOOL_SIZE: ${UV_THREADPOOL_SIZE:-64}
+      WORKER_SHARDS: ${WORKER_SHARDS:-1}
       APP_ROLE: api
       LOAD_TEST_MODE: 'false'
       DATABASE_URL: postgresql://${POSTGRES_USER:-gps_attendance}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-gps_attendance}?schema=public
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_SENTINELS: ${REDIS_SENTINELS:-}
+      REDIS_MASTER_NAME: ${REDIS_MASTER_NAME:-}
+      REDIS_SENTINEL_PASSWORD: ${REDIS_SENTINEL_PASSWORD:-}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       ATTENDANCE_QR_SECRET: ${ATTENDANCE_QR_SECRET:?Set ATTENDANCE_QR_SECRET in .env}
+      ATTENDANCE_POLICY_PATH: ${ATTENDANCE_POLICY_PATH:-/run/config/attendance-policy.jsonc}
+      ATTEMPT_QUEUE_BACKPRESSURE_THRESHOLD: ${ATTEMPT_QUEUE_BACKPRESSURE_THRESHOLD:-2000}
       GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME: ${GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME:-}
       GOOGLE_APPLICATION_CREDENTIALS_JSON: ${GOOGLE_APPLICATION_CREDENTIALS_JSON:-}
       APPLE_APP_ATTEST_APP_ID: ${APPLE_APP_ATTEST_APP_ID:-}
       APPLE_APP_ATTEST_ROOT_CA_PEM: ${APPLE_APP_ATTEST_ROOT_CA_PEM:-}
       APPLE_APP_ATTEST_ENVIRONMENT: ${APPLE_APP_ATTEST_ENVIRONMENT:-production}
+    volumes:
+      - ${ATTENDANCE_POLICY_FILE:-./server/attendance/config/attendance-policy.example.jsonc}:/run/config/attendance-policy.jsonc:ro
     depends_on:
       redis:
         condition: service_started
@@ -107,6 +116,8 @@ services:
     environment:
       <<: *backend_environment
       APP_ROLE: worker
+    volumes:
+      - ${ATTENDANCE_POLICY_FILE:-./server/attendance/config/attendance-policy.example.jsonc}:/run/config/attendance-policy.jsonc:ro
     depends_on:
       redis:
         condition: service_started

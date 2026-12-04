@@ -1,5 +1,6 @@
 import { ExecutionContext } from '@nestjs/common';
 import { DeviceRateLimitGuard } from './device-rate-limit.guard';
+import { DEFAULT_ATTENDANCE_POLICY } from '../policy/policy-loader.service';
 
 describe('DeviceRateLimitGuard', () => {
   const rateLimitService = { allowRequests: jest.fn() };
@@ -127,5 +128,40 @@ describe('DeviceRateLimitGuard', () => {
         }),
       ),
     ).rejects.toMatchObject({ status: 429 });
+  });
+
+  it('uses the configured account and device thresholds', async () => {
+    const policy = {
+      ...DEFAULT_ATTENDANCE_POLICY,
+      rateLimits: {
+        ...DEFAULT_ATTENDANCE_POLICY.rateLimits,
+        authenticated: {
+          account: { limit: 9, ttlSeconds: 90 },
+          device: { limit: 7, ttlSeconds: 45 },
+        },
+      },
+    };
+    const configuredGuard = new DeviceRateLimitGuard(
+      rateLimitService as never,
+      { policy } as never,
+    );
+
+    await configuredGuard.canActivate(
+      contextFor({
+        headers: {},
+        routeOptions: { url: '/v0/attendance/check-in' },
+        body: { deviceId: 'phone-1' },
+        user: { userId: 42, username: 'student', role: 'participant' },
+      }),
+    );
+
+    expect(rateLimitService.allowRequests).toHaveBeenCalledWith([
+      { key: 'user:42:/v0/attendance/check-in', limit: 9, ttlSeconds: 90 },
+      {
+        key: 'device:42:phone-1:/v0/attendance/check-in',
+        limit: 7,
+        ttlSeconds: 45,
+      },
+    ]);
   });
 });

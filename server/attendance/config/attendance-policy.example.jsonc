@@ -1,8 +1,10 @@
 {
-  // Đây là file đặc tả/mẫu, chưa được ứng dụng nạp ở runtime.
-  // Khi triển khai loader: đọc file mặc định trước, deep-merge file override sau;
-  // object được merge theo field, còn array (nếu schema tương lai có) phải bị thay thế toàn bộ.
-  // Field lạ hoặc sai kiểu phải làm ứng dụng fail khi khởi động, không âm thầm bỏ qua.
+  // PolicyLoaderService nạp file này khi ATTENDANCE_POLICY_PATH được cấu hình.
+  // File không chứa secret; field lạ, thiếu hoặc sai kiểu sẽ làm ứng dụng fail khi khởi động.
+  //
+  // Runtime hiện áp dụng confidenceScoring weights/thresholds, reviewResolution và
+  // rateLimits. Các nhóm policy còn lại được giữ để tương thích tài liệu hiện có,
+  // nhưng chưa được đọc để thay đổi hành vi runtime.
   //
   // Ràng buộc chung cho schemaVersion=1:
   // - Mọi giá trị Minutes/Seconds là số nguyên không âm.
@@ -34,7 +36,7 @@
     // `reject`: chặn cứng sau session.closeAt.
     // `until_end_of_day`: cho phép từ sau closeAt đến trước 00:00 ngày local kế tiếp;
     // check-in trong khoảng này được ghi nhận là `late`.
-    "lateCheckInPolicy": "reject"
+    "lateCheckInPolicy": "reject",
   },
 
   "sessionLifecycle": {
@@ -51,7 +53,7 @@
     // Claim tối thiểu tồn tại đến effectiveCloseAt + giá trị này để không thể dùng
     // lại cùng thiết bị cho hai participant trong cùng một session.
     // Giá trị hiện tại trong codebase là 60 phút.
-    "deviceClaimRetentionMinutes": 60
+    "deviceClaimRetentionMinutes": 60,
   },
 
   "attemptLimit": {
@@ -60,7 +62,7 @@
     "maxAttemptsPerWindow": 3,
 
     // Độ dài cửa sổ giới hạn số lần thử, tính bằng giây.
-    "windowSeconds": 120
+    "windowSeconds": 120,
   },
 
   "locationValidation": {
@@ -77,7 +79,7 @@
 
     // true giữ nguyên công thức hiện tại: distance + accuracy <= session.radius.
     // Không đặt radius ở file này vì radius là dữ liệu riêng của từng session.
-    "includeReportedAccuracyInRadiusCheck": true
+    "includeReportedAccuracyInRadiusCheck": true,
   },
 
   "confidenceScoring": {
@@ -87,7 +89,7 @@
     "weights": {
       "deviceIntegrity": 35,
       "nonMockLocation": 25,
-      "withinAllowedRadius": 40
+      "withinAllowedRadius": 40,
     },
 
     // score >= validMinimumScore       => VALID
@@ -96,12 +98,34 @@
     "validMinimumScore": 80,
     "reviewMinimumScore": 60,
 
-    // Hệ số tạm đang được IntegrityCheck sử dụng trong lúc chưa verify thật
-    // Play Integrity / App Attest. Khi có verifier thật, thay cả schema lẫn logic này,
-    // không tiếp tục coi việc token có/không là kết quả integrity cuối cùng.
+    // Chỉ là giá trị tham khảo đã được schema kiểm tra; runtime vẫn dùng hệ số
+    // hiện có trong IntegrityCheck và chưa nạp hai giá trị này từ policy.
     "temporaryIntegrityCoefficients": {
       "tokenPresent": 0.7,
-      "tokenMissing": 0.5
-    }
-  }
+      "tokenMissing": 0.5,
+    },
+  },
+
+  // Thời gian review cố định hiện tại là 24 giờ; thay đổi giá trị này cần restart API/worker.
+  "reviewResolution": {
+    "windowMs": 86400000,
+  },
+
+  "rateLimits": {
+    // Giới hạn mặc định của Nest Throttler trên toàn API.
+    "global": {
+      "limit": 120,
+      "ttlSeconds": 60,
+    },
+    // Hai bucket riêng biệt cho mỗi tài khoản và từng thiết bị thuộc tài khoản.
+    "authenticated": {
+      "account": { "limit": 5, "ttlSeconds": 60 },
+      "device": { "limit": 5, "ttlSeconds": 60 },
+    },
+    // Fallback cho request chưa xác thực, giới hạn theo IP và deviceId.
+    "unauthenticated": {
+      "ip": { "limit": 60, "ttlSeconds": 60 },
+      "device": { "limit": 30, "ttlSeconds": 60 },
+    },
+  },
 }

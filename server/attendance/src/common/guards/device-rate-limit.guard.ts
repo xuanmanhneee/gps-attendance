@@ -7,6 +7,10 @@ import {
 } from '@nestjs/common';
 import type { AuthenticatedUser } from '../../auth/types/authenticated-user.type';
 import { RateLimitService } from '../rate-limit/rate-limit.service';
+import {
+  DEFAULT_ATTENDANCE_POLICY,
+  PolicyLoaderService,
+} from '../policy/policy-loader.service';
 
 type DeviceRateLimitRequestBody = {
   device?: { deviceId?: string };
@@ -23,7 +27,10 @@ type DeviceRateLimitRequest = {
 
 @Injectable()
 export class DeviceRateLimitGuard implements CanActivate {
-  constructor(private readonly rateLimitService: RateLimitService) {}
+  constructor(
+    private readonly rateLimitService: RateLimitService,
+    private readonly policyLoaderService?: PolicyLoaderService,
+  ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     if (
@@ -49,28 +56,28 @@ export class DeviceRateLimitGuard implements CanActivate {
       'anonymous-device';
 
     const userId = req.user?.userId;
-    const routeScope = req.routeOptions?.url
-      ? `:${req.routeOptions.url}`
-      : '';
+    const policy =
+      this.policyLoaderService?.policy ?? DEFAULT_ATTENDANCE_POLICY;
+    const routeScope = req.routeOptions?.url ? `:${req.routeOptions.url}` : '';
     const limits = userId
       ? await this.rateLimitService.allowRequests([
           {
             key: `user:${userId}${routeScope}`,
-            limit: 5,
-            ttlSeconds: 60,
+            ...policy.rateLimits.authenticated.account,
           },
           {
             key: `device:${userId}:${String(deviceId)}${routeScope}`,
-            limit: 5,
-            ttlSeconds: 60,
+            ...policy.rateLimits.authenticated.device,
           },
         ])
       : await this.rateLimitService.allowRequests([
-          { key: `ip:${clientIp}`, limit: 60, ttlSeconds: 60 },
+          {
+            key: `ip:${clientIp}`,
+            ...policy.rateLimits.unauthenticated.ip,
+          },
           {
             key: `device:${String(deviceId)}`,
-            limit: 30,
-            ttlSeconds: 60,
+            ...policy.rateLimits.unauthenticated.device,
           },
         ]);
 

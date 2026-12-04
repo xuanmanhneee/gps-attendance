@@ -9,6 +9,8 @@ build/
 .expo-shared/
 .vscode
 .github/*
+!.github/workflows/
+!.github/workflows/*.yml
 .clinerules
 .clinerules/*
 .agents/*
@@ -16,5 +18,7 @@ build/
 *.tsbuildinfo
 *.code-workspace
 /tests/load/*.local.json
+.perf-data/
+/backups/
 
 server/attendance/src/prisma/generated/

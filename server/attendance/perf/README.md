@@ -2,6 +2,61 @@
 
 Stack này được cô lập hoàn toàn với `docker-compose.yml`: nó có dự án Compose riêng, các volume PostgreSQL/Redis riêng và image API riêng. PostgreSQL và Redis không mở cổng ra máy host; bộ cân bằng tải Nginx được gắn vào `127.0.0.1:3100`. Compose chạy 3 replica `backend-api` (`APP_ROLE=api`) và một `backend-worker` (`APP_ROLE=worker`); API không đăng ký interval nền và worker không mở HTTP listener.
 
+#### Benchmark trên Linux native, load generator độc lập
+
+`docker-compose.perf.linux.yml` dành cho máy Linux đích chạy Docker Engine trực tiếp (không Docker Desktop/WSL2). PostgreSQL, Redis, API, worker và Nginx chạy trên máy đích; cổng Nginx được bind tới `0.0.0.0:3100` mặc định để máy phát tải truy cập qua LAN/VPC. Kịch bản k6 nằm trong profile riêng `load`, không có `depends_on` tới các dịch vụ đích, nên chạy từ máy phát tải riêng mà không khởi động lại backend. Chỉ mở cổng benchmark trong firewall cho IP máy phát tải; không phơi trực tiếp PostgreSQL, Redis hoặc API.
+
+Trên Linux đích, chuẩn bị `.env` với secrets test riêng, bảo đảm Docker Engine được cấp CPU/RAM cố định và khởi động stack. Có thể chỉnh các mức mặc định (API 4 CPU/4 GiB, PostgreSQL 4 CPU/4 GiB, Redis 2 CPU/1,5 GiB, worker 2 CPU/2 GiB) bằng các biến `PERF_*_CPUS` và `PERF_*_MEMORY`:
+
+```bash
+docker compose -f docker-compose.perf.linux.yml up --build -d \
+  --scale backend-api=3 backend-api backend-worker load-balancer
+mkdir -p .perf-data
+docker compose -f docker-compose.perf.linux.yml run --rm prepare
+docker compose -f docker-compose.perf.linux.yml ps
+```
+
+Fixture JWT được lưu dưới `.perf-data/load-data.json`. Chuyển file này qua kênh SSH an toàn tới cùng đường dẫn trong checkout của máy phát tải (file chứa access token tạm dùng cho benchmark). Trên máy phát tải cần Docker Engine và checkout cùng revision của repository; chạy k6 với URL LAN/VPC của Nginx. Đặt ngưỡng `PERF_P95_MS` phù hợp với mục tiêu của lượt đo:
+
+```bash
+mkdir -p .perf-data
+scp user@linux-target:/path/to/gps-attendance/.perf-data/load-data.json .perf-data/
+TARGET_BASE_URL=http://10.20.0.15:3100 \
+PERF_DATA_DIR=./.perf-data \
+LOAD_VUS=1000 \
+PERF_P95_MS=250 \
+docker compose -f docker-compose.perf.linux.yml --profile load run --rm load
+```
+
+`TARGET_BASE_URL` phải là URL có thể truy cập được từ container k6; đặt đúng địa chỉ LAN/VPC hoặc HTTPS ingress của môi trường thử nghiệm. Không chạy profile `load` trên máy đích khi muốn đo tách biệt. Sau bài đo, chạy `verify` trên Linux đích để xác nhận dữ liệu và kiểm tra `checkInDatabaseReads`, rồi xóa fixture (chứa access token tạm) trên cả hai máy:
+
+```bash
+# On Linux target:
+docker compose -f docker-compose.perf.linux.yml run --rm verify
+rm -f .perf-data/load-data.json
+# On load-generator:
+rm -f .perf-data/load-data.json
+```
+
+Để quan sát Event Loop đồng thời với tải, scrape metrics trực tiếp từ từng container API trên Linux đích (qua Nginx sẽ chọn upstream và không bảo đảm scrape đủ mọi replica). Các gauge p95/p99 được tính trên cửa sổ từ lần scrape trước đó; utilization là tỷ lệ bận của Event Loop trong cùng cửa sổ:
+
+```bash
+COMPOSE='docker compose -f docker-compose.perf.linux.yml'
+while true; do
+  for container in $($COMPOSE ps -q backend-api); do
+    docker exec "$container" node -e \
+      "fetch('http://127.0.0.1:3000/v0/health/metrics').then(r=>r.text()).then(t=>console.log(t.split('\n').filter(l=>l.startsWith('gps_attendance_event_loop_delay_p95_seconds')||l.startsWith('gps_attendance_event_loop_delay_p99_seconds')||l.startsWith('gps_attendance_event_loop_utilization')).join('\n')))"
+  done
+  sleep 5
+done
+```
+
+Event Loop utilization cao cùng p95/p99 delay tăng là dấu hiệu cần profile CPU/JSON/JWT trên API; utilization thấp nhưng HTTP latency cao hơn nhiều so với `server_request_ms` thì cần phân tích mạng, Nginx hoặc client/load-generator. Lưu kết quả k6, scrape metrics, `docker stats` và `docker compose ps` cùng nhau. Build/test không thay thế lượt đo Linux native.
+
+Các metrics gồm `attendance_attempt_queue_backlog`, `attendance_checkin_db_reads_total`, histogram thời gian flush PostgreSQL, HTTP latency theo route/status, outcome `VALID`/`REVIEW`/`REJECTED` và Event Loop. Mẫu scrape nằm ở `infra/monitoring/prometheus.yml`; Prometheus cần cùng Docker network với API hoặc thay target bằng địa chỉ có thể truy cập, còn dashboard có thể import từ `infra/monitoring/grafana-dashboard.json`. Khi scale API, scrape từng replica riêng để tránh chỉ đo một upstream.
+
+Worker hỗ trợ `WORKER_SHARDS` (mặc định `1`): attempt cùng phiên được đưa vào cùng shard theo `sessionId % WORKER_SHARDS`, với lock độc lập `attendance:attempts:worker-lock:{shard}`. Để tăng số shard, đặt cùng giá trị cho mọi API/worker và dừng toàn bộ tiến trình API/worker trước khi triển khai cấu hình mới; worker đầu tiên sẽ atomically tạo lại shard indexes từ global queue. Cấu hình `docker-compose.ha.yml` minh họa Redis master/replica/Sentinel; khi backend cùng Docker network, cấu hình Sentinel bằng `REDIS_SENTINELS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379` và `REDIS_MASTER_NAME=mymaster`. Compose HA là cấu hình tham khảo, cần kiểm thử failover và bảo mật mạng/secrets trước khi dùng staging hoặc production.
+
 Chạy từ thư mục gốc của kho lưu trữ:
 
 ```powershell
@@ -50,7 +105,7 @@ docker compose -f docker-compose.perf.yml run --rm --no-deps verify
 
 `prepare-load.ts` đặt lại bộ đếm trước burst, nạp trước session context/lecturer anchor, roster buffer/version, trust status cho thiết bị kiểm thử và marker cho toàn bộ sinh viên. `verify-load.ts` thất bại nếu quan sát bất kỳ lượt đọc fallback PostgreSQL nào phát sinh từ check-in. Để có báo cáo kết quả benchmark thực tế, lưu output p50/p95 của k6 cùng kết quả `checkInDatabaseReads`; build và unit test không thay thế lượt chạy benchmark này.
 
-Redis trong perf stack và Compose local bật AOF `appendfsync everysec`, RDB snapshot `save 300 100` và `maxmemory-policy noeviction`. Endpoint `/v0/health` trả `degraded` kèm warning `ATTENDANCE_ATTEMPT_QUEUE_BACKLOG_HIGH` khi `attendance:attempts:queue` vượt 2.000 items; lỗi truy vấn queue được biểu thị là health error.
+Redis trong perf stack và Compose local bật AOF `appendfsync everysec`, RDB snapshot `save 300 100` và `maxmemory-policy noeviction`. Khi `attendance:attempts:queue` vượt `ATTEMPT_QUEUE_BACKPRESSURE_THRESHOLD` (mặc định 2.000; có thể đặt trong `.env`), `/v0/health` phân biệt trạng thái `overloaded` và trả HTTP 503; health vẫn dùng `degraded` cho cảnh báo thông thường như latency/heap cao. Route check-in độc lập trả `ATTENDANCE_SYSTEM_OVERLOADED` cùng `Retry-After: 5`; trạng thái queue được cache trong 500 ms. Lỗi truy vấn Redis được biểu thị là health error.
 
 Kết quả burst cục bộ ngày 2026-12-02: 1.000 VU, 3 replica API (2 CPU / 1 GB mỗi replica), PostgreSQL (1,5 CPU / 1.536 MB) và Redis (1 CPU / 512 MB). Cả 1.000 check-in được chấp nhận, không có lỗi HTTP; `verify` ghi nhận `checkInDatabaseReads=0`, `bufferPresent=1000`, `persistedAttempts=1000` và chưa có attendance record trong PostgreSQL ở giai đoạn `before-flush`. `server_request_ms` đạt p50 **29,87 ms**, p95 **117,18 ms**, dưới mục tiêu nội bộ 250 ms. Thời gian HTTP phía k6 đạt p50 **811,99 ms**, p95 **1,64 s** nên ngưỡng HTTP 250 ms vẫn bị vượt; số này bao gồm chờ/điều phối dưới burst và không đồng nghĩa với thời gian xử lý nội bộ của API. Khi giới hạn API xuống 1 CPU/replica, `server_request_ms` p95 tăng lên **313,31 ms**, cho thấy kết quả phụ thuộc đáng kể vào phân bổ CPU.
 

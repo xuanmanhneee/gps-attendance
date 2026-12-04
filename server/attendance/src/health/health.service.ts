@@ -4,10 +4,28 @@ import { PrismaService } from '../common/database/prisma.service';
 import { RedisService } from '../redis/redis.service';
 
 const ATTEMPT_QUEUE_KEY = 'attendance:attempts:queue';
-const ATTEMPT_QUEUE_WARNING_THRESHOLD = 2_000;
+const ATTEMPT_QUEUE_BACKPRESSURE_CACHE_MS = 500;
+
+function readBackpressureThreshold(): number {
+  const raw = process.env.ATTEMPT_QUEUE_BACKPRESSURE_THRESHOLD;
+  const threshold =
+    raw === undefined || raw.trim() === '' ? 2_000 : Number(raw.trim());
+  if (!Number.isSafeInteger(threshold) || threshold < 0) {
+    throw new Error(
+      'ATTEMPT_QUEUE_BACKPRESSURE_THRESHOLD must be a non-negative integer',
+    );
+  }
+  return threshold;
+}
+
+export interface AttemptQueueBackpressureState {
+  backlog: number;
+  threshold: number;
+  overloaded: boolean;
+}
 
 export interface HealthCheckResult {
-  status: 'ok' | 'degraded' | 'error';
+  status: 'ok' | 'degraded' | 'overloaded' | 'error';
   timestamp: string;
   uptimeSeconds: number;
   environment: string;
@@ -22,9 +40,9 @@ export interface HealthCheckResult {
     error?: string;
   };
   attemptQueue: {
-    status: 'ok' | 'warning' | 'error';
+    status: 'ok' | 'overloaded' | 'error';
     backlog: number | null;
-    warningThreshold: number;
+    backpressureThreshold: number;
     error?: string;
   };
   warnings: Array<{ code: string; message: string }>;
@@ -48,10 +66,26 @@ export interface HealthCheckResult {
 
 @Injectable()
 export class HealthService {
+  private readonly backpressureThreshold: number;
+  private attemptQueueBacklogCache:
+    { backlog: number; expiresAt: number } | undefined;
+  private attemptQueueReadInFlight: Promise<number> | undefined;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly redisService: RedisService,
-  ) {}
+  ) {
+    this.backpressureThreshold = readBackpressureThreshold();
+  }
+
+  async getAttemptQueueBackpressureState(): Promise<AttemptQueueBackpressureState> {
+    const backlog = await this.getAttemptQueueBacklog();
+    return {
+      backlog,
+      threshold: this.backpressureThreshold,
+      overloaded: backlog > this.backpressureThreshold,
+    };
+  }
 
   async check(): Promise<HealthCheckResult> {
     const startDb = Date.now();
@@ -73,6 +107,7 @@ export class HealthService {
     let migrationError: string | undefined;
     let attemptQueueStatus: HealthCheckResult['attemptQueue']['status'] = 'ok';
     let attemptQueueBacklog: number | null = 0;
+    let isQueueOverloaded = false;
     let attemptQueueError: string | undefined;
     const warnings: HealthCheckResult['warnings'] = [];
 
@@ -89,12 +124,14 @@ export class HealthService {
     }
 
     try {
-      attemptQueueBacklog = await this.redisService.zcard(ATTEMPT_QUEUE_KEY);
-      if (attemptQueueBacklog > ATTEMPT_QUEUE_WARNING_THRESHOLD) {
-        attemptQueueStatus = 'warning';
+      const queueState = await this.getAttemptQueueBackpressureState();
+      attemptQueueBacklog = queueState.backlog;
+      isQueueOverloaded = queueState.overloaded;
+      if (queueState.overloaded) {
+        attemptQueueStatus = 'overloaded';
         warnings.push({
           code: 'ATTENDANCE_ATTEMPT_QUEUE_BACKLOG_HIGH',
-          message: `Attendance attempt queue backlog is ${attemptQueueBacklog}; warning threshold is ${ATTEMPT_QUEUE_WARNING_THRESHOLD}`,
+          message: `Attendance attempt queue backlog is ${attemptQueueBacklog}; backpressure threshold is ${queueState.threshold}`,
         });
       }
     } catch (error) {
@@ -112,12 +149,12 @@ export class HealthService {
 
     const heapUsedPercent = Math.round((mem.heapUsed / mem.heapTotal) * 100);
 
-    const overallStatus: 'ok' | 'degraded' | 'error' =
+    const overallStatus: HealthCheckResult['status'] =
       dbStatus === 'error' || attemptQueueStatus === 'error'
         ? 'error'
-        : latencyMs > 3000 || heapUsedPercent > 98
-          ? 'degraded'
-          : attemptQueueStatus === 'warning'
+        : isQueueOverloaded
+          ? 'overloaded'
+          : latencyMs > 3000 || heapUsedPercent > 98
             ? 'degraded'
             : 'ok';
 
@@ -139,7 +176,7 @@ export class HealthService {
       attemptQueue: {
         status: attemptQueueStatus,
         backlog: attemptQueueBacklog,
-        warningThreshold: ATTEMPT_QUEUE_WARNING_THRESHOLD,
+        backpressureThreshold: this.backpressureThreshold,
         ...(attemptQueueError ? { error: attemptQueueError } : {}),
       },
       warnings,
@@ -160,5 +197,31 @@ export class HealthService {
         },
       },
     };
+  }
+
+  private getAttemptQueueBacklog(): Promise<number> {
+    const now = Date.now();
+    const cachedQueue = this.attemptQueueBacklogCache;
+    if (cachedQueue && cachedQueue.expiresAt > now) {
+      return Promise.resolve(cachedQueue.backlog);
+    }
+    if (this.attemptQueueReadInFlight) {
+      return this.attemptQueueReadInFlight;
+    }
+
+    this.attemptQueueReadInFlight = this.redisService
+      .zcard(ATTEMPT_QUEUE_KEY)
+      .then((backlog) => {
+        this.attemptQueueBacklogCache = {
+          backlog,
+          expiresAt: Date.now() + ATTEMPT_QUEUE_BACKPRESSURE_CACHE_MS,
+        };
+        return backlog;
+      })
+      .finally(() => {
+        this.attemptQueueReadInFlight = undefined;
+      });
+
+    return this.attemptQueueReadInFlight;
   }
 }

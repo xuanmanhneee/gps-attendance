@@ -24,6 +24,8 @@ import { LocationRegistryModule } from './location-registry/location-registry.mo
 import { DeviceTrustModule } from './device-trust/device-trust.module';
 import { JobSchedulerModule } from './job-scheduler/job-scheduler.module';
 import { IntegrationModule } from './integration/integration.module';
+import { PolicyModule } from './common/policy/policy.module';
+import { PolicyLoaderService } from './common/policy/policy-loader.service';
 
 const loadTestMode =
   process.env.NODE_ENV === 'test' && process.env.LOAD_TEST_MODE === 'true';
@@ -33,10 +35,21 @@ const loadTestMode =
     ConfigModule.forRoot({
       isGlobal: true,
     }),
-    ThrottlerModule.forRoot({
-      // General dashboard/mobile traffic includes several parallel reads;
-      // stricter limits remain configured on login and check-in endpoints.
-      throttlers: [{ limit: loadTestMode ? 100000 : 120, ttl: 60000 }],
+    PolicyModule,
+    ThrottlerModule.forRootAsync({
+      imports: [PolicyModule],
+      inject: [PolicyLoaderService],
+      useFactory: (policyLoaderService: PolicyLoaderService) => ({
+        // Giữ giới hạn test riêng; production lấy giới hạn chung từ policy.
+        throttlers: [
+          {
+            limit: loadTestMode
+              ? 100000
+              : policyLoaderService.policy.rateLimits.global.limit,
+            ttl: policyLoaderService.policy.rateLimits.global.ttlSeconds * 1000,
+          },
+        ],
+      }),
     }),
     DatabaseModule,
     PrismaModule,

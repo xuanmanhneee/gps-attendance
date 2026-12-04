@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "pretest": "pnpm --filter @gps-attendance/shared build",
+    "test": "node --test --experimental-strip-types \"src/**/*.test.ts\"",
     "clean": "rimraf dist node_modules/.vite"
   },
   "dependencies": {

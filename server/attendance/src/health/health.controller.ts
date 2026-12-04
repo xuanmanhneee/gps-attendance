@@ -21,13 +21,14 @@ export class HealthController {
   })
   @ApiResponse({
     status: 503,
-    description: 'Hệ thống đang gặp sự cố (ví dụ mất kết nối Database)',
+    description:
+      'Hệ thống có lỗi nghiêm trọng hoặc hàng đợi điểm danh đang quá tải',
   })
   @Get()
   async getHealth(@Res() res: FastifyHttpReply): Promise<void> {
     const result = await this.healthService.check();
     const httpStatus =
-      result.status === 'error'
+      result.status === 'error' || result.status === 'overloaded'
         ? HttpStatus.SERVICE_UNAVAILABLE
         : HttpStatus.OK;
 
@@ -42,7 +43,9 @@ export class HealthController {
     res.send(metrics);
   }
 
-  @ApiOperation({ summary: 'Trả về cảnh báo realtime cho tỉ lệ check-in fail cao' })
+  @ApiOperation({
+    summary: 'Trả về cảnh báo realtime cho tỉ lệ check-in fail cao',
+  })
   @Get('alerts')
   async getAlerts() {
     return this.monitoringService.getAlerts();

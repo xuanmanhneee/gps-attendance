@@ -34,6 +34,7 @@ describe('HealthService', () => {
   });
 
   afterEach(() => {
+    jest.useRealTimers();
     memoryUsage.mockRestore();
   });
 
@@ -57,7 +58,9 @@ describe('HealthService', () => {
   });
 
   it('should report error status when database fails', async () => {
-    prisma.$queryRawUnsafe.mockRejectedValueOnce(new Error('Connection timeout'));
+    prisma.$queryRawUnsafe.mockRejectedValueOnce(
+      new Error('Connection timeout'),
+    );
 
     const result = await service.check();
 
@@ -66,7 +69,7 @@ describe('HealthService', () => {
     expect(result.database.error).toContain('Connection timeout');
   });
 
-  it('warns when the attempt queue exceeds 2,000 entries', async () => {
+  it('reports overload when the attempt queue exceeds 2,000 entries', async () => {
     prisma.$queryRawUnsafe
       .mockResolvedValueOnce([{ '?column?': 1 }])
       .mockResolvedValueOnce([{ count: '5' }]);
@@ -74,12 +77,13 @@ describe('HealthService', () => {
 
     const result = await service.check();
 
-    expect(result.status).toBe('degraded');
+    expect(result.status).toBe('overloaded');
     expect(result.attemptQueue).toMatchObject({
-      status: 'warning',
+      status: 'overloaded',
       backlog: 2_001,
-      warningThreshold: 2_000,
+      backpressureThreshold: 2_000,
     });
+
     expect(result.warnings).toEqual([
       expect.objectContaining({
         code: 'ATTENDANCE_ATTEMPT_QUEUE_BACKLOG_HIGH',
@@ -101,5 +105,24 @@ describe('HealthService', () => {
       backlog: null,
       error: 'Redis unavailable',
     });
+  });
+
+  it('allows the exact backpressure threshold and caches queue reads for 500ms', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-04T00:00:00Z'));
+    redis.zcard.mockResolvedValue(2_000);
+
+    await expect(
+      service.getAttemptQueueBackpressureState(),
+    ).resolves.toMatchObject({
+      backlog: 2_000,
+      threshold: 2_000,
+      overloaded: false,
+    });
+    await service.getAttemptQueueBackpressureState();
+    expect(redis.zcard).toHaveBeenCalledTimes(1);
+
+    jest.advanceTimersByTime(500);
+    await service.getAttemptQueueBackpressureState();
+    expect(redis.zcard).toHaveBeenCalledTimes(2);
   });
 });
