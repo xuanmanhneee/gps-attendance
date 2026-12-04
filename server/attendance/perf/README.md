@@ -269,6 +269,24 @@ Trên production, check-in được giới hạn ở 5 request/phút cho mỗi t
 
 API hiệu năng cô lập này kích hoạt tính năng bỏ qua giới hạn tần suất (rate-limit bypass) chỉ dành cho kiểm thử và sử dụng một token attestation kiểm thử cố định. API chỉ chấp nhận token đó khi `NODE_ENV=test`, `LOAD_TEST_MODE=true` và tên cơ sở dữ liệu chính xác là `gps_attendance_loadtest`; tuyệt đối không bật các cài đặt này trên môi trường sản xuất (production).
 
+#### Kết quả đo RPS check-in trên máy local (2026-12-04)
+
+Đã chạy `rate.js` theo mô hình constant-arrival-rate trên Docker Desktop, build lại API image từ source hiện tại trước khi đo. Host Docker báo 12 CPU và 7,6 GiB RAM. Mỗi lượt dùng 3 API replica (mỗi replica giới hạn 1,5 CPU / 1 GiB), một worker (1,5 CPU / 1 GiB), PostgreSQL (1,5 CPU / 1 GiB), Redis (0,5 CPU / 512 MiB); k6 chạy trên cùng Docker Desktop host. Mỗi lượt dùng fixture/session mới và một tài khoản riêng cho mỗi check-in.
+
+| Tải mục tiêu | Thời gian | Kết quả thực tế | HTTP p95 | HTTP lỗi / dropped iterations | Backlog quan sát | Kết luận |
+|---:|---:|---:|---:|---:|---:|---|
+| 150 req/s | 30 giây | 4.503 check-in, 150,02 req/s | 11,28 ms | 0 / 0 | Tối đa 50 | Đạt |
+| 175 req/s | 60 giây | 10.501 check-in, 175,02 req/s | 24,85 ms | 0 / 0 | Tối đa 130, sau đó về 0 | Đạt bài 60 giây |
+| 200 req/s | 30 giây, lần 1 | 6.001 iteration, 200,0 req/s | 206,99 ms | 38 lỗi (0,63%) / 0 | Tối đa 1.602 ở các mẫu | Không đạt lỗi bằng 0 |
+| 200 req/s | 60 giây | 12.001 check-in, 199,67 req/s | 177,46 ms | 0 / 0 | Tối đa 1.347 ở các mẫu, sau đó giảm | Đạt lượt đo này, nhưng p95 gần ngưỡng 250 ms |
+| 250 req/s | 30 giây | 7.008 iteration, 233,50 req/s | 1,67 giây | 15,75% / 492 | Có mẫu vượt ngưỡng backpressure: 2.199 | Quá tải; không đạt |
+
+Một lần lặp 200 req/s trong 30 giây khác đạt 0 lỗi với p95 13,43 ms, nên kết quả ở mức này còn biến thiên đáng kể. Mẫu đo này chứng minh **175 check-in/giây trong 60 giây** trên cấu hình local nêu trên; 200 req/s đã đạt một lượt 60 giây nhưng chưa đủ lặp lại để gọi là giới hạn vận hành an toàn. Mức 250 req/s không đạt. Để lập kế hoạch pilot, nên giữ mục tiêu không quá **150 req/s** cho tới khi lặp bài 200 req/s nhiều lần trong 5–10 phút trên Linux native với máy phát tải riêng.
+
+Sau lượt 200 req/s trong 60 giây: 12.001 attempt đã ghi nhận cho 12.001 user khác nhau; có 24.002 history events, 24.002 audit logs và 12.001 device-integrity checks. Redis attempt queue về 0, bộ đếm check-in DB fallback bằng 0; roster có 12.100 người, trong đó 99 người không gửi request nên vẫn chưa điểm danh. Các số này xác nhận tính toàn vẹn cho lượt thử, không phải benchmark attestation phần cứng thật hoặc mạng di động.
+
+Ngưỡng của `rate.js` hiện yêu cầu ít nhất số iteration đã lên lịch và `dropped_iterations=0`, vì k6 có thể hoàn tất thêm một iteration tại biên thời gian. Chạy trên máy phát tải cùng host với Docker Desktop có thể làm thay đổi latency; các số này không phải SLA hoặc công suất production.
+
 Dừng stack mà không xóa dữ liệu kiểm thử:
 
 ```powershell

@@ -39,7 +39,8 @@ export const options = {
     'http_req_duration{endpoint:check-in}': [`p(95)<${p95Ms}`],
     'http_req_failed{endpoint:check-in}': ['rate==0'],
     checks: ['rate==1'],
-    check_in_sent: [`count==${expectedRequests}`],
+    check_in_sent: [`count>=${expectedRequests}`],
+    dropped_iterations: ['count==0'],
   },
 };
 
