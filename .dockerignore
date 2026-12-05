@@ -7,7 +7,11 @@
 **/.env
 **/.env.*
 !**/.env.example
-client
+client/*
+!client/admin-dashboard/
+!client/admin-dashboard/**
+!client/mobile-client/
+!client/mobile-client/package.json
 presentation
 docs
 *.log

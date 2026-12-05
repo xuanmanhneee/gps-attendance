@@ -2,6 +2,7 @@
   "moduleFileExtensions": ["js", "json", "ts"],
   "rootDir": ".",
   "testEnvironment": "node",
+  "testTimeout": 30000,
   "testRegex": ".e2e-spec.ts$",
   "moduleNameMapper": {
     "^#account/(.*)$": "<rootDir>/../src/account/$1",
@@ -20,6 +21,6 @@
     "^#job-scheduler/(.*)$": "<rootDir>/../src/job-scheduler/$1"
   },
   "transform": {
-    "^.+\\.(t|j)s$": "ts-jest"
+    "^.+\\.ts$": "ts-jest"
   }
 }

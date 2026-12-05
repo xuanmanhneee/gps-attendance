@@ -1,5 +1,5 @@
 # Stage 1: Build base
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 
 WORKDIR /app
 
@@ -9,9 +9,13 @@ RUN corepack enable && corepack prepare pnpm@11.12.0 --activate
 COPY pnpm-workspace.yaml pnpm-lock.yaml package.json ./
 COPY packages/shared/package.json ./packages/shared/
 COPY server/attendance/package.json ./server/attendance/
+COPY client/admin-dashboard/package.json ./client/admin-dashboard/
+COPY client/mobile-client/package.json ./client/mobile-client/
+COPY server/attendance/prisma ./server/attendance/prisma
+COPY server/attendance/prisma.config.ts ./server/attendance/prisma.config.ts
 
 # Install dependencies
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --filter @gps-attendance/attendance... --frozen-lockfile
 
 # Copy source files
 COPY packages/shared ./packages/shared
@@ -26,7 +30,7 @@ RUN npx prisma generate
 RUN pnpm build
 
 # Stage 2: Production runner
-FROM node:20-alpine AS runner
+FROM node:22-alpine AS runner
 
 WORKDIR /app
 

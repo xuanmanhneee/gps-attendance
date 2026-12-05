@@ -1,5 +1,5 @@
 # Stage 1: Build dashboard
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 
 WORKDIR /app
 
@@ -9,9 +9,11 @@ RUN corepack enable && corepack prepare pnpm@11.12.0 --activate
 COPY pnpm-workspace.yaml pnpm-lock.yaml package.json ./
 COPY packages/shared/package.json ./packages/shared/
 COPY client/admin-dashboard/package.json ./client/admin-dashboard/
+COPY client/mobile-client/package.json ./client/mobile-client/
+COPY server/attendance/package.json ./server/attendance/
 
 # Install dependencies
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --filter @gps-attendance/admin-dashboard... --frozen-lockfile
 
 # Copy source code
 COPY packages/shared ./packages/shared

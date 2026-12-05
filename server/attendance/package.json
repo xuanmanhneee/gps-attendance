@@ -18,8 +18,11 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
-    "test:e2e": "jest --config ./test/jest-e2e.json",
-    "verify:attestation-env": "tsx scripts/verify-attestation-env.ts"
+    "test:e2e": "jest --config ./test/jest-e2e.json --runInBand",
+    "seed:e2e": "tsx test/seed-e2e.ts",
+    "verify:attestation-env": "tsx scripts/verify-attestation-env.ts",
+    "seed:staging-demo": "tsx scripts/seed-demo-data.ts",
+    "seed:production-demo": "tsx scripts/seed-demo-data.ts --production"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",

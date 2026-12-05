@@ -68,19 +68,30 @@ jobs:
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: gps_attendance
+          POSTGRES_DB: gps_attendance_e2e
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U postgres -d gps_attendance_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 5
     env:
       NODE_ENV: test
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/gps_attendance?schema=public
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/gps_attendance_e2e?schema=public
       JWT_SECRET: ci_test_jwt_secret_key_attendance_2026
       PORT: 3000
+      REDIS_HOST: localhost
+      REDIS_PORT: 6379
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -97,6 +108,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Push Prisma Database Schema
         run: pnpm --filter @gps-attendance/attendance exec prisma db push
+      - name: Seed E2E fixtures
+        run: pnpm --filter @gps-attendance/attendance seed:e2e
       - name: Build Shared Package
         run: pnpm --filter @gps-attendance/shared build
       - name: Run Backend E2E Tests
