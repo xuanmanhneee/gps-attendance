@@ -17,7 +17,6 @@ export class UserFilterService {
     criteria?: UserFilterCriteria,
     baseUserIds: number[] = [],
   ): Promise<number[]> {
-    const result = new Set(baseUserIds);
     if (!criteria && baseUserIds.length === 0) {
       return this.participantIds(await this.usersService.findAll());
     }
@@ -28,8 +27,17 @@ export class UserFilterService {
       return baseUserIds.filter((id) => participantIds.has(id));
     }
 
+    const cohortInclude = criteria.cohortFilter?.include ?? [];
+    const initialUserIds =
+      cohortInclude.length > 0
+        ? this.participantIds(
+            await this.usersService.findByCohorts(cohortInclude),
+          )
+        : baseUserIds;
+    const result = new Set(initialUserIds);
+
     const legacyCodes: string[] = criteria?.codeFilter?.addCodes ?? [];
-    if (legacyCodes.some((c) => c.toUpperCase() === 'ALL')) {
+    if (legacyCodes.some((code) => code.toUpperCase() === 'ALL')) {
       const allParticipants = this.participantIds(
         await this.usersService.findAll(),
       );
@@ -79,6 +87,13 @@ export class UserFilterService {
     if (criteria.codeFilter?.exclude?.length) {
       const userIds = await this.resolveCodes(criteria.codeFilter.exclude);
       userIds.forEach((id) => result.delete(id));
+    }
+
+    if (criteria.cohortFilter?.exclude?.length) {
+      const users = await this.usersService.findByCohorts(
+        criteria.cohortFilter.exclude,
+      );
+      users.forEach((user) => result.delete(user.id));
     }
 
     const participantIds = new Set(

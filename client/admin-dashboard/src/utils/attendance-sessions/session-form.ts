@@ -28,6 +28,7 @@ export type SessionFormValues = {
   tagExclude: number[];
   codeIncludeText: string;
   codeExcludeText: string;
+  cohortInclude: string[];
 };
 
 /** Field thật của form; mọi message đều gắn được vào một input cụ thể. */
@@ -88,6 +89,7 @@ export const createDefaultSessionFormValues = (
     tagExclude: [],
     codeIncludeText: '',
     codeExcludeText: '',
+    cohortInclude: [],
   };
 };
 
@@ -190,7 +192,8 @@ export const validateSessionForm = (
     values.unitInclude.length === 0 &&
     values.unitExclude.length === 0 &&
     values.tagInclude.length === 0 &&
-    values.tagExclude.length === 0
+    values.tagExclude.length === 0 &&
+    values.cohortInclude.length === 0
   ) {
     errors.codeIncludeText = 'sessions.form.participantCodesRequired';
   }
@@ -229,18 +232,31 @@ export const buildCreateSessionRequest = (
           ...(excludeCodes.length > 0 && { exclude: excludeCodes }),
         }
       : undefined;
+  const cohortFilter =
+    values.cohortInclude.length > 0
+      ? { include: values.cohortInclude, exclude: [] }
+      : undefined;
 
-  const participantCriteria = unitFilter
-    ? {
-        unitFilter,
-        ...(tagFilter && { tagFilter }),
-        ...(codeFilter && { codeFilter }),
-      }
-    : tagFilter
-      ? { tagFilter, ...(codeFilter && { codeFilter }) }
-      : codeFilter
-        ? { codeFilter }
-        : undefined;
+  let participantCriteria: CreateAttendanceSessionRequest['participantCriteria'] =
+    undefined;
+  if (cohortFilter) {
+    participantCriteria = {
+      cohortFilter,
+      ...(unitFilter && { unitFilter }),
+      ...(tagFilter && { tagFilter }),
+      ...(codeFilter && { codeFilter }),
+    };
+  } else if (unitFilter) {
+    participantCriteria = {
+      unitFilter,
+      ...(tagFilter && { tagFilter }),
+      ...(codeFilter && { codeFilter }),
+    };
+  } else if (tagFilter) {
+    participantCriteria = { tagFilter, ...(codeFilter && { codeFilter }) };
+  } else if (codeFilter) {
+    participantCriteria = { codeFilter };
+  }
 
   return {
     title: values.title.trim(),

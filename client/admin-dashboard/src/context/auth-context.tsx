@@ -1,6 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 
-import type { LoginRequest } from '@gps-attendance/shared';
+import type {
+  LoginRequest,
+  UpdateMyProfileRequest,
+} from '@gps-attendance/shared';
 
 import { authApi } from '../api/auth.api';
 import { clearGetCache } from '../api/http';
@@ -41,6 +44,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     const handleExpired = () => {
+      tokenService.remove();
       clearGetCache();
       setUser(null);
     };
@@ -52,18 +56,26 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return () => window.removeEventListener('auth:expired', handleExpired);
   }, []);
 
+  const establishSession = async (
+    accessToken: string,
+    refreshToken: string,
+    rememberMe = false,
+  ) => {
+    tokenService.set(accessToken, refreshToken, rememberMe);
+    clearGetCache();
+    setUser(await usersApi.getMe());
+  };
+
   const login = async (request: LoginRequest, rememberMe = false) => {
     setIsLoading(true);
 
     try {
       const response = await authApi.login(request);
-      tokenService.set(
+      await establishSession(
         response.accessToken,
         response.refreshToken,
         rememberMe,
       );
-      clearGetCache();
-      setUser(await usersApi.getMe());
     } catch (error) {
       tokenService.remove();
       clearGetCache();
@@ -72,6 +84,28 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const googleLogin = async (request: { idToken: string }) => {
+    setIsLoading(true);
+
+    try {
+      const response = await authApi.googleLogin(request);
+      await establishSession(response.accessToken, response.refreshToken);
+    } catch (error) {
+      tokenService.remove();
+      clearGetCache();
+      setUser(null);
+      throw error;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const updateProfile = async (request: UpdateMyProfileRequest) => {
+    const updatedUser = await usersApi.updateMe(request);
+    clearGetCache();
+    setUser(updatedUser);
   };
 
   const logout = async () => {
@@ -95,7 +129,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, login, logout }}>
+    <AuthContext.Provider
+      value={{ user, isLoading, login, googleLogin, updateProfile, logout }}
+    >
       {children}
     </AuthContext.Provider>
   );

@@ -43,6 +43,12 @@ export class PrismaUserRepository implements IUserRepository {
     return user ?? undefined;
   }
 
+  async findAllByEmail(email: string): Promise<User[]> {
+    return this.prisma.user.findMany({
+      where: { email: { equals: email, mode: 'insensitive' } },
+    });
+  }
+
   async findByAccountId(
     accountId: number,
     ctx?: ITransactionContext,
@@ -61,6 +67,16 @@ export class PrismaUserRepository implements IUserRepository {
         unitId: {
           in: unitIds,
         },
+      },
+    });
+  }
+
+  async findByCohorts(cohorts: string[]): Promise<User[]> {
+    if (cohorts.length === 0) return [];
+
+    return this.prisma.user.findMany({
+      where: {
+        cohort: { in: cohorts, mode: 'insensitive' },
       },
     });
   }

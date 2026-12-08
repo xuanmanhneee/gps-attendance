@@ -26,6 +26,14 @@ export const tokenService = {
     }
   },
 
+  replace(accessToken: string, refreshToken: string): void {
+    const storage = localStorage.getItem(REFRESH_TOKEN_KEY)
+      ? localStorage
+      : sessionStorage;
+    storage.setItem(TOKEN_KEY, accessToken);
+    storage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+  },
+
   remove(): void {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(REFRESH_TOKEN_KEY);

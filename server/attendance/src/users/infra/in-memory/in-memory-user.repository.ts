@@ -30,6 +30,15 @@ export class InMemoryUserRepository implements IUserRepository {
     return this.users.find((user) => user.code === code);
   }
 
+  findAllByEmail(email: string): Promise<User[]> {
+    const normalizedEmail = email.trim().toLowerCase();
+    return Promise.resolve(
+      this.users.filter(
+        (user) => user.email?.trim().toLowerCase() === normalizedEmail,
+      ),
+    );
+  }
+
   async findByAccountId(
     accountId: number,
     _ctx?: ITransactionContext,
@@ -55,6 +64,19 @@ export class InMemoryUserRepository implements IUserRepository {
 
     return this.users.filter(
       (user) => user.unitId !== null && unitIdSet.has(user.unitId),
+    );
+  }
+
+  async findByCohorts(cohorts: string[]): Promise<User[]> {
+    const cohortSet = new Set(
+      cohorts.map((cohort) => cohort.trim().toLocaleUpperCase()),
+    );
+
+    return this.users.filter(
+      (user) =>
+        user.cohort !== null &&
+        user.cohort !== undefined &&
+        cohortSet.has(user.cohort.trim().toLocaleUpperCase()),
     );
   }
 

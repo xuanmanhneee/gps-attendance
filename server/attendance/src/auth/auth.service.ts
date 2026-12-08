@@ -2,6 +2,7 @@ import * as bcrypt from 'bcryptjs';
 import {
   Inject,
   Injectable,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -9,6 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import type { SignOptions } from 'jsonwebtoken';
 import { JsonWebTokenError } from 'jsonwebtoken';
 import { createHash, randomUUID } from 'node:crypto';
+import { gaxios, OAuth2Client, type TokenPayload } from 'google-auth-library';
 import { AccountService } from '../account/account.service';
 import { UsersService } from '../users/users.service';
 import { RedisService } from '../redis/redis.service';
@@ -30,6 +32,8 @@ interface IssuedTokens {
 
 @Injectable()
 export class AuthService {
+  private readonly googleOAuthClient = new OAuth2Client();
+
   constructor(
     private readonly accountService: AccountService,
     private readonly usersService: UsersService,
@@ -67,7 +71,9 @@ export class AuthService {
       });
     }
 
-    const isPasswordValid = await bcrypt.compare(password, account.passwordHash);
+    const isPasswordValid = account.passwordHash
+      ? await bcrypt.compare(password, account.passwordHash)
+      : false;
 
     if (!isPasswordValid) {
       throw new UnauthorizedException({
@@ -90,6 +96,107 @@ export class AuthService {
       username: account.username,
       role: user.role,
     };
+  }
+
+  async loginWithGoogle(
+    idToken: string,
+    allowedRoles: AuthenticatedUser['role'][],
+  ): Promise<LoginResponse> {
+    const audience = [
+      this.configService.get<string>('GOOGLE_CLIENT_ID'),
+      this.configService.get<string>('GOOGLE_ANDROID_CLIENT_ID'),
+      this.configService.get<string>('GOOGLE_IOS_CLIENT_ID'),
+    ].filter((clientId): clientId is string => Boolean(clientId?.trim()));
+
+    if (audience.length === 0) {
+      throw new ServiceUnavailableException({
+        code: AuthErrorCode.GOOGLE_AUTH_UNAVAILABLE,
+        message: 'Google authentication is not configured',
+      });
+    }
+
+    let payload: TokenPayload | undefined;
+    try {
+      const ticket = await this.googleOAuthClient.verifyIdToken({
+        idToken,
+        audience,
+      });
+      payload = ticket.getPayload();
+    } catch (error) {
+      if (error instanceof gaxios.GaxiosError) {
+        throw new ServiceUnavailableException({
+          code: AuthErrorCode.GOOGLE_AUTH_UNAVAILABLE,
+          message: 'Google token verification is temporarily unavailable',
+        });
+      }
+
+      throw new UnauthorizedException({
+        code: AuthErrorCode.INVALID_CREDENTIALS,
+        message: 'Invalid Google ID token',
+      });
+    }
+
+    const email = payload?.email?.trim().toLowerCase();
+    if (!payload?.sub || !email || payload.email_verified !== true) {
+      throw new UnauthorizedException({
+        code: AuthErrorCode.INVALID_CREDENTIALS,
+        message: 'Google account must provide a verified email address',
+      });
+    }
+
+    const linkedAccount = await this.accountService.findByGoogleId(payload.sub);
+    let account = linkedAccount;
+    let user = linkedAccount
+      ? await this.usersService.findById(linkedAccount.userId)
+      : undefined;
+
+    if (!linkedAccount) {
+      const matchingUsers = await this.usersService.findAllByEmail(email);
+      if (matchingUsers.length !== 1) {
+        throw new UnauthorizedException({
+          code: AuthErrorCode.ACCOUNT_NOT_LINKED,
+          message: 'No unique account is registered for this Google email',
+        });
+      }
+
+      user = matchingUsers[0];
+      if (!allowedRoles.includes(user.role)) {
+        throw new UnauthorizedException({
+          code: AuthErrorCode.ROLE_NOT_ALLOWED,
+          message: 'Account is not allowed to use this login endpoint',
+        });
+      }
+
+      account = await this.accountService.findByUserId(user.id);
+      if (
+        !account ||
+        account.status !== 'active' ||
+        !(await this.accountService.linkGoogleIdentity(user.id, payload.sub))
+      ) {
+        throw new UnauthorizedException({
+          code: AuthErrorCode.ACCOUNT_NOT_LINKED,
+          message: 'Google identity could not be linked to this account',
+        });
+      }
+    }
+
+    if (
+      !account ||
+      account.status !== 'active' ||
+      !user ||
+      !allowedRoles.includes(user.role)
+    ) {
+      throw new UnauthorizedException({
+        code: AuthErrorCode.ROLE_NOT_ALLOWED,
+        message: 'Account is unavailable for this login endpoint',
+      });
+    }
+
+    return this.login({
+      userId: user.id,
+      username: account.username,
+      role: user.role,
+    });
   }
 
   /**

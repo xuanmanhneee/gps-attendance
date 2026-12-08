@@ -31,6 +31,7 @@ const VALID_VALUES: SessionFormValues = {
   tagExclude: [],
   codeIncludeText: ' SV001, SV002, SV001 , ',
   codeExcludeText: '',
+  cohortInclude: [],
 };
 
 describe('isCloseAfterOpen', () => {
@@ -144,6 +145,11 @@ describe('validateSessionForm', () => {
       },
       { ...VALID_VALUES, latitude: 91, longitude: 181, radius: 0 },
       { ...VALID_VALUES, closeTime: '07:00' },
+      {
+        ...VALID_VALUES,
+        codeIncludeText: '',
+        cohortInclude: ['CTK47A'],
+      },
     ];
 
     for (const values of samples) {
@@ -156,6 +162,21 @@ describe('validateSessionForm', () => {
 });
 
 describe('buildCreateSessionRequest', () => {
+  it('uses the selected cohorts as the participant source', () => {
+    const request = buildCreateSessionRequest({
+      ...VALID_VALUES,
+      codeIncludeText: '',
+      cohortInclude: ['CTK47A', 'CTK47B'],
+    });
+
+    assert.deepEqual(request.participantCriteria, {
+      cohortFilter: {
+        include: ['CTK47A', 'CTK47B'],
+        exclude: [],
+      },
+    });
+  });
+
   it('payload khá»›p CreateAttendanceSessionRequest vá»›i participantCriteria', () => {
     assert.deepEqual(buildCreateSessionRequest(VALID_VALUES), {
       title: 'Buá»•i há»c sÃ¡ng',
@@ -181,6 +202,7 @@ describe('buildCreateSessionRequest', () => {
           tagExclude: [],
           codeIncludeText: '',
           codeExcludeText: '',
+          cohortInclude: [],
         }).participantCriteria,
         undefined,
       );

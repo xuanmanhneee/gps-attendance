@@ -6,7 +6,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import Redis from 'ioredis';
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { PrismaClient, Role } from '@prisma/client';
 import {
@@ -20,6 +20,10 @@ import {
   lecturerVerificationCacheKey,
 } from '../src/attendance-sessions/attendance-session-cache';
 import { REVIEW_RESOLUTION_WINDOW_MS } from '../src/attendance-record/attendance-review.constants';
+import {
+  createPostgresPoolConfig,
+  parsePostgresPoolMax,
+} from '../src/common/database/postgres-pool.config';
 
 const parsePositiveInt = (name: string, fallback: number): number => {
   const raw = process.env[name];
@@ -68,12 +72,24 @@ const reviewWindowSeconds = parsePositiveInt(
   REVIEW_RESOLUTION_WINDOW_MS / 1000,
 );
 const dataPath = process.env.LOAD_DATA_PATH ?? '/perf-data/load-data.json';
+const metadataPath =
+  process.env.LOAD_METADATA_PATH ?? join(dirname(dataPath), 'load-meta.json');
 const secret = process.env.JWT_SECRET;
 if (!secret) throw new Error('JWT_SECRET is required');
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required');
 
 const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+  adapter: new PrismaPg(
+    createPostgresPoolConfig(
+      process.env.DATABASE_URL,
+      parsePostgresPoolMax(
+        process.env.PERF_DB_POOL_TOOL_MAX,
+        'PERF_DB_POOL_TOOL_MAX',
+        1,
+      ),
+      'gps-attendance-load-prepare',
+    ),
+  ),
 });
 const redis = new Redis({
   host: process.env.REDIS_HOST ?? 'localhost',
@@ -83,6 +99,9 @@ const redis = new Redis({
 const codeFor = (index: number) => `LOAD${String(index).padStart(6, '0')}`;
 const usernameFor = (index: number) =>
   `load-student-${String(index).padStart(6, '0')}`;
+const DATABASE_WRITE_BATCH_SIZE = 1000;
+const QUERY_BATCH_SIZE = 1000;
+const REDIS_PIPELINE_BATCH_SIZE = 1000;
 
 async function main(): Promise<void> {
   // Dữ liệu có prefix riêng để chạy lại script mà không nhân đôi user/account.
@@ -108,8 +127,7 @@ async function main(): Promise<void> {
     where: { code: 'LOAD_LECTURER' },
   });
   const integrationApiKey =
-    process.env.LOAD_INTEGRATION_API_KEY ??
-    'load-test-integration-key-only';
+    process.env.LOAD_INTEGRATION_API_KEY ?? 'load-test-integration-key-only';
   const integrationClient = await prisma.integrationClient.upsert({
     where: {
       apiKeyHash: createHash('sha256').update(integrationApiKey).digest('hex'),
@@ -130,8 +148,8 @@ async function main(): Promise<void> {
     },
   });
 
-  for (let start = 1; start <= count; start += 250) {
-    const end = Math.min(start + 249, count);
+  for (let start = 1; start <= count; start += DATABASE_WRITE_BATCH_SIZE) {
+    const end = Math.min(start + DATABASE_WRITE_BATCH_SIZE - 1, count);
     await prisma.user.createMany({
       data: Array.from({ length: end - start + 1 }, (_, offset) => {
         const index = start + offset;
@@ -147,66 +165,91 @@ async function main(): Promise<void> {
   }
 
   const codes = Array.from({ length: count }, (_, index) => codeFor(index + 1));
-  const students = await prisma.user.findMany({
-    where: { code: { in: codes } },
-    orderBy: { code: 'asc' },
-  });
+  const students: Array<{ id: number; code: string }> = [];
+  for (let start = 0; start < codes.length; start += QUERY_BATCH_SIZE) {
+    const batch = await prisma.user.findMany({
+      where: { code: { in: codes.slice(start, start + QUERY_BATCH_SIZE) } },
+      orderBy: { code: 'asc' },
+      select: { id: true, code: true },
+    });
+    students.push(...batch);
+  }
   if (students.length !== count) {
     throw new Error(`Expected ${count} students, found ${students.length}`);
   }
 
-  const trustPipeline = redis.pipeline();
-  for (const [index, student] of students.entries()) {
-    trustPipeline.set(
-      deviceTrustCacheKey(
-        student.id,
-        `load-device-${String(index + 1).padStart(6, '0')}`,
-      ),
-      'TRUSTED',
-      'EX',
-      DEVICE_TRUST_CACHE_TTL_SECONDS,
-    );
-    trustPipeline.set(
-      deviceTrustWarmCacheKey(student.id),
-      '1',
-      'EX',
-      DEVICE_TRUST_CACHE_TTL_SECONDS,
-    );
-  }
-  const trustResults = await trustPipeline.exec();
-  if (!trustResults || trustResults.some(([error]) => error)) {
-    throw new Error('Failed to populate Redis device trust cache');
+  for (
+    let start = 0;
+    start < students.length;
+    start += REDIS_PIPELINE_BATCH_SIZE
+  ) {
+    const trustPipeline = redis.pipeline();
+    for (const [offset, student] of students
+      .slice(start, start + REDIS_PIPELINE_BATCH_SIZE)
+      .entries()) {
+      const index = start + offset;
+      trustPipeline.set(
+        deviceTrustCacheKey(
+          student.id,
+          `load-device-${String(index + 1).padStart(6, '0')}`,
+        ),
+        'TRUSTED',
+        'EX',
+        DEVICE_TRUST_CACHE_TTL_SECONDS,
+      );
+      trustPipeline.set(
+        deviceTrustWarmCacheKey(student.id),
+        '1',
+        'EX',
+        DEVICE_TRUST_CACHE_TTL_SECONDS,
+      );
+    }
+    const trustResults = await trustPipeline.exec();
+    if (!trustResults || trustResults.some(([error]) => error)) {
+      throw new Error('Failed to populate Redis device trust cache');
+    }
   }
 
-  await prisma.registeredDevice.createMany({
-    data: students.map((student, index) => ({
-      userId: student.id,
-      deviceId: `load-device-${String(index + 1).padStart(6, '0')}`,
-      platform: 'android',
-      model: 'Performance test device',
-      trustStatus: 'TRUSTED',
-    })),
-    skipDuplicates: true,
-  });
-  await prisma.registeredDevice.updateMany({
-    where: {
-      deviceId: {
-        in: students.map(
-          (_, index) => `load-device-${String(index + 1).padStart(6, '0')}`,
-        ),
+  const deviceIds = students.map(
+    (_, index) => `load-device-${String(index + 1).padStart(6, '0')}`,
+  );
+  for (
+    let start = 0;
+    start < students.length;
+    start += DATABASE_WRITE_BATCH_SIZE
+  ) {
+    await prisma.registeredDevice.createMany({
+      data: students
+        .slice(start, start + DATABASE_WRITE_BATCH_SIZE)
+        .map((student, offset) => ({
+          userId: student.id,
+          deviceId: deviceIds[start + offset],
+          platform: 'android',
+          model: 'Performance test device',
+          trustStatus: 'TRUSTED',
+        })),
+      skipDuplicates: true,
+    });
+  }
+  for (let start = 0; start < deviceIds.length; start += QUERY_BATCH_SIZE) {
+    await prisma.registeredDevice.updateMany({
+      where: {
+        deviceId: { in: deviceIds.slice(start, start + QUERY_BATCH_SIZE) },
       },
-    },
-    data: { trustStatus: 'TRUSTED' },
-  });
+      data: { trustStatus: 'TRUSTED' },
+    });
+  }
 
   const passwordHash = await bcrypt.hash('performance-test-only', 4);
-  for (let start = 0; start < count; start += 250) {
+  for (let start = 0; start < count; start += DATABASE_WRITE_BATCH_SIZE) {
     await prisma.account.createMany({
-      data: students.slice(start, start + 250).map((student, offset) => ({
-        username: usernameFor(start + offset + 1),
-        passwordHash,
-        userId: student.id,
-      })),
+      data: students
+        .slice(start, start + DATABASE_WRITE_BATCH_SIZE)
+        .map((student, offset) => ({
+          username: usernameFor(start + offset + 1),
+          passwordHash,
+          userId: student.id,
+        })),
       skipDuplicates: true,
     });
   }
@@ -292,38 +335,49 @@ async function main(): Promise<void> {
     );
 
     const bufferKey = `attendance:buffer:${session.id}`;
-    const pipeline = redis.pipeline();
-    pipeline.set(
-      `attendance:buffer-version:${session.id}`,
-      String(roster.length),
-    );
-    pipeline.sadd('attendance:open-buffers', String(session.id));
     const updatedAt = new Date();
-    for (const student of roster) {
-      sessionIdByUserId.set(student.id, session.id);
-      pipeline.hset(
-        bufferKey,
-        String(student.id),
-        JSON.stringify({
-          sessionId: session.id,
-          userId: student.id,
-          status: 'absent',
-          deviceId: null,
-          checkedInAt: null,
-          latitude: null,
-          longitude: null,
-          accuracy: null,
-          distanceMeters: null,
-          updateBy: null,
-          updatedAt,
-        }),
-      );
-    }
-    const results = await pipeline.exec();
-    if (!results || results.some(([error]) => error)) {
-      throw new Error(
-        `Failed to populate Redis buffer for session ${session.id}`,
-      );
+    for (
+      let start = 0;
+      start < roster.length;
+      start += REDIS_PIPELINE_BATCH_SIZE
+    ) {
+      const pipeline = redis.pipeline();
+      if (start === 0) {
+        pipeline.set(
+          `attendance:buffer-version:${session.id}`,
+          String(roster.length),
+        );
+        pipeline.sadd('attendance:open-buffers', String(session.id));
+      }
+      for (const student of roster.slice(
+        start,
+        start + REDIS_PIPELINE_BATCH_SIZE,
+      )) {
+        sessionIdByUserId.set(student.id, session.id);
+        pipeline.hset(
+          bufferKey,
+          String(student.id),
+          JSON.stringify({
+            sessionId: session.id,
+            userId: student.id,
+            status: 'absent',
+            deviceId: null,
+            checkedInAt: null,
+            latitude: null,
+            longitude: null,
+            accuracy: null,
+            distanceMeters: null,
+            updateBy: null,
+            updatedAt,
+          }),
+        );
+      }
+      const results = await pipeline.exec();
+      if (!results || results.some(([error]) => error)) {
+        throw new Error(
+          `Failed to populate Redis buffer for session ${session.id}`,
+        );
+      }
     }
 
     const flushId = `attendance-session:flush:${session.id}`;
@@ -395,6 +449,14 @@ async function main(): Promise<void> {
   };
   mkdirSync(dirname(dataPath), { recursive: true });
   writeFileSync(dataPath, JSON.stringify(fixture));
+  writeFileSync(
+    metadataPath,
+    JSON.stringify({
+      sessionId: fixture.sessionId,
+      latitude: fixture.latitude,
+      longitude: fixture.longitude,
+    }),
+  );
   console.log(
     JSON.stringify({
       sessionId: fixture.sessionId,

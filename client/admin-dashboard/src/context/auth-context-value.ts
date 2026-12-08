@@ -1,6 +1,11 @@
 import { createContext } from 'react';
 
-import type { LoginRequest, UserProfileResponse } from '@gps-attendance/shared';
+import type {
+  GoogleLoginRequest,
+  LoginRequest,
+  UpdateMyProfileRequest,
+  UserProfileResponse,
+} from '@gps-attendance/shared';
 
 /**
  * Hợp đồng dữ liệu và hành vi dùng chung của AuthContext.
@@ -13,6 +18,8 @@ export interface AuthContextValue {
   user: UserProfileResponse | null;
   isLoading: boolean;
   login: (request: LoginRequest, rememberMe?: boolean) => Promise<void>;
+  googleLogin: (request: GoogleLoginRequest) => Promise<void>;
+  updateProfile: (request: UpdateMyProfileRequest) => Promise<void>;
   logout: () => Promise<void>;
 }
 

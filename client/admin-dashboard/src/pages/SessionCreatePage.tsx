@@ -126,6 +126,7 @@ const SessionCreatePage = () => {
   const tagExclude = useWatch({ control, name: 'tagExclude' });
   const codeIncludeText = useWatch({ control, name: 'codeIncludeText' });
   const codeExcludeText = useWatch({ control, name: 'codeExcludeText' });
+  const cohortInclude = useWatch({ control, name: 'cohortInclude' });
 
   useEffect(() => {
     let active = true;
@@ -206,7 +207,8 @@ const SessionCreatePage = () => {
     tagInclude.length +
     tagExclude.length +
     parseParticipantCodes(codeIncludeText).length +
-    parseParticipantCodes(codeExcludeText).length;
+    parseParticipantCodes(codeExcludeText).length +
+    cohortInclude.length;
 
   useEffect(() => {
     if (participantRuleCount > 0) clearErrors('codeIncludeText');

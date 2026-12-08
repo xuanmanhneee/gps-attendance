@@ -61,4 +61,9 @@ export class UpdateMyProfileDto {
   @IsString()
   @MaxLength(50)
   studyMode?: string | null;
+
+  @ApiPropertyOptional({ example: '2020-09-01', nullable: true })
+  @IsOptional()
+  @IsDateString({ strict: true })
+  workStartDate?: string | null;
 }

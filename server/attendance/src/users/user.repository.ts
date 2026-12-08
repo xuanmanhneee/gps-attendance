@@ -12,12 +12,16 @@ export interface IUserRepository {
     ctx?: ITransactionContext,
   ): Promise<User | undefined>;
 
+  findAllByEmail(email: string): Promise<User[]>;
+
   findByAccountId(
     accountId: number,
     ctx?: ITransactionContext,
   ): Promise<User | undefined>;
 
   findByUnitIds(unitIds: number[]): Promise<User[]>;
+
+  findByCohorts(cohorts: string[]): Promise<User[]>;
 
   findAll(ctx?: ITransactionContext): Promise<User[]>;
 

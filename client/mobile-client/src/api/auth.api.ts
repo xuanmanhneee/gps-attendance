@@ -17,6 +17,16 @@ export const AuthAPI = {
     });
   },
 
+  async loginWithGoogle(
+    idToken: string,
+    isLecturer = false,
+  ): Promise<ApiResponse<LoginResponse>> {
+    const endpoint = isLecturer
+      ? '/v0/admin/auth/google'
+      : '/v0/user/auth/google';
+    return http.post<ApiResponse<LoginResponse>>(endpoint, { idToken });
+  },
+
   /**
    * Đăng xuất (nếu cần invalidate token trên server)
    */

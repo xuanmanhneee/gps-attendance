@@ -1,6 +1,7 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { LoginTicket } from 'google-auth-library';
 import * as bcrypt from 'bcryptjs';
 import { AuthService } from './auth.service';
 import { JsonWebTokenError } from 'jsonwebtoken';
@@ -46,6 +47,7 @@ describe('AuthService', () => {
         userId: 1,
         username: 'testuser',
         passwordHash: 'hash',
+        googleId: null,
         status: 'active',
       }),
     };
@@ -72,6 +74,9 @@ describe('AuthService', () => {
       }),
       get: jest.fn().mockImplementation((key: string) => {
         if (key === 'JWT_ISSUER' || key === 'JWT_AUDIENCE') return undefined;
+        if (key === 'GOOGLE_CLIENT_ID') return 'web-client-id';
+        if (key === 'GOOGLE_ANDROID_CLIENT_ID') return undefined;
+        if (key === 'GOOGLE_IOS_CLIENT_ID') return undefined;
         if (key === 'JWT_EXPIRES_IN') return '15m';
         if (key === 'REFRESH_TOKEN_EXPIRES_IN') return '14d';
         return '14d';
@@ -101,6 +106,10 @@ describe('AuthService', () => {
       refreshSessionRepository,
       unitOfWork,
     );
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
   describe('validateUser', () => {
@@ -138,6 +147,105 @@ describe('AuthService', () => {
       await expect(
         authService.validateUser('testuser', 'wrong_password'),
       ).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('rejects password login when the account has no password hash', async () => {
+      accountService.findByUsername = jest.fn().mockResolvedValue({
+        id: 10,
+        userId: 1,
+        username: 'testuser',
+        passwordHash: null,
+        googleId: 'google-sub',
+        status: 'active',
+      });
+
+      await expect(
+        authService.validateUser('testuser', 'password'),
+      ).rejects.toThrow(UnauthorizedException);
+    });
+  });
+
+  describe('loginWithGoogle', () => {
+    const verifiedGooglePayload = {
+      iss: 'https://accounts.google.com',
+      sub: 'google-sub',
+      email: 'student@example.edu',
+      email_verified: true,
+      aud: 'web-client-id',
+      iat: Math.floor(Date.now() / 1000),
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    };
+    let linkGoogleIdentity: jest.Mock;
+    let findAllByEmail: jest.Mock;
+    const mockGoogleVerifier = (
+      payload: ConstructorParameters<typeof LoginTicket>[1],
+    ) => {
+      const verifyIdToken = jest
+        .fn()
+        .mockResolvedValue(new LoginTicket(undefined, payload));
+      Object.defineProperty(authService, 'googleOAuthClient', {
+        configurable: true,
+        value: { verifyIdToken },
+      });
+      return verifyIdToken;
+    };
+
+    beforeEach(() => {
+      accountService.findByGoogleId = jest.fn().mockResolvedValue(undefined);
+      linkGoogleIdentity = jest.fn().mockResolvedValue(true);
+      accountService.linkGoogleIdentity = linkGoogleIdentity;
+      findAllByEmail = jest.fn().mockResolvedValue([
+        {
+          id: 1,
+          code: '2312686',
+          role: 'participant',
+          fullname: 'Nguyen Van A',
+          email: 'student@example.edu',
+        },
+      ]);
+      usersService.findAllByEmail = findAllByEmail;
+    });
+
+    it('links one verified email to its existing account and issues system tokens', async () => {
+      const verifyIdToken = mockGoogleVerifier(verifiedGooglePayload);
+
+      const tokens = await authService.loginWithGoogle('id-token', [
+        'participant',
+      ]);
+
+      expect(verifyIdToken).toHaveBeenCalledWith({
+        idToken: 'id-token',
+        audience: ['web-client-id'],
+      });
+      expect(linkGoogleIdentity.mock.calls).toEqual([[1, 'google-sub']]);
+      expect(tokens.accessToken).toBeDefined();
+      expect(tokens.refreshToken).toBeDefined();
+      expect(refreshSessionRepository.create.mock.calls).toHaveLength(1);
+    });
+
+    it('rejects an email that matches more than one profile without linking', async () => {
+      mockGoogleVerifier(verifiedGooglePayload);
+      findAllByEmail.mockResolvedValue([
+        { id: 1, role: 'participant' },
+        { id: 2, role: 'participant' },
+      ]);
+
+      await expect(
+        authService.loginWithGoogle('id-token', ['participant']),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(linkGoogleIdentity.mock.calls).toHaveLength(0);
+    });
+
+    it('rejects a Google ID token with an unverified email', async () => {
+      mockGoogleVerifier({
+        ...verifiedGooglePayload,
+        email_verified: false,
+      });
+
+      await expect(
+        authService.loginWithGoogle('id-token', ['participant']),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(findAllByEmail.mock.calls).toHaveLength(0);
     });
   });
 

@@ -151,6 +151,22 @@ export default function AttendanceOverviewScreen() {
         .sort((left, right) => new Date(left.openAt).getTime() - new Date(right.openAt).getTime()),
     [sessions, todayKey],
   );
+  const upcomingSessions = useMemo(
+    () =>
+      sessions
+        .filter((session) => {
+          const sessionDate = localDateKey(session.openAt);
+          return (
+            sessionDate > todayKey &&
+            session.status !== 'closed' &&
+            session.status !== 'cancelled'
+          );
+        })
+        .sort((left, right) => new Date(left.openAt).getTime() - new Date(right.openAt).getTime()),
+    [sessions, todayKey],
+  );
+  const visibleSessions =
+    sessionsForToday.length > 0 ? sessionsForToday : upcomingSessions;
 
   const openDetail = (sessionId: number) => {
     router.push({ pathname: '/attendance/[id]', params: { id: String(sessionId) } });
@@ -168,12 +184,12 @@ export default function AttendanceOverviewScreen() {
   return (
     <View style={styles.screen}>
       <FlatList
-        data={sessionsForToday}
+        data={visibleSessions}
         keyExtractor={(item) => String(item.id)}
         contentContainerStyle={[
           styles.listContent,
           { paddingTop: Math.max(insets.top, 18), paddingBottom: 24 + insets.bottom },
-          sessionsForToday.length === 0 && styles.emptyListContent,
+          visibleSessions.length === 0 && styles.emptyListContent,
         ]}
         refreshControl={
           <RefreshControl
@@ -184,18 +200,28 @@ export default function AttendanceOverviewScreen() {
           />
         }
         ListHeaderComponent={
-          <View style={styles.header}>
-            <DluLogo size={48} containerStyle={{ marginRight: 12 }} />
-            <View style={styles.headerText}>
-              <Text style={styles.title}>Điểm danh</Text>
-              <Text style={styles.subtitle}>
-                Hôm nay · {today.toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })}
-              </Text>
+          <>
+            <View style={styles.header}>
+              <DluLogo size={48} containerStyle={{ marginRight: 12 }} />
+              <View style={styles.headerText}>
+                <Text style={styles.title}>Điểm danh</Text>
+                <Text style={styles.subtitle}>
+                  Hôm nay · {today.toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })}
+                </Text>
+              </View>
+              <View style={styles.countBadge}>
+                <Text style={styles.countText}>{visibleSessions.length}</Text>
+              </View>
             </View>
-            <View style={styles.countBadge}>
-              <Text style={styles.countText}>{sessionsForToday.length}</Text>
-            </View>
-          </View>
+            {sessionsForToday.length === 0 && upcomingSessions.length > 0 && (
+              <View style={styles.upcomingHeading}>
+                <Text style={styles.upcomingTitle}>Phiên sắp tới</Text>
+                <Text style={styles.upcomingDescription}>
+                  Chưa có phiên hôm nay; bên dưới là các phiên điểm danh tiếp theo.
+                </Text>
+              </View>
+            )}
+          </>
         }
         renderItem={({ item }) => {
           const status = getAttendanceStatus(item);
@@ -237,7 +263,7 @@ export default function AttendanceOverviewScreen() {
             </View>
             <Text style={styles.emptyTitle}>Hôm nay chưa có phiên điểm danh</Text>
             <Text style={styles.emptyText}>
-              Các phiên trong ngày {today.toLocaleDateString('vi-VN')} sẽ hiển thị ở đây, dù bạn đã điểm danh hay chưa.
+              Các phiên trong ngày {today.toLocaleDateString('vi-VN')} hoặc phiên sắp tới sẽ hiển thị ở đây, dù bạn đã điểm danh hay chưa.
             </Text>
             <Pressable onPress={() => void loadSessions(true)} style={styles.retryButton}>
               <Text style={styles.retryText}>Làm mới</Text>
@@ -262,6 +288,9 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   headerText: { flex: 1 },
+  upcomingHeading: { marginBottom: 4, gap: 3 },
+  upcomingTitle: { color: '#173529', fontSize: 17, fontWeight: '700' },
+  upcomingDescription: { color: '#68736D', fontSize: 13, lineHeight: 18 },
   title: { fontSize: 24, fontWeight: '800', color: '#173529' },
   subtitle: { marginTop: 3, fontSize: 13, color: '#68736D' },
   countBadge: {

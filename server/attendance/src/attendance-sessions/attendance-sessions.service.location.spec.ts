@@ -61,19 +61,21 @@ describe('AttendanceSessionsService registry-backed creation', () => {
     cancel: jest.fn().mockResolvedValue(undefined),
     onJob: jest.fn(),
   };
+  const userFilterService = {
+    resolveUserIds: jest.fn(),
+  };
   let service: AttendanceSessionsService;
 
   beforeEach(() => {
     jest.clearAllMocks();
     prisma.courseSection.findUnique.mockResolvedValue(createRegistrySection());
+    userFilterService.resolveUserIds.mockImplementation((_criteria, ids) => ids);
     service = new AttendanceSessionsService(
       repository as never,
       attendanceRecordsService as unknown as AttendanceRecordsService,
       prisma as unknown as PrismaService,
       jobScheduler,
-      {
-        resolveUserIds: jest.fn().mockImplementation((_criteria, ids) => ids),
-      } as never,
+      userFilterService as never,
     );
   });
 
@@ -208,6 +210,29 @@ describe('AttendanceSessionsService registry-backed creation', () => {
       'Lớp học phần chưa có sinh viên ghi danh active',
     );
     expect(repository.createWithRecords).not.toHaveBeenCalled();
+  });
+
+  it('creates a session from selected cohorts when the course roster is empty', async () => {
+    prisma.courseSection.findUnique.mockResolvedValue(
+      createRegistrySection({ enrollments: [] }),
+    );
+    userFilterService.resolveUserIds.mockResolvedValueOnce([201, 202]);
+
+    await service.create(
+      {
+        ...dto(),
+        participantCriteria: {
+          cohortFilter: { include: ['CTK47A'], exclude: [] },
+        },
+      },
+      7,
+      'organizer',
+    );
+
+    expect(repository.createWithRecords).toHaveBeenCalledWith(
+      expect.objectContaining({ courseSectionId: 41 }),
+      [201, 202],
+    );
   });
 
   it('rejects creating a session when the section has no timetable', async () => {

@@ -1,9 +1,26 @@
 import * as bcrypt from 'bcryptjs';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient, Role } from '@prisma/client';
+import {
+  createPostgresPoolConfig,
+  parsePostgresPoolMax,
+} from '../src/common/database/postgres-pool.config';
+
+const databaseUrl = process.env['DATABASE_URL'];
+if (!databaseUrl) throw new Error('DATABASE_URL is required');
 
 const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: process.env['DATABASE_URL'] }),
+  adapter: new PrismaPg(
+    createPostgresPoolConfig(
+      databaseUrl,
+      parsePostgresPoolMax(
+        process.env.PERF_DB_POOL_TOOL_MAX,
+        'PERF_DB_POOL_TOOL_MAX',
+        1,
+      ),
+      'gps-attendance-seed',
+    ),
+  ),
 });
 
 async function main() {
@@ -12,7 +29,10 @@ async function main() {
     throw new Error('Prisma seed chỉ được phép chạy với NODE_ENV=development');
   }
 
-  const requiredSeedPassword = (name: string, defaultPassword?: string): string => {
+  const requiredSeedPassword = (
+    name: string,
+    defaultPassword?: string,
+  ): string => {
     const value = process.env[name];
     if (value?.trim()) {
       if (value.trim() === 'change-this-in-your-local-env') {
@@ -29,8 +49,16 @@ async function main() {
   };
 
   const accounts = [
-    { id: 1, username: 'admin', password: requiredSeedPassword('SEED_ADMIN_PASSWORD', '123456') },
-    { id: 2, username: 'quangtn', password: requiredSeedPassword('SEED_LECTURER_PASSWORD', '123456') },
+    {
+      id: 1,
+      username: 'admin',
+      password: requiredSeedPassword('SEED_ADMIN_PASSWORD', '123456'),
+    },
+    {
+      id: 2,
+      username: 'quangtn',
+      password: requiredSeedPassword('SEED_LECTURER_PASSWORD', '123456'),
+    },
     { id: 3, username: '2312686', password: '2312686' },
     { id: 4, username: '2312716', password: '2312716' },
     { id: 5, username: '2312718', password: '2312718' },
@@ -41,11 +69,36 @@ async function main() {
   const users = [
     { id: 1, code: 'ADMIN001', role: Role.admin, fullname: 'Quản trị viên' },
     { id: 2, code: 'GV001', role: Role.organizer, fullname: 'Trần Nhật Quang' },
-    { id: 3, code: '2312686', role: Role.participant, fullname: 'Phan Lê Xuân Mạnh' },
-    { id: 4, code: '2312716', role: Role.participant, fullname: 'Mai Quý Phước' },
-    { id: 5, code: '2312718', role: Role.participant, fullname: 'Phạm Nguyễn Ngọc Phước' },
-    { id: 6, code: '2312682', role: Role.participant, fullname: 'Liêng Hót Ha Luyến' },
-    { id: 7, code: '2312631', role: Role.participant, fullname: 'Nguyễn Trần Quỳnh Hương' },
+    {
+      id: 3,
+      code: '2312686',
+      role: Role.participant,
+      fullname: 'Phan Lê Xuân Mạnh',
+    },
+    {
+      id: 4,
+      code: '2312716',
+      role: Role.participant,
+      fullname: 'Mai Quý Phước',
+    },
+    {
+      id: 5,
+      code: '2312718',
+      role: Role.participant,
+      fullname: 'Phạm Nguyễn Ngọc Phước',
+    },
+    {
+      id: 6,
+      code: '2312682',
+      role: Role.participant,
+      fullname: 'Liêng Hót Ha Luyến',
+    },
+    {
+      id: 7,
+      code: '2312631',
+      role: Role.participant,
+      fullname: 'Nguyễn Trần Quỳnh Hương',
+    },
   ];
 
   // BƯỚC 1: Tạo/Cập nhật User trước
@@ -134,7 +187,12 @@ async function main() {
       })
     : [];
 
-  if (!campus || !lecturer || lecturer.role !== Role.organizer || students.length === 0) {
+  if (
+    !campus ||
+    !lecturer ||
+    lecturer.role !== Role.organizer ||
+    students.length === 0
+  ) {
     throw new Error(
       'Không đủ dữ liệu mẫu: cần campus DLU, giảng viên GV001 và ít nhất một sinh viên seed.',
     );
@@ -172,7 +230,10 @@ async function main() {
     ['SAMPLE110', 'Kiểm thử phần mềm', 3],
   ] as const;
 
-  for (const [index, [courseCode, courseName, credits]] of sampleSections.entries()) {
+  for (const [
+    index,
+    [courseCode, courseName, credits],
+  ] of sampleSections.entries()) {
     const course = await prisma.course.upsert({
       where: { code: courseCode },
       update: { name: courseName, credits, isActive: true },
@@ -264,7 +325,9 @@ async function main() {
     }
   }
 
-  console.log('Seeded 10 sample course sections with active student rosters and timetable slots');
+  console.log(
+    'Seeded 10 sample course sections with active student rosters and timetable slots',
+  );
   console.log('Seed data ready');
 }
 

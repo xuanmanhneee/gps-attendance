@@ -114,6 +114,16 @@ export class AttendanceSessionsController {
     return { success: true, data };
   }
 
+  @ApiOperation({ summary: 'Danh sách lớp hành chính của sinh viên' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('organizer', 'admin')
+  @Get('student-cohorts')
+  async getParticipantCohorts(): Promise<ApiResponse<string[]>> {
+    const data =
+      await this.attendanceSessionQueryService.getParticipantCohorts();
+    return { success: true, data };
+  }
+
   @ApiOperation({
     summary: 'Danh mục giảng viên và phòng để tạo lớp học phần (admin)',
   })

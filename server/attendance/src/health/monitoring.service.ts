@@ -9,6 +9,7 @@ import {
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { RedisService } from '../redis/redis.service';
 import { checkInDatabaseReadCountKey } from '../attendance-sessions/attendance-session-cache';
+import { getRegisteredPostgresPools } from '../common/database/postgres-pool';
 
 export type CheckInStatus = 'VALID' | 'REVIEW' | 'REJECTED';
 const ATTEMPT_QUEUE_KEY = 'attendance:attempts:queue';
@@ -42,6 +43,31 @@ export class MonitoringService implements OnModuleDestroy {
   private readonly eventLoopUtilizationGauge = new Gauge({
     name: 'gps_attendance_event_loop_utilization',
     help: 'Event loop utilization since the previous metrics scrape',
+    registers: [this.registry],
+  });
+  private readonly postgresPoolConnections = new Gauge({
+    name: 'gps_attendance_pg_pool_total_connections',
+    help: 'Current total connections in the PostgreSQL client pool',
+    labelNames: ['pool'],
+    registers: [this.registry],
+  });
+  private readonly postgresPoolIdleConnections = new Gauge({
+    name: 'gps_attendance_pg_pool_idle_connections',
+    help: 'Current idle connections in the PostgreSQL client pool',
+    labelNames: ['pool'],
+    registers: [this.registry],
+  });
+  private readonly postgresPoolWaitingClients = new Gauge({
+    name: 'gps_attendance_pg_pool_waiting_clients',
+    help: 'Current clients waiting for a PostgreSQL connection',
+    labelNames: ['pool'],
+    registers: [this.registry],
+  });
+  private readonly postgresPoolAcquireWait = new Histogram({
+    name: 'gps_attendance_pg_pool_acquire_wait_seconds',
+    help: 'Time spent waiting for a PostgreSQL client pool connection',
+    labelNames: ['pool'],
+    buckets: [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5],
     registers: [this.registry],
   });
   private readonly attemptQueueBacklogGauge = new Gauge({
@@ -139,6 +165,7 @@ export class MonitoringService implements OnModuleDestroy {
     this.attemptQueueBacklogGauge.set(attemptQueueBacklog);
     this.syncDatabaseReadCounter(databaseReads);
     this.recordEventLoopMetrics();
+    this.recordPostgresPoolMetrics();
     return this.registry.metrics();
   }
 
@@ -165,6 +192,17 @@ export class MonitoringService implements OnModuleDestroy {
     );
     this.lastEventLoopUtilization = performance.eventLoopUtilization();
     this.eventLoopUtilizationGauge.set(utilization.utilization);
+  }
+
+  private recordPostgresPoolMetrics(): void {
+    for (const { name, pool } of getRegisteredPostgresPools()) {
+      this.postgresPoolConnections.set({ pool: name }, pool.totalCount);
+      this.postgresPoolIdleConnections.set({ pool: name }, pool.idleCount);
+      this.postgresPoolWaitingClients.set({ pool: name }, pool.waitingCount);
+      for (const waitSeconds of pool.takeAcquisitionWaitSamples()) {
+        this.postgresPoolAcquireWait.observe({ pool: name }, waitSeconds);
+      }
+    }
   }
 
   private syncDatabaseReadCounter(value: string | null): void {

@@ -2,6 +2,10 @@ import 'dotenv/config';
 
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient, Role } from '@prisma/client';
+import {
+  createPostgresPoolConfig,
+  parsePostgresPoolMax,
+} from '../src/common/database/postgres-pool.config';
 
 const DATABASE_NAME = 'gps_attendance';
 const SAMPLE_UNIT_CODE = 'TEST-UNIT-001';
@@ -64,11 +68,21 @@ function assertTargetIsExpected(apply: boolean): void {
 async function main(): Promise<void> {
   const apply = isApplyMode();
   assertTargetIsExpected(apply);
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) throw new Error('DATABASE_URL is required');
 
   const prisma = new PrismaClient({
-    adapter: new PrismaPg({
-      connectionString: process.env.DATABASE_URL,
-    }),
+    adapter: new PrismaPg(
+      createPostgresPoolConfig(
+        databaseUrl,
+        parsePostgresPoolMax(
+          process.env.PERF_DB_POOL_TOOL_MAX,
+          'PERF_DB_POOL_TOOL_MAX',
+          1,
+        ),
+        'gps-attendance-seed-sample',
+      ),
+    ),
   });
 
   try {

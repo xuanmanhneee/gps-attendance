@@ -19,6 +19,8 @@ build/
 *.code-workspace
 /tests/load/*.local.json
 .perf-data/
+.perf-results/
+/runs/
 /backups/
 
 server/attendance/src/prisma/generated/

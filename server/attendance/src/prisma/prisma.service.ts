@@ -1,34 +1,47 @@
 import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
+import {
+  InstrumentedPgPool,
+  registerPostgresPool,
+} from '../common/database/postgres-pool';
+import {
+  createPostgresPoolConfig,
+  parsePostgresPoolMax,
+} from '../common/database/postgres-pool.config';
 
 @Injectable()
 export class PrismaService
   extends PrismaClient
   implements OnModuleInit, OnModuleDestroy
 {
+  private readonly unregisterPool: () => void;
+
   constructor() {
-    const rawPoolMax = process.env.DB_POOL_MAX;
-    const poolMax =
-      rawPoolMax === undefined || rawPoolMax === ''
-        ? 15
-        : Number(rawPoolMax);
-    if (!Number.isSafeInteger(poolMax) || poolMax < 1) {
-      throw new Error('DB_POOL_MAX must be a positive integer');
-    }
-    const adapter = new PrismaPg({
-      connectionString: process.env.DATABASE_URL!,
-      max: poolMax,
-      connectionTimeoutMillis: 5_000,
-      idleTimeoutMillis: 30_000,
+    const poolMax = parsePostgresPoolMax(process.env.DB_POOL_MAX);
+    const role = process.env.APP_ROLE ?? 'api';
+    const pool = new InstrumentedPgPool(
+      createPostgresPoolConfig(
+        process.env.DATABASE_URL!,
+        poolMax,
+        `gps-attendance-${role}-prisma`,
+      ),
+    );
+    const unregisterPool = registerPostgresPool('prisma', pool);
+    super({
+      adapter: new PrismaPg(pool, { disposeExternalPool: true }),
     });
-    super({ adapter });
+    this.unregisterPool = unregisterPool;
   }
 
   async onModuleInit() {
     await this.$connect();
   }
   async onModuleDestroy() {
-    await this.$disconnect();
+    try {
+      await this.$disconnect();
+    } finally {
+      this.unregisterPool();
+    }
   }
 }

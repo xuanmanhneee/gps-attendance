@@ -2,10 +2,15 @@ import 'dotenv/config';
 
 import { PrismaPg } from '@prisma/adapter-pg';
 import Redis from 'ioredis';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 
 import { PrismaClient } from '@prisma/client';
 import { checkInDatabaseReadCountKey } from '../src/attendance-sessions/attendance-session-cache';
+import {
+  createPostgresPoolConfig,
+  parsePostgresPoolMax,
+} from '../src/common/database/postgres-pool.config';
 
 const dataPath = process.env.LOAD_DATA_PATH ?? '/perf-data/load-data.json';
 const phase = process.env.VERIFY_PHASE ?? 'before-flush';
@@ -33,17 +38,54 @@ const sessions = fixture.sessions?.length
   ? fixture.sessions
   : [{ sessionId: fixture.sessionId, expectedUsers: fixture.users.length }];
 const expectedUsers = fixture.users.length;
+const parseExpectedCount = (name: string, fallback: number): number => {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 0 || value > expectedUsers) {
+    throw new Error(
+      `${name} must be an integer between 0 and ${expectedUsers}`,
+    );
+  }
+  return value;
+};
+const expectedRequests = parseExpectedCount(
+  'VERIFY_EXPECTED_ATTEMPTS',
+  expectedUsers,
+);
+const expectedPresent = parseExpectedCount(
+  'VERIFY_EXPECTED_PRESENT',
+  expectedUsers,
+);
+if (expectedPresent > expectedRequests) {
+  throw new Error('VERIFY_EXPECTED_PRESENT cannot exceed expected attempts');
+}
+if (scenario === 'mixed' && process.env.VERIFY_EXPECTED_ATTEMPTS) {
+  throw new Error(
+    'Expected-count overrides are only supported for standard runs',
+  );
+}
 const validUsers = Math.floor(expectedUsers * 0.75);
 const reviewUsers = Math.floor(expectedUsers * 0.15);
 const rejectedUsers = expectedUsers - validUsers - reviewUsers;
 const approvedReviews = Math.floor(reviewUsers / 3);
 const expectedAttempts =
-  scenario === 'mixed' ? expectedUsers + rejectedUsers * 3 : expectedUsers;
+  scenario === 'mixed' ? expectedUsers + rejectedUsers * 3 : expectedRequests;
 if (scenario === 'mixed' && sessions.length !== 1) {
   throw new Error('Mixed verification requires exactly one test session');
 }
 const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+  adapter: new PrismaPg(
+    createPostgresPoolConfig(
+      process.env.DATABASE_URL,
+      parsePostgresPoolMax(
+        process.env.PERF_DB_POOL_TOOL_MAX,
+        'PERF_DB_POOL_TOOL_MAX',
+        1,
+      ),
+      'gps-attendance-load-verify',
+    ),
+  ),
 });
 const redis = new Redis({
   host: process.env.REDIS_HOST ?? 'localhost',
@@ -87,32 +129,31 @@ async function main(): Promise<void> {
       sessions.map(async ({ sessionId, expectedUsers }) => {
         const [buffered, persisted, attemptGroups, persistedSession, webhooks] =
           await Promise.all([
-          redis.hgetall(`attendance:buffer:${sessionId}`),
-          prisma.attendanceRecord.findMany({
-            where: { sessionId },
-            select: { userId: true, status: true },
-          }),
-          prisma.attendanceAttempt.groupBy({
-            by: ['result'],
-            where: { sessionId },
-            _count: { _all: true },
-          }),
-          prisma.attendanceSession.findUnique({
-            where: { id: sessionId },
-            select: { finalizedAt: true },
-          }),
-          prisma.webhookDelivery.findMany({
-            where: { sessionId },
-            select: { payload: true },
-          }),
-        ]);
+            redis.hgetall(`attendance:buffer:${sessionId}`),
+            prisma.attendanceRecord.findMany({
+              where: { sessionId },
+              select: { userId: true, status: true },
+            }),
+            prisma.attendanceAttempt.groupBy({
+              by: ['result'],
+              where: { sessionId },
+              _count: { _all: true },
+            }),
+            prisma.attendanceSession.findUnique({
+              where: { id: sessionId },
+              select: { finalizedAt: true },
+            }),
+            prisma.webhookDelivery.findMany({
+              where: { sessionId },
+              select: { payload: true },
+            }),
+          ]);
         const attemptResults: Record<string, number> = {};
         for (const group of attemptGroups) {
           attemptResults[group.result ?? 'null'] = group._count._all;
         }
         const webhookPayload = webhooks[0]?.payload as
-          | { data?: { records?: unknown[] } }
-          | undefined;
+          { data?: { records?: unknown[] } } | undefined;
         return {
           sessionId,
           expectedUsers,
@@ -155,20 +196,16 @@ async function main(): Promise<void> {
       (total, result) => total + result.webhookRecordCount,
       0,
     );
-    const expected = sessions.reduce(
-      (total, session) => total + session.expectedUsers,
-      0,
-    );
     if (
       pendingAttempts === 0 &&
       queuedAttempts === 0 &&
       persistedAttempts === expectedAttempts &&
       (phase !== 'after-flush' ||
         (bufferedCount === 0 &&
-          persistedCount === expected &&
+          persistedCount === expectedUsers &&
           finalizedSessionCount === sessions.length &&
           webhookDeliveryCount === sessions.length &&
-          webhookRecordCount === expected))
+          webhookRecordCount === expectedUsers))
     ) {
       break;
     }
@@ -214,13 +251,14 @@ async function main(): Promise<void> {
         ),
       ),
     ).size;
-  const expected = fixture.users.length;
   const counts = {
     sessionId: fixture.sessionId,
     sessionIds: sessions.map((session) => session.sessionId),
     phase,
     scenario,
     expected: expectedUsers,
+    expectedRequests,
+    expectedPresent,
     expectedAttempts,
     buffer: bufferRecords.length,
     bufferPresent: bufferRecords.filter((record) => record.status === 'present')
@@ -257,6 +295,11 @@ async function main(): Promise<void> {
     checkInDatabaseReads,
   };
   console.log(JSON.stringify(counts));
+  const reportPath = process.env.VERIFY_REPORT_PATH;
+  if (reportPath) {
+    mkdirSync(dirname(reportPath), { recursive: true });
+    writeFileSync(reportPath, `${JSON.stringify(counts, null, 2)}\n`);
+  }
 
   if (
     pendingAttempts !== 0 ||
@@ -281,9 +324,11 @@ async function main(): Promise<void> {
     (phase === 'after-flush' &&
       (finalizedSessionCount !== sessions.length ||
         webhookDeliveryCount !== sessions.length ||
-        webhookRecordCount !== expected))
+        webhookRecordCount !== expectedUsers))
   ) {
-    throw new Error('Integration finalization outbox does not match the roster');
+    throw new Error(
+      'Integration finalization outbox does not match the roster',
+    );
   }
 
   if (scenario === 'mixed') {
@@ -301,7 +346,9 @@ async function main(): Promise<void> {
       counts.auditLogs !== expectedAttempts * 2 ||
       counts.integrityChecks !== expectedUsers + rejectedUsers * 2
     ) {
-      throw new Error('Mixed scenario evidence counts do not match expectations');
+      throw new Error(
+        'Mixed scenario evidence counts do not match expectations',
+      );
     }
 
     if (phase === 'before-flush') {
@@ -339,15 +386,18 @@ async function main(): Promise<void> {
   if (scenario === 'standard' && phase === 'before-flush') {
     if (
       counts.buffer !== expectedUsers ||
-      counts.bufferPresent !== expectedUsers ||
+      counts.bufferPresent !== expectedPresent ||
+      counts.bufferAbsent !== expectedUsers - expectedPresent ||
       counts.postgres !== 0
     ) {
       throw new Error('Check-in result does not match the expected roster');
     }
-  } else if (scenario === 'standard' &&
+  } else if (
+    scenario === 'standard' &&
     (counts.buffer !== 0 ||
       counts.postgres !== expectedUsers ||
-      counts.postgresPresent !== expectedUsers)
+      counts.postgresPresent !== expectedPresent ||
+      counts.postgresAbsent !== expectedUsers - expectedPresent)
   ) {
     throw new Error(
       'PostgreSQL flush result does not match the expected roster',

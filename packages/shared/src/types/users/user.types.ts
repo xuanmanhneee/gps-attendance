@@ -18,6 +18,7 @@ export interface UserProfileResponse {
   programName?: string | null;
   cohort?: string | null;
   studyMode?: string | null;
+  workStartDate?: string | null;
 }
 
 export interface UpdateMyProfileRequest {
@@ -30,6 +31,7 @@ export interface UpdateMyProfileRequest {
   programName: string | null;
   cohort: string | null;
   studyMode: string | null;
+  workStartDate: string | null;
 }
 
 export type UserProfileDto = UserProfileResponse;

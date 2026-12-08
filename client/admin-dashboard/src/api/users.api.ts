@@ -1,10 +1,17 @@
-import type { UserProfileResponse } from '@gps-attendance/shared';
+import type {
+  UpdateMyProfileRequest,
+  UserProfileResponse,
+} from '@gps-attendance/shared';
 import { httpClient } from './http';
 import type { DirectoryUser } from '../types/tag';
 
 export const usersApi = {
   getMe() {
     return httpClient.get<UserProfileResponse>('/v0/users/me');
+  },
+
+  updateMe(request: UpdateMyProfileRequest) {
+    return httpClient.patch<UserProfileResponse>('/v0/users/me', request);
   },
 
   /**

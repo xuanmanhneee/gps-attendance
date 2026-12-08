@@ -72,10 +72,10 @@ services:
     environment: &backend_environment
       NODE_ENV: production
       PORT: 3000
-      DB_POOL_MAX: ${DB_POOL_MAX:-15}
+      DB_POOL_MAX: ${DB_POOL_API_MAX:-${DB_POOL_MAX:-2}}
       HTTP_BACKLOG: ${HTTP_BACKLOG:-4096}
       UV_THREADPOOL_SIZE: ${UV_THREADPOOL_SIZE:-64}
-      WORKER_SHARDS: ${WORKER_SHARDS:-1}
+      WORKER_SHARDS: ${WORKER_SHARDS:-2}
       APP_ROLE: api
       LOAD_TEST_MODE: 'false'
       DATABASE_URL: postgresql://${POSTGRES_USER:-gps_attendance}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-gps_attendance}?schema=public
@@ -116,6 +116,7 @@ services:
     environment:
       <<: *backend_environment
       APP_ROLE: worker
+      DB_POOL_MAX: ${DB_POOL_WORKER_MAX:-${DB_POOL_MAX:-3}}
     volumes:
       - ${ATTENDANCE_POLICY_FILE:-./server/attendance/config/attendance-policy.example.jsonc}:/run/config/attendance-policy.jsonc:ro
     depends_on:

@@ -110,7 +110,7 @@ Toast: `ToastContainer` góc trên phải, 3s.
 
 - Sidebar + tiêu đề “Danh sách phiên điểm danh”
 - Cards thống kê chuyên cần và danh sách sinh viên có attendance risk (khi có dữ liệu)
-- Nút tạo phiên → `CreateSessionModal` chọn lớp/ca học, xem roster active, kiểm tra Building/radius/GPS accuracy và thời gian
+- Nút tạo phiên → `CreateSessionModal` chọn lớp/ca học, xem roster active, chọn cohort/lớp hành chính bằng checkbox, kiểm tra Building/radius/GPS accuracy và thời gian
 - `useAttendanceSessions`: load / tạo / đóng / xóa
 - `SessionTable` nhận callbacks
 - Logout: `logout()` rồi `/login`
@@ -134,7 +134,7 @@ Lecturer: API `GET /v0/attendance-sessions` chỉ trả phiên mình tạo. Admi
 
 | File | Việc |
 |---|---|
-| `CreateSessionModal.tsx` | Chọn lớp/ca học và xem roster active; thời gian phiên; location/radius/accuracy lấy từ Building đã hiệu chuẩn |
+| `CreateSessionModal.tsx` | Chọn lớp/ca học, xem roster active và chọn cohort/lớp hành chính; chọn cohort sẽ thay roster học phần; location/radius/accuracy lấy từ Building đã hiệu chuẩn |
 | `SessionTable.tsx` | Nhóm phiên theo ngày, trạng thái, phân trang, xem chi tiết và xác nhận thao tác |
 | `DashboardSidebar.tsx` | Điều hướng phiên, Location Registry và (admin) lớp học phần; hiển thị user/role và logout |
 | `ConfirmModal.tsx` | Dialog xác nhận đóng/xóa |
@@ -171,6 +171,7 @@ Mọi request gắn Bearer nếu có token. Unwrap `ApiResponse` phía shared cl
 | `getAll` | `GET /v0/attendance-sessions` |
 | `getDetail(id)` | `GET /v0/attendance-sessions/:id/detail` |
 | `getTeachingSections`, `getSectionRoster` | Lớp được phân công và roster active |
+| `getParticipantCohorts` | Danh sách cohort/lớp hành chính của sinh viên |
 | `getAnalytics` | `GET /v0/attendance-sessions/analytics` |
 | `reviewAttempt` | `POST /v0/attendance-sessions/:id/attempts/:attemptId/review` |
 | `verifyLecturerLocation` | Gửi GPS evidence của giảng viên |

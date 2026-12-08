@@ -1,6 +1,6 @@
 param(
   [string]$Domain = $env:NGROK_DOMAIN,
-  [int]$Port = 3001
+  [int]$Port = 3000
 )
 
 $ErrorActionPreference = 'Stop'
@@ -125,8 +125,36 @@ if (-not $tunnel) {
 }
 
 $apiUrl = $tunnel.public_url.TrimEnd('/')
-Set-Content -Path $adminEnv -Value "VITE_API_BASE_URL=$apiUrl" -Encoding utf8
-Set-Content -Path $mobileEnv -Value "EXPO_PUBLIC_API_URL=$apiUrl" -Encoding utf8
+
+function Set-EnvValue {
+  param(
+    [string]$Path,
+    [string]$Name,
+    [string]$Value
+  )
+
+  $lines = if (Test-Path $Path) { @(Get-Content -Path $Path) } else { @() }
+  $pattern = '^\s*' + [regex]::Escape($Name) + '='
+  $updated = $false
+  $result = foreach ($line in $lines) {
+    if ($line -match $pattern) {
+      if (-not $updated) {
+        "$Name=$Value"
+        $updated = $true
+      }
+    } else {
+      $line
+    }
+  }
+  if (-not $updated) {
+    $result += "$Name=$Value"
+  }
+
+  Set-Content -Path $Path -Value $result -Encoding utf8
+}
+
+Set-EnvValue -Path $adminEnv -Name 'VITE_API_BASE_URL' -Value $apiUrl
+Set-EnvValue -Path $mobileEnv -Name 'EXPO_PUBLIC_API_URL' -Value $apiUrl
 
 Write-Host "API tunnel: $apiUrl"
 Write-Host 'Đã cập nhật client env. Khởi động lại dashboard/Expo để nạp URL mới.'

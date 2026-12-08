@@ -6,7 +6,8 @@ export interface Account {
   id: number;
   userId: number;
   username: string;
-  passwordHash: string;
+  passwordHash: string | null;
+  googleId: string | null;
   status: AccountStatus;
   createdAt: Date;
   updatedAt: Date;

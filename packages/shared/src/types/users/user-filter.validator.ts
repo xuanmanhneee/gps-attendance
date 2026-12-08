@@ -10,6 +10,10 @@ const isCodeList = (v: unknown): v is string[] =>
   Array.isArray(v) &&
   v.every((x) => typeof x === 'string' && x.trim().length > 0);
 
+const isStringList = (v: unknown): v is string[] =>
+  Array.isArray(v) &&
+  v.every((x) => typeof x === 'string' && x.trim().length > 0);
+
 const size = (v: unknown): number => (Array.isArray(v) ? v.length : 0);
 
 /**
@@ -22,7 +26,7 @@ export function isValidUserFilterCriteria(
 ): input is UserFilterCriteria {
   if (!isObject(input)) return false;
 
-  const { unitFilter, tagFilter, codeFilter } = input;
+  const { unitFilter, tagFilter, codeFilter, cohortFilter } = input;
   let hasCondition = false;
 
   for (const step of [unitFilter, tagFilter]) {
@@ -40,6 +44,19 @@ export function isValidUserFilterCriteria(
       if (list !== undefined && !isCodeList(list)) return false;
     }
     if (size(codeFilter.include) + size(codeFilter.exclude) > 0) {
+      hasCondition = true;
+    }
+  }
+
+  if (cohortFilter !== undefined) {
+    if (
+      !isObject(cohortFilter) ||
+      !isStringList(cohortFilter.include) ||
+      !isStringList(cohortFilter.exclude)
+    ) {
+      return false;
+    }
+    if (size(cohortFilter.include) + size(cohortFilter.exclude) > 0) {
       hasCondition = true;
     }
   }

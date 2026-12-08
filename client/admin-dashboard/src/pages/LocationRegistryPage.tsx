@@ -422,7 +422,7 @@ const LocationRegistryPage = () => {
           <div>
             <h2 className="text-lg font-semibold">Rooms → Buildings</h2>
             <p className="mt-1 text-sm text-slate-600">
-              Phòng chỉ liên kết với địa điểm loại BUILDING; dữ liệu phòng/thời khóa biểu cần nhập từ nguồn học vụ, không suy ra từ file tọa độ.
+              Nhãn phòng theo dạng mã tòa.1–10; tầng để trống nếu chưa có dữ liệu học vụ. Tòa INACTIVE vẫn lưu được phòng nhưng phòng mới sẽ ở trạng thái INACTIVE.
             </p>
           </div>
           {isAdmin && (
@@ -432,7 +432,7 @@ const LocationRegistryPage = () => {
               <input maxLength={30} value={roomFloor} onChange={(event) => setRoomFloor(event.target.value)} placeholder="Tầng (tùy chọn)" className="rounded border bg-white px-3 py-2 text-sm" />
               <select required value={roomBuildingId} onChange={(event) => setRoomBuildingId(Number(event.target.value))} className="rounded border bg-white px-3 py-2 text-sm">
                 <option value={0}>Chọn tòa BUILDING</option>
-                {buildings.filter((building) => building.type === 'BUILDING' && building.status === 'ACTIVE').map((building) => (
+                {buildings.filter((building) => building.type === 'BUILDING').map((building) => (
                   <option key={building.id} value={building.id}>{building.code} — {building.name}</option>
                 ))}
               </select>
@@ -449,7 +449,10 @@ const LocationRegistryPage = () => {
               <tbody className="divide-y divide-slate-100">
                 {rooms.map((room) => (
                   <tr key={room.id}>
-                    <td className="px-3 py-2"><strong>{room.code}</strong> · {room.name}</td>
+                    <td className="px-3 py-2">
+                      <strong>{room.code}</strong>
+                      {room.name !== room.code && <> · {room.name}</>}
+                    </td>
                     <td className="px-3 py-2">{room.floor ?? '—'}</td>
                     <td className="px-3 py-2">
                       {isAdmin ? (
@@ -460,7 +463,7 @@ const LocationRegistryPage = () => {
                           className="rounded border px-2 py-1 text-xs"
                         >
                           <option value={0}>Chưa liên kết</option>
-                          {buildings.filter((building) => building.type === 'BUILDING' && building.status === 'ACTIVE').map((building) => (
+                          {buildings.filter((building) => building.type === 'BUILDING').map((building) => (
                             <option key={building.id} value={building.id}>{building.code}</option>
                           ))}
                         </select>

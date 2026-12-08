@@ -23,12 +23,20 @@ export class UsersService {
     return this.userRepository.findByCode(code);
   }
 
+  async findAllByEmail(email: string): Promise<User[]> {
+    return this.userRepository.findAllByEmail(email);
+  }
+
   async findByAccountId(accountId: number): Promise<User | undefined> {
     return this.userRepository.findByAccountId(accountId);
   }
 
   findByUnitIds(unitIds: number[]): Promise<User[]> {
     return this.userRepository.findByUnitIds(unitIds);
+  }
+
+  findByCohorts(cohorts: string[]): Promise<User[]> {
+    return this.userRepository.findByCohorts(cohorts);
   }
 
   async findAll(): Promise<User[]> {

@@ -27,6 +27,30 @@ export class InMemoryAccountRepository implements IAccountRepository {
     return this.accounts.find((account) => account.userId === userId);
   }
 
+  findByGoogleId(googleId: string): Promise<Account | undefined> {
+    return Promise.resolve(
+      this.accounts.find((account) => account.googleId === googleId),
+    );
+  }
+
+  linkGoogleIdentity(userId: number, googleId: string): Promise<boolean> {
+    const account = this.accounts.find(
+      (candidate) => candidate.userId === userId,
+    );
+    if (!account || (account.googleId && account.googleId !== googleId)) {
+      return Promise.resolve(false);
+    }
+
+    const existing = this.accounts.find(
+      (candidate) =>
+        candidate.googleId === googleId && candidate.userId !== userId,
+    );
+    if (existing) return Promise.resolve(false);
+
+    account.googleId = googleId;
+    return Promise.resolve(true);
+  }
+
   async create(
     data: {
       userId: number;
@@ -40,6 +64,7 @@ export class InMemoryAccountRepository implements IAccountRepository {
     const account: Account = {
       id: this.accounts.length + 1,
       ...data,
+      googleId: null,
       status: 'active',
       createdAt: now,
       updatedAt: now,

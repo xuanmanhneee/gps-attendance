@@ -1,12 +1,36 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
-import { AttendanceSessionQueryService } from './attendance-session-query.service';
+import {
+  AttendanceSessionQueryService,
+  createRegisteredDeviceLookupBatches,
+} from './attendance-session-query.service';
 
 describe('AttendanceSessionQueryService', () => {
+  it('chunks registered-device lookups below PostgreSQL parameter limits', () => {
+    const attempts = Array.from({ length: 25_001 }, (_, index) => ({
+      userId: index + 1,
+      deviceId: `device-${index + 1}`,
+    }));
+
+    const batches = createRegisteredDeviceLookupBatches(attempts);
+
+    expect(batches).toHaveLength(2);
+    expect(
+      batches.map(({ userIds, deviceIds }) => [
+        userIds.length,
+        deviceIds.length,
+      ]),
+    ).toEqual([
+      [25_000, 25_000],
+      [1, 1],
+    ]);
+  });
+
   const makeService = (prisma: Record<string, any>) =>
     new AttendanceSessionQueryService(
       { findByIdForUser: jest.fn().mockResolvedValue({ id: 12 }) } as any,
@@ -283,7 +307,7 @@ describe('AttendanceSessionQueryService', () => {
     });
   });
 
-  it('imports existing student codes, reporting duplicates and unknown codes', async () => {
+  it('imports existing student codes and reports unknown codes', async () => {
     const tx = {
       classEnrollment: {
         findMany: jest
@@ -327,14 +351,13 @@ describe('AttendanceSessionQueryService', () => {
       'S001',
       ' S002 ',
       'UNKNOWN',
-      'S002',
     ]);
 
     expect(result).toEqual({
       importedCodes: ['S002'],
       alreadyEnrolledCodes: ['S001'],
       unknownCodes: ['UNKNOWN'],
-      duplicateCodes: ['S002'],
+      duplicateCodes: [],
       capacityExceededCodes: [],
       createdAccountCodes: [],
       usernameConflictCodes: [],
@@ -346,6 +369,34 @@ describe('AttendanceSessionQueryService', () => {
       update: { status: 'active' },
       create: { courseSectionId: 4, userId: 11, status: 'active' },
     });
+    expect(prisma.user.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          code: {
+            in: ['S001', 'S002', 'UNKNOWN'],
+            mode: 'insensitive',
+          },
+        },
+      }),
+    );
+  });
+
+  it('rejects duplicate student codes regardless of casing before importing', async () => {
+    const prisma = {
+      courseSection: {
+        findUnique: jest.fn().mockResolvedValue({ id: 4, capacity: 5 }),
+      },
+      user: { findMany: jest.fn() },
+      account: { findMany: jest.fn() },
+      $transaction: jest.fn(),
+    };
+    const service = makeService(prisma);
+
+    await expect(
+      service.importSectionRoster(4, [' sv001 ', 'SV001']),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.user.findMany).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('does not import students beyond section capacity', async () => {
@@ -464,6 +515,7 @@ describe('AttendanceSessionQueryService', () => {
         username: 'sv025',
         middleName: 'Nguyễn Văn',
         firstName: 'An',
+        email: 'an.nguyen@example.edu.vn',
         dateOfBirth: '2005-01-31',
         gender: 'Nam',
         cohort: 'CTK47B',
@@ -477,7 +529,7 @@ describe('AttendanceSessionQueryService', () => {
       code: 'SV025',
       role: 'participant',
       fullname: 'Nguyễn Văn An',
-      email: 'SV025@dlu.edu.vn',
+      email: 'an.nguyen@example.edu.vn',
       dateOfBirth: '2005-01-31',
       gender: 'Nam',
       cohort: 'CTK47B',
@@ -525,6 +577,7 @@ describe('AttendanceSessionQueryService', () => {
       expect.objectContaining({
         data: expect.objectContaining({
           account: { create: expect.objectContaining({ username: 'SV026' }) },
+          email: 'SV026@dlu.edu.vn',
         }),
       }),
     );
@@ -568,6 +621,7 @@ describe('AttendanceSessionQueryService', () => {
         username: 'sv026',
         middleName: 'Trần Văn',
         firstName: 'Bình',
+        email: 'binh.tran@example.edu.vn',
         dateOfBirth: '2004-07-31',
         gender: 'Nam',
         cohort: 'CTK47B',
@@ -581,7 +635,7 @@ describe('AttendanceSessionQueryService', () => {
         where: { id: 26 },
         data: expect.objectContaining({
           fullname: 'Trần Văn Bình',
-          email: 'SV026@dlu.edu.vn',
+          email: 'binh.tran@example.edu.vn',
           dateOfBirth: '2004-07-31',
           gender: 'Nam',
           cohort: 'CTK47B',

@@ -3,6 +3,7 @@ import {
   Alert,
   Image,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -12,6 +13,8 @@ import {
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import * as Google from 'expo-auth-session/providers/google';
+import * as WebBrowser from 'expo-web-browser';
 
 import { useAuth } from '../context/auth-context';
 import { Button } from '../components/ui/button';
@@ -20,10 +23,71 @@ import { CampusFooter } from '../components/campus-footer';
 import { COLORS } from '../constants/theme';
 
 const logoSource = require('../../assets/images/logo-dlu.png');
+const lecturerWebUrl =
+  process.env.EXPO_PUBLIC_LECTURER_WEB_URL?.trim() ||
+  'http://localhost:5173/dashboard';
+
+WebBrowser.maybeCompleteAuthSession();
+
+interface GoogleLoginButtonProps {
+  disabled: boolean;
+  onLogin: (idToken: string) => Promise<void>;
+}
+
+function GoogleLoginButton({ disabled, onLogin }: GoogleLoginButtonProps) {
+  const webClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
+  const [googleRequest, , promptGoogleAsync] = Google.useIdTokenAuthRequest({
+    clientId: webClientId,
+    webClientId,
+    androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID,
+    iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID,
+  });
+
+  const handlePress = async () => {
+    if (!googleRequest) return;
+
+    try {
+      const result = await promptGoogleAsync();
+      if (result.type !== 'success') return;
+
+      const idToken = result.params.id_token;
+      if (!idToken) {
+        throw new Error('Google không trả về ID token.');
+      }
+
+      await onLogin(idToken);
+    } catch (error) {
+      const message = error instanceof Error
+        ? error.message
+        : 'Không thể đăng nhập bằng Google.';
+      Alert.alert('Đăng nhập thất bại', message);
+    }
+  };
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: disabled || !googleRequest }}
+      style={[
+        styles.googleButton,
+        (disabled || !googleRequest) && styles.googleButtonDisabled,
+      ]}
+      disabled={disabled || !googleRequest}
+      onPress={handlePress}
+    >
+      <MaterialCommunityIcons
+        name="google"
+        size={20}
+        color={COLORS.primaryDark}
+      />
+      <Text style={styles.googleButtonText}>ĐĂNG NHẬP BẰNG GOOGLE</Text>
+    </Pressable>
+  );
+}
 
 export default function LoginScreen() {
   const router = useRouter();
-  const { login, isLoading } = useAuth();
+  const { login, googleLogin, isLoading } = useAuth();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [isLecturer, setIsLecturer] = useState(false);
@@ -33,6 +97,17 @@ export default function LoginScreen() {
   const [contentHeight, setContentHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [scrollbarHeight, setScrollbarHeight] = useState(0);
+  const googleClientConfigured = Platform.select({
+    web: Boolean(process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID),
+    ios: Boolean(process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID),
+    android: Boolean(process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID),
+    default: false,
+  }) ?? false;
+
+  const handleGoogleLogin = async (idToken: string) => {
+    await googleLogin(idToken, isLecturer, rememberMe);
+    router.replace('/(tabs)');
+  };
 
   const handleLogin = async () => {
     if (!username.trim() || !password) {
@@ -43,6 +118,19 @@ export default function LoginScreen() {
     try {
       await login(username.trim(), password, isLecturer, rememberMe);
       router.replace('/(tabs)');
+      if (isLecturer && Platform.OS !== 'web') {
+        try {
+          await Linking.openURL(lecturerWebUrl);
+        } catch (error) {
+          const message = error instanceof Error
+            ? error.message
+            : 'Không thể mở trang web.';
+          Alert.alert(
+            'Đăng nhập thành công',
+            `Không mở được dashboard tại ${lecturerWebUrl}. ${message}`,
+          );
+        }
+      }
     } catch (error) {
       const message = error instanceof Error
         ? error.message
@@ -123,10 +211,6 @@ export default function LoginScreen() {
                   <MaterialCommunityIcons name={rememberMe ? 'checkbox-marked' : 'checkbox-blank-outline'} size={20} color={COLORS.primary} />
                   <Text style={styles.checkText}>Ghi nhớ đăng nhập</Text>
                 </Pressable>
-                <Pressable style={styles.forgotRow}>
-                  <Text style={styles.forgot}>Quên mật khẩu?</Text>
-                  <MaterialCommunityIcons name="alert-circle-outline" size={16} color={COLORS.primary} />
-                </Pressable>
               </View>
             </View>
 
@@ -138,6 +222,38 @@ export default function LoginScreen() {
               style={styles.loginButton}
               icon={<MaterialCommunityIcons name="login-variant" size={19} color="#FFFFFF" />}
             />
+            <View style={styles.googleDivider}>
+              <View style={styles.googleDividerLine} />
+              <Text style={styles.googleDividerText}>HOẶC</Text>
+              <View style={styles.googleDividerLine} />
+            </View>
+            {googleClientConfigured ? (
+              <GoogleLoginButton
+                disabled={isLoading}
+                onLogin={handleGoogleLogin}
+              />
+            ) : (
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: true }}
+                  style={[styles.googleButton, styles.googleButtonDisabled]}
+                  disabled
+                >
+                  <MaterialCommunityIcons
+                    name="google"
+                    size={20}
+                    color={COLORS.primaryDark}
+                  />
+                  <Text style={styles.googleButtonText}>ĐĂNG NHẬP BẰNG GOOGLE</Text>
+                </Pressable>
+                <Text style={styles.googleUnavailable}>
+                  {Platform.OS === 'web'
+                    ? 'Google login chưa được cấu hình cho web.'
+                    : 'Bản Android/iOS cần OAuth Client ID riêng; Web Client ID chỉ dùng cho Expo Web.'}
+                </Text>
+              </>
+            )}
           </View>
         </ScrollView>
 
@@ -205,7 +321,24 @@ const styles = StyleSheet.create({
   checkText: { color: '#4A4A4A', fontSize: 12, flex: 0 },
   infoBox: { flexDirection: 'row', gap: 10, alignItems: 'center', backgroundColor: COLORS.primaryLight, borderRadius: 12, padding: 12, marginTop: 12 },
   infoText: { color: COLORS.primaryDark, fontSize: 12, lineHeight: 18, flex: 1 },
-  forgotRow: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 2 },
-  forgot: { color: COLORS.primary, fontSize: 12, fontWeight: '700' },
   loginButton: { backgroundColor: COLORS.primaryDark, borderRadius: 30, marginTop: 24, minHeight: 55, flexDirection: 'row', gap: 9 },
+  googleDivider: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 20 },
+  googleDividerLine: { flex: 1, height: 1, backgroundColor: '#DDE7E0' },
+  googleDividerText: { color: '#777777', fontSize: 11, fontWeight: '700' },
+  googleButton: {
+    minHeight: 50,
+    marginTop: 14,
+    paddingHorizontal: 16,
+    borderRadius: 25,
+    borderWidth: 1,
+    borderColor: '#C8D7CC',
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  googleButtonDisabled: { opacity: 0.55 },
+  googleButtonText: { color: COLORS.primaryDark, fontSize: 13, fontWeight: '700' },
+  googleUnavailable: { color: '#777777', fontSize: 11, marginTop: 8, textAlign: 'center' },
 });

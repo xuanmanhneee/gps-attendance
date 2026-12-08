@@ -11,6 +11,7 @@ const SessionDetailPage = lazy(() => import('./pages/SessionDetailPage'));
 const LocationRegistryPage = lazy(() => import('./pages/LocationRegistryPage'));
 const CourseSectionsPage = lazy(() => import('./pages/CourseSectionsPage'));
 const DevicesPage = lazy(() => import('./pages/DevicesPage'));
+const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 
 function PageLoadingState() {
   return (
@@ -79,6 +80,14 @@ function App() {
           element={
             <ProtectedRoute>
               <DevicesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/profile"
+          element={
+            <ProtectedRoute>
+              <ProfilePage />
             </ProtectedRoute>
           }
         />

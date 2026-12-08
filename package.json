@@ -22,6 +22,8 @@
     "build:admin": "pnpm build:shared && pnpm --filter @gps-attendance/admin-dashboard build",
     "seed:attendance": "pnpm --filter @gps-attendance/attendance exec prisma db seed",
     "build": "pnpm build:shared && pnpm --filter @gps-attendance/attendance build && pnpm --filter @gps-attendance/admin-dashboard build",
+    "perf:baseline": "node scripts/run-perf-baseline.mjs",
+    "perf:postgres-pool": "node scripts/run-pg-pool-benchmark.mjs",
     "clean:shared": "pnpm --filter @gps-attendance/shared clean",
     "clean:attendance": "pnpm --filter @gps-attendance/attendance clean",
     "clean:admin": "pnpm --filter @gps-attendance/admin-dashboard clean",
@@ -31,15 +33,5 @@
   "devDependencies": {
     "prettier": "^3.9.6",
     "rimraf": "^6.1.3"
-  },
-  "pnpm": {
-    "overrides": {
-      "jest": "29.7.0",
-      "jest-runtime": "29.7.0",
-      "jest-environment-node": "29.7.0",
-      "jest-mock": "29.7.0",
-      "@jest/environment": "29.7.0",
-      "@jest/types": "29.6.3"
-    }
   }
 }

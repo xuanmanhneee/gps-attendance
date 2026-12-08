@@ -1,6 +1,6 @@
 # Cụm kiểm thử hiệu năng cục bộ (Local Performance Stack)
 
-Stack này được cô lập hoàn toàn với `docker-compose.yml`: nó có dự án Compose riêng, các volume PostgreSQL/Redis riêng và image API riêng. PostgreSQL và Redis không mở cổng ra máy host; bộ cân bằng tải Nginx được gắn vào `127.0.0.1:3100`. Compose chạy 3 replica `backend-api` (`APP_ROLE=api`) và một `backend-worker` (`APP_ROLE=worker`); API không đăng ký interval nền và worker không mở HTTP listener.
+Stack này được cô lập hoàn toàn với `docker-compose.yml`: nó có dự án Compose riêng, các volume PostgreSQL/Redis riêng và image API riêng. PostgreSQL và Redis không mở cổng ra máy host; bộ cân bằng tải Nginx được gắn vào `127.0.0.1:3100`. Cấu hình baseline khởi chạy 3 replica `backend-api` (`APP_ROLE=api`) và 1 `backend-worker` (`APP_ROLE=worker`) qua `scripts/run-perf-baseline.mjs`; khi chạy Compose thủ công, số replica mặc định là 1 và cần truyền `--scale`. API không đăng ký interval nền. Worker chỉ mở endpoint metrics nội bộ tại cổng 3001 (`/metrics`), không mở các route API nghiệp vụ.
 
 #### Benchmark trên Linux native, load generator độc lập
 
@@ -53,9 +53,195 @@ done
 
 Event Loop utilization cao cùng p95/p99 delay tăng là dấu hiệu cần profile CPU/JSON/JWT trên API; utilization thấp nhưng HTTP latency cao hơn nhiều so với `server_request_ms` thì cần phân tích mạng, Nginx hoặc client/load-generator. Lưu kết quả k6, scrape metrics, `docker stats` và `docker compose ps` cùng nhau. Build/test không thay thế lượt đo Linux native.
 
-Các metrics gồm `attendance_attempt_queue_backlog`, `attendance_checkin_db_reads_total`, histogram thời gian flush PostgreSQL, HTTP latency theo route/status, outcome `VALID`/`REVIEW`/`REJECTED` và Event Loop. Mẫu scrape nằm ở `infra/monitoring/prometheus.yml`; Prometheus cần cùng Docker network với API hoặc thay target bằng địa chỉ có thể truy cập, còn dashboard có thể import từ `infra/monitoring/grafana-dashboard.json`. Khi scale API, scrape từng replica riêng để tránh chỉ đo một upstream.
+Các metrics gồm `attendance_attempt_queue_backlog`, `attendance_checkin_db_reads_total`, histogram thời gian flush PostgreSQL, HTTP latency theo route/status, outcome `VALID`/`REVIEW`/`REJECTED` và Event Loop. Mẫu scrape nằm ở `infra/monitoring/prometheus.yml`; Prometheus cần cùng Docker network với API và worker hoặc thay target bằng địa chỉ có thể truy cập, còn dashboard có thể import từ `infra/monitoring/grafana-dashboard.json`. Khi scale API, scrape từng replica riêng để tránh chỉ đo một upstream. Histogram `attendance_batch_flush_duration_seconds` được ghi trong worker nên cần scrape job `gps-attendance-worker`; nếu worker chưa xử lý attempt nào thì panel p95 chưa có observation.
 
-Worker hỗ trợ `WORKER_SHARDS` (mặc định `1`): attempt cùng phiên được đưa vào cùng shard theo `sessionId % WORKER_SHARDS`, với lock độc lập `attendance:attempts:worker-lock:{shard}`. Để tăng số shard, đặt cùng giá trị cho mọi API/worker và dừng toàn bộ tiến trình API/worker trước khi triển khai cấu hình mới; worker đầu tiên sẽ atomically tạo lại shard indexes từ global queue. Cấu hình `docker-compose.ha.yml` minh họa Redis master/replica/Sentinel; khi backend cùng Docker network, cấu hình Sentinel bằng `REDIS_SENTINELS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379` và `REDIS_MASTER_NAME=mymaster`. Compose HA là cấu hình tham khảo, cần kiểm thử failover và bảo mật mạng/secrets trước khi dùng staging hoặc production.
+Perf stack scrape mỗi replica API riêng theo DNS mỗi 2 giây để bắt cả burst ngắn. Các panel outcome và p95 handler hiển thị histogram/counter tích lũy từ lúc API khởi động; dùng cửa sổ thời gian Grafana để xem đoạn benchmark gần đây. p95 này là thời gian xử lý phía API, không phải end-to-end latency phía k6.
+
+Để xem biểu đồ trực tiếp trong lúc chạy benchmark Docker Desktop, khởi động Prometheus và Grafana cùng cụm:
+
+```bash
+docker compose -f docker-compose.perf.yml up -d prometheus grafana
+```
+
+Sau đó mở `http://127.0.0.1:3301`; tài khoản mặc định là `admin` / `admin`. Dashboard `GPS Attendance Operations` được tự nạp qua provisioning. Prometheus có UI tại `http://127.0.0.1:9090`.
+
+#### Quy trình baseline có thể tái lập
+
+Từ thư mục gốc repository, chạy:
+
+```powershell
+pnpm perf:baseline
+```
+
+Runner build API và k6 network-emulation image từ checkout hiện tại, dừng cụm
+perf hiện tại bằng `docker compose down --remove-orphans` (không xóa volume),
+rồi khởi động lại với 3 API và 1 worker. Trước khi phát tải, runner xác nhận
+trạng thái container, healthcheck của worker/API/database/Redis/load balancer,
+endpoint Prometheus/Grafana và các target scrape. Dùng
+`node scripts/run-perf-baseline.mjs --dry-run` để xem kế hoạch mà không khởi
+động container. `--compose=linux` chọn
+`docker-compose.perf.linux.yml`; runner Linux vẫn chạy k6 trong Docker trên cùng
+host, vì vậy bài nghiệm thu Linux với máy phát tải vật lý riêng vẫn cần chạy
+theo hướng dẫn Linux-native bên trên.
+
+Mỗi lượt tạo session/fixture mới và giữ nguyên Backpressure, rate limit cùng
+integrity checks. Kịch bản mặc định:
+
+| Giai đoạn               |       Tải | Thời gian | Số lượt |
+| ----------------------- | --------: | --------: | ------: |
+| Warm-up                 |  40 req/s |   20 giây |       1 |
+| Internal, không shaping | 150 req/s |   60 giây |       3 |
+| Network emulation       | 150 req/s |   60 giây |       3 |
+| Soak, không shaping     | 150 req/s |  300 giây |       3 |
+
+Mỗi lượt benchmark dùng fixture user đủ dư để tránh thiếu user ở iteration
+cuối. `verify-load.ts` nhận số phản hồi nghiệp vụ thành công và số check-in được k6 chấp nhận,
+đối chiếu với attempt/history/audit/integrity, roster attendance, duplicate,
+queue và dữ liệu sau flush. Runner chuyển lịch job flush về chạy ngay sau
+`before-flush` verification; tiện ích này chỉ cho phép `NODE_ENV=test`,
+`LOAD_TEST_MODE=true` và đúng database `gps_attendance_loadtest`.
+
+PostgreSQL perf bật `pg_stat_statements` qua `shared_preload_libraries`; SQL
+init tạo extension cho volume mới và runner tạo extension idempotent để hỗ trợ
+volume đã tồn tại. Thống kê được reset ở đầu mỗi lượt rồi lưu top query khi
+lượt kết thúc. Image k6 được cố định ở phiên bản `2.3.0`. Manifest ghi image
+ID/digest và giới hạn tài nguyên thực tế của từng container.
+
+Sau khi đối soát và flush từng lượt, runner chờ 20 giây mặc định để giảm tái
+sử dụng socket ngay sát ranh giới giữa các lượt. Có thể đặt
+`BASELINE_COOLDOWN_SECONDS` trong khoảng 15–30 giây. `rate.js` bật tái sử dụng
+kết nối HTTP; báo cáo tách lỗi HTTP ứng dụng/Backpressure `503` khỏi lỗi hạ
+tầng như `502`, EOF, connection reset, DNS lookup và timeout. Nếu có lỗi hạ
+tầng, run được đánh dấu `INVALID_INFRA_INTERRUPTED` và không tiếp tục profile
+tiếp theo.
+
+Để runner không treo vô hạn khi Docker Desktop giữ lại tiến trình k6, mỗi lệnh
+k6 có giới hạn thời gian bằng thời lượng profile cộng 120 giây (tối thiểu 180
+giây). Khi hết hạn, runner cố gắng dừng riêng container one-off của profile
+đó, ghi run là lỗi hạ tầng và vẫn giữ nguyên toàn bộ kết quả một phần. Lấy mẫu
+Docker stats và thu Compose logs cũng có timeout để lỗi daemon không chặn việc
+chốt trạng thái run.
+Lỗi thoáng qua khi lấy `docker stats` (EOF, 502, reset kết nối hoặc timeout)
+được retry tối đa 5 lần với backoff; nếu vẫn thất bại, lượt chạy vẫn bị đánh
+dấu lỗi hạ tầng.
+
+Fixture mở phiên đủ lâu cho thời lượng profile cộng 15 phút dự phòng để tránh
+phiên hết hạn nếu Docker Desktop khởi chạy load container chậm. Mỗi request k6
+có timeout 10 giây; timeout vẫn được tính là lỗi và làm lượt chạy không đạt,
+không bị bỏ qua hoặc quy thành phản hồi thành công.
+
+`prepare-load.ts` ghi metadata nhỏ riêng vào `load-meta.json`; `rate.js` chỉ
+parse metadata đó trong từng VU và parse danh sách user lớn đúng một lần trong
+`SharedArray`. Nhờ vậy soak fixture hàng chục nghìn user không bị giải mã lặp
+lại cho từng VU, nhưng mỗi iteration vẫn sử dụng user/token duy nhất.
+
+Prometheus dùng DNS service discovery để scrape từng IP replica của
+`backend-api` và `backend-worker` mỗi 2 giây. Sau warm-up, runner xác nhận
+`attendance_attempt_queue_backlog`, `attendance_http_request_duration_seconds`,
+`attendance_batch_flush_duration_seconds`, Event Loop delay và utilization có
+series từ đủ replica tương ứng; metrics pool PostgreSQL cũng được xác nhận từ
+từng replica. Pool metrics gồm tổng/idle connection, client đang chờ và
+histogram thời gian chờ cấp connection; thiếu target/series sẽ dừng baseline
+thay vì ghi báo cáo đạt giả.
+
+#### Ma trận pool PostgreSQL Giai đoạn 1
+
+Runtime dùng Prisma 7 với `@prisma/adapter-pg`; do adapter nhận trực tiếp
+`max`, tham số URL Prisma `connection_limit` không giới hạn pool runtime.
+`DB_POOL_MAX` được áp dụng riêng cho từng Prisma client. Hiện API và Worker có
+hai Prisma client/pool độc lập (`common` và `prisma`) nên ngân sách kết nối
+phải nhân đôi:
+
+```text
+2 * ((3 * PERF_DB_POOL_API_MAX) + (1 * PERF_DB_POOL_WORKER_MAX))
++ PERF_DB_POOL_TOOL_MAX + admin reserve < PostgreSQL max_connections
+```
+
+Chạy ma trận tuần tự ba cấu hình Small/Medium/Large, mỗi cấu hình warm-up và
+3 lượt internal 150 req/s × 60 giây, fixture/session riêng, flush và cooldown
+15 giây:
+
+```powershell
+pnpm perf:postgres-pool
+```
+
+Runner giữ 3 API / 1 Worker, dùng pool max API/Worker lần lượt 2/3, 4/6, 8/12
+trên mỗi Prisma client, giới hạn verifier/fixture tool ở 1, kiểm tra pool budget
+với `max_connections=100` và reserve 15. Cấu hình mặc định đã chốt theo tier
+Small: API 2, Worker 3, tổng ngân sách gồm tool và reserve là 34/100. Medium
+(API 4, Worker 6; 52/100) là mức rollback an toàn. Cấu hình baseline cũ 15/15
+cần 136/100 kết nối và không được dùng làm rollback. Mỗi run sẽ lưu k6 summaries, Prometheus
+pool-wait/flush metrics, `pg_stat_activity` time series, `pg_stat_statements`,
+Docker CPU/RAM và post-flush verifier trong `runs/<run-id>/`. Lượt đạt yêu cầu
+chọn mức nhỏ nhất không có lỗi/duplicates/backlog/lock wait/`too many clients`,
+không vượt CPU PostgreSQL baseline và đạt P95 dưới ngưỡng.
+
+Độ ổn định P95 được tính đạt khi relative spread <=20% **hoặc** absolute spread
+<=5 ms; ngưỡng tuyệt đối giúp tránh báo động giả khi độ trễ nền dưới 10 ms.
+File rollback ghi mức Medium (4/6) cùng phép tính ngân sách; cấu hình 15/15 từ
+baseline `20261207T062215418Z-22664` chỉ được lưu làm đối chiếu vì vượt
+`max_connections`.
+
+Từng run ID có thư mục riêng trong `.perf-results/<run-id>/`, gồm k6 JSON
+summary/log, báo cáo verify trước/sau flush, truy vấn Prometheus theo thời gian,
+top `pg_stat_statements`, `docker-stats.csv` mẫu mỗi 10 giây và Compose logs.
+`baseline-result.json`, `run-status.json`, `baseline-summary.md` và `.csv`
+được cập nhật sau từng lượt để giữ lại kết quả một phần khi runner bị ngắt.
+Summary tổng hợp sent/accepted, HTTP p95/lỗi/dropped,
+attempt, attendance, history, audit, duplicate và backlog. Kết quả không được
+xóa tự động; thư mục output đã được thêm vào `.gitignore`.
+Có thể tiếp tục một run có đủ warm-up và ba lượt internal/network hợp lệ bằng
+`node scripts/run-perf-baseline.mjs --continue-from=<run-id>`. Runner tạo run ID
+mới, sao chép hồ sơ các lượt PASS sang thư mục kết quả mới, chỉ chạy các lượt
+còn thiếu và ghi rõ nguồn/ca bị loại; run gốc không bị sửa. Thông số phải khớp
+với run nguồn (cooldown được lấy từ cấu hình nguồn), và mọi lỗi ổn định/đối
+soát vẫn được giữ trong gate tổng hợp.
+
+Hồ sơ nghiệm thu được đồng bộ vào `runs/<run-id>/` với `baseline-summary.md`,
+`baseline-summary.csv`, `k6/`, `metrics/`, `postgres/`, `verify/`, `logs/` và
+`config/`. Mỗi summary k6 phải có `http_req_duration` p50/p90/p95/p99. Gate chỉ
+cho phép chuyển giai đoạn khi đủ 10 summary và hậu kiểm, không có gián đoạn hạ
+tầng, mỗi lượt có `attempts = accepted`, `history = audit = 2 * attempts`,
+không có duplicate/backlog và độ trôi P95 tối đa 20% giữa ba lần lặp cùng profile.
+Có thể tái tạo thư mục hồ sơ từ kết quả đã lưu bằng
+`node scripts/run-perf-baseline.mjs --assemble=<run-id>`.
+
+Run `20261207T030401197Z-21084` đã được giữ nguyên làm bằng chứng và đánh dấu
+`INVALID_INFRA_INTERRUPTED` do Docker Desktop HTTP 502/EOF và DNS timeout; không
+dùng run này làm baseline hiệu năng.
+
+Có thể thay đổi thời lượng/tải bằng các biến môi trường sau; repetitions không
+được thấp hơn 3 và warm-up phải nằm trong phạm vi 30–50 req/s, 15–30 giây:
+
+| Biến                                                   |      Mặc định |
+| ------------------------------------------------------ | ------------: |
+| `BASELINE_API_REPLICAS` / `BASELINE_WORKER_REPLICAS`   |     `3` / `1` |
+| `BASELINE_LOAD_SESSIONS`                              |           `1` |
+| `BASELINE_REPETITIONS`                                 |           `3` |
+| `BASELINE_WARMUP_RATE` / `BASELINE_WARMUP_SECONDS`     |   `40` / `20` |
+| `BASELINE_INTERNAL_RATE` / `BASELINE_INTERNAL_SECONDS` |  `150` / `60` |
+| `BASELINE_NETWORK_RATE` / `BASELINE_NETWORK_SECONDS`   |  `150` / `60` |
+| `BASELINE_SOAK_RATE` / `BASELINE_SOAK_SECONDS`         | `150` / `300` |
+| `BASELINE_COOLDOWN_SECONDS`                            |          `20` |
+| `PERF_P95_MS`                                          |         `250` |
+
+Network shaping defaults to 50 ms delay and 10 ms jitter in each direction
+(approximately 100 ms RTT), with packet loss disabled. `NETWORK_DELAY_MS`,
+`NETWORK_JITTER_MS` and `NETWORK_LOSS_PERCENT` can override these settings.
+For worker-shard experiments, `BASELINE_LOAD_SESSIONS` sets the number of
+sessions prepared per run; each warm-up and measurement fixture must divide
+evenly across that count. Use the same session count for all compared shard
+settings so the shard distribution is the only workload-layout difference.
+Resource limits and pool size can be overridden with `PERF_API_CPUS`,
+`PERF_API_MEMORY`, `PERF_WORKER_CPUS`, `PERF_WORKER_MEMORY`, `PERF_DB_CPUS`,
+`PERF_DB_MEMORY`, `PERF_REDIS_CPUS`, `PERF_REDIS_MEMORY` and
+`PERF_DB_POOL_MAX`; the selected values and actual container limits are recorded
+in the run manifests.
+
+Mỗi lượt reset thống kê `pg_stat_statements`, không xóa dữ liệu trong volume
+perf. Không chạy nhiều baseline song song trên cùng stack/database.
+
+Worker hỗ trợ `WORKER_SHARDS` (perf stack mặc định `2`, chọn từ benchmark Giai đoạn 3 với 1 Worker): attempt cùng phiên được đưa vào cùng shard theo `sessionId % WORKER_SHARDS`, với lock độc lập `attendance:attempts:worker-lock:{shard}`. Để đổi số shard, đặt cùng giá trị cho mọi API/worker và dừng toàn bộ tiến trình API/worker trước khi triển khai cấu hình mới; worker đầu tiên sẽ atomically tạo lại shard indexes từ global queue. Cấu hình `docker-compose.ha.yml` minh họa Redis master/replica/Sentinel; khi backend cùng Docker network, cấu hình Sentinel bằng `REDIS_SENTINELS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379` và `REDIS_MASTER_NAME=mymaster`. Compose HA là cấu hình tham khảo, cần kiểm thử failover và bảo mật mạng/secrets trước khi dùng staging hoặc production.
 
 Chạy từ thư mục gốc của kho lưu trữ:
 
@@ -113,19 +299,19 @@ Kết quả burst cục bộ ngày 2026-12-02: 1.000 VU, 3 replica API (2 CPU / 
 
 Lượt đo dùng 1.000 VU, 3 replica API (2 CPU / 1 GB mỗi replica), PostgreSQL (1,5 CPU / 1.536 MB), Redis (1 CPU / 512 MB), review window 10 giây. Fixture cuối có thời lượng phiên 3 phút để còn đủ cửa sổ xác minh trước và sau flush; tải check-in vẫn giữ nguyên 1.000 VU.
 
-| Chỉ số | Express baseline | Fastify + Pipeline | Thay đổi |
-|---|---:|---:|---:|
-| `server_request_ms` p50 | 29,87 ms | 31,27 ms | +4,7% |
-| `server_request_ms` p95 | 117,18 ms | 98,21 ms | -16,2% |
-| HTTP phía k6 p95 | 1,64 s | 1,97 s | +20,1% |
-| Check-in HTTP lỗi | 0% | 0% (0/1.000) | Không đổi |
+| Chỉ số                  | Express baseline | Fastify + Pipeline |  Thay đổi |
+| ----------------------- | ---------------: | -----------------: | --------: |
+| `server_request_ms` p50 |         29,87 ms |           31,27 ms |     +4,7% |
+| `server_request_ms` p95 |        117,18 ms |           98,21 ms |    -16,2% |
+| HTTP phía k6 p95        |           1,64 s |             1,97 s |    +20,1% |
+| Check-in HTTP lỗi       |               0% |       0% (0/1.000) | Không đổi |
 
 `server_request_ms` p95 giảm so với Express nhưng vẫn cao hơn mục tiêu 60–75 ms; ngưỡng k6 `p(95)<50` cũng không đạt vì `http_req_duration` p95 là 1,97 giây. Toàn bộ 1.000 check-in và các kiểm tra chức năng đều thành công. CPU cao nhất được lấy mẫu bằng `docker stats` trong lượt burst: backend-1 **14,39%** / **278,8 MiB**, backend-2 **13,75%** / **218,2 MiB**, backend-3 **129,51%** / **265 MiB**. Phần trăm CPU của Docker tính theo một lõi; mức cao nhất tương đương khoảng 1,30 lõi, tức 65% giới hạn 2 CPU. Không có số đo CPU Express tương đương được lưu nên chưa thể kết luận tỷ lệ giảm CPU.
 
-| Pha xác minh | Buffer Redis | PostgreSQL | Attempt đã lưu | Pending / queued | Finalized / webhook | DB reads từ check-in | Bản ghi trùng |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `before-flush` | 1.000 present | 0 | 1.000 | 0 / 0 | 0 / 0 | 0 | 0 |
-| `after-flush` | 0 | 1.000 present | 1.000 | 0 / 0 | 1 / 1 (1.000 dòng webhook) | 0 | 0 |
+| Pha xác minh   |  Buffer Redis |    PostgreSQL | Attempt đã lưu | Pending / queued |        Finalized / webhook | DB reads từ check-in | Bản ghi trùng |
+| -------------- | ------------: | ------------: | -------------: | ---------------: | -------------------------: | -------------------: | ------------: |
+| `before-flush` | 1.000 present |             0 |          1.000 |            0 / 0 |                      0 / 0 |                    0 |             0 |
+| `after-flush`  |             0 | 1.000 present |          1.000 |            0 / 0 | 1 / 1 (1.000 dòng webhook) |                    0 |             0 |
 
 `verify-load.ts` xác nhận integrity và Zero-DB ở cả hai pha; k6 không có lỗi HTTP nhưng không đạt ngưỡng latency.
 
@@ -133,24 +319,24 @@ Lượt đo dùng 1.000 VU, 3 replica API (2 CPU / 1 GB mỗi replica), PostgreS
 
 Stack dùng 3 replica API (`APP_ROLE=api`, 2 CPU / 1 GB mỗi replica), một worker (`APP_ROLE=worker`, 2 CPU / 1 GB), PostgreSQL (1,5 CPU / 1.536 MB), Redis (1 CPU / 512 MB) và review window 10 giây. Cùng stack được dùng để gửi 100 request warm-up (fixture 100 users), sau đó nạp lại fixture 1.000 users mà không restart API, rồi chạy `burst.js` 1.000 VU.
 
-| Chỉ số | Warm-up (100 request) | Burst (1.000 VU) |
-|---|---:|---:|
-| `server_request_ms` p50 | 33,43 ms | 126,62 ms |
-| `server_request_ms` p95 | 43,23 ms | 401,92 ms |
-| `server_handler_ms` p95 | 39 ms | 359,3 ms |
-| HTTP phía k6 p50 | 112,53 ms | 2,26 s |
-| HTTP phía k6 p95 | 168,32 ms | 4,60 s |
-| HTTP errors | 0% (0/100) | 0% (0/1.000) |
-| Functional checks | 300/300 | 3.000/3.000 |
+| Chỉ số                  | Warm-up (100 request) | Burst (1.000 VU) |
+| ----------------------- | --------------------: | ---------------: |
+| `server_request_ms` p50 |              33,43 ms |        126,62 ms |
+| `server_request_ms` p95 |              43,23 ms |        401,92 ms |
+| `server_handler_ms` p95 |                 39 ms |         359,3 ms |
+| HTTP phía k6 p50        |             112,53 ms |           2,26 s |
+| HTTP phía k6 p95        |             168,32 ms |           4,60 s |
+| HTTP errors             |            0% (0/100) |     0% (0/1.000) |
+| Functional checks       |               300/300 |      3.000/3.000 |
 
 Warm-up chạy thành công, nhưng kết quả burst **không ổn định/không đạt SLA**: `server_request_ms` p95 401,92 ms (mục tiêu `<60 ms`) và HTTP p95 4,60 giây; k6 thoát mã 99 vì ngưỡng `http_req_duration p95 < 50 ms` bị vượt. So với lượt Phase 1 trước đó (p95 nội bộ 134,38 ms, HTTP p95 2,46 giây), lần warm-up này xấu hơn rõ rệt. Không được dùng kết quả warm-up 100 request để đại diện cho tải 1.000 VU.
 
 Lấy mẫu `docker stats` trong lượt burst (CPU% tính theo một lõi): API-1 đạt đỉnh **168,07% / 236,8 MiB**, API-2 **113,19% / 236,7 MiB**, API-3 **120,18% / 216,1 MiB**; worker **101,19% / 267,4 MiB**. Không có số đo Express CPU cùng điều kiện để tính phần trăm giảm.
 
-| Pha xác minh | Buffer Redis | PostgreSQL | Attempt đã lưu | Pending / queued | Finalized / webhook | DB reads từ check-in | Bản ghi trùng |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `before-flush` | 1.000 present | 0 | 1.000 | 0 / 0 | 0 / 0 | 0 | 0 |
-| `after-flush` | 0 | 1.000 present | 1.000 | 0 / 0 | 1 / 1 (1.000 dòng webhook) | 0 | 0 |
+| Pha xác minh   |  Buffer Redis |    PostgreSQL | Attempt đã lưu | Pending / queued |        Finalized / webhook | DB reads từ check-in | Bản ghi trùng |
+| -------------- | ------------: | ------------: | -------------: | ---------------: | -------------------------: | -------------------: | ------------: |
+| `before-flush` | 1.000 present |             0 |          1.000 |            0 / 0 |                      0 / 0 |                    0 |             0 |
+| `after-flush`  |             0 | 1.000 present |          1.000 |            0 / 0 | 1 / 1 (1.000 dòng webhook) |                    0 |             0 |
 
 Integrity và Zero-DB đạt đủ hai pha. Cần tiếp tục tối ưu hot path/worker và chạy lại đối chứng với baseline CPU được đo cùng máy, cùng resource limits trước khi nghiệm thu mục tiêu latency hoặc mức giảm CPU.
 
@@ -190,14 +376,16 @@ The current data model stores `REVIEW` on `AttendanceAttempt`, not `AttendanceRe
 
 ### Chọn các bài kiểm thử k6
 
-| Tệp | Mục tiêu |
-|---|---|
-| `burst.js` / `check-in.js` | Gửi một check-in đồng thời trên mỗi VU |
-| `rate.js` | Duy trì arrival rate cố định; cần đủ user duy nhất cho toàn bộ iteration |
-| `check-in-race.js` | Kiểm tra hai user dùng chung device và hai request cùng user |
-| `read.js` | Đo API đọc session bằng token organizer |
-| `roster.js` | Đo live snapshot và xác nhận đủ số dòng roster trong Redis |
-| `check-in-mixed.js` | Dual-Anchor, VALID/REVIEW/REJECTED, retry storm và duyệt REVIEW |
+| Tệp                        | Mục tiêu                                                                          |
+| -------------------------- | --------------------------------------------------------------------------------- |
+| `burst.js` / `check-in.js` | Gửi một check-in đồng thời trên mỗi VU                                            |
+| `rate.js`                  | Duy trì arrival rate cố định; cần đủ user duy nhất cho toàn bộ iteration          |
+| `load-mobile-network`      | Chạy k6 qua network emulation hai chiều (delay/jitter/loss) trong container riêng |
+| `check-in-race.js`         | Kiểm tra hai user dùng chung device và hai request cùng user                      |
+| `read.js`                  | Đo API đọc session bằng token organizer                                           |
+| `read-detail.js`           | Đo endpoint chi tiết session, gồm attempts và history theo session                |
+| `roster.js`                | Đo live snapshot và xác nhận đủ số dòng roster trong Redis                        |
+| `check-in-mixed.js`        | Dual-Anchor, VALID/REVIEW/REJECTED, retry storm và duyệt REVIEW                   |
 
 Ví dụ chạy các bài đọc/rate; `--entrypoint k6` chọn tệp mà không cần đổi compose:
 
@@ -212,6 +400,26 @@ docker compose -f docker-compose.perf.yml run --rm --no-deps `
   -e ROSTER_VUS=5 -e LOAD_DURATION=30s `
   --entrypoint k6 load run /scripts/roster.js
 ```
+
+Để mô phỏng RTT khoảng 100 ms ngay trên Docker Desktop, dùng runner riêng
+`load-mobile-network`. Runner áp dụng `tc netem` trên cả chiều gửi và nhận của
+container k6; mặc định delay 50 ms mỗi chiều, jitter 10 ms mỗi chiều và không
+thêm mất gói. Có thể đặt `NETWORK_LOSS_PERCENT` lớn hơn 0 nếu cần kiểm tra riêng
+độ chịu lỗi khi mất gói. Thay đổi các mức bằng `NETWORK_DELAY_MS`,
+`NETWORK_JITTER_MS` và `NETWORK_LOSS_PERCENT`. Chỉ container k6 bị giới hạn
+mạng; API, Redis và PostgreSQL không bị shaping:
+
+```powershell
+docker compose -f docker-compose.perf.yml build load-mobile-network
+docker compose -f docker-compose.perf.yml run --rm `
+  -e LOAD_USERS=12100 -e LOAD_SESSIONS=1 prepare
+docker compose -f docker-compose.perf.yml up -d --scale backend-api=3 backend-api backend-worker load-balancer
+docker compose -f docker-compose.perf.yml run --rm --no-deps `
+  -e RATE_PER_SEC=200 -e RATE_DURATION_SECONDS=60 -e P95_MS=500 `
+  load-mobile-network
+```
+
+Mỗi lượt cần fixture mới, đủ user duy nhất cho toàn bộ iteration. Kịch bản có thể trả exit code khác 0 khi vượt threshold; vẫn lưu summary k6 để ghi nhận P95, lỗi HTTP và `dropped_iterations`. Đây là mô phỏng transport ở phía load generator, không thay thế phép đo bằng điện thoại trên Wi-Fi/4G thật.
 
 Sau khi flush, `verify-load.ts` xác nhận mỗi phiên tích hợp có đúng một outbox delivery và webhook payload chứa toàn bộ roster. Việc webhook thực sự tới đích và HMAC được kiểm chứng bằng unit test của `WebhookOutboxWorker`; fixture perf không gửi request ra ngoài máy.
 
@@ -259,7 +467,7 @@ docker compose -f docker-compose.perf.yml up -d --scale backend-api=3 backend-ap
 docker compose -f docker-compose.perf.yml run --rm --no-deps --entrypoint k6 load run /scripts/check-in-race.js
 ```
 
-Tài nguyên mặc định là 2 CPU / 2 GB cho mỗi container API, 2 CPU / 2 GB cho PostgreSQL, và 1 CPU / 512 MB cho Redis. Có thể ghi đè bằng các biến môi trường: `PERF_API_CPUS`, `PERF_API_MEMORY`, `PERF_DB_CPUS`, `PERF_DB_MEMORY`, `PERF_REDIS_CPUS` và `PERF_REDIS_MEMORY`. Mỗi instance API mặc định có một pool kết nối PostgreSQL tối đa 15 kết nối; có thể ghi đè bằng `PERF_DB_POOL_MAX` nhưng cần đảm bảo tổng số kết nối trên tất cả replica API và các client khác không vượt quá giới hạn kết nối cấu hình của PostgreSQL.
+Tài nguyên mặc định là 2 CPU / 2 GB cho mỗi container API, 2 CPU / 2 GB cho PostgreSQL, và 1 CPU / 512 MB cho Redis. Có thể ghi đè bằng các biến môi trường: `PERF_API_CPUS`, `PERF_API_MEMORY`, `PERF_DB_CPUS`, `PERF_DB_MEMORY`, `PERF_REDIS_CPUS` và `PERF_REDIS_MEMORY`. Pool mặc định đã chốt là API 2 / Worker 3 cho mỗi Prisma client; ngân sách tính cả 3 API, 1 Worker, tool pool 1 và admin reserve 15 là 34/100. `DB_POOL_MAX` là giới hạn cho mỗi Prisma client pool; API/Worker hiện mở hai pool độc lập mỗi tiến trình. Dùng `PERF_DB_POOL_API_MAX` và `PERF_DB_POOL_WORKER_MAX` để đặt riêng theo loại tiến trình (hoặc `PERF_DB_POOL_MAX` làm giá trị tương thích cũ), rồi tính tổng với mọi replica và các client ngoài ứng dụng để không vượt `max_connections`.
 
 Runtime Node.js nhận `UV_THREADPOOL_SIZE=64` theo mặc định trong perf compose để kiểm thử cấu hình được yêu cầu; biến này có thể ghi đè. Đây chưa phải bằng chứng rằng libuv thread pool là nút thắt hoặc giá trị 64 cải thiện p95; hãy so sánh cùng tải và cùng tài nguyên trước khi chọn cấu hình production.
 
@@ -273,17 +481,50 @@ API hiệu năng cô lập này kích hoạt tính năng bỏ qua giới hạn t
 
 Đã chạy `rate.js` theo mô hình constant-arrival-rate trên Docker Desktop, build lại API image từ source hiện tại trước khi đo. Host Docker báo 12 CPU và 7,6 GiB RAM. Mỗi lượt dùng 3 API replica (mỗi replica giới hạn 1,5 CPU / 1 GiB), một worker (1,5 CPU / 1 GiB), PostgreSQL (1,5 CPU / 1 GiB), Redis (0,5 CPU / 512 MiB); k6 chạy trên cùng Docker Desktop host. Mỗi lượt dùng fixture/session mới và một tài khoản riêng cho mỗi check-in.
 
-| Tải mục tiêu | Thời gian | Kết quả thực tế | HTTP p95 | HTTP lỗi / dropped iterations | Backlog quan sát | Kết luận |
-|---:|---:|---:|---:|---:|---:|---|
-| 150 req/s | 30 giây | 4.503 check-in, 150,02 req/s | 11,28 ms | 0 / 0 | Tối đa 50 | Đạt |
-| 175 req/s | 60 giây | 10.501 check-in, 175,02 req/s | 24,85 ms | 0 / 0 | Tối đa 130, sau đó về 0 | Đạt bài 60 giây |
-| 200 req/s | 30 giây, lần 1 | 6.001 iteration, 200,0 req/s | 206,99 ms | 38 lỗi (0,63%) / 0 | Tối đa 1.602 ở các mẫu | Không đạt lỗi bằng 0 |
-| 200 req/s | 60 giây | 12.001 check-in, 199,67 req/s | 177,46 ms | 0 / 0 | Tối đa 1.347 ở các mẫu, sau đó giảm | Đạt lượt đo này, nhưng p95 gần ngưỡng 250 ms |
-| 250 req/s | 30 giây | 7.008 iteration, 233,50 req/s | 1,67 giây | 15,75% / 492 | Có mẫu vượt ngưỡng backpressure: 2.199 | Quá tải; không đạt |
+| Tải mục tiêu |      Thời gian |               Kết quả thực tế |  HTTP p95 | HTTP lỗi / dropped iterations |                       Backlog quan sát | Kết luận                                     |
+| -----------: | -------------: | ----------------------------: | --------: | ----------------------------: | -------------------------------------: | -------------------------------------------- |
+|    150 req/s |        30 giây |  4.503 check-in, 150,02 req/s |  11,28 ms |                         0 / 0 |                              Tối đa 50 | Đạt                                          |
+|    175 req/s |        60 giây | 10.501 check-in, 175,02 req/s |  24,85 ms |                         0 / 0 |                Tối đa 130, sau đó về 0 | Đạt bài 60 giây                              |
+|    200 req/s | 30 giây, lần 1 |  6.001 iteration, 200,0 req/s | 206,99 ms |            38 lỗi (0,63%) / 0 |                 Tối đa 1.602 ở các mẫu | Không đạt lỗi bằng 0                         |
+|    200 req/s |        60 giây | 12.001 check-in, 199,67 req/s | 177,46 ms |                         0 / 0 |    Tối đa 1.347 ở các mẫu, sau đó giảm | Đạt lượt đo này, nhưng p95 gần ngưỡng 250 ms |
+|    250 req/s |        30 giây | 7.008 iteration, 233,50 req/s | 1,67 giây |                  15,75% / 492 | Có mẫu vượt ngưỡng backpressure: 2.199 | Quá tải; không đạt                           |
 
 Một lần lặp 200 req/s trong 30 giây khác đạt 0 lỗi với p95 13,43 ms, nên kết quả ở mức này còn biến thiên đáng kể. Mẫu đo này chứng minh **175 check-in/giây trong 60 giây** trên cấu hình local nêu trên; 200 req/s đã đạt một lượt 60 giây nhưng chưa đủ lặp lại để gọi là giới hạn vận hành an toàn. Mức 250 req/s không đạt. Để lập kế hoạch pilot, nên giữ mục tiêu không quá **150 req/s** cho tới khi lặp bài 200 req/s nhiều lần trong 5–10 phút trên Linux native với máy phát tải riêng.
 
-Sau lượt 200 req/s trong 60 giây: 12.001 attempt đã ghi nhận cho 12.001 user khác nhau; có 24.002 history events, 24.002 audit logs và 12.001 device-integrity checks. Redis attempt queue về 0, bộ đếm check-in DB fallback bằng 0; roster có 12.100 người, trong đó 99 người không gửi request nên vẫn chưa điểm danh. Các số này xác nhận tính toàn vẹn cho lượt thử, không phải benchmark attestation phần cứng thật hoặc mạng di động.
+#### Kiểm thử mạng mô phỏng trên image source hiện tại
+
+Đã build lại image `gps-attendance-perf-api:local` từ source checkout trước khi
+chạy bài này. Sau mỗi lần `prepare`, cần khôi phục ba API replica bằng lệnh
+`up --scale backend-api=3`; nếu không, Compose có thể chạy lại với một replica.
+Stack được đo có 3 API (mỗi replica 2 CPU/2 GiB), worker 2 CPU/2 GiB,
+PostgreSQL 2 CPU/2 GiB và Redis 1 CPU/512 MiB.
+
+Profile `network-load` chỉ shape network namespace của k6: delay 50 ms, jitter
+10 ms và packet loss 0,25% cho mỗi chiều (xấp xỉ RTT 100 ms, jitter tổng 20 ms,
+loss tổng khoảng 0,5%). Packet loss được xử lý ở tầng transport; TCP có thể
+retransmit nên tỷ lệ HTTP lỗi không nhất thiết tăng tương ứng với tỷ lệ mất gói.
+Đây là phép mô phỏng mạng, không thay thế thử nghiệm trên Wi-Fi/4G vật lý.
+
+| Profile                   | Tải mục tiêu | Thời gian | Check-in request k6 |  HTTP p95 | HTTP lỗi / dropped iterations |
+| ------------------------- | -----------: | --------: | ------------------: | --------: | ----------------------------: |
+| Không shaping (đối chứng) |    200 req/s |   60 giây |              12.001 |   8,74 ms |                         0 / 0 |
+| Không shaping (đối chứng) |    250 req/s |   30 giây |               7.501 |  31,40 ms |                         0 / 0 |
+| RTT ~100 ms               |    150 req/s |   30 giây |               4.501 | 117,73 ms |                         0 / 0 |
+| RTT ~100 ms               |    175 req/s |   60 giây |              10.501 | 117,66 ms |                         0 / 0 |
+| RTT ~100 ms               |    200 req/s |   30 giây |               6.001 | 118,37 ms |                         0 / 0 |
+| RTT ~100 ms               |    200 req/s |   60 giây |              12.001 | 118,74 ms |                         0 / 0 |
+| RTT ~100 ms               |    250 req/s |   30 giây |               7.500 | 118,61 ms |                         0 / 0 |
+
+Cả năm lượt có shaping đều đạt threshold `HTTP p95 < 250 ms`, không có HTTP
+error, dropped iteration hoặc check thất bại. Với 200 req/s trong 60 giây,
+HTTP p95 tăng khoảng 110 ms so với lượt đối chứng cùng cấu hình. Lượt 250
+req/s cũ trong bảng ngày 2026-12-04 từng quá tải; số liệu mới khác do được đo
+lại sau khi build image hiện tại và khôi phục rõ ràng 3 API replica, nên không
+được gộp thành một lượt so sánh trực tiếp. Kết quả mới chỉ xác nhận 250 req/s
+trong 30 giây ở cấu hình local nêu trên; chưa xác định giới hạn tối đa hay SLA
+production.
+
+Đối soát của lượt 200 req/s trong 60 giây ngày 2026-12-04 ghi nhận 12.001 attempt cho 12.001 user khác nhau; có 24.002 history events, 24.002 audit logs và 12.001 device-integrity checks. Redis attempt queue về 0, bộ đếm check-in DB fallback bằng 0; roster có 12.100 người, trong đó 99 người không gửi request nên vẫn chưa điểm danh. Đây là kết quả lượt lịch sử đó, không phải đối soát PostgreSQL của các lượt mô phỏng mạng mới hoặc benchmark attestation phần cứng thật.
 
 Ngưỡng của `rate.js` hiện yêu cầu ít nhất số iteration đã lên lịch và `dropped_iterations=0`, vì k6 có thể hoàn tất thêm một iteration tại biên thời gian. Chạy trên máy phát tải cùng host với Docker Desktop có thể làm thay đổi latency; các số này không phải SLA hoặc công suất production.
 

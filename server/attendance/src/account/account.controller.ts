@@ -22,11 +22,17 @@ import { RolesGuard } from '#auth/guards/roles.guard';
 import { Roles } from '#auth/decorators/roles.decorator';
 
 // Response trả ra ngoài KHÔNG bao giờ chứa passwordHash
-type SafeAccount = Omit<Account, 'passwordHash'>;
+type SafeAccount = Omit<Account, 'passwordHash' | 'googleId'>;
 
 function toSafeAccount(account: Account): SafeAccount {
-  const { passwordHash, ...safe } = account;
-  return safe;
+  return {
+    id: account.id,
+    userId: account.userId,
+    username: account.username,
+    status: account.status,
+    createdAt: account.createdAt,
+    updatedAt: account.updatedAt,
+  };
 }
 
 @Controller('v0/accounts')

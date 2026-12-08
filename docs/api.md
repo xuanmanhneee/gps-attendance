@@ -51,13 +51,17 @@ Các endpoint trả `void` hiện chỉ có field `success` sau khi serialize.
 | `GET`   | `/v0/attendance-sessions/created-by-me`         | JWT, `organizer`              | Không có                         | `AttendanceSessionResponse[]`              |
 | `GET`   | `/v0/attendance-sessions/created-by?userId=:id` | JWT, `admin`                  | Query `userId`                   | `AttendanceSessionResponse[]`              |
 | `GET`   | `/v0/attendance-sessions/me`                    | JWT                           | Không có                         | `MyAttendanceSessionResponse[]`            |
+| `GET`   | `/v0/attendance-sessions/student-cohorts`       | JWT, `organizer` hoặc `admin` | Không có                         | Danh sách cohort/lớp hành chính            |
 | `GET`   | `/v0/attendance-sessions/:id`                   | JWT, `admin` hoặc `organizer` | Không có                         | `AttendanceSessionDetailResponse`          |
 | `GET`   | `/v0/attendance-sessions/:id/criteria`          | JWT, organizer tạo phiên      | Không có                         | `{ criteria: UserFilterCriteria \| null }` |
 
-`participantCriteria` phải chứa ít nhất một điều kiện trong `unitFilter`,
-`tagFilter` hoặc `codeFilter`. Include của các filter được hợp, sau đó áp dụng
-exclude. Khi phiên đang mở chỉ được sửa `closeAt`; sau khi roster được khởi tạo
-thì không được sửa criteria.
+`participantCriteria` có thể lọc theo `unitFilter`, `tagFilter`, `codeFilter`
+hoặc `cohortFilter`. Khi `cohortFilter.include` có lớp được chọn, tập sinh viên
+của các lớp hành chính đó thay thế roster lớp học phần; các điều kiện include
+khác được cộng thêm và exclude được áp dụng sau cùng. Nếu không chọn cohort,
+roster active của lớp học phần vẫn là nguồn mặc định. Cohort lấy từ trường
+`User.cohort` (cột “Lớp” khi nhập roster). Khi phiên đang mở chỉ được sửa
+`closeAt`; sau khi roster được khởi tạo thì không được sửa criteria.
 
 ## Check-in
 

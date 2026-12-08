@@ -46,6 +46,42 @@ export class PrismaAccountRepository implements IAccountRepository {
     return account ?? undefined;
   }
 
+  async findByGoogleId(
+    googleId: string,
+    ctx?: ITransactionContext,
+  ): Promise<Account | undefined> {
+    const account = await this.client(ctx).account.findUnique({
+      where: { googleId },
+    });
+
+    return account ?? undefined;
+  }
+
+  async linkGoogleIdentity(userId: number, googleId: string): Promise<boolean> {
+    try {
+      const result = await this.prisma.account.updateMany({
+        where: { userId, googleId: null },
+        data: { googleId },
+      });
+
+      if (result.count > 0) return true;
+
+      const account = await this.findByUserId(userId);
+      return account?.googleId === googleId;
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.name === 'PrismaClientKnownRequestError' &&
+        'code' in error &&
+        error.code === 'P2002'
+      ) {
+        return false;
+      }
+
+      throw error;
+    }
+  }
+
   async create(
     data: CreateAccountInput,
     ctx?: ITransactionContext,

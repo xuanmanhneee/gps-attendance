@@ -6,10 +6,10 @@ x-api-environment: &api_environment
   REDIS_PORT: '6379'
   JWT_SECRET: '${PERF_JWT_SECRET:-local-performance-test-secret}'
   PORT: '3000'
-  DB_POOL_MAX: '${PERF_DB_POOL_MAX:-30}'
+  DB_POOL_MAX: '${PERF_DB_POOL_API_MAX:-${PERF_DB_POOL_MAX:-2}}'
   HTTP_BACKLOG: '${PERF_HTTP_BACKLOG:-8192}'
   UV_THREADPOOL_SIZE: '${UV_THREADPOOL_SIZE:-64}'
-  WORKER_SHARDS: '${WORKER_SHARDS:-1}'
+  WORKER_SHARDS: '${WORKER_SHARDS:-2}'
   ATTEMPT_QUEUE_BACKPRESSURE_THRESHOLD: '${ATTEMPT_QUEUE_BACKPRESSURE_THRESHOLD:-2000}'
   LOG_LEVEL: error
   NODE_ENV: test
@@ -19,12 +19,19 @@ x-api-environment: &api_environment
 services:
   postgres:
     image: postgres:16-alpine
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.track=all
     environment:
       POSTGRES_USER: perf
       POSTGRES_PASSWORD: perf
       POSTGRES_DB: gps_attendance_loadtest
     volumes:
       - linux_perf_postgres:/var/lib/postgresql/data
+      - ./server/attendance/perf/postgres-init:/docker-entrypoint-initdb.d:ro
     cpus: '${PERF_DB_CPUS:-4.0}'
     mem_limit: '${PERF_DB_MEMORY:-4g}'
     healthcheck:
@@ -67,7 +74,9 @@ services:
       context: .
       dockerfile: server/attendance/Dockerfile.perf
     command: ['pnpm', 'exec', 'prisma', 'migrate', 'deploy']
-    environment: *api_environment
+    environment:
+      <<: *api_environment
+      MIGRATION_DATABASE_URL: postgresql://perf:perf@postgres:5432/gps_attendance_loadtest?connection_limit=1&pool_timeout=5
     depends_on:
       postgres:
         condition: service_healthy
@@ -107,7 +116,9 @@ services:
       dockerfile: server/attendance/Dockerfile.perf
     environment:
       <<: *api_environment
+      DB_POOL_MAX: '${PERF_DB_POOL_WORKER_MAX:-${PERF_DB_POOL_MAX:-3}}'
       APP_ROLE: worker
+      METRICS_PORT: '3001'
     cpus: '${PERF_WORKER_CPUS:-2.0}'
     mem_limit: '${PERF_WORKER_MEMORY:-2g}'
     depends_on:
@@ -118,6 +129,17 @@ services:
       migrate:
         condition: service_completed_successfully
     restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3001/metrics').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   load-balancer:
     image: nginx:1.28-alpine
@@ -138,6 +160,39 @@ services:
       timeout: 3s
       retries: 20
 
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports:
+      - '${PERF_MONITORING_HOST_IP:-127.0.0.1}:9090:9090'
+    volumes:
+      - ./infra/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - linux_perf_prometheus:/prometheus
+    depends_on:
+      backend-api:
+        condition: service_healthy
+      backend-worker:
+        condition: service_started
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.6.1
+    ports:
+      - '${PERF_GRAFANA_HOST_IP:-127.0.0.1}:${PERF_GRAFANA_PORT:-3301}:3000'
+    environment:
+      GF_SECURITY_ADMIN_USER: '${GRAFANA_ADMIN_USER:-admin}'
+      GF_SECURITY_ADMIN_PASSWORD: '${GRAFANA_ADMIN_PASSWORD:-admin}'
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_PATHS_PLUGINS: /tmp/grafana-plugins
+      GF_PLUGINS_PREINSTALL_DISABLED: 'true'
+    volumes:
+      - ./infra/monitoring/grafana-provisioning:/etc/grafana/provisioning:ro
+      - ./infra/monitoring/grafana-dashboard.json:/var/lib/grafana/dashboards/gps-attendance-dashboard.json:ro
+      - linux_perf_grafana:/var/lib/grafana
+    depends_on:
+      prometheus:
+        condition: service_started
+    restart: unless-stopped
+
   prepare:
     image: gps-attendance-perf-linux-api:local
     build:
@@ -147,6 +202,7 @@ services:
     command: ['pnpm', 'exec', 'tsx', 'scripts/prepare-load.ts']
     environment:
       <<: *api_environment
+      DB_POOL_MAX: '${PERF_DB_POOL_TOOL_MAX:-1}'
       LOAD_USERS: '${LOAD_USERS:-1000}'
       LOAD_SESSIONS: '${LOAD_SESSIONS:-1}'
       LOAD_SESSION_MINUTES: '${LOAD_SESSION_MINUTES:-10}'
@@ -168,18 +224,23 @@ services:
     command: ['pnpm', 'exec', 'tsx', 'scripts/verify-load.ts']
     environment:
       <<: *api_environment
+      DB_POOL_MAX: '${PERF_DB_POOL_TOOL_MAX:-1}'
       LOAD_DATA_PATH: /perf-data/load-data.json
       VERIFY_TIMEOUT_MS: '${VERIFY_TIMEOUT_MS:-180000}'
       VERIFY_PHASE: '${VERIFY_PHASE:-before-flush}'
       VERIFY_SCENARIO: '${VERIFY_SCENARIO:-}'
+      VERIFY_EXPECTED_ATTEMPTS: '${VERIFY_EXPECTED_ATTEMPTS:-}'
+      VERIFY_EXPECTED_PRESENT: '${VERIFY_EXPECTED_PRESENT:-}'
+      VERIFY_REPORT_PATH: '${VERIFY_REPORT_PATH:-/results/verify-report.json}'
     volumes:
       - '${PERF_DATA_DIR:-./.perf-data}:/perf-data:ro'
+      - '${PERF_RESULTS_DIR:-./.perf-results}:/results'
     depends_on:
       backend-api:
         condition: service_healthy
 
   load:
-    image: grafana/k6:latest
+    image: grafana/k6:2.3.0
     profiles: ['load']
     entrypoint: ['k6', 'run']
     command: ['/scripts/${K6_SCRIPT:-burst.js}']
@@ -196,8 +257,58 @@ services:
       LOAD_DURATION: '${LOAD_DURATION:-30s}'
     volumes:
       - '${PERF_DATA_DIR:-./.perf-data}:/data:ro'
+      - '${PERF_RESULTS_DIR:-./.perf-results}:/results'
       - ./server/attendance/perf:/scripts:ro
+
+  load-mobile-network:
+    build:
+      context: .
+      dockerfile: server/attendance/perf/Dockerfile.k6-netem
+    profiles: ['network-load']
+    entrypoint: ['/usr/local/bin/k6-netem-entrypoint']
+    command: ['run', '/scripts/${K6_SCRIPT:-rate.js}']
+    environment:
+      API_URL: '${TARGET_BASE_URL:-http://load-balancer}'
+      RATE_PER_SEC: '${RATE_PER_SEC:-100}'
+      RATE_DURATION_SECONDS: '${RATE_DURATION_SECONDS:-10}'
+      P95_MS: '${PERF_P95_MS:-250}'
+      NETWORK_DELAY_MS: '${NETWORK_DELAY_MS:-50}'
+      NETWORK_JITTER_MS: '${NETWORK_JITTER_MS:-10}'
+      NETWORK_LOSS_PERCENT: '${NETWORK_LOSS_PERCENT:-0}'
+    volumes:
+      - '${PERF_DATA_DIR:-./.perf-data}:/data:ro'
+      - '${PERF_RESULTS_DIR:-./.perf-results}:/results'
+      - ./server/attendance/perf:/scripts:ro
+    cap_add:
+      - NET_ADMIN
+    depends_on:
+      load-balancer:
+        condition: service_healthy
+
+  schedule-flush:
+    image: gps-attendance-perf-linux-api:local
+    build:
+      context: .
+      dockerfile: server/attendance/Dockerfile.perf
+    profiles: ['tools']
+    command: ['pnpm', 'exec', 'tsx', 'scripts/schedule-load-flush.ts']
+    environment:
+      DATABASE_URL: postgresql://perf:perf@postgres:5432/gps_attendance_loadtest
+      REDIS_HOST: redis
+      REDIS_PORT: '6379'
+      NODE_ENV: test
+      LOAD_TEST_MODE: 'true'
+      LOAD_DATA_PATH: /perf-data/load-data.json
+    volumes:
+      - '${PERF_DATA_DIR:-./.perf-data}:/perf-data:ro'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
 volumes:
   linux_perf_postgres:
   linux_perf_redis:
+  linux_perf_prometheus:
+  linux_perf_grafana:

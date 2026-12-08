@@ -1,6 +1,10 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import * as bcrypt from 'bcryptjs';
 import { PrismaClient, Role } from '@prisma/client';
+import {
+  createPostgresPoolConfig,
+  parsePostgresPoolMax,
+} from '../src/common/database/postgres-pool.config';
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -15,7 +19,17 @@ if (databaseName !== 'gps_attendance_e2e') {
 }
 
 const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: databaseUrl }),
+  adapter: new PrismaPg(
+    createPostgresPoolConfig(
+      databaseUrl,
+      parsePostgresPoolMax(
+        process.env.PERF_DB_POOL_TOOL_MAX,
+        'PERF_DB_POOL_TOOL_MAX',
+        1,
+      ),
+      'gps-attendance-seed-e2e',
+    ),
+  ),
 });
 
 const fixtures = [

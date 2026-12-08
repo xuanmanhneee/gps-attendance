@@ -25,7 +25,7 @@
       "targets": [
         {
           "expr": "attendance_attempt_queue_backlog",
-          "legendFormat": "queued attempts",
+          "legendFormat": "{{instance}}",
           "refId": "A"
         }
       ],
@@ -52,12 +52,12 @@
       "id": 2,
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(attendance_http_request_duration_seconds_bucket{route=~\".*check-in.*\"}[5m])))",
-          "legendFormat": "check-in p95",
+          "expr": "histogram_quantile(0.95, sum by (instance, le) (rate(attendance_http_request_duration_seconds_bucket{route=\"/v0/attendance/check-in\", method=\"POST\"}[1m])))",
+          "legendFormat": "{{instance}}",
           "refId": "A"
         }
       ],
-      "title": "Check-in HTTP Latency p95",
+      "title": "Check-in API Handler Latency p95",
       "type": "timeseries"
     },
     {
@@ -81,12 +81,12 @@
       "targets": [
         {
           "expr": "gps_attendance_event_loop_delay_p95_seconds",
-          "legendFormat": "p95",
+          "legendFormat": "{{instance}} p95",
           "refId": "A"
         },
         {
           "expr": "gps_attendance_event_loop_delay_p99_seconds",
-          "legendFormat": "p99",
+          "legendFormat": "{{instance}} p99",
           "refId": "B"
         }
       ],
@@ -116,7 +116,7 @@
       "targets": [
         {
           "expr": "gps_attendance_event_loop_utilization",
-          "legendFormat": "utilization",
+          "legendFormat": "{{instance}}",
           "refId": "A"
         }
       ],
@@ -130,7 +130,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "reqps"
+          "unit": "short"
         },
         "overrides": []
       },
@@ -143,12 +143,12 @@
       "id": 5,
       "targets": [
         {
-          "expr": "sum by (status) (rate(attendance_checkin_outcomes_total[5m]))",
-          "legendFormat": "{{status}}",
+          "expr": "sum by (instance, status) (rate(attendance_checkin_outcomes_total[1m]))",
+          "legendFormat": "{{instance}} {{status}}",
           "refId": "A"
         }
       ],
-      "title": "Check-in Outcomes",
+      "title": "Check-in Outcomes per second",
       "type": "timeseries"
     },
     {
@@ -169,10 +169,11 @@
         "y": 7
       },
       "id": 6,
+      "description": "Worker-side latency while persisting queued attendance batches to PostgreSQL. A sample appears after the worker flushes a batch.",
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(attendance_batch_flush_duration_seconds_bucket[5m])))",
-          "legendFormat": "batch flush p95",
+          "expr": "histogram_quantile(0.95, sum by (instance, le) (rate(attendance_batch_flush_duration_seconds_bucket[1m])))",
+          "legendFormat": "{{instance}}",
           "refId": "A"
         }
       ],
@@ -182,6 +183,7 @@
   ],
   "schemaVersion": 39,
   "tags": ["gps-attendance", "attendance"],
+  "refresh": "5s",
   "templating": {
     "list": [
       {

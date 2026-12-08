@@ -1,6 +1,10 @@
+import { createServer } from 'node:http';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
-import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
+import {
+  FastifyAdapter,
+  NestFastifyApplication,
+} from '@nestjs/platform-fastify';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { ApiExceptionFilter } from './common/filters/api-exception.filter';
@@ -9,6 +13,7 @@ import { registerRequestIdHook } from './common/middleware/request-id.hook';
 import { getAppRole } from './app-role';
 import { assertLoadTestModeAllowed } from './load-test-mode.guard';
 import { assertExpoGoDemoAttestationBypassAllowed } from './expo-go-demo-attestation.guard';
+import { MonitoringService } from './health/monitoring.service';
 
 function printBanner(url: string, docsUrl: string) {
   const lines = [
@@ -38,6 +43,7 @@ async function bootstrap() {
   assertLoadTestModeAllowed();
   assertExpoGoDemoAttestationBypassAllowed();
   const appRole = getAppRole();
+  const logger = new WinstonJsonLogger('Nest');
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
     new FastifyAdapter({
@@ -45,7 +51,7 @@ async function bootstrap() {
       skipMiddie: true,
       ajv: { customOptions: { coerceTypes: false } },
     }),
-    { logger: new WinstonJsonLogger('Nest') },
+    { logger },
   );
   registerRequestIdHook(app);
 
@@ -60,7 +66,10 @@ async function bootstrap() {
       databaseName = '';
     }
 
-    if (process.env.NODE_ENV !== 'test' || databaseName !== 'gps_attendance_loadtest') {
+    if (
+      process.env.NODE_ENV !== 'test' ||
+      databaseName !== 'gps_attendance_loadtest'
+    ) {
       throw new Error(
         'LOAD_TEST_MODE requires NODE_ENV=test and the gps_attendance_loadtest database',
       );
@@ -80,7 +89,15 @@ async function bootstrap() {
 
   const corsOrigin = process.env.CORS_ORIGIN;
   const allowedOrigins = corsOrigin
-    ? [...new Set([...defaultCorsOrigins, ...corsOrigin.split(',').map((o) => o.trim()).filter(Boolean)])]
+    ? [
+        ...new Set([
+          ...defaultCorsOrigins,
+          ...corsOrigin
+            .split(',')
+            .map((o) => o.trim())
+            .filter(Boolean),
+        ]),
+      ]
     : defaultCorsOrigins;
 
   app.enableCors({
@@ -130,6 +147,43 @@ async function bootstrap() {
   }
   if (appRole === 'worker') {
     await app.init();
+    const metricsPort = Number(process.env.METRICS_PORT ?? 3001);
+    if (
+      !Number.isSafeInteger(metricsPort) ||
+      metricsPort < 1 ||
+      metricsPort > 65535
+    ) {
+      throw new Error('METRICS_PORT must be a valid TCP port');
+    }
+
+    const monitoringService = app.get(MonitoringService);
+    const metricsServer = createServer((request, response) => {
+      if (request.method !== 'GET' || request.url !== '/metrics') {
+        response.writeHead(404).end();
+        return;
+      }
+
+      void monitoringService.getMetricsText().then(
+        (metrics) => {
+          response.writeHead(200, {
+            'Content-Type': 'text/plain; version=0.0.4; charset=utf-8',
+          });
+          response.end(metrics);
+        },
+        (error: unknown) => {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          const trace = error instanceof Error ? error.stack : undefined;
+          logger.error(`Unable to serve worker metrics: ${message}`, trace);
+          response.writeHead(500).end();
+        },
+      );
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      metricsServer.once('error', reject);
+      metricsServer.listen(metricsPort, '0.0.0.0', resolve);
+    });
     return;
   }
   await app.listen({ port: Number(port), host: '0.0.0.0', backlog });

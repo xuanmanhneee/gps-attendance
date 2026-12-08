@@ -1,5 +1,7 @@
 # Runbook vận hành Pilot GPS Attendance
 
+Quy trình triển khai cuốn chiếu, cấu hình chuẩn và hoàn tác chi tiết nằm trong [sổ tay Staging và rollback](./STAGING_ROLLOUT_AND_ROLLBACK.md).
+
 ## 1. Phạm vi và trách nhiệm
 
 Áp dụng cho pilot giới hạn tại 1–2 khoa hoặc một số lớp học phần đã thống nhất. Trước ngày chạy, chỉ định:
@@ -15,7 +17,7 @@ Redis Sentinel giúp chuyển đổi master nhưng không thay thế backup. AOF
 ### Cấu hình và khả năng phục hồi
 
 - [ ] Xác nhận `ATTENDANCE_POLICY_PATH` trỏ tới file JSONC đã được duyệt, đọc được từ cả API và Worker. Ứng dụng kiểm tra policy lúc khởi động; sau khi thay đổi file, khởi động lại đồng bộ các process và xem log startup.
-- [ ] So sánh `WORKER_SHARDS` trên mọi API và Worker. Giá trị phải giống nhau; không thay shard count khi còn process cũ đang chạy. Mặc định `1`.
+- [ ] So sánh `WORKER_SHARDS` trên mọi API và Worker. Giá trị phải giống nhau; không thay shard count khi còn process cũ đang chạy. Cấu hình đã chọn là `2`; chỉ rollback về `1` sau khi queue đã drain và API/Worker được dừng đồng bộ.
 - [ ] Kiểm tra API, Worker, PostgreSQL, Redis/Sentinel và migrations ở trạng thái sẵn sàng; xác nhận Redis worker đang drain queue và không có lỗi kết nối lặp lại.
 - [ ] Xác nhận backup PostgreSQL gần nhất đã tạo thành công, `pg_restore --list` đọc được archive và bản diễn tập restore gần nhất đạt.
 - [ ] Nạp secrets từ secret manager, không từ file commit: JWT/QR secret, Play Integrity service credentials, Apple App Attest Root CA và App ID.

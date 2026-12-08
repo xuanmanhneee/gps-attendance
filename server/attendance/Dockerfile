@@ -27,7 +27,7 @@ RUN pnpm --filter @gps-attendance/shared build
 # Generate Prisma client and build NestJS application
 WORKDIR /app/server/attendance
 RUN npx prisma generate
-RUN pnpm build
+RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm build
 
 # Stage 2: Production runner
 FROM node:22-alpine AS runner

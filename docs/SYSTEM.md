@@ -8,11 +8,91 @@ Cập nhật theo mã nguồn tại `gps-attendance-main` (tháng 9/2026). Đây
 
 Hệ thống điểm danh theo vị trí GPS cho môi trường học tập:
 
-| Vai trò | Ứng dụng | Việc chính |
-|---|---|---|
-| Sinh viên (`student`) | Mobile Expo | Đăng nhập, xem phiên được gán, check-in GPS, xem lịch sử |
-| Giảng viên (`lecturer`) | Admin dashboard (web) | Tạo/đóng/xóa phiên của mình, xem chi tiết sinh viên |
-| Quản trị (`admin`) | Admin dashboard (web) | Toàn bộ phiên, danh sách user, phiên theo giảng viên |
+| Vai trò                           | Ứng dụng            | Việc chính                                                                |
+| ---------------------------------- | --------------------- | --------------------------------------------------------------------------- |
+| Người tham gia (`participant`) | Mobile Expo           | Đăng nhập, xem lịch/phiên được phân công, check-in, xem lịch sử |
+| Người tổ chức (`organizer`)  | Admin dashboard (web) | Quản lý phiên của mình, theo dõi và xử lý kết quả điểm danh    |
+| Quản trị (`admin`)             | Admin dashboard (web) | Quản trị người dùng, dữ liệu học vụ và toàn hệ thống           |
+
+### Sơ đồ use case tổng thể
+
+Sơ đồ thể hiện các chức năng chính theo ba role hệ thống và hệ thống học vụ
+bên ngoài tích hợp qua API. Quyền quản lý phiên của `organizer` giới hạn ở
+phiên mình phụ trách; `admin` có phạm vi toàn hệ thống.
+
+```mermaid
+flowchart LR
+  participant["🧑‍🎓 Người tham gia<br/>(participant)"]
+  organizer["👩‍🏫 Người tổ chức<br/>(organizer)"]
+  admin["🛠️ Quản trị viên<br/>(admin)"]
+  academicSystem["🔗 Hệ thống học vụ bên ngoài"]
+
+  subgraph gpsAttendance["Hệ thống GPS Attendance"]
+    direction TB
+    auth(["Đăng nhập, làm mới và đăng xuất"])
+    profile(["Xem và cập nhật hồ sơ"])
+    studentSessions(["Xem lịch học, phiên được phân công<br/>và vị trí lớp"])
+    checkIn(["Điểm danh GPS / QR động"])
+    deviceAttestation(["Đăng ký xác thực thiết bị"])
+    history(["Xem lịch sử, tổng quan và sự kiện điểm danh"])
+    notifications(["Xem thông báo điểm danh"])
+
+    sessionManagement(["Tạo, sửa, đóng và hủy phiên"])
+    sessionMonitoring(["Xem danh sách, roster,<br/>chi tiết và điểm danh trực tiếp"])
+    reviewAttendance(["Duyệt lượt điểm danh<br/>và điều chỉnh trạng thái"])
+    qrAndLocation(["Tạo QR động và xác minh<br/>vị trí người tổ chức"])
+    analytics(["Xem phân tích chuyên cần"])
+    exportRecords(["Xuất danh sách điểm danh"])
+    trustedDevices(["Quản lý thiết bị tin cậy"])
+
+    userManagement(["Quản lý tài khoản và người dùng"])
+    teachingData(["Xem lớp được phân công<br/>và danh sách roster"])
+    academicData(["Quản lý học phần, lớp học phần,<br/>roster và thời khóa biểu"])
+    organizationData(["Quản lý đơn vị và thẻ"])
+    locationLookup(["Tra cứu cơ sở, tòa nhà<br/>và phòng học"])
+    locationManagement(["Quản lý tòa nhà<br/>và phòng học"])
+
+    integrationApi(["Đồng bộ đơn vị/người dùng;<br/>tạo, tra cứu, hủy phiên<br/>và lấy kết quả điểm danh"])
+  end
+
+  participant --- auth
+  participant --- profile
+  participant --- studentSessions
+  participant --- checkIn
+  participant --- deviceAttestation
+  participant --- history
+  participant --- notifications
+
+  organizer --- auth
+  organizer --- profile
+  organizer --- sessionManagement
+  organizer --- sessionMonitoring
+  organizer --- reviewAttendance
+  organizer --- qrAndLocation
+  organizer --- analytics
+  organizer --- exportRecords
+  organizer --- trustedDevices
+  organizer --- teachingData
+  organizer --- locationLookup
+
+  admin --- auth
+  admin --- profile
+  admin --- sessionManagement
+  admin --- sessionMonitoring
+  admin --- reviewAttendance
+  admin --- qrAndLocation
+  admin --- analytics
+  admin --- exportRecords
+  admin --- trustedDevices
+  admin --- userManagement
+  admin --- teachingData
+  admin --- academicData
+  admin --- organizationData
+  admin --- locationLookup
+  admin --- locationManagement
+
+  academicSystem --- integrationApi
+```
 
 Mỗi phiên điểm danh có **tâm GPS + bán kính (mét) + cửa sổ thời gian**. Sinh viên chỉ điểm danh được khi:
 
@@ -60,12 +140,12 @@ Mobile **không** nằm trong compose; chạy Expo trên máy/điện thoại, t
 
 ## 3. Thành phần workspace
 
-| Package | Tên npm | Vai trò |
-|---|---|---|
-| `server/attendance` | `@gps-attendance/attendance` | API NestJS, Prisma, JWT, validation GPS |
-| `client/admin-dashboard` | `@gps-attendance/admin-dashboard` | Web giảng viên/admin |
-| `client/mobile-client` | `@gps-attendance/mobile-client` | App sinh viên |
-| `packages/shared` | `@gps-attendance/shared` | Contract TypeScript dùng chung |
+| Package                    | Tên npm                            | Vai trò                                |
+| -------------------------- | ----------------------------------- | --------------------------------------- |
+| `server/attendance`      | `@gps-attendance/attendance`      | API NestJS, Prisma, JWT, validation GPS |
+| `client/admin-dashboard` | `@gps-attendance/admin-dashboard` | Web giảng viên/admin                  |
+| `client/mobile-client`   | `@gps-attendance/mobile-client`   | App sinh viên                          |
+| `packages/shared`        | `@gps-attendance/shared`          | Contract TypeScript dùng chung         |
 
 Lệnh gốc (`package.json`):
 
@@ -97,37 +177,55 @@ Yêu cầu: Node `>= 20`, pnpm `11.x`.
 
 Import: Config (global), Throttler (5 request / 60s toàn cục), Database, Auth, Users, AttendanceSessions, Geo, AttendanceValidation, AttendanceCheckIn, Logging, Health.
 
-Middleware: `RequestIdMiddleware` cho mọi route.  
-Guard toàn cục: `ThrottlerGuard`.  
+Middleware: `RequestIdMiddleware` cho mọi route.
+Guard toàn cục: `ThrottlerGuard`.
 Interceptor: `HttpLoggingInterceptor`.
 
 ### 4.3 Module và trách nhiệm
 
-| Thư mục | Trách nhiệm |
-|---|---|
-| `auth/` | Login local + JWT + refresh, tách endpoint user/admin, `JwtAuthGuard`, `RolesGuard` |
-| `account/` | Tài khoản đăng nhập (username/password bcrypt) |
-| `users/` | Hồ sơ user, lọc sinh viên khi tạo session |
-| `attendance-sessions/` | CRUD phiên, đóng sớm, chi tiết kèm danh sách điểm danh |
-| `attendance-check-in/` | `POST .../check-in`, attempt, device duplicate |
-| `attendance-validation/` | Mock location, Haversine, integrity score |
-| `attendance-record/` | Bản ghi điểm danh, lịch sử sinh viên |
-| `geo/` | Haversine, bán kính |
-| `health/` | DB, migration, CPU/RAM |
-| `common/` | Prisma, filter, logging, request-id |
+| Thư mục                  | Trách nhiệm                                                                            |
+| -------------------------- | ---------------------------------------------------------------------------------------- |
+| `auth/`                  | Login local + JWT + refresh, tách endpoint user/admin, `JwtAuthGuard`, `RolesGuard` |
+| `account/`               | Tài khoản đăng nhập (username/password bcrypt)                                      |
+| `users/`                 | Hồ sơ user, lọc sinh viên khi tạo session                                           |
+| `attendance-sessions/`   | CRUD phiên, đóng sớm, chi tiết kèm danh sách điểm danh                          |
+| `attendance-check-in/`   | `POST .../check-in`, attempt, device duplicate                                         |
+| `attendance-validation/` | Mock location, Haversine, integrity score                                                |
+| `attendance-record/`     | Bản ghi điểm danh, lịch sử sinh viên                                               |
+| `geo/`                   | Haversine, bán kính                                                                    |
+| `health/`                | DB, migration, CPU/RAM                                                                   |
+| `common/`                | Prisma, filter, logging, request-id                                                      |
 
 Persistence: **Prisma repository thật** (PostgreSQL). Còn một số mock repository dùng cho unit test, không phải đường chạy production.
 
 ### 4.4 Auth
 
-Hai cổng login, cùng `AuthService.validateUser` (bcrypt + Account + User):
+Hai cổng đăng nhập mật khẩu dùng chung `AuthService.validateUser`; hai cổng
+Google nhận ID token, xác minh chữ ký/audience với Google và chỉ liên kết email
+đã xác minh với đúng một hồ sơ và tài khoản hiện có. Hệ thống không tự tạo tài
+khoản mới từ Google:
 
-| Endpoint | Ai được phép |
+| Endpoint | Quyền được phép |
 |---|---|
-| `POST /v0/user/auth/login` | Chỉ `role === student` |
-| `POST /v0/admin/auth/login` | `lecturer` hoặc `admin` |
-| `POST /v0/user/auth/refresh` | Refresh JWT sinh viên |
-| `POST /v0/admin/auth/refresh` | Refresh JWT giảng viên/admin |
+| `POST /v0/user/auth/login` | `participant` (username/password) |
+| `POST /v0/user/auth/google` | `participant` (Google ID token) |
+| `POST /v0/admin/auth/login` | `admin`, `organizer` (username/password) |
+| `POST /v0/admin/auth/google` | `admin`, `organizer` (Google ID token) |
+| `POST /v0/user/auth/refresh` | Refresh token cho `participant` |
+| `POST /v0/admin/auth/refresh` | Refresh token cho `admin`, `organizer` |
+
+`Account.google_id` lưu Google subject duy nhất; `Account.password_hash` có thể
+null cho tài khoản chỉ đăng nhập qua nhà cung cấp ngoài. Email trong `User` không
+unique nên luồng liên kết từ email từ chối nếu tìm thấy 0 hoặc nhiều hơn 1 hồ sơ.
+Tài khoản phải đang active và role phải phù hợp với endpoint.
+
+Backend dùng `GOOGLE_CLIENT_ID`, `GOOGLE_ANDROID_CLIENT_ID` và
+`GOOGLE_IOS_CLIENT_ID` làm danh sách audience hợp lệ. Dashboard dùng
+`VITE_GOOGLE_CLIENT_ID`. Mobile dùng `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`,
+`EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID` và `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID`;
+Google login trên từng nền tảng bị vô hiệu hóa khi thiếu client ID tương ứng.
+Không cấu hình hoặc nhúng OAuth client secret vào ứng dụng; backend chỉ xác
+minh ID token.
 
 Payload JWT: `{ sub: userId, username, role }`.
 
@@ -140,9 +238,9 @@ Trả về:
 - Access: `JWT_SECRET`, hết hạn `EXPIRES_IN` (mặc định `1h`)
 - Refresh: `REFRESH_TOKEN_SECRET`, hết hạn `REFRESH_TOKEN_EXPIRES_IN` (mặc định `14d`)
 
-Login user bị throttle riêng 5 lần / 60s.
+Các endpoint đăng nhập bị throttle 5 lần / 60s.
 
-Decorator: `@CurrentUser()`, `@Roles('admin', 'lecturer', ...)`.
+Decorator: `@CurrentUser()`, `@Roles('admin', 'organizer', ...)`.
 
 ### 4.5 Danh sách API
 
@@ -160,18 +258,18 @@ Nhiều controller khai báo **cả path cũ và `v0/`** để client gọi đư
 
 **Sessions** (`/attendance-sessions` và `/v0/attendance-sessions`)
 
-| Method | Path | Role | Ý nghĩa |
-|---|---|---|---|
-| POST | `/` | admin, lecturer | Tạo phiên + sinh record `absent` cho sinh viên lọc được |
-| GET | `/mine` | student | Phiên mình được gán |
-| GET | `/created-by-me` | lecturer, admin | Phiên mình tạo |
-| GET | `/created-by?userId=` | admin | Phiên theo giảng viên |
-| GET | `/` | admin: tất cả; lecturer: chỉ của mình | Danh sách |
-| DELETE | `/:id` | admin hoặc người tạo | Xóa phiên (cascade record/attempt) |
-| POST | `/:id/close` | admin hoặc người tạo | Đóng sớm (`closeAt = now`) |
-| GET | `/by-user/:userId` | admin | Phiên theo user |
-| GET | `/:id/detail` | admin, lecturer | Chi tiết + danh sách sinh viên |
-| GET | `/:id` | admin, lecturer | Thông tin cơ bản |
+| Method | Path                    | Role                                       | Ý nghĩa                                                        |
+| ------ | ----------------------- | ------------------------------------------ | ---------------------------------------------------------------- |
+| POST   | `/`                   | admin, lecturer                            | Tạo phiên + sinh record `absent` cho sinh viên lọc được |
+| GET    | `/mine`               | student                                    | Phiên mình được gán                                        |
+| GET    | `/created-by-me`      | lecturer, admin                            | Phiên mình tạo                                                |
+| GET    | `/created-by?userId=` | admin                                      | Phiên theo giảng viên                                         |
+| GET    | `/`                   | admin: tất cả; lecturer: chỉ của mình | Danh sách                                                       |
+| DELETE | `/:id`                | admin hoặc người tạo                   | Xóa phiên (cascade record/attempt)                             |
+| POST   | `/:id/close`          | admin hoặc người tạo                   | Đóng sớm (`closeAt = now`)                                  |
+| GET    | `/by-user/:userId`    | admin                                      | Phiên theo user                                                 |
+| GET    | `/:id/detail`         | admin, lecturer                            | Chi tiết + danh sách sinh viên                                |
+| GET    | `/:id`                | admin, lecturer                            | Thông tin cơ bản                                              |
 
 **Check-in / records**
 
@@ -198,17 +296,17 @@ Body (`CreateAttendanceSessionDto`):
 
 - `title`, `latitude`, `longitude`, `radius` (mét, > 0)
 - `openAt`, `closeAt` (ISO string, `closeAt` phải sau `openAt`)
-- `participantCriteria` — hiện **chỉ dùng `codeFilter.addCodes`**
+- `courseSectionId`, `timetableSlotId` — lớp học phần và ca học; location lấy từ Building đã xác minh
+- `participantCriteria` — hỗ trợ `unitFilter`, `tagFilter`, `codeFilter` và `cohortFilter`
 
 `UserFilterService`:
 
-- Không mã / chứa `ALL` / rỗng → **mọi sinh viên**
-- Có mã → khớp `User.code` (không phân biệt hoa thường)
-- Không khớp ai → **fallback mọi sinh viên**
+- Không chọn cohort → roster active của lớp học phần là tập ban đầu.
+- Chọn `cohortFilter.include` → sinh viên thuộc các cohort đó thay roster lớp học phần; có thể chọn sinh viên ngoài lớp học phần.
+- Các điều kiện include khác được cộng vào tập ban đầu; exclude được áp dụng sau cùng. Kết quả chỉ giữ role `participant`.
+- Nếu chọn cohort nhưng không có sinh viên phù hợp, tạo phiên bị từ chối thay vì lưu roster rỗng.
 
 Trong transaction Prisma: tạo `AttendanceSession` rồi `createMany` `AttendanceRecord` status `absent` cho từng `userId`. Unique `(sessionId, userId)`.
-
-Types `unitFilter` / `tagFilter` đã có trong shared nhưng **chưa có model Unit/Tag trong Prisma** — chưa dùng được.
 
 ---
 
@@ -293,12 +391,12 @@ AttendanceSession 1 ── N AttendanceRecord
 AttendanceSession 1 ── N AttendanceAttempt
 ```
 
-| Model | Bảng | Ý nghĩa |
-|---|---|---|
-| `Account` | `accounts` | username unique, password hash |
-| `User` | `users` | `code` unique, `role`, `fullname`, FK account |
-| `AttendanceSession` | `attendance_sessions` | tâm, bán kính, cửa sổ thời gian, người tạo |
-| `AttendanceRecord` | `attendance_records` | unique session+user; status absent/present/late/excused |
+| Model                 | Bảng                   | Ý nghĩa                                                          |
+| --------------------- | ----------------------- | ------------------------------------------------------------------ |
+| `Account`           | `accounts`            | username unique, password hash                                     |
+| `User`              | `users`               | `code` unique, `role`, `fullname`, FK account                |
+| `AttendanceSession` | `attendance_sessions` | tâm, bán kính, cửa sổ thời gian, người tạo                |
+| `AttendanceRecord`  | `attendance_records`  | unique session+user; status absent/present/late/excused            |
 | `AttendanceAttempt` | `attendance_attempts` | log mỗi lần thử; result APPROVED/REVIEW/REJECTED; `reasons[]` |
 
 Enum Prisma:
@@ -314,7 +412,8 @@ Biến môi trường backend (xem `server/attendance/.env.example`):
 ```text
 PORT, DATABASE_URL, JWT_SECRET, EXPIRES_IN,
 REFRESH_TOKEN_SECRET, REFRESH_TOKEN_EXPIRES_IN, MOBILE_DEV_IP,
-SEED_ADMIN_PASSWORD, SEED_LECTURER_PASSWORD
+SEED_ADMIN_PASSWORD, SEED_LECTURER_PASSWORD,
+GOOGLE_CLIENT_ID, GOOGLE_ANDROID_CLIENT_ID, GOOGLE_IOS_CLIENT_ID
 ```
 
 ---
@@ -338,12 +437,12 @@ Stack: React 19, Vite, React Router, react-toastify.
 
 Route:
 
-| Path | Màn hình |
-|---|---|
-| `/` `*` | redirect `/login` |
-| `/login` | `LoginPage` — `POST /v0/admin/auth/login` |
-| `/dashboard` | danh sách phiên, tạo phiên, đóng/xóa |
-| `/sessions/:id` | chi tiết phiên + sinh viên |
+| Path              | Màn hình                                     |
+| ----------------- | ---------------------------------------------- |
+| `/` `*`       | redirect `/login`                            |
+| `/login`        | `LoginPage` — `POST /v0/admin/auth/login` |
+| `/dashboard`    | danh sách phiên, tạo phiên, đóng/xóa    |
+| `/sessions/:id` | chi tiết phiên + sinh viên                  |
 
 Bảo vệ: `ProtectedRoute` đọc user từ `useAuth` (token `localStorage` key `token`).
 
@@ -364,13 +463,13 @@ Stack: Expo SDK 54, React Native, Expo Router.
 
 Màn hình:
 
-| Route | Chức năng |
-|---|---|
-| `/` | Điều hướng theo trạng thái đăng nhập |
-| `/login` | `POST /v0/user/auth/login` |
-| `/(tabs)/` | Check-in: GPS, danh sách session `/v0/attendance-sessions/mine` |
-| `/(tabs)/history` | `GET /attendance/records/mine` |
-| `/(tabs)/profile` | Hồ sơ |
+| Route               | Chức năng                                                        |
+| ------------------- | ------------------------------------------------------------------ |
+| `/`               | Điều hướng theo trạng thái đăng nhập                      |
+| `/login`          | `POST /v0/user/auth/login`                                       |
+| `/(tabs)/`        | Check-in: GPS, danh sách session `/v0/attendance-sessions/mine` |
+| `/(tabs)/history` | `GET /attendance/records/mine`                                   |
+| `/(tabs)/profile` | Hồ sơ                                                            |
 
 Token: `token-storage.ts` (lưu an toàn trên máy). Refresh: `POST /v0/user/auth/refresh`.
 
@@ -451,15 +550,15 @@ gps-attendance-main/
 
 ## 13. Tài liệu khác trong repo
 
-| File | Khi nào đọc |
-|---|---|
-| [SYSTEM.md](SYSTEM.md) | **Tài liệu hệ thống đầy đủ (bản này)** |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Sơ đồ cũ; một số đoạn scoring/in-memory **lệch code hiện tại** — lấy mục 5 ở đây làm chuẩn |
-| [conventions/](conventions) | ApiResponse, module Nest, guard, naming |
-| [PHASE1_AUDIT.md](PHASE1_AUDIT.md) / [PHASE2_SECURITY.md](PHASE2_SECURITY.md) / [PHASE3_ATTENDANCE.md](PHASE3_ATTENDANCE.md) | Nhật ký giai đoạn phát triển |
-| `server/attendance/README.md`, `client/*/README.md` | Chạy từng package |
+| File                                                                                                                      | Khi nào đọc                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| [SYSTEM.md](SYSTEM.md)                                                                                                     | **Tài liệu hệ thống đầy đủ (bản này)**                                                              |
+| [ARCHITECTURE.md](ARCHITECTURE.md)                                                                                         | Sơ đồ cũ; một số đoạn scoring/in-memory **lệch code hiện tại** — lấy mục 5 ở đây làm chuẩn |
+| [conventions/](conventions)                                                                                                | ApiResponse, module Nest, guard, naming                                                                             |
+| [PHASE1_AUDIT.md](PHASE1_AUDIT.md) / [PHASE2_SECURITY.md](PHASE2_SECURITY.md) / [PHASE3_ATTENDANCE.md](PHASE3_ATTENDANCE.md) | Nhật ký giai đoạn phát triển                                                                                  |
+| `server/attendance/README.md`, `client/*/README.md`                                                                   | Chạy từng package                                                                                                 |
 
 ---
 
-**Phiên bản tài liệu:** 2.0  
+**Phiên bản tài liệu:** 2.0
 **Nguồn sự thật:** mã nguồn `server/attendance`, `client/*`, `packages/shared`, `prisma/schema.prisma`, `docker-compose.yml`.

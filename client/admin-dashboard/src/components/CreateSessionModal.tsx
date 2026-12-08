@@ -10,6 +10,7 @@ import {
 import { toast } from 'react-toastify';
 import type { CreateAttendanceSessionRequest } from '@gps-attendance/shared';
 import { attendanceSessionsApi } from '../api/attendance-sessions.api';
+import { CohortSelector } from './sessions/CohortSelector';
 import type {
   LecturerGpsEvidence,
   SectionRoster,
@@ -69,6 +70,7 @@ export const CreateSessionModal = ({
 }: CreateSessionModalProps) => {
   const [sections, setSections] = useState<TeachingSectionOption[]>([]);
   const [sectionRoster, setSectionRoster] = useState<SectionRoster | null>(null);
+  const [selectedCohorts, setSelectedCohorts] = useState<string[]>([]);
   const [isLoadingRoster, setIsLoadingRoster] = useState(false);
   const [rosterError, setRosterError] = useState<string | null>(null);
   const [isLoadingSections, setIsLoadingSections] = useState(false);
@@ -181,7 +183,7 @@ export const CreateSessionModal = ({
         toast.error('Vui lòng chọn lớp học phần');
         return;
       }
-      if (selectedSection.activeEnrollmentCount === 0) {
+      if (selectedSection.activeEnrollmentCount === 0 && selectedCohorts.length === 0) {
         toast.error('Lớp chưa có sinh viên ghi danh active; hãy nhờ quản trị viên nhập roster.');
         return;
       }
@@ -203,6 +205,13 @@ export const CreateSessionModal = ({
         openAt: openDateObj.toISOString(),
         closeAt: closeDateObj.toISOString(),
         courseSectionId: selectedSection.id,
+        ...(selectedCohorts.length > 0
+          ? {
+              participantCriteria: {
+                cohortFilter: { include: selectedCohorts, exclude: [] },
+              },
+            }
+          : {}),
         ...(values.timetableSlotId > 0
           ? { timetableSlotId: values.timetableSlotId }
           : {}),
@@ -235,6 +244,7 @@ export const CreateSessionModal = ({
       }
       toast.success('Tạo phiên điểm danh thành công!');
       reset();
+      setSelectedCohorts([]);
       onClose();
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : 'Có lỗi xảy ra khi tạo phiên');
@@ -398,7 +408,11 @@ export const CreateSessionModal = ({
                   {selectedSection.activeEnrollmentCount} sinh viên đang active
                 </p>
                 <div className="mt-2 border-t border-gray-100 pt-2">
-                  <p className="mb-1 text-xs font-semibold text-gray-700">Danh sách sinh viên sẽ được thêm vào phiên</p>
+                  <p className="mb-1 text-xs font-semibold text-gray-700">
+                    {selectedCohorts.length > 0
+                      ? 'Roster lớp học phần (đang bị thay thế bởi lớp hành chính đã chọn)'
+                      : 'Danh sách sinh viên sẽ được thêm vào phiên'}
+                  </p>
                   {isLoadingRoster ? (
                     <p className="text-xs text-gray-500">Đang tải roster…</p>
                   ) : rosterError ? (
@@ -430,7 +444,8 @@ export const CreateSessionModal = ({
                     Tâm cố định: {selectedBuilding.latitude}, {selectedBuilding.longitude}
                   </p>
                 )}
-                {selectedSection.activeEnrollmentCount === 0 && (
+                {selectedSection.activeEnrollmentCount === 0 &&
+                  selectedCohorts.length === 0 && (
                   <p className="mt-2 text-xs font-medium text-amber-800">
                     Chưa có sinh viên active; cần ghi danh roster trước khi tạo phiên.
                   </p>
@@ -453,6 +468,11 @@ export const CreateSessionModal = ({
               </div>
             )}
           </div>
+
+          <CohortSelector
+            value={selectedCohorts}
+            onChange={setSelectedCohorts}
+          />
 
           {/* Section 3: Thời gian */}
           <div className="rounded-xl border border-gray-200 bg-slate-50 p-4">
@@ -523,7 +543,10 @@ export const CreateSessionModal = ({
           </div>
 
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
-            Sinh viên tham gia được lấy từ enrollment active của lớp. GPS giảng viên chỉ là bằng chứng phụ; tâm và bán kính session được snapshot từ Building.
+            {selectedCohorts.length > 0
+              ? 'Sinh viên thuộc các lớp hành chính đã chọn sẽ thay thế roster của lớp học phần.'
+              : 'Sinh viên tham gia được lấy từ enrollment active của lớp học phần.'}
+            {' '}GPS giảng viên chỉ là bằng chứng phụ; tâm và bán kính session được snapshot từ Building.
           </div>
 
           {/* Modal Actions */}
@@ -540,11 +563,12 @@ export const CreateSessionModal = ({
               disabled={
                 isSubmitting ||
                 isLoadingSections ||
-                isLoadingRoster ||
-                !!rosterError ||
+                (isLoadingRoster && selectedCohorts.length === 0) ||
+                (!!rosterError && selectedCohorts.length === 0) ||
                 !selectedSection ||
                 !isSelectedLocationReady ||
-                selectedSection.activeEnrollmentCount === 0 ||
+                (selectedSection.activeEnrollmentCount === 0 &&
+                  selectedCohorts.length === 0) ||
                 selectedSection.timetable.length === 0 ||
                 timetableSlotId <= 0
               }

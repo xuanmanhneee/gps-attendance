@@ -42,6 +42,7 @@ export interface ImportSectionStudent {
   fullname?: string;
   middleName?: string;
   firstName?: string;
+  email?: string;
   dateOfBirth?: string;
   gender?: string;
   cohort?: string;

@@ -7,7 +7,6 @@ import { ACCOUNT_REPOSITORY } from './account.repository.token';
 import type { IAccountRepository } from './account.repository';
 
 import type {
-  CreateAccountInput,
   Account,
   CreateAccountWithUserInput,
 } from './account.model';
@@ -62,5 +61,13 @@ export class AccountService {
 
   async findByUserId(userId: number): Promise<Account | undefined> {
     return this.accountRepository.findByUserId(userId);
+  }
+
+  async findByGoogleId(googleId: string): Promise<Account | undefined> {
+    return this.accountRepository.findByGoogleId(googleId);
+  }
+
+  async linkGoogleIdentity(userId: number, googleId: string): Promise<boolean> {
+    return this.accountRepository.linkGoogleIdentity(userId, googleId);
   }
 }

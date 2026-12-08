@@ -29,6 +29,36 @@ describe('CreateAttendanceSessionDto participantCriteria', () => {
     ]);
   });
 
+  it('validates selected class cohorts in participant criteria', async () => {
+    const dto = plainToInstance(CreateAttendanceSessionDto, {
+      ...validSession,
+      participantCriteria: {
+        cohortFilter: { include: ['CTK47A', 'CTK47B'], exclude: [] },
+      },
+    });
+
+    const errors = await validate(dto, { whitelist: true });
+
+    expect(errors).toHaveLength(0);
+    expect(dto.participantCriteria?.cohortFilter?.include).toEqual([
+      'CTK47A',
+      'CTK47B',
+    ]);
+  });
+
+  it('requires both cohort include and exclude lists', async () => {
+    const dto = plainToInstance(CreateAttendanceSessionDto, {
+      ...validSession,
+      participantCriteria: {
+        cohortFilter: { include: ['CTK47A'] },
+      },
+    });
+
+    await expect(validate(dto, { whitelist: true })).resolves.not.toHaveLength(
+      0,
+    );
+  });
+
   it('rejects values with the wrong nested type', async () => {
     const dto = plainToInstance(CreateAttendanceSessionDto, {
       ...validSession,

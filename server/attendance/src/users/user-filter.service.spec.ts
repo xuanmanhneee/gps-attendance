@@ -12,6 +12,7 @@ const users: User[] = [
     role: 'participant',
     unitId: 10,
     fullname: 'Parent user',
+    cohort: 'CTK47A',
     createdAt: new Date(),
     updatedAt: new Date(),
   },
@@ -21,6 +22,7 @@ const users: User[] = [
     role: 'participant',
     unitId: 20,
     fullname: 'Intermediate user',
+    cohort: 'CTK47B',
     createdAt: new Date(),
     updatedAt: new Date(),
   },
@@ -30,6 +32,7 @@ const users: User[] = [
     role: 'participant',
     unitId: 30,
     fullname: 'Leaf user',
+    cohort: 'CNTT46A',
     createdAt: new Date(),
     updatedAt: new Date(),
   },
@@ -48,6 +51,7 @@ const users: User[] = [
     role: 'participant',
     unitId: 40,
     fullname: 'Course roster user',
+    cohort: 'CTK48A',
     createdAt: new Date(),
     updatedAt: new Date(),
   },
@@ -63,6 +67,16 @@ describe('UserFilterService', () => {
       findByUnitIds: jest.fn().mockImplementation(async (ids: number[]) =>
         users.filter((user) => user.unitId !== null && ids.includes(user.unitId)),
       ),
+      findByCohorts: jest.fn().mockImplementation(async (cohorts: string[]) => {
+        const cohortSet = new Set(
+          cohorts.map((cohort) => cohort.trim().toLocaleUpperCase()),
+        );
+        return users.filter(
+          (user) =>
+            user.cohort &&
+            cohortSet.has(user.cohort.trim().toLocaleUpperCase()),
+        );
+      }),
       findByCode: jest.fn().mockImplementation(async (code: string) =>
         users.find((user) => user.code === code),
       ),
@@ -101,5 +115,22 @@ describe('UserFilterService', () => {
         [5, 4],
       ),
     ).resolves.toEqual([5, 1]);
+  });
+
+  it('uses selected cohorts instead of the course roster and excludes cohorts last', async () => {
+    const { service } = createService();
+
+    await expect(
+      service.resolveUserIds(
+        {
+          cohortFilter: {
+            include: ['ctk47a', 'CTK47B'],
+            exclude: ['CTK47B'],
+          },
+          codeFilter: { include: ['P3'] },
+        },
+        [5],
+      ),
+    ).resolves.toEqual([1, 3]);
   });
 });

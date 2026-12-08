@@ -1,4 +1,8 @@
 import { MonitoringService } from './monitoring.service';
+import {
+  InstrumentedPgPool,
+  registerPostgresPool,
+} from '../common/database/postgres-pool';
 
 describe('MonitoringService', () => {
   const createRedisMock = (databaseReads: string | null = '0') =>
@@ -69,6 +73,37 @@ describe('MonitoringService', () => {
       expect(secondScrape).toContain('attendance_checkin_db_reads_total 3');
       expect(redis.get).toHaveBeenCalledTimes(3);
     } finally {
+      service.onModuleDestroy();
+    }
+  });
+
+  it('exports PostgreSQL pool usage and acquisition wait metrics', async () => {
+    const pool = {
+      totalCount: 4,
+      idleCount: 1,
+      waitingCount: 2,
+      takeAcquisitionWaitSamples: () => [0.012, 0.025],
+    } as InstrumentedPgPool;
+    const unregisterPool = registerPostgresPool('test', pool);
+    const service = new MonitoringService(createRedisMock());
+
+    try {
+      const metrics = await service.getMetricsText();
+
+      expect(metrics).toContain(
+        'gps_attendance_pg_pool_total_connections{pool="test"} 4',
+      );
+      expect(metrics).toContain(
+        'gps_attendance_pg_pool_idle_connections{pool="test"} 1',
+      );
+      expect(metrics).toContain(
+        'gps_attendance_pg_pool_waiting_clients{pool="test"} 2',
+      );
+      expect(metrics).toContain(
+        'gps_attendance_pg_pool_acquire_wait_seconds_count{pool="test"} 2',
+      );
+    } finally {
+      unregisterPool();
       service.onModuleDestroy();
     }
   });

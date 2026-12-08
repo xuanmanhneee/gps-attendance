@@ -14,6 +14,13 @@ export interface IAccountRepository {
     ctx?: ITransactionContext,
   ): Promise<Account | undefined>;
 
+  findByGoogleId(
+    googleId: string,
+    ctx?: ITransactionContext,
+  ): Promise<Account | undefined>;
+
+  linkGoogleIdentity(userId: number, googleId: string): Promise<boolean>;
+
   create(
     data: {
       userId: number;

@@ -101,6 +101,12 @@ export const attendanceSessionsApi = {
     );
   },
 
+  getParticipantCohorts() {
+    return httpClient.getFresh<string[]>(
+      '/v0/attendance-sessions/student-cohorts',
+    );
+  },
+
   getSectionRoster(sectionId: number) {
     return httpClient.get<SectionRoster>(
       `/v0/attendance-sessions/sections/${sectionId}/roster`,

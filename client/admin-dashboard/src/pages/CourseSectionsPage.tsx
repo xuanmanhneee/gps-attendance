@@ -189,7 +189,7 @@ const CourseSectionsPage = () => {
 
   const downloadTemplate = () => {
     const sheet = XLSX.utils.aoa_to_sheet([
-      ['STT', 'Mã số SV', 'Họ lót', 'Tên', 'Ngày sinh', 'Giới tính', 'Lớp'],
+      ['STT', 'Mã số SV', 'Họ lót', 'Tên', 'Email', 'Ngày sinh', 'Giới tính', 'Lớp'],
     ]);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, sheet, 'Sinh vien');
@@ -323,6 +323,8 @@ const CourseSectionsPage = () => {
       const middleNameColumn = findColumn('holot', 'tenlot', 'middlename');
       const firstNameColumn = findColumn('ten', 'firstname', 'firstandlastname');
       const fullnameColumn = findColumn('hoten', 'fullname', 'studentname');
+      const usernameColumn = findColumn('user', 'username', 'tendangnhap');
+      const emailColumn = findColumn('email', 'emailaddress', 'mail');
       const dobColumn = headers.findIndex((header) =>
         ['ngaysinh', 'ngaythangnamsinh', 'dateofbirth', 'birthdate', 'dob']
           .some((name) => header === name || header.startsWith(name)),
@@ -333,26 +335,41 @@ const CourseSectionsPage = () => {
         throw new Error('Không tìm thấy cột Ngày sinh. Hãy đặt tiêu đề cột là “Ngày sinh” và nhập theo dạng dd/mm/yyyy.');
       }
 
+      const seenStudentCodes = new Set<string>();
       const students = rows.slice(1).flatMap((row, index): ImportSectionStudent[] => {
-        const studentCode = cellText(row[codeColumn]);
+        const studentCode = cellText(row[codeColumn]).trim().toUpperCase();
         if (!studentCode) return [];
+        if (seenStudentCodes.has(studentCode)) {
+          throw new Error(
+            `MSSV ${studentCode} bị trùng trong file ở dòng ${index + 2}. Mỗi MSSV chỉ được xuất hiện một lần.`,
+          );
+        }
+        seenStudentCodes.add(studentCode);
         const middleName = middleNameColumn >= 0 ? cellText(row[middleNameColumn]) : '';
         const firstName = firstNameColumn >= 0 ? cellText(row[firstNameColumn]) : '';
         const fullname = fullnameColumn >= 0 ? cellText(row[fullnameColumn]) : '';
+        const username = usernameColumn >= 0 ? cellText(row[usernameColumn]) : '';
+        const email = emailColumn >= 0 ? cellText(row[emailColumn]) : '';
         const dateOfBirth = dateCellToIso(row[dobColumn]);
         if (!dateOfBirth) {
           throw new Error(
             `Ngày sinh của sinh viên ${studentCode} ở dòng ${index + 2} bị trống hoặc không hợp lệ. Dùng dạng dd/mm/yyyy, ví dụ 31/07/2004.`,
           );
         }
+        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          throw new Error(
+            `Email của sinh viên ${studentCode} ở dòng ${index + 2} không hợp lệ.`,
+          );
+        }
         const gender = genderColumn >= 0 ? cellText(row[genderColumn]) : '';
         const cohort = cohortColumn >= 0 ? cellText(row[cohortColumn]) : '';
         return [{
           studentCode,
-          username: studentCode,
+          ...(username ? { username } : {}),
           ...(fullname ? { fullname } : {}),
           ...(middleName ? { middleName } : {}),
           ...(firstName ? { firstName } : {}),
+          ...(email ? { email } : {}),
           ...(dateOfBirth ? { dateOfBirth } : {}),
           ...(gender ? { gender } : {}),
           ...(cohort ? { cohort } : {}),
@@ -730,7 +747,7 @@ const CourseSectionsPage = () => {
                   Phòng học
                   <select value={sectionDraft.roomId} onChange={(event) => setSectionDraft({ ...sectionDraft, roomId: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-normal outline-none focus:border-blue-500">
                     <option value="">Chưa chọn phòng</option>
-                    {creationOptions.rooms.map((room) => <option key={room.id} value={room.id}>{room.code} · {room.name}</option>)}
+                    {creationOptions.rooms.map((room) => <option key={room.id} value={room.id}>{room.code === room.name ? room.code : `${room.code} · ${room.name}`}</option>)}
                   </select>
                 </label>
                 <label className="text-sm font-medium text-slate-700">
@@ -826,7 +843,7 @@ const CourseSectionsPage = () => {
                       <select value={slotRoomId} onChange={(event) => setSlotRoomId(event.target.value)} className="mt-1 w-full rounded border bg-white px-3 py-2 text-sm text-slate-900">
                         <option value="">Dùng phòng mặc định của lớp</option>
                         {creationOptions.rooms.map((room) => (
-                          <option key={room.id} value={room.id}>{room.code} — {room.name}</option>
+                          <option key={room.id} value={room.id}>{room.code === room.name ? room.code : `${room.code} — ${room.name}`}</option>
                         ))}
                       </select>
                     </label>
@@ -865,7 +882,11 @@ const CourseSectionsPage = () => {
                             </span>
                             <span className="ml-2 text-slate-600">{formatMinutes(slot.startMinute)}–{formatMinutes(slot.endMinute)}</span>
                             <span className="ml-2 text-xs text-slate-500">
-                              {slot.room ? `${slot.room.code} · ${slot.room.name}` : 'Phòng mặc định của lớp'}
+                              {slot.room
+                                ? slot.room.code === slot.room.name
+                                  ? slot.room.code
+                                  : `${slot.room.code} · ${slot.room.name}`
+                                : 'Phòng mặc định của lớp'}
                             </span>
                           </div>
                           <div className="flex gap-2">
@@ -963,7 +984,7 @@ const CourseSectionsPage = () => {
             <section className="h-fit rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
               <h2 className="font-semibold">Nạp danh sách sinh viên</h2>
               <p className="mt-1 text-sm text-slate-600">
-                Tải Excel/CSV có mã sinh viên, họ lót, tên, ngày sinh, giới tính và lớp. Tài khoản mới dùng MSSV làm tên đăng nhập nếu file không có User; mật khẩu tài khoản mới và tài khoản đã có trong danh sách được đồng bộ thành MSSV.
+                Tải Excel/CSV có mã sinh viên, họ lót, tên, email, ngày sinh, giới tính và lớp. Nếu file không có User, tên đăng nhập mặc định là MSSV; mật khẩu tài khoản mới và tài khoản được nhập lại sẽ được đồng bộ thành MSSV. Nếu bỏ trống Email, hệ thống dùng MSSV@dlu.edu.vn.
               </p>
               <button
                 type="button"
@@ -1007,7 +1028,7 @@ const CourseSectionsPage = () => {
                           {' · '}
                           {student.cohort || 'Chưa có lớp'}
                           {' · '}
-                          {student.studentCode}@dlu.edu.vn
+                          {student.email || `${student.studentCode}@dlu.edu.vn`}
                         </p>
                       </div>
                     ))}

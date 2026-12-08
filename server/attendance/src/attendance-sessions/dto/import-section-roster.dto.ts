@@ -5,6 +5,7 @@ import {
   ArrayMinSize,
   IsArray,
   IsDateString,
+  IsEmail,
   IsOptional,
   IsString,
   MaxLength,
@@ -40,6 +41,11 @@ export class ImportSectionStudentDto {
   @IsString()
   @MaxLength(50)
   firstName?: string;
+
+  @IsOptional()
+  @IsEmail()
+  @MaxLength(254)
+  email?: string;
 
   @IsOptional()
   @IsDateString({ strict: true })

@@ -1,4 +1,4 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsArray,
@@ -59,6 +59,18 @@ export class CodeFilterStepDto {
   exclude?: string[];
 }
 
+export class CohortFilterStepDto {
+  @ApiProperty({ type: [String] })
+  @IsArray()
+  @IsString({ each: true })
+  include!: string[];
+
+  @ApiProperty({ type: [String] })
+  @IsArray()
+  @IsString({ each: true })
+  exclude!: string[];
+}
+
 export class UserFilterCriteriaDto {
   @ApiPropertyOptional({ type: () => UnitFilterStepDto })
   @IsOptional()
@@ -77,4 +89,10 @@ export class UserFilterCriteriaDto {
   @ValidateNested()
   @Type(() => CodeFilterStepDto)
   codeFilter?: CodeFilterStepDto;
+
+  @ApiPropertyOptional({ type: () => CohortFilterStepDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CohortFilterStepDto)
+  cohortFilter?: CohortFilterStepDto;
 }

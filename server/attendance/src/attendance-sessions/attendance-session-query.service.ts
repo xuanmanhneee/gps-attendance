@@ -22,9 +22,54 @@ import {
   AttendanceReviewDecision,
   LecturerAttendanceAnalytics,
   MyAttendanceSessionResponse,
+  AttendanceSessionErrorCode,
 } from '@gps-attendance/shared';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../common/database/prisma.service';
 import { GeoService } from '../geo/geo.service';
+
+// Mỗi batch tối đa 50.000 bind parameters, thấp hơn giới hạn 65.535 của PostgreSQL.
+const REGISTERED_DEVICE_LOOKUP_BATCH_SIZE = 25_000;
+
+type RegisteredDeviceAttemptPair = {
+  userId: number;
+  deviceId: string;
+};
+
+type RegisteredDeviceLookupBatch = {
+  userIds: number[];
+  deviceIds: string[];
+};
+
+export function createRegisteredDeviceLookupBatches(
+  attempts: readonly RegisteredDeviceAttemptPair[],
+): RegisteredDeviceLookupBatch[] {
+  const uniquePairs = new Map(
+    attempts.map((attempt) => [
+      `${attempt.userId}:${attempt.deviceId}`,
+      { userId: attempt.userId, deviceId: attempt.deviceId },
+    ]),
+  );
+  const pairs = [...uniquePairs.values()];
+  const batches: RegisteredDeviceLookupBatch[] = [];
+
+  for (
+    let start = 0;
+    start < pairs.length;
+    start += REGISTERED_DEVICE_LOOKUP_BATCH_SIZE
+  ) {
+    const batch = pairs.slice(
+      start,
+      start + REGISTERED_DEVICE_LOOKUP_BATCH_SIZE,
+    );
+    batches.push({
+      userIds: [...new Set(batch.map((pair) => pair.userId))],
+      deviceIds: [...new Set(batch.map((pair) => pair.deviceId))],
+    });
+  }
+
+  return batches;
+}
 
 @Injectable()
 export class AttendanceSessionQueryService {
@@ -113,6 +158,22 @@ export class AttendanceSessionQueryService {
         room: toRoom(slot.room),
       })),
     }));
+  }
+
+  async getParticipantCohorts(): Promise<string[]> {
+    const users = await this.prisma.user.findMany({
+      where: { role: 'participant', cohort: { not: null } },
+      select: { cohort: true },
+      distinct: ['cohort'],
+    });
+    const cohorts = new Map<string, string>();
+    for (const { cohort } of users) {
+      const label = cohort?.trim();
+      if (label) cohorts.set(label.toLocaleUpperCase(), label);
+    }
+    return [...cohorts.values()].sort((left, right) =>
+      left.localeCompare(right, 'vi', { numeric: true, sensitivity: 'base' }),
+    );
   }
 
   async getCourseSectionCreationOptions() {
@@ -416,7 +477,7 @@ export class AttendanceSessionQueryService {
         typeof rawStudent === 'string'
           ? { studentCode: rawStudent }
           : rawStudent;
-      const code = student.studentCode.trim();
+      const code = student.studentCode.trim().toUpperCase();
       if (!code) continue;
       if (seen.has(code)) {
         duplicateCodes.push(code);
@@ -428,13 +489,22 @@ export class AttendanceSessionQueryService {
         }
       }
     }
+    if (duplicateCodes.length > 0) {
+      throw new BadRequestException({
+        code: AttendanceSessionErrorCode.DUPLICATE_STUDENT_CODE,
+        message: `MSSV bị trùng trong danh sách: ${[...new Set(duplicateCodes)].join(', ')}`,
+      });
+    }
     if (requestedStudents.length === 0) {
       throw new BadRequestException('File không có mã sinh viên hợp lệ.');
     }
 
     const users = await this.prisma.user.findMany({
       where: {
-        code: { in: requestedStudents.map(({ studentCode }) => studentCode) },
+        code: {
+          in: requestedStudents.map(({ studentCode }) => studentCode),
+          mode: 'insensitive',
+        },
       },
       select: {
         id: true,
@@ -447,7 +517,9 @@ export class AttendanceSessionQueryService {
         account: { select: { username: true } },
       },
     });
-    const usersByCode = new Map(users.map((user) => [user.code, user]));
+    const usersByCode = new Map(
+      users.map((user) => [user.code.toUpperCase(), user]),
+    );
     const requestedUsernames = requestedStudents
       .filter(({ studentCode }) => {
         const user = usersByCode.get(studentCode);
@@ -569,7 +641,9 @@ export class AttendanceSessionQueryService {
               where: { id: existingUser.id },
               data: {
                 ...(fullname ? { fullname } : {}),
-                email: `${student.studentCode}@dlu.edu.vn`,
+                email:
+                  student.email?.trim() ||
+                  `${student.studentCode}@dlu.edu.vn`,
                 ...(student.dateOfBirth
                   ? { dateOfBirth: student.dateOfBirth }
                   : {}),
@@ -615,7 +689,9 @@ export class AttendanceSessionQueryService {
             const profile = {
               fullname:
                 fullname || existingUser?.fullname || student.studentCode,
-              email: `${student.studentCode}@dlu.edu.vn`,
+              email:
+                student.email?.trim() ||
+                `${student.studentCode}@dlu.edu.vn`,
               ...(student.dateOfBirth
                 ? { dateOfBirth: student.dateOfBirth }
                 : {}),
@@ -677,7 +753,7 @@ export class AttendanceSessionQueryService {
           duplicateCodes,
           capacityExceededCodes,
           createdAccountCodes: acceptedUsers
-            .filter((user) => !usersByCode.has(user.code))
+            .filter((user) => !usersByCode.has(user.code.toUpperCase()))
             .map((user) => user.code),
           usernameConflictCodes,
           missingAccountDataCodes,
@@ -931,19 +1007,25 @@ export class AttendanceSessionQueryService {
         where: { sessionId, status: 'PASS' },
         orderBy: { createdAt: 'desc' },
       });
-    const registeredDevices = attempts.length
-      ? await this.prisma.registeredDevice.findMany({
+    const registeredDevices: Prisma.RegisteredDeviceGetPayload<{
+      select: {
+        id: true;
+        userId: true;
+        deviceId: true;
+        trustStatus: true;
+      };
+    }>[] = [];
+    for (const batch of createRegisteredDeviceLookupBatches(attempts)) {
+      registeredDevices.push(
+        ...(await this.prisma.registeredDevice.findMany({
           where: {
-            userId: {
-              in: [...new Set(attempts.map((attempt) => attempt.userId))],
-            },
-            deviceId: {
-              in: [...new Set(attempts.map((attempt) => attempt.deviceId))],
-            },
+            userId: { in: batch.userIds },
+            deviceId: { in: batch.deviceIds },
           },
           select: { id: true, userId: true, deviceId: true, trustStatus: true },
-        })
-      : [];
+        })),
+      );
+    }
     const deviceByUserAndId = new Map(
       registeredDevices.map((device) => [
         `${device.userId}:${device.deviceId}`,

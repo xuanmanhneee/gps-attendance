@@ -79,6 +79,7 @@ export class UserController {
       programName: user.programName ?? null,
       cohort: user.cohort ?? null,
       studyMode: user.studyMode ?? null,
+      workStartDate: user.workStartDate ?? null,
     };
   }
 

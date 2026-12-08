@@ -1,0 +1,10 @@
+FROM grafana/k6:2.3.0
+
+USER root
+
+RUN apk add --no-cache iproute2
+
+COPY server/attendance/perf/k6-netem-entrypoint.sh /usr/local/bin/k6-netem-entrypoint
+RUN chmod +x /usr/local/bin/k6-netem-entrypoint
+
+ENTRYPOINT ["/usr/local/bin/k6-netem-entrypoint"]

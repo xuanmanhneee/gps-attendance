@@ -23,6 +23,14 @@ export interface CodeFilterStep {
   exclude?: string[];
 }
 
+export interface CohortFilterStep {
+  /** Chọn các lớp hành chính; khi có include, cohort được chọn thay roster gốc. */
+  include: string[];
+
+  /** Loại bỏ toàn bộ user thuộc các lớp này khỏi kết quả. */
+  exclude: string[];
+}
+
 
 type RequireAtLeastOne<T, K extends keyof T = keyof T> = Omit<T, K> &
   {
@@ -36,14 +44,17 @@ type RequireAtLeastOne<T, K extends keyof T = keyof T> = Omit<T, K> &
  * - unitFilter
  * - tagFilter
  * - codeFilter
+ * - cohortFilter
  *
  * Các filter có thể kết hợp với nhau.
  *
- * Include của các filter được UNION.
+ * Khi có cohortFilter.include, danh sách cohort thay roster lớp học phần.
+ * Các include còn lại được UNION vào tập đó.
  * Exclude luôn được áp dụng sau cùng.
  */
 export type UserFilterCriteria = RequireAtLeastOne<{
   unitFilter?: UnitFilterStep;
   tagFilter?: TagFilterStep;
   codeFilter?: CodeFilterStep;
+  cohortFilter?: CohortFilterStep;
 }>;

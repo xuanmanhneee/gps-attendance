@@ -54,4 +54,15 @@ describe('tokenService', () => {
     assert.equal(tokenService.getRefresh(), null);
     assert.equal(localStorage.getItem('token'), null);
   });
+
+  it('thay token sau refresh nhưng giữ nguyên phạm vi lưu trữ phiên', () => {
+    tokenService.set('access', 'refresh', false);
+
+    tokenService.replace('new-access', 'new-refresh');
+
+    assert.equal(sessionStorage.getItem('token'), 'new-access');
+    assert.equal(sessionStorage.getItem('refreshToken'), 'new-refresh');
+    assert.equal(localStorage.getItem('token'), null);
+    assert.equal(localStorage.getItem('refreshToken'), null);
+  });
 });

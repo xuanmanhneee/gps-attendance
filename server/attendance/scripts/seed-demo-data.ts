@@ -22,6 +22,10 @@ import {
   WebhookDeliveryStatus,
 } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
+import {
+  createPostgresPoolConfig,
+  parsePostgresPoolMax,
+} from '../src/common/database/postgres-pool.config';
 
 const DATABASE_NAME = 'gps_attendance_staging';
 const DATABASE_PORT = '55432';
@@ -85,8 +89,20 @@ function assertSeedTarget(): {
 async function seedDemoData(): Promise<void> {
   const seedTarget = assertSeedTarget();
   const isProduction = seedTarget.mode === 'production';
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) throw new Error('DATABASE_URL is required');
   const prisma = new PrismaClient({
-    adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+    adapter: new PrismaPg(
+      createPostgresPoolConfig(
+        databaseUrl,
+        parsePostgresPoolMax(
+          process.env.PERF_DB_POOL_TOOL_MAX,
+          'PERF_DB_POOL_TOOL_MAX',
+          1,
+        ),
+        'gps-attendance-seed-demo',
+      ),
+    ),
   });
 
   try {

@@ -123,6 +123,14 @@ export class AttendanceSessionsService implements OnModuleInit {
       dto.participantCriteria,
       resolved.userIds,
     );
+    if (
+      dto.participantCriteria?.cohortFilter?.include?.length &&
+      userIds.length === 0
+    ) {
+      throw new BadRequestException(
+        'Không tìm thấy sinh viên trong các lớp hành chính đã chọn.',
+      );
+    }
     const session = await this.attendanceSessionRepository.createWithRecords(
       {
         title: dto.title,
@@ -252,7 +260,10 @@ export class AttendanceSessionsService implements OnModuleInit {
         );
       }
 
-      if (section.enrollments.length === 0) {
+      if (
+        section.enrollments.length === 0 &&
+        !dto.participantCriteria?.cohortFilter?.include?.length
+      ) {
         throw new BadRequestException(
           'Lớp học phần chưa có sinh viên ghi danh active; hãy nhập roster trước khi tạo phiên.',
         );

@@ -14,6 +14,7 @@ export interface User {
   programName?: string | null;
   cohort?: string | null;
   studyMode?: string | null;
+  workStartDate?: string | null;
 
   createdAt: Date;
   updatedAt: Date;
@@ -30,4 +31,5 @@ export type UserProfileUpdate = Partial<Pick<
   | 'programName'
   | 'cohort'
   | 'studyMode'
+  | 'workStartDate'
 >>;

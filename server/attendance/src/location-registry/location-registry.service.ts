@@ -267,7 +267,7 @@ export class LocationRegistryService {
   }
 
   async createRoom(dto: CreateRegistryRoomDto, actorUserId: number) {
-    await this.assertAssignableBuilding(dto.buildingId);
+    const buildingStatus = await this.assertAssignableBuilding(dto.buildingId);
     return this.prisma.$transaction(async (transaction) => {
       const room = await transaction.room.create({
         data: {
@@ -275,6 +275,7 @@ export class LocationRegistryService {
           name: dto.name.trim(),
           buildingId: dto.buildingId,
           floor: dto.floor?.trim() || null,
+          status: buildingStatus,
           building: null,
         },
       });
@@ -300,12 +301,24 @@ export class LocationRegistryService {
     dto: UpdateRegistryRoomDto,
     actorUserId: number,
   ) {
-    const room = await this.prisma.room.findUnique({ where: { id: roomId } });
+    const room = await this.prisma.room.findUnique({
+      where: { id: roomId },
+      include: { registryBuilding: { select: { status: true } } },
+    });
     if (!room) {
       throw new NotFoundException('Không tìm thấy phòng học');
     }
-    if (dto.buildingId !== undefined) {
-      await this.assertAssignableBuilding(dto.buildingId);
+    const buildingStatus =
+      dto.buildingId !== undefined
+        ? await this.assertAssignableBuilding(dto.buildingId)
+        : room.registryBuilding?.status;
+    const status =
+      dto.status ??
+      (buildingStatus === 'INACTIVE' ? 'INACTIVE' : room.status);
+    if (buildingStatus === 'INACTIVE' && status === 'ACTIVE') {
+      throw new BadRequestException(
+        'Không thể kích hoạt phòng thuộc tòa nhà INACTIVE',
+      );
     }
 
     return this.prisma.$transaction(async (transaction) => {
@@ -314,7 +327,9 @@ export class LocationRegistryService {
         data: {
           ...(dto.buildingId !== undefined ? { buildingId: dto.buildingId } : {}),
           ...(dto.floor !== undefined ? { floor: dto.floor.trim() || null } : {}),
-          ...(dto.status !== undefined ? { status: dto.status } : {}),
+          ...(dto.status !== undefined || buildingStatus === 'INACTIVE'
+            ? { status }
+            : {}),
         },
       });
       await transaction.auditLog.create({
@@ -346,8 +361,11 @@ export class LocationRegistryService {
       where: { id: buildingId },
       select: { type: true, status: true },
     });
-    if (!building || building.type !== 'BUILDING' || building.status !== 'ACTIVE') {
-      throw new BadRequestException('Phòng chỉ được liên kết với BUILDING đang hoạt động');
+    if (!building || building.type !== 'BUILDING') {
+      throw new BadRequestException(
+        'Phòng chỉ được liên kết với địa điểm loại BUILDING',
+      );
     }
+    return building.status;
   }
 }

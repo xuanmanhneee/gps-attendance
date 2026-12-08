@@ -12,6 +12,7 @@ import type { TagResponse, UnitTreeResponse } from '@gps-attendance/shared';
 
 import { tagsApi } from '../../api/tags.api';
 import { unitsApi } from '../../api/units.api';
+import { CohortSelector } from './CohortSelector';
 import type { SessionFormValues } from '../../utils/attendance-sessions/session-form';
 
 /* ---------- Types (giữ nguyên export cũ) ---------- */
@@ -23,6 +24,7 @@ export type CriteriaPayload = {
   tagExclude: number[];
   codeInclude: string[];
   codeExclude: string[];
+  cohortInclude: string[];
 };
 
 export type CriteriaPreview = {
@@ -39,15 +41,17 @@ type Props = {
 
 type Mode = 'none' | 'include' | 'exclude';
 type IdField = 'unitInclude' | 'unitExclude' | 'tagInclude' | 'tagExclude';
-type TabKey = 'units' | 'tags' | 'codes';
+type TabKey = 'units' | 'tags' | 'codes' | 'cohorts';
 
 /* ---------- Text (gom một chỗ để sau này chuyển sang i18n) ---------- */
 
 const TEXT = {
-  tabs: { units: 'Đơn vị', tags: 'Tag', codes: 'Mã người tham gia' } as Record<
-    TabKey,
-    string
-  >,
+  tabs: {
+    units: 'Đơn vị',
+    tags: 'Tag',
+    codes: 'Mã người tham gia',
+    cohorts: 'Lớp hành chính',
+  } as Record<TabKey, string>,
   include: 'Bao gồm',
   exclude: 'Loại trừ',
   inheritedInclude: 'Kế thừa: bao gồm',
@@ -58,7 +62,7 @@ const TEXT = {
   clearAll: 'Xoá tất cả',
   none: 'Chưa có',
   emptySummary:
-    'Chưa có điều kiện. Chọn đơn vị, tag hoặc nhập mã người tham gia ở bên trái.',
+    'Chưa có điều kiện. Chọn lớp, đơn vị, tag hoặc nhập mã người tham gia ở bên trái.',
   unitsHint:
     'Bấm tên để bao gồm nhanh, bao gồm một đơn vị là bao gồm cả đơn vị con. Dùng "Loại trừ" để bỏ một đơn vị hoặc nhánh con.',
   tagsHint: 'Bấm tên để bao gồm nhanh, hoặc chọn "Loại trừ" để bỏ tag đó.',
@@ -514,6 +518,7 @@ export function ParticipantCriteriaEditor({
   const tagExclude = useWatch({ control, name: 'tagExclude' }) ?? EMPTY_IDS;
   const codeIncludeText = useWatch({ control, name: 'codeIncludeText' }) ?? '';
   const codeExcludeText = useWatch({ control, name: 'codeExcludeText' }) ?? '';
+  const cohortInclude = useWatch({ control, name: 'cohortInclude' }) ?? [];
 
   const codeInclude = useMemo(
     () => parseCodes(codeIncludeText),
@@ -623,6 +628,7 @@ export function ParticipantCriteriaEditor({
     tagExclude,
     codeInclude,
     codeExclude,
+    cohortInclude,
   });
 
   const hasAnyCriteria =
@@ -631,7 +637,8 @@ export function ParticipantCriteriaEditor({
     codeInclude.length > 0 ||
     unitExclude.length > 0 ||
     tagExclude.length > 0 ||
-    codeExclude.length > 0;
+    codeExclude.length > 0 ||
+    cohortInclude.length > 0;
 
   useEffect(() => {
     if (!onPreview) return;
@@ -726,6 +733,10 @@ export function ParticipantCriteriaEditor({
       shouldDirty: true,
       shouldValidate: true,
     });
+    setValue('cohortInclude', [], {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
   };
 
   const tagMode = (id: number): Mode =>
@@ -752,6 +763,16 @@ export function ParticipantCriteriaEditor({
       label: code,
       remove: () => removeCode('codeIncludeText', codeInclude, code),
     })),
+    ...cohortInclude.map((cohort) => ({
+      key: `cohort-${cohort}`,
+      label: `Lớp: ${cohort}`,
+      remove: () =>
+        setValue(
+          'cohortInclude',
+          cohortInclude.filter((value) => value !== cohort),
+          { shouldDirty: true, shouldValidate: true },
+        ),
+    })),
   ];
 
   const excludeChips = [
@@ -776,6 +797,7 @@ export function ParticipantCriteriaEditor({
     units: unitInclude.length + unitExclude.length,
     tags: tagInclude.length + tagExclude.length,
     codes: codeInclude.length + codeExclude.length,
+    cohorts: cohortInclude.length,
   };
 
   const previewIsEmpty = preview !== null && preview.count === 0;
@@ -966,6 +988,18 @@ export function ParticipantCriteriaEditor({
     </>
   );
 
+  const renderCohortsPanel = (): ReactNode => (
+    <CohortSelector
+      value={cohortInclude}
+      onChange={(cohorts) =>
+        setValue('cohortInclude', cohorts, {
+          shouldDirty: true,
+          shouldValidate: true,
+        })
+      }
+    />
+  );
+
   const renderPreview = (): ReactNode => {
     if (!onPreview) return null;
 
@@ -1070,7 +1104,7 @@ export function ParticipantCriteriaEditor({
 
   /* ---------- Render ---------- */
 
-  const tabKeys: TabKey[] = ['units', 'tags', 'codes'];
+  const tabKeys: TabKey[] = ['cohorts', 'units', 'tags', 'codes'];
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_21rem]">
@@ -1118,6 +1152,7 @@ export function ParticipantCriteriaEditor({
           {activeTab === 'units' && renderUnitsPanel()}
           {activeTab === 'tags' && renderTagsPanel()}
           {activeTab === 'codes' && renderCodesPanel()}
+          {activeTab === 'cohorts' && renderCohortsPanel()}
         </div>
       </div>
 

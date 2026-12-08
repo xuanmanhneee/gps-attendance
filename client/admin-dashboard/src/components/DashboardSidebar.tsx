@@ -12,6 +12,12 @@ interface NavItemProps {
   to: string;
 }
 
+const ROLE_LABELS: Record<UserProfileDto['role'], string> = {
+  admin: 'Quản trị viên',
+  organizer: 'Người tổ chức',
+  participant: 'Người tham gia',
+};
+
 const NavItem = ({ label, to }: NavItemProps) => (
   <NavLink
     to={to}
@@ -42,6 +48,7 @@ const DashboardSidebar = ({
       {user?.role === 'admin' && (
         <NavItem label="Lớp học phần" to="/course-sections" />
       )}
+      <NavItem label="Hồ sơ cá nhân" to="/profile" />
       <NavItem label="Quản lý thiết bị" to="/devices" />
       <NavItem label="Location Registry" to="/locations" />
     </nav>
@@ -56,7 +63,7 @@ const DashboardSidebar = ({
         <div>
           <div>{user?.fullname}</div>
           <div className="text-xs text-gray-500">
-            {user?.role === 'admin' ? 'Quản trị viên' : 'Giảng viên'}
+            {user ? ROLE_LABELS[user.role] : ''}
           </div>
         </div>
       </div>

@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -33,6 +34,7 @@ interface EditableProfile {
   programName: string;
   cohort: string;
   studyMode: string;
+  workStartDate: string;
 }
 
 const EMPTY_PROFILE: EditableProfile = {
@@ -45,6 +47,7 @@ const EMPTY_PROFILE: EditableProfile = {
   programName: '',
   cohort: '',
   studyMode: '',
+  workStartDate: '',
 };
 
 const profileToForm = (data: UserProfileResponse): EditableProfile => ({
@@ -57,6 +60,7 @@ const profileToForm = (data: UserProfileResponse): EditableProfile => ({
   programName: data.programName ?? '',
   cohort: data.cohort ?? '',
   studyMode: data.studyMode ?? '',
+  workStartDate: formatDateForInput(data.workStartDate ?? ''),
 });
 
 const formatDateForInput = (value: string): string => {
@@ -124,6 +128,90 @@ function DetailRow({
   );
 }
 
+function SelectRow({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: string[];
+  onChange: (value: string) => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const [isOpen, setIsOpen] = useState(false);
+
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${label}: ${value || 'Chưa cập nhật'}`}
+        onPress={() => setIsOpen(true)}
+        style={styles.detailRow}
+      >
+        <Text style={styles.detailLabel}>{label}</Text>
+        <View style={styles.selectValue}>
+          <Text
+            numberOfLines={1}
+            style={[styles.detailValue, !value && styles.placeholderValue]}
+          >
+            {value || 'Chọn'}
+          </Text>
+          <MaterialCommunityIcons name="chevron-down" size={17} color="#738078" />
+        </View>
+      </Pressable>
+      <Modal
+        visible={isOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Đóng danh sách lựa chọn"
+            style={StyleSheet.absoluteFill}
+            onPress={() => setIsOpen(false)}
+          />
+          <View style={[styles.modalSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+            <Text style={styles.modalTitle}>Chọn {label.toLocaleLowerCase()}</Text>
+            {options.map((option) => (
+              <Pressable
+                key={option}
+                accessibilityRole="button"
+                accessibilityState={{ selected: value === option }}
+                onPress={() => {
+                  onChange(option);
+                  setIsOpen(false);
+                }}
+                style={styles.modalOption}
+              >
+                <Text style={[styles.modalOptionText, value === option && styles.modalOptionSelected]}>
+                  {option}
+                </Text>
+                {value === option && (
+                  <MaterialCommunityIcons name="check" size={18} color={COLORS.primary} />
+                )}
+              </Pressable>
+            ))}
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                onChange('');
+                setIsOpen(false);
+              }}
+              style={styles.clearOption}
+            >
+              <Text style={styles.clearOptionText}>Xóa lựa chọn</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+    </>
+  );
+}
+
 export default function PersonalInformationScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -159,6 +247,8 @@ export default function PersonalInformationScreen() {
     : (profile?.role ?? user?.role) === 'organizer'
       ? 'Giảng viên'
       : 'Quản trị viên';
+  const isStaff = (profile?.role ?? user?.role) === 'admin'
+    || (profile?.role ?? user?.role) === 'organizer';
 
   const updateField = (field: keyof EditableProfile, value: string) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -172,6 +262,11 @@ export default function PersonalInformationScreen() {
     const dateOfBirth = parseDateInput(form.dateOfBirth);
     if (dateOfBirth === undefined) {
       Alert.alert('Ngày sinh không hợp lệ', 'Vui lòng nhập ngày sinh theo dạng dd/mm/yyyy.');
+      return;
+    }
+    const workStartDate = parseDateInput(form.workStartDate);
+    if (isStaff && workStartDate === undefined) {
+      Alert.alert('Ngày vào công tác không hợp lệ', 'Vui lòng nhập ngày theo dạng dd/mm/yyyy.');
       return;
     }
     if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
@@ -190,6 +285,7 @@ export default function PersonalInformationScreen() {
       programName: nullable(form.programName),
       cohort: nullable(form.cohort),
       studyMode: nullable(form.studyMode),
+      workStartDate: isStaff ? workStartDate ?? null : profile?.workStartDate ?? null,
     };
 
     setIsSaving(true);
@@ -260,20 +356,42 @@ export default function PersonalInformationScreen() {
             </View>
 
             <Text style={styles.sectionTitle}>Thông tin cá nhân</Text>
-            <Text style={styles.helpText}>Chỉnh sửa thông tin bên dưới rồi nhấn “Cập nhật thông tin” để lưu. Ngày sinh nhập theo dạng dd/mm/yyyy.</Text>
+            <Text style={styles.helpText}>Chỉnh sửa thông tin bên dưới rồi nhấn “Cập nhật thông tin” để lưu. Ngày nhập theo dạng dd/mm/yyyy.</Text>
             <View style={styles.infoCard}>
               <DetailRow label="Email" value={form.email} onChangeText={(value) => updateField('email', value)} keyboardType="email-address" />
               <DetailRow label="Số điện thoại" value={form.phone} onChangeText={(value) => updateField('phone', value)} keyboardType="phone-pad" />
               <DetailRow label="Ngày sinh" value={form.dateOfBirth} onChangeText={(value) => updateField('dateOfBirth', formatDateInput(value))} placeholder="dd/mm/yyyy" keyboardType="numbers-and-punctuation" />
-              <DetailRow label="Giới tính" value={form.gender} onChangeText={(value) => updateField('gender', value)} placeholder="Nam / Nữ / Khác" />
+              <SelectRow
+                label="Giới tính"
+                value={form.gender}
+                options={['Nam', 'Nữ', 'LGBT']}
+                onChange={(value) => updateField('gender', value)}
+              />
               <DetailRow label="Địa chỉ" value={form.address} onChangeText={(value) => updateField('address', value)} />
             </View>
 
-            <Text style={styles.sectionTitle}>Thông tin học tập</Text>
+            <Text style={styles.sectionTitle}>
+              {isStaff ? 'Thông tin đào tạo và công tác' : 'Thông tin học tập'}
+            </Text>
             <View style={styles.infoCard}>
               <DetailRow label="Chương trình" value={form.programName} onChangeText={(value) => updateField('programName', value)} />
-              <DetailRow label="Khóa học" value={form.cohort} onChangeText={(value) => updateField('cohort', value)} />
-              <DetailRow label="Hệ đào tạo" value={form.studyMode} onChangeText={(value) => updateField('studyMode', value)} />
+              {isStaff ? (
+                <DetailRow
+                  label="Năm vào công tác"
+                  value={form.workStartDate}
+                  onChangeText={(value) => updateField('workStartDate', formatDateInput(value))}
+                  placeholder="dd/mm/yyyy"
+                  keyboardType="numbers-and-punctuation"
+                />
+              ) : (
+                <DetailRow label="Khóa học" value={form.cohort} onChangeText={(value) => updateField('cohort', value)} />
+              )}
+              <SelectRow
+                label="Hình thức đào tạo"
+                value={form.studyMode}
+                options={['Chính Quy', 'Không chính quy', 'Hợp đồng']}
+                onChange={(value) => updateField('studyMode', value)}
+              />
             </View>
 
             <Pressable
@@ -316,7 +434,17 @@ const styles = StyleSheet.create({
   detailRow: { minHeight: 33, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E8ECE9' },
   detailLabel: { color: '#68736D', fontSize: 9 },
   detailValue: { flex: 1, color: '#34443A', fontSize: 9, fontWeight: '600', textAlign: 'right' },
+  selectValue: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4 },
+  placeholderValue: { color: '#A1AAA4', fontWeight: '400' },
   detailInput: { flex: 1, minHeight: 32, color: '#34443A', fontSize: 9, fontWeight: '600', textAlign: 'right', paddingVertical: 4, paddingHorizontal: 0 },
+  modalBackdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 18, backgroundColor: 'rgba(0, 0, 0, 0.35)' },
+  modalSheet: { width: '100%', maxWidth: 420, paddingHorizontal: 15, paddingTop: 16, borderRadius: 16, backgroundColor: '#FFFFFF' },
+  modalTitle: { marginBottom: 8, color: '#26352D', fontSize: 14, fontWeight: '800' },
+  modalOption: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E8ECE9' },
+  modalOptionText: { color: '#34443A', fontSize: 13 },
+  modalOptionSelected: { color: COLORS.primary, fontWeight: '800' },
+  clearOption: { minHeight: 42, justifyContent: 'center', alignItems: 'center' },
+  clearOptionText: { color: '#68736D', fontSize: 12, fontWeight: '700' },
   updateButton: { minHeight: 42, marginTop: 7, borderRadius: 9, backgroundColor: COLORS.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   updateButtonPressed: { opacity: 0.8 },
   updateButtonDisabled: { opacity: 0.65 },

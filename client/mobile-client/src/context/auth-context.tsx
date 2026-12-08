@@ -64,6 +64,11 @@ interface AuthContextType {
     isLecturer?: boolean,
     rememberLogin?: boolean,
   ) => Promise<void>;
+  googleLogin: (
+    idToken: string,
+    isLecturer?: boolean,
+    rememberLogin?: boolean,
+  ) => Promise<void>;
   logout: () => Promise<void>;
   setUser: (user: User | null) => void;
 }
@@ -110,6 +115,36 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  const saveAuthenticatedSession = async (
+    accessToken: string,
+    nextRefreshToken: string,
+    rememberLogin: boolean,
+    fallbackUsername: string,
+  ) => {
+    const loginAt = new Date().toISOString();
+    const payload = decodeTokenPayload(accessToken);
+    const userData: User = {
+      id: payload.id ?? 0,
+      accountId: 0,
+      code: payload.code ?? fallbackUsername,
+      name: payload.name ?? fallbackUsername,
+      role: (payload.role as 'participant' | 'organizer' | 'admin') ?? 'participant',
+    };
+
+    setUser(userData);
+    setToken(accessToken);
+    setRefreshToken(nextRefreshToken);
+    setLastLoginAt(loginAt);
+    await saveInMemoryToken(accessToken);
+    await saveSession(
+      accessToken,
+      nextRefreshToken,
+      userData,
+      loginAt,
+      rememberLogin,
+    );
+  };
+
   const login = async (
     username: string,
     password: string,
@@ -121,30 +156,45 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const response = await AuthAPI.login(username, password, isLecturer);
 
       if (response.success && response.data) {
-        const { accessToken, refreshToken } = response.data;
-        const loginAt = new Date().toISOString();
-        const payload = decodeTokenPayload(accessToken);
-        const userData: User = {
-          id: payload.id ?? 0,
-          accountId: 0,
-          code: payload.code ?? username,
-          name: payload.name ?? username,
-          role: (payload.role as 'participant' | 'organizer' | 'admin') ?? 'participant',
-        };
-
-        setUser(userData);
-        setToken(accessToken);
-        setRefreshToken(refreshToken);
-        setLastLoginAt(loginAt);
-
-        // Save to persistent storage and in-memory token
-        await saveInMemoryToken(accessToken);
-        await saveSession(accessToken, refreshToken, userData, loginAt, rememberLogin);
+        await saveAuthenticatedSession(
+          response.data.accessToken,
+          response.data.refreshToken,
+          rememberLogin,
+          username,
+        );
       } else {
         throw new Error((!response.success && response.message) || 'Login failed');
       }
     } catch (error) {
       console.error('Login error:', error);
+      throw error;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const googleLogin = async (
+    idToken: string,
+    isLecturer = false,
+    rememberLogin = false,
+  ) => {
+    try {
+      setIsLoading(true);
+      const response = await AuthAPI.loginWithGoogle(idToken, isLecturer);
+      if (!response.success || !response.data) {
+        throw new Error(
+          (!response.success && response.message) || 'Google login failed',
+        );
+      }
+
+      await saveAuthenticatedSession(
+        response.data.accessToken,
+        response.data.refreshToken,
+        rememberLogin,
+        'Google',
+      );
+    } catch (error) {
+      console.error('Google login error:', error);
       throw error;
     } finally {
       setIsLoading(false);
@@ -181,6 +231,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     isLoading,
     isSignedIn: !!user,
     login,
+    googleLogin,
     logout,
     setUser,
   };
