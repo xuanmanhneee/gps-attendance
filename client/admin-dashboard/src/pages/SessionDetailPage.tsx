@@ -75,6 +75,39 @@ const auditEventLabels: Record<string, string> = {
 
 const formatReason = (reason: string) => reasonLabels[reason] ?? reason;
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const getBleEvidenceSummary = (metadata?: Record<string, unknown> | null) => {
+  const ble = metadata?.ble;
+  if (!isRecord(ble)) return null;
+
+  const statusLabels: Record<string, string> = {
+    DISABLED: 'Tắt',
+    NOT_DETECTED: 'Không phát hiện',
+    UNAVAILABLE: 'Không khả dụng',
+    UNCONFIGURED: 'Chưa cấu hình tầng',
+    INVALID: 'Không hợp lệ',
+    PASS: 'Đạt',
+  };
+  const details = [
+    typeof ble.rssi === 'number' ? `${ble.rssi} dBm` : null,
+    typeof ble.detectedFloor === 'number' &&
+    typeof ble.expectedFloor === 'number'
+      ? `tầng ${ble.detectedFloor}/${ble.expectedFloor}`
+      : null,
+  ].filter((detail): detail is string => detail !== null);
+
+  return {
+    label:
+      typeof ble.status === 'string'
+        ? (statusLabels[ble.status] ?? ble.status)
+        : 'Chưa có dữ liệu',
+    details: details.join(' · '),
+    reason: typeof ble.reason === 'string' ? ble.reason : null,
+  };
+};
+
 const normalizeSessionDetail = (
   data: AttendanceSessionDetailResponse,
 ): AttendanceSessionDetailResponse => ({
@@ -807,7 +840,12 @@ const SessionDetailPage = () => {
             </div>
           ) : (
             <>
-              <div className="divide-y divide-slate-100">
+              <div
+                role="region"
+                aria-label="Danh sách sinh viên trong lớp, cuộn dọc"
+                tabIndex={0}
+                className="max-h-[560px] divide-y divide-slate-100 overflow-y-auto"
+              >
                 {pagedParticipants.map((participant) => {
                   const studentAttempt = studentAttemptMap.get(
                     participant.user.code,
@@ -1043,15 +1081,21 @@ const SessionDetailPage = () => {
             </div>
           ) : (
             <>
-              <div className="overflow-x-auto">
+              <div
+                role="region"
+                aria-label="Nhật ký kiểm toán, cuộn dọc"
+                tabIndex={0}
+                className="h-[560px] overflow-x-auto overflow-y-scroll"
+              >
                 <table className="w-full text-left text-sm text-slate-600">
-                  <thead className="bg-slate-100/70 text-xs uppercase text-slate-500 font-semibold">
+                  <thead className="sticky top-0 z-10 bg-slate-100/70 text-xs uppercase text-slate-500 font-semibold">
                     <tr>
                       <th className="px-4 py-3">Thời gian server</th>
                       <th className="px-4 py-3">Sinh viên</th>
                       <th className="px-4 py-3">Kết quả</th>
                       <th className="px-4 py-3">Khoảng cách / Sai số</th>
                       <th className="px-4 py-3">Mock GPS</th>
+                      <th className="px-4 py-3">BLE / Tầng</th>
                       <th className="px-4 py-3">Thiết bị (Device ID)</th>
                       <th className="px-4 py-3">Trust</th>
                       <th className="px-4 py-3">Lần thử</th>
@@ -1135,6 +1179,27 @@ const SessionDetailPage = () => {
                               Thật
                             </span>
                           )}
+                        </td>
+                        <td className="px-4 py-2.5 text-xs">
+                          {(() => {
+                            const ble = getBleEvidenceSummary(
+                              attempt.metadata,
+                            );
+                            return ble ? (
+                              <span title={ble.reason ?? undefined}>
+                                <span className="font-medium text-slate-700">
+                                  {ble.label}
+                                </span>
+                                {ble.details && (
+                                  <span className="block text-slate-500">
+                                    {ble.details}
+                                  </span>
+                                )}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            );
+                          })()}
                         </td>
                         <td
                           className="px-4 py-2.5 text-xs font-mono text-slate-600 truncate max-w-[140px]"
@@ -1256,36 +1321,43 @@ const SessionDetailPage = () => {
           {(session.historyEvents ?? []).length === 0 ? (
             <p className="p-5 text-sm text-slate-500">Chưa có history event.</p>
           ) : (
-            <ol className="divide-y divide-slate-100">
-              {(session.historyEvents ?? []).map((event) => (
-                <li
-                  key={event.id}
-                  className="flex flex-wrap items-start justify-between gap-3 px-5 py-3"
-                >
-                  <div>
-                    <p className="text-sm font-semibold text-slate-800">
-                      {auditEventLabels[event.eventType] ?? event.eventType}
-                      {event.attemptId ? ` · Attempt #${event.attemptId}` : ''}
-                    </p>
-                    <p className="mt-0.5 text-xs text-slate-600">
-                      {event.reasons.map(formatReason).join(', ')}
-                      {event.reviewReason
-                        ? ` · Lý do review: ${reviewReasonLabels[event.reviewReason as AttendanceReviewReason] ?? event.reviewReason}`
-                        : ''}
-                    </p>
-                    {event.note && (
-                      <p className="mt-1 text-xs text-slate-500">
-                        {event.note}
+            <div
+              role="region"
+              aria-label="Audit timeline, cuộn dọc"
+              tabIndex={0}
+              className="max-h-[420px] overflow-y-auto"
+            >
+              <ol className="divide-y divide-slate-100">
+                {(session.historyEvents ?? []).map((event) => (
+                  <li
+                    key={event.id}
+                    className="flex flex-wrap items-start justify-between gap-3 px-5 py-3"
+                  >
+                    <div>
+                      <p className="text-sm font-semibold text-slate-800">
+                        {auditEventLabels[event.eventType] ?? event.eventType}
+                        {event.attemptId ? ` · Attempt #${event.attemptId}` : ''}
                       </p>
-                    )}
-                  </div>
-                  <div className="text-right text-[11px] text-slate-500">
-                    <p>{new Date(event.createdAt).toLocaleString('vi-VN')}</p>
-                    <p>{event.actorName ?? 'System'}</p>
-                  </div>
-                </li>
-              ))}
-            </ol>
+                      <p className="mt-0.5 text-xs text-slate-600">
+                        {event.reasons.map(formatReason).join(', ')}
+                        {event.reviewReason
+                          ? ` · Lý do review: ${reviewReasonLabels[event.reviewReason as AttendanceReviewReason] ?? event.reviewReason}`
+                          : ''}
+                      </p>
+                      {event.note && (
+                        <p className="mt-1 text-xs text-slate-500">
+                          {event.note}
+                        </p>
+                      )}
+                    </div>
+                    <div className="text-right text-[11px] text-slate-500">
+                      <p>{new Date(event.createdAt).toLocaleString('vi-VN')}</p>
+                      <p>{event.actorName ?? 'System'}</p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </div>
           )}
         </section>
 

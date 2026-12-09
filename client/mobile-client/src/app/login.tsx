@@ -185,6 +185,10 @@ export default function LoginScreen() {
               onChangeText={setPassword}
               editable={!isLoading}
               secureTextEntry={!showPassword}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="current-password"
+              textContentType="password"
               leftIcon={<MaterialCommunityIcons name="lock-outline" size={20} color={COLORS.primary} />}
               rightIcon={
                 <Pressable onPress={() => setShowPassword((visible) => !visible)} hitSlop={8}>
@@ -213,6 +217,14 @@ export default function LoginScreen() {
                 </Pressable>
               </View>
             </View>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push('/forgot-password')}
+              style={styles.forgotPasswordButton}
+            >
+              <Text style={styles.forgotPasswordText}>Quên mật khẩu?</Text>
+            </Pressable>
 
             <Button
               title="ĐĂNG NHẬP"
@@ -319,6 +331,8 @@ const styles = StyleSheet.create({
   rememberRow: { width: 'auto' },
   utilityRow: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', gap: 20 },
   checkText: { color: '#4A4A4A', fontSize: 12, flex: 0 },
+  forgotPasswordButton: { alignSelf: 'flex-end', marginTop: 12, paddingVertical: 4 },
+  forgotPasswordText: { color: COLORS.primaryDark, fontSize: 13, fontWeight: '700' },
   infoBox: { flexDirection: 'row', gap: 10, alignItems: 'center', backgroundColor: COLORS.primaryLight, borderRadius: 12, padding: 12, marginTop: 12 },
   infoText: { color: COLORS.primaryDark, fontSize: 12, lineHeight: 18, flex: 1 },
   loginButton: { backgroundColor: COLORS.primaryDark, borderRadius: 30, marginTop: 24, minHeight: 55, flexDirection: 'row', gap: 9 },

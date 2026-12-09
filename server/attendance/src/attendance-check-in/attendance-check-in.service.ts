@@ -33,6 +33,8 @@ import {
   RedisService,
 } from '../redis/redis.service';
 import { DynamicQrService } from '../attendance-sessions/dynamic-qr.service';
+import { DynamicBleBeaconService } from '../attendance-sessions/dynamic-ble-beacon.service';
+import { resolveBleCheckInPolicy } from './ble-check-in-policy';
 import {
   AppAttestRegistrationService,
 } from '../common/device-attestation/app-attest-registration.service';
@@ -78,6 +80,8 @@ export class AttendanceCheckInService {
     private readonly dynamicQrService?: DynamicQrService,
     @Optional()
     private readonly appAttestRegistrationService?: AppAttestRegistrationService,
+    @Optional()
+    private readonly dynamicBleBeaconService?: DynamicBleBeaconService,
   ) {}
 
   async checkIn(
@@ -126,6 +130,9 @@ export class AttendanceCheckInService {
       });
     }
 
+    const bleAssessment = (
+      this.dynamicBleBeaconService ?? new DynamicBleBeaconService()
+    ).assess(session, dto.bleEvidence, now);
     const distanceToCenter = this.attendanceValidationService.distanceToCenter(
       session,
       dto.location,
@@ -142,6 +149,23 @@ export class AttendanceCheckInService {
         isMockLocation: dto.location.isMockLocation,
         platform: dto.device.platform,
         model: dto.device.model,
+        metadata: {
+          ble: {
+            mode: bleAssessment.mode,
+            status: bleAssessment.status,
+            reason: bleAssessment.reason ?? null,
+            bluetoothEnabled: dto.bleEvidence?.bluetoothEnabled ?? false,
+            detected: dto.bleEvidence?.detected ?? false,
+            expectedFloor: bleAssessment.expectedFloor,
+            detectedFloor: bleAssessment.detectedFloor,
+            rssi: bleAssessment.rssi,
+            rssiThreshold: bleAssessment.rssiThreshold,
+            sessionShortIdValid: bleAssessment.sessionShortIdValid,
+            rollingTokenValid: bleAssessment.rollingTokenValid,
+            scanDurationMs: bleAssessment.scanDurationMs,
+            advertisementType: dto.bleEvidence?.advertisementType ?? null,
+          },
+        },
       }),
       this.attendanceRecordsService.getBufferedBySessionAndUser(
         dto.sessionId,
@@ -389,24 +413,27 @@ export class AttendanceCheckInService {
       lecturerLocation,
     });
 
-    const reasons: AttendanceCheckInReason[] = [...validation.reasons];
     const qrTokenVerified =
       dto.qrToken !== undefined &&
       this.dynamicQrService?.verify(dto.qrToken, dto.sessionId) === true;
-    const indoorQrOverride =
-      qrTokenVerified &&
-      validation.status === 'REVIEW' &&
-      (validation.reasons.includes('UNCERTAIN_BOUNDARY') ||
-        (dto.location.accuracy > 25 &&
-          validation.reasons.includes('LOW_LOCATION_ACCURACY')));
-    const validationStatus = indoorQrOverride ? 'VALID' : validation.status;
+    const blePolicy = resolveBleCheckInPolicy({
+      gpsStatus: validation.status,
+      gpsReasons: validation.reasons,
+      ble: bleAssessment,
+      bleEvidenceDetected: dto.bleEvidence?.detected === true,
+      qrTokenVerified,
+      locationAccuracy: dto.location.accuracy,
+    });
+    const reasons: AttendanceCheckInReason[] = blePolicy.reasons;
+    const validationStatus = blePolicy.status;
+
     const finalStatus: 'VALID' | 'REVIEW' =
       validationStatus === 'VALID' &&
       (attestation.isValid || isDemoAttestationBypassed || isTrustedDevice) &&
       deviceTrustStatus !== 'UNVERIFIED'
         ? 'VALID'
         : 'REVIEW';
-    if (finalStatus === 'VALID' && indoorQrOverride) {
+    if (finalStatus === 'VALID' && blePolicy.indoorQrOverride) {
       reasons.push('INDOOR_QR_VERIFIED');
     }
     if (isDemoAttestationBypassed) {
@@ -423,7 +450,7 @@ export class AttendanceCheckInService {
       reasons.push('DEVICE_UNVERIFIED');
     }
 
-    if (validation.status === 'REJECTED') {
+    if (validationStatus === 'REJECTED') {
       monitoring.recordCheckInOutcome('REJECTED');
       await Promise.all([
         this.attemptRepository.completeAttempt(

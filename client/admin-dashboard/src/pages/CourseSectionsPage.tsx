@@ -19,6 +19,8 @@ import { useAuth } from '../hooks/useAuth';
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
 const MAX_STUDENTS_PER_IMPORT = 2000;
+const MAX_SECTION_CAPACITY = 10_000;
+const STUDENTS_PER_PAGE = 10;
 
 const createInitialSectionDraft = () => {
   const year = new Date().getFullYear();
@@ -114,6 +116,8 @@ const CourseSectionsPage = () => {
   const [selectedSectionId, setSelectedSectionId] = useState<number | null>(null);
   const [roster, setRoster] = useState<CourseSectionRoster | null>(null);
   const [studentRows, setStudentRows] = useState<ImportSectionStudent[]>([]);
+  const [studentSearch, setStudentSearch] = useState('');
+  const [studentPage, setStudentPage] = useState(1);
   const [fileName, setFileName] = useState('');
   const [importResult, setImportResult] = useState<RosterImportResult | null>(null);
   const [isLoadingSections, setIsLoadingSections] = useState(true);
@@ -141,6 +145,20 @@ const CourseSectionsPage = () => {
   const selectedSection = useMemo(
     () => sections.find((section) => section.id === selectedSectionId) ?? null,
     [sections, selectedSectionId],
+  );
+  const filteredStudents = useMemo(() => {
+    const query = studentSearch.trim().toLocaleLowerCase('vi');
+    if (!query) return roster?.students ?? [];
+    return (roster?.students ?? []).filter((student) =>
+      [student.code, student.fullname, student.email, student.cohort]
+        .some((value) => value?.toLocaleLowerCase('vi').includes(query)),
+    );
+  }, [roster, studentSearch]);
+  const totalStudentPages = Math.max(1, Math.ceil(filteredStudents.length / STUDENTS_PER_PAGE));
+  const currentStudentPage = Math.min(studentPage, totalStudentPages);
+  const visibleStudents = filteredStudents.slice(
+    (currentStudentPage - 1) * STUDENTS_PER_PAGE,
+    currentStudentPage * STUDENTS_PER_PAGE,
   );
 
   const loadSections = async () => {
@@ -447,7 +465,7 @@ const CourseSectionsPage = () => {
     try {
       await courseSectionsApi.expandCapacity(selectedSectionId);
       await loadRoster(selectedSectionId);
-      toast.success('Đã nâng sức chứa lớp lên 300 sinh viên. Bạn có thể ghi danh lại danh sách.');
+      toast.success('Đã nâng sức chứa lớp lên 10.000 sinh viên. Bạn có thể ghi danh lại danh sách.');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Không thể nâng sức chứa lớp.');
     } finally {
@@ -752,7 +770,7 @@ const CourseSectionsPage = () => {
                 </label>
                 <label className="text-sm font-medium text-slate-700">
                   Sức chứa tối đa
-                  <input type="number" min={1} max={300} value={sectionDraft.capacity} onChange={(event) => setSectionDraft({ ...sectionDraft, capacity: event.target.value })} placeholder="Tối đa 300" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500" />
+                  <input type="number" min={1} max={MAX_SECTION_CAPACITY} value={sectionDraft.capacity} onChange={(event) => setSectionDraft({ ...sectionDraft, capacity: event.target.value })} placeholder="Tối đa 10.000" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500" />
                 </label>
               </div>
 
@@ -774,18 +792,28 @@ const CourseSectionsPage = () => {
             Chức năng quản lý danh sách học phần chỉ dành cho quản trị viên.
           </p>
         ) : (
-          <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(360px,0.9fr)]">
+          <div className="space-y-5">
             <section className="space-y-4">
-              <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                <label htmlFor="course-section" className="mb-2 block text-sm font-medium text-slate-700">
-                  Chọn lớp học phần
-                </label>
+              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="mb-3 flex items-center gap-3">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">01</span>
+                  <div>
+                    <label htmlFor="course-section" className="block text-base font-semibold text-slate-900">
+                      Chọn học phần
+                    </label>
+                    <p className="text-sm text-slate-500">Chọn lớp để xem lịch học và quản lý danh sách sinh viên.</p>
+                  </div>
+                </div>
                 <select
                   id="course-section"
                   value={selectedSectionId ?? ''}
-                  onChange={(event) => setSelectedSectionId(Number(event.target.value) || null)}
+                  onChange={(event) => {
+                    setSelectedSectionId(Number(event.target.value) || null);
+                    setStudentSearch('');
+                    setStudentPage(1);
+                  }}
                   disabled={isLoadingSections || sections.length === 0}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                 >
                   {sections.length === 0 && <option value="">Không có học phần</option>}
                   {sections.map((section) => (
@@ -804,25 +832,28 @@ const CourseSectionsPage = () => {
               </div>
 
               {selectedSection && (
-                <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <div>
-                    <h2 className="font-semibold">Thời khóa biểu</h2>
-                    <p className="text-xs text-slate-500">
-                      Tạo lịch lặp hằng tuần hoặc một buổi theo ngày cụ thể; giờ và phòng được cấu hình riêng cho từng ca.
-                    </p>
+                <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="flex items-start gap-3">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">02</span>
+                    <div>
+                      <h2 className="text-base font-semibold text-slate-900">Thiết lập buổi học</h2>
+                      <p className="text-sm text-slate-500">
+                        Tạo lịch lặp hằng tuần hoặc một buổi theo ngày cụ thể; giờ và phòng được cấu hình riêng cho từng ca.
+                      </p>
+                    </div>
                   </div>
-                  <form onSubmit={(event) => void saveTimetableSlot(event)} className="grid gap-3 sm:grid-cols-2">
-                    <label className="text-xs font-medium text-slate-600">
+                  <form onSubmit={(event) => void saveTimetableSlot(event)} className="grid gap-4 md:grid-cols-3">
+                    <label className="text-sm font-medium text-slate-700">
                       Kiểu lịch học
-                      <select value={slotScheduleMode} onChange={(event) => setSlotScheduleMode(event.target.value as 'weekly' | 'specific')} className="mt-1 w-full rounded border bg-white px-3 py-2 text-sm text-slate-900">
+                      <select value={slotScheduleMode} onChange={(event) => setSlotScheduleMode(event.target.value as 'weekly' | 'specific')} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100">
                         <option value="weekly">Lặp hằng tuần theo Thứ</option>
                         <option value="specific">Một buổi theo ngày cụ thể</option>
                       </select>
                     </label>
                     {slotScheduleMode === 'weekly' ? (
-                      <label className="text-xs font-medium text-slate-600">
+                      <label className="text-sm font-medium text-slate-700">
                         Thứ
-                        <select value={slotDay} onChange={(event) => setSlotDay(event.target.value)} className="mt-1 w-full rounded border bg-white px-3 py-2 text-sm text-slate-900">
+                        <select value={slotDay} onChange={(event) => setSlotDay(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100">
                           <option value="1">Thứ 2</option>
                           <option value="2">Thứ 3</option>
                           <option value="3">Thứ 4</option>
@@ -833,30 +864,30 @@ const CourseSectionsPage = () => {
                         </select>
                       </label>
                     ) : (
-                      <label className="text-xs font-medium text-slate-600">
+                      <label className="text-sm font-medium text-slate-700">
                         Ngày học cụ thể
-                        <input required type="date" min={selectedSection.term.startDate.slice(0, 10)} max={selectedSection.term.endDate.slice(0, 10)} value={slotDate} onChange={(event) => setSlotDate(event.target.value)} className="mt-1 w-full rounded border px-3 py-2 text-sm text-slate-900" />
+                        <input required type="date" min={selectedSection.term.startDate.slice(0, 10)} max={selectedSection.term.endDate.slice(0, 10)} value={slotDate} onChange={(event) => setSlotDate(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
                       </label>
                     )}
-                    <label className="text-xs font-medium text-slate-600">
+                    <label className="text-sm font-medium text-slate-700">
                       Phòng học
-                      <select value={slotRoomId} onChange={(event) => setSlotRoomId(event.target.value)} className="mt-1 w-full rounded border bg-white px-3 py-2 text-sm text-slate-900">
+                      <select value={slotRoomId} onChange={(event) => setSlotRoomId(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100">
                         <option value="">Dùng phòng mặc định của lớp</option>
                         {creationOptions.rooms.map((room) => (
                           <option key={room.id} value={room.id}>{room.code === room.name ? room.code : `${room.code} — ${room.name}`}</option>
                         ))}
                       </select>
                     </label>
-                    <label className="text-xs font-medium text-slate-600">
+                    <label className="text-sm font-medium text-slate-700">
                       Bắt đầu
-                      <input required type="time" value={slotStart} onChange={(event) => setSlotStart(event.target.value)} className="mt-1 w-full rounded border px-3 py-2 text-sm text-slate-900" />
+                      <input required type="time" value={slotStart} onChange={(event) => setSlotStart(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
                     </label>
-                    <label className="text-xs font-medium text-slate-600">
+                    <label className="text-sm font-medium text-slate-700">
                       Kết thúc
-                      <input required type="time" value={slotEnd} onChange={(event) => setSlotEnd(event.target.value)} className="mt-1 w-full rounded border px-3 py-2 text-sm text-slate-900" />
+                      <input required type="time" value={slotEnd} onChange={(event) => setSlotEnd(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
                     </label>
-                    <div className="flex gap-2 sm:col-span-2">
-                      <button type="submit" disabled={isSavingSlot} className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
+                    <div className="flex gap-2 md:col-span-3">
+                      <button type="submit" disabled={isSavingSlot} className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-50">
                         {isSavingSlot ? 'Đang lưu…' : editingSlotId === null ? 'Thêm ca học' : 'Lưu thay đổi'}
                       </button>
                       {editingSlotId !== null && (
@@ -902,43 +933,169 @@ const CourseSectionsPage = () => {
                 </section>
               )}
 
-              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-                <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+              <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">03</span>
                   <div>
-                    <h2 className="font-semibold">Danh sách sinh viên</h2>
-                    <p className="text-xs text-slate-500">
-                      {roster
-                        ? `${roster.students.length}/${roster.section.capacity ?? 300} sinh viên · tối đa 300`
-                        : 'Sinh viên đang được ghi danh trong lớp này.'}
+                    <h2 className="text-base font-semibold text-slate-900">Nhập sinh viên</h2>
+                    <p className="text-sm text-slate-600">
+                      Tải Excel/CSV có mã sinh viên, họ lót, tên, email, ngày sinh, giới tính và lớp (tối đa 2.000 sinh viên mỗi lần). Nếu cần ghi danh nhiều hơn, hãy chia thành các file nhỏ. Nếu file không có User, tên đăng nhập mặc định là MSSV; mật khẩu tài khoản mới và tài khoản được nhập lại sẽ được đồng bộ thành MSSV. Nếu bỏ trống Email, hệ thống dùng MSSV@dlu.edu.vn.
                     </p>
+                  </div>
+                </div>
+                <div className="mt-4">
+                  <button
+                    type="button"
+                    onClick={downloadTemplate}
+                    className="text-sm font-medium text-blue-700 underline underline-offset-2 hover:text-blue-900"
+                  >
+                    Tải file mẫu Excel
+                  </button>
+                  <label
+                    htmlFor="roster-file"
+                    className="mt-4 flex cursor-pointer flex-col items-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center transition hover:border-blue-400 hover:bg-blue-50"
+                  >
+                    <span className="text-sm font-medium text-slate-800">Chọn file danh sách</span>
+                    <span className="mt-1 text-sm text-slate-500">.xlsx, .xls hoặc .csv · tối đa 5 MB</span>
+                    <input
+                      ref={fileInputRef}
+                      id="roster-file"
+                      type="file"
+                      accept=".xlsx,.xls,.csv"
+                      className="sr-only"
+                      onChange={(event) => void readFile(event.target.files?.[0])}
+                    />
+                  </label>
+
+                  {fileName && (
+                    <div className="mt-4 rounded-lg bg-slate-50 p-3">
+                      <p className="truncate text-sm font-medium">{fileName}</p>
+                      <p className="mt-1 text-sm text-slate-600">Đã đọc {studentRows.length} hồ sơ · xem trước tối đa 8 hồ sơ:</p>
+                      <div className="mt-2 space-y-1.5">
+                        {studentRows.slice(0, 8).map((student, index) => (
+                          <div key={`${student.studentCode}-${index}`} className="rounded bg-white px-2 py-1.5 text-sm text-slate-700">
+                            <p>
+                              <span className="font-mono">{student.studentCode}</span>
+                              {' · '}
+                              {student.fullname || [student.middleName, student.firstName].filter(Boolean).join(' ') || 'Chưa có họ tên'}
+                            </p>
+                            <p className="mt-0.5 text-slate-500">
+                              {formatDateOfBirth(student.dateOfBirth) || 'Chưa có ngày sinh'}
+                              {' · '}
+                              {student.gender || 'Chưa có giới tính'}
+                              {' · '}
+                              {student.cohort || 'Chưa có lớp'}
+                              {' · '}
+                              {student.email || `${student.studentCode}@dlu.edu.vn`}
+                            </p>
+                          </div>
+                        ))}
+                        {studentRows.length > 8 && <span className="px-1 py-1 text-sm text-slate-500">+{studentRows.length - 8} hồ sơ</span>}
+                      </div>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => void importRoster()}
+                    disabled={!selectedSectionId || studentRows.length === 0 || isImporting}
+                    className="mt-4 w-full rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isImporting ? 'Đang ghi danh…' : `Ghi danh ${studentRows.length || ''} sinh viên`}
+                  </button>
+
+                  {importResult && (
+                    <div className="mt-4 space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
+                      <p className="font-semibold text-emerald-800">Đã thêm: {importResult.importedCodes.length}</p>
+                      {importResult.createdAccountCodes.length > 0 && <p className="text-emerald-800">Đã tạo tài khoản mới: {importResult.createdAccountCodes.join(', ')}</p>}
+                      <p className="text-slate-600">Đã có trong lớp: {importResult.alreadyEnrolledCodes.length}</p>
+                      {importResult.unknownCodes.length > 0 && <p className="text-amber-800">Không tìm thấy mã: {importResult.unknownCodes.join(', ')}</p>}
+                      {importResult.missingAccountDataCodes.length > 0 && <p className="text-amber-800">Thiếu họ tên để tạo tài khoản: {importResult.missingAccountDataCodes.join(', ')}</p>}
+                      {importResult.usernameConflictCodes.length > 0 && <p className="text-rose-800">User đã được tài khoản khác sử dụng hoặc trùng trong file: {importResult.usernameConflictCodes.join(', ')}</p>}
+                      {importResult.conflictingCodes.length > 0 && <p className="text-rose-800">Mã đang thuộc tài khoản không phải sinh viên: {importResult.conflictingCodes.join(', ')}</p>}
+                      {importResult.duplicateCodes.length > 0 && <p className="text-amber-800">Mã trùng trong file: {importResult.duplicateCodes.join(', ')}</p>}
+                      {importResult.capacityExceededCodes.length > 0 && <p className="text-rose-800">Vượt sức chứa: {importResult.capacityExceededCodes.join(', ')}</p>}
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+                  <div className="flex items-start gap-3">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">04</span>
+                    <div>
+                      <h2 className="text-base font-semibold text-slate-900">Danh sách sinh viên</h2>
+                      <p className="text-sm text-slate-500">Sinh viên đã được ghi danh trong lớp học phần.</p>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2">
                     {roster?.section.capacity !== undefined &&
                       roster.section.capacity !== null &&
-                      roster.section.capacity < 300 && (
+                      roster.section.capacity < MAX_SECTION_CAPACITY && (
                         <button
                           type="button"
                           onClick={() => void expandCapacity()}
                           disabled={isExpandingCapacity || isLoadingRoster}
-                          className="rounded-lg border border-blue-300 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+                          className="rounded-lg border border-blue-300 px-3 py-2 text-sm font-semibold text-blue-700 transition hover:bg-blue-50 disabled:opacity-50"
                         >
-                          {isExpandingCapacity ? 'Đang cập nhật…' : 'Nâng lên 300'}
+                          {isExpandingCapacity ? 'Đang cập nhật…' : 'Nâng lên 10.000'}
                         </button>
                       )}
-                    <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
-                      {roster?.students.length ?? 0}
-                    </span>
                   </div>
                 </div>
+                {roster && !isLoadingRoster && (
+                  <div className="grid gap-3 border-b border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-3">
+                    <div className="rounded-lg border border-slate-200 bg-white p-4">
+                      <p className="text-sm font-medium text-slate-500">Đã ghi danh</p>
+                      <p className="mt-1 text-2xl font-semibold text-slate-900">{roster.students.length}</p>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 bg-white p-4">
+                      <p className="text-sm font-medium text-slate-500">Sức chứa lớp</p>
+                      <p className="mt-1 text-2xl font-semibold text-slate-900">{roster.section.capacity ?? MAX_SECTION_CAPACITY}</p>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 bg-white p-4">
+                      <p className="text-sm font-medium text-slate-500">Còn chỗ</p>
+                      <p className="mt-1 text-2xl font-semibold text-blue-700">
+                        {Math.max((roster.section.capacity ?? MAX_SECTION_CAPACITY) - roster.students.length, 0)}
+                      </p>
+                    </div>
+                    <p className="text-xs text-slate-500 sm:col-span-3">
+                      Chỗ còn lại được tính theo sức chứa lớp, không phải số sinh viên đủ điều kiện chưa ghi danh.
+                    </p>
+                  </div>
+                )}
+                {!isLoadingRoster && !!roster?.students.length && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+                    <label className="w-full max-w-md">
+                      <span className="sr-only">Tìm kiếm sinh viên</span>
+                      <input
+                        type="search"
+                        value={studentSearch}
+                        onChange={(event) => {
+                          setStudentSearch(event.target.value);
+                          setStudentPage(1);
+                        }}
+                        placeholder="Tìm theo mã, họ tên, email hoặc lớp…"
+                        className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                      />
+                    </label>
+                    <p className="text-sm text-slate-500">
+                      {filteredStudents.length} / {roster.students.length} sinh viên
+                    </p>
+                  </div>
+                )}
                 {isLoadingRoster ? (
                   <p className="p-6 text-center text-sm text-slate-500">Đang tải danh sách…</p>
                 ) : !roster?.students.length ? (
-                  <p className="p-6 text-center text-sm text-slate-500">Lớp chưa có sinh viên. Nhập danh sách ở khung bên cạnh.</p>
+                  <p className="p-6 text-center text-sm text-slate-500">Lớp chưa có sinh viên. Nhập danh sách ở khu vực phía trên.</p>
+                ) : filteredStudents.length === 0 ? (
+                  <p className="p-6 text-center text-sm text-slate-500">Không tìm thấy sinh viên phù hợp với từ khóa.</p>
                 ) : (
                   <>
                     <div className="divide-y divide-slate-100 md:hidden">
-                      {roster.students.map((student) => (
-                        <article key={student.id} className="space-y-1.5 px-4 py-3 text-sm">
+                      {visibleStudents.map((student) => (
+                        <article key={student.id} className="space-y-1.5 px-5 py-4 text-sm transition hover:bg-blue-50/50">
                           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                             <span className="font-mono text-xs text-slate-500">{student.code}</span>
                             <span className="font-medium text-slate-900">{formatDateOfBirth(student.dateOfBirth) || '—'}</span>
@@ -952,113 +1109,59 @@ const CourseSectionsPage = () => {
                     </div>
                     <div className="hidden max-h-[560px] overflow-auto md:block">
                       <table className="min-w-[820px] w-full text-left text-sm">
-                        <thead className="sticky top-0 bg-slate-50 text-xs uppercase text-slate-500">
+                        <thead className="sticky top-0 bg-blue-50 text-xs uppercase tracking-wide text-slate-600">
                           <tr>
-                            <th className="whitespace-nowrap px-4 py-3">Mã sinh viên</th>
-                            <th className="px-4 py-3">Họ và tên</th>
-                            <th className="whitespace-nowrap px-4 py-3">Ngày sinh</th>
-                            <th className="whitespace-nowrap px-4 py-3">Giới tính</th>
-                            <th className="px-4 py-3">Lớp</th>
-                            <th className="px-4 py-3">Email</th>
+                            <th className="whitespace-nowrap px-5 py-3.5">Mã sinh viên</th>
+                            <th className="px-5 py-3.5">Họ và tên</th>
+                            <th className="whitespace-nowrap px-5 py-3.5">Ngày sinh</th>
+                            <th className="whitespace-nowrap px-5 py-3.5">Giới tính</th>
+                            <th className="px-5 py-3.5">Lớp</th>
+                            <th className="px-5 py-3.5">Email</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {roster.students.map((student) => (
-                            <tr key={student.id}>
-                              <td className="whitespace-nowrap px-4 py-3 font-mono text-xs">{student.code}</td>
-                              <td className="px-4 py-3 font-medium">{student.fullname}</td>
-                              <td className="whitespace-nowrap px-4 py-3">{formatDateOfBirth(student.dateOfBirth) || '—'}</td>
-                              <td className="whitespace-nowrap px-4 py-3">{student.gender || '—'}</td>
-                              <td className="px-4 py-3">{student.cohort || '—'}</td>
-                              <td className="px-4 py-3 text-slate-500">{student.email || '—'}</td>
+                          {visibleStudents.map((student) => (
+                            <tr key={student.id} className="transition-colors hover:bg-blue-50/60">
+                              <td className="whitespace-nowrap px-5 py-4 font-mono text-sm">{student.code}</td>
+                              <td className="px-5 py-4 font-medium">{student.fullname}</td>
+                              <td className="whitespace-nowrap px-5 py-4">{formatDateOfBirth(student.dateOfBirth) || '—'}</td>
+                              <td className="whitespace-nowrap px-5 py-4">{student.gender || '—'}</td>
+                              <td className="px-5 py-4">{student.cohort || '—'}</td>
+                              <td className="px-5 py-4 text-slate-500">{student.email || '—'}</td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-3">
+                      <p className="text-sm text-slate-500">
+                        Hiển thị {(currentStudentPage - 1) * STUDENTS_PER_PAGE + 1}–{Math.min(currentStudentPage * STUDENTS_PER_PAGE, filteredStudents.length)} / {filteredStudents.length}
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setStudentPage((page) => Math.max(Math.min(page, totalStudentPages) - 1, 1))}
+                          disabled={currentStudentPage <= 1}
+                          className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          Trước
+                        </button>
+                        <span className="min-w-20 text-center text-sm text-slate-600">
+                          Trang {currentStudentPage} / {totalStudentPages}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setStudentPage((page) => Math.min(Math.min(page, totalStudentPages) + 1, totalStudentPages))}
+                          disabled={currentStudentPage >= totalStudentPages}
+                          className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          Tiếp
+                        </button>
+                      </div>
+                    </div>
                   </>
                 )}
               </div>
-            </section>
-
-            <section className="h-fit rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-              <h2 className="font-semibold">Nạp danh sách sinh viên</h2>
-              <p className="mt-1 text-sm text-slate-600">
-                Tải Excel/CSV có mã sinh viên, họ lót, tên, email, ngày sinh, giới tính và lớp. Nếu file không có User, tên đăng nhập mặc định là MSSV; mật khẩu tài khoản mới và tài khoản được nhập lại sẽ được đồng bộ thành MSSV. Nếu bỏ trống Email, hệ thống dùng MSSV@dlu.edu.vn.
-              </p>
-              <button
-                type="button"
-                onClick={downloadTemplate}
-                className="mt-4 text-sm font-medium text-blue-700 underline underline-offset-2 hover:text-blue-900"
-              >
-                Tải file mẫu Excel
-              </button>
-              <label
-                htmlFor="roster-file"
-                className="mt-4 flex cursor-pointer flex-col items-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center hover:border-blue-400 hover:bg-blue-50"
-              >
-                <span className="text-sm font-medium text-slate-800">Chọn file danh sách</span>
-                <span className="mt-1 text-xs text-slate-500">.xlsx, .xls hoặc .csv · tối đa 5 MB</span>
-                <input
-                  ref={fileInputRef}
-                  id="roster-file"
-                  type="file"
-                  accept=".xlsx,.xls,.csv"
-                  className="sr-only"
-                  onChange={(event) => void readFile(event.target.files?.[0])}
-                />
-              </label>
-
-              {fileName && (
-                <div className="mt-4 rounded-lg bg-slate-50 p-3">
-                  <p className="truncate text-sm font-medium">{fileName}</p>
-                  <p className="mt-1 text-xs text-slate-600">Đã đọc {studentRows.length} hồ sơ · xem trước tối đa 8 hồ sơ:</p>
-                  <div className="mt-2 space-y-1.5">
-                    {studentRows.slice(0, 8).map((student, index) => (
-                      <div key={`${student.studentCode}-${index}`} className="rounded bg-white px-2 py-1.5 text-xs text-slate-700">
-                        <p>
-                          <span className="font-mono">{student.studentCode}</span>
-                          {' · '}
-                          {student.fullname || [student.middleName, student.firstName].filter(Boolean).join(' ') || 'Chưa có họ tên'}
-                        </p>
-                        <p className="mt-0.5 text-slate-500">
-                          {formatDateOfBirth(student.dateOfBirth) || 'Chưa có ngày sinh'}
-                          {' · '}
-                          {student.gender || 'Chưa có giới tính'}
-                          {' · '}
-                          {student.cohort || 'Chưa có lớp'}
-                          {' · '}
-                          {student.email || `${student.studentCode}@dlu.edu.vn`}
-                        </p>
-                      </div>
-                    ))}
-                    {studentRows.length > 8 && <span className="px-1 py-1 text-xs text-slate-500">+{studentRows.length - 8} hồ sơ</span>}
-                  </div>
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={() => void importRoster()}
-                disabled={!selectedSectionId || studentRows.length === 0 || isImporting}
-                className="mt-4 w-full rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {isImporting ? 'Đang ghi danh…' : `Ghi danh ${studentRows.length || ''} sinh viên`}
-              </button>
-
-              {importResult && (
-                <div className="mt-4 space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
-                  <p className="font-semibold text-emerald-800">Đã thêm: {importResult.importedCodes.length}</p>
-                  {importResult.createdAccountCodes.length > 0 && <p className="text-emerald-800">Đã tạo tài khoản mới: {importResult.createdAccountCodes.join(', ')}</p>}
-                  <p className="text-slate-600">Đã có trong lớp: {importResult.alreadyEnrolledCodes.length}</p>
-                  {importResult.unknownCodes.length > 0 && <p className="text-amber-800">Không tìm thấy mã: {importResult.unknownCodes.join(', ')}</p>}
-                  {importResult.missingAccountDataCodes.length > 0 && <p className="text-amber-800">Thiếu họ tên để tạo tài khoản: {importResult.missingAccountDataCodes.join(', ')}</p>}
-                  {importResult.usernameConflictCodes.length > 0 && <p className="text-rose-800">User đã được tài khoản khác sử dụng hoặc trùng trong file: {importResult.usernameConflictCodes.join(', ')}</p>}
-                  {importResult.conflictingCodes.length > 0 && <p className="text-rose-800">Mã đang thuộc tài khoản không phải sinh viên: {importResult.conflictingCodes.join(', ')}</p>}
-                  {importResult.duplicateCodes.length > 0 && <p className="text-amber-800">Mã trùng trong file: {importResult.duplicateCodes.join(', ')}</p>}
-                  {importResult.capacityExceededCodes.length > 0 && <p className="text-rose-800">Vượt sức chứa: {importResult.capacityExceededCodes.join(', ')}</p>}
-                </div>
-              )}
             </section>
           </div>
         )}

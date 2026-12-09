@@ -199,6 +199,8 @@ export class PrismaAttendanceSessionRepository implements IAttendanceSessionRepo
     roomId: number | null;
     timetableSlotId: number | null;
     locationSource: string;
+    bleVerificationMode?: string;
+    bleRssiThreshold?: number;
     building?: { id: number; code: string; name: string } | null;
     room?: { id: number; code: string; name: string; floor: string | null } | null;
     openAt: Date;
@@ -226,6 +228,9 @@ export class PrismaAttendanceSessionRepository implements IAttendanceSessionRepo
           ? null
           : Number(session.lecturerValidationRadius),
       locationSource: session.locationSource as AttendanceSession['locationSource'],
+      bleVerificationMode:
+        (session.bleVerificationMode ?? 'OPTIONAL') as AttendanceSession['bleVerificationMode'],
+      bleRssiThreshold: session.bleRssiThreshold ?? -80,
       building: session.building,
       room: session.room,
       status: (session.status === 'cancelled' ? 'cancelled' : 'pending') as SessionStatus,

@@ -3,9 +3,11 @@ import { Tabs } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS } from '../../constants/theme';
+import { useAuth } from '../../context/auth-context';
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
 
   return (
     <Tabs
@@ -43,6 +45,24 @@ export default function TabsLayout() {
           title: 'Lịch học',
           tabBarIcon: ({ color, size }) => (
             <MaterialCommunityIcons name="calendar-month" size={size} color={color} />
+          ),
+        }}
+      />
+
+      <Tabs.Screen
+        name="ble-broadcast"
+        options={{
+          href:
+            user?.role === 'organizer' || user?.role === 'admin'
+              ? undefined
+              : null,
+          title: 'Phát BLE',
+          tabBarIcon: ({ color, size }) => (
+            <MaterialCommunityIcons
+              name="bluetooth-connect"
+              size={size}
+              color={color}
+            />
           ),
         }}
       />

@@ -115,6 +115,17 @@ export class PrismaRefreshSessionRepository implements IRefreshSessionRepository
     return this.revokeFamily(session.familyId, tx);
   }
 
+  async revokeAllByAccountId(
+    accountId: number,
+    ctx: ITransactionContext,
+  ): Promise<void> {
+    const tx = this.client(ctx);
+    await tx.refreshSession.updateMany({
+      where: { accountId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  }
+
   private async revokeFamily(
     familyId: string,
     tx: Prisma.TransactionClient,

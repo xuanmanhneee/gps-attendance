@@ -10,6 +10,9 @@ import {
   IsOptional,
   IsPositive,
   IsString,
+  IsIn,
+  Min,
+  Max,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -75,4 +78,20 @@ export class CreateAttendanceSessionDto implements CreateAttendanceSessionReques
   @ValidateNested()
   @Type(() => UserFilterCriteriaDto)
   participantCriteria?: CreateAttendanceSessionRequest['participantCriteria'];
+
+  @ApiProperty({
+    required: false,
+    enum: ['DISABLED', 'OPTIONAL', 'REQUIRED'],
+    default: 'OPTIONAL',
+  })
+  @IsOptional()
+  @IsIn(['DISABLED', 'OPTIONAL', 'REQUIRED'])
+  bleVerificationMode?: 'DISABLED' | 'OPTIONAL' | 'REQUIRED';
+
+  @ApiProperty({ required: false, minimum: -100, maximum: -30, default: -80 })
+  @IsOptional()
+  @IsInt()
+  @Min(-100)
+  @Max(-30)
+  bleRssiThreshold?: number;
 }

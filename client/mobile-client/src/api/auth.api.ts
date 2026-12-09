@@ -1,5 +1,11 @@
 import { http } from './api';
-import type { ApiResponse, LoginResponse } from '@gps-attendance/shared';
+import type {
+  ApiResponse,
+  ConfirmPasswordResetRequest,
+  LoginResponse,
+  PasswordResetResponse,
+  RequestPasswordResetRequest,
+} from '@gps-attendance/shared';
 
 export const AuthAPI = {
   /**
@@ -25,6 +31,24 @@ export const AuthAPI = {
       ? '/v0/admin/auth/google'
       : '/v0/user/auth/google';
     return http.post<ApiResponse<LoginResponse>>(endpoint, { idToken });
+  },
+
+  requestPasswordReset(
+    request: RequestPasswordResetRequest,
+  ): Promise<ApiResponse<PasswordResetResponse>> {
+    return http.post<ApiResponse<PasswordResetResponse>>(
+      '/v0/auth/forgot-password/request',
+      request,
+    );
+  },
+
+  confirmPasswordReset(
+    request: ConfirmPasswordResetRequest,
+  ): Promise<ApiResponse<PasswordResetResponse>> {
+    return http.post<ApiResponse<PasswordResetResponse>>(
+      '/v0/auth/forgot-password/confirm',
+      request,
+    );
   },
 
   /**

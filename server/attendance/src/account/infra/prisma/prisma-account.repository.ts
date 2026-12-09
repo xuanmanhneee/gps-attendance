@@ -94,4 +94,17 @@ export class PrismaAccountRepository implements IAccountRepository {
       },
     });
   }
+
+  async updatePasswordHash(
+    id: number,
+    passwordHash: string,
+    ctx?: ITransactionContext,
+  ): Promise<boolean> {
+    const result = await this.client(ctx).account.updateMany({
+      where: { id },
+      data: { passwordHash },
+    });
+
+    return result.count === 1;
+  }
 }

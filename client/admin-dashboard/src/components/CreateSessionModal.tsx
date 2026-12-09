@@ -27,6 +27,8 @@ interface CreateSessionFormValues {
   openTime: string;
   closeDate: string;
   closeTime: string;
+  bleVerificationMode: 'DISABLED' | 'OPTIONAL' | 'REQUIRED';
+  bleRssiThreshold: number;
 }
 
 interface CreateSessionModalProps {
@@ -93,6 +95,8 @@ export const CreateSessionModal = ({
       openTime: formatDateTimeLocal(now).split('T')[1],
       closeDate: formatDateTimeLocal(twoHoursLater).split('T')[0],
       closeTime: formatDateTimeLocal(twoHoursLater).split('T')[1],
+      bleVerificationMode: 'OPTIONAL',
+      bleRssiThreshold: -80,
     },
   });
 
@@ -123,12 +127,26 @@ export const CreateSessionModal = ({
   const timetableSlotId = useWatch({ control, name: 'timetableSlotId' });
   const openDate = useWatch({ control, name: 'openDate' });
   const closeDate = useWatch({ control, name: 'closeDate' });
+  const bleVerificationMode = useWatch({
+    control,
+    name: 'bleVerificationMode',
+  });
   const selectedSection = sections.find((section) => section.id === courseSectionId);
   const selectedSlot = selectedSection?.timetable.find(
     (slot) => slot.id === timetableSlotId,
   );
   const selectedRoom = selectedSlot?.room ?? selectedSection?.room;
   const selectedBuilding = selectedRoom?.building;
+  const selectedFloorMatch = selectedRoom?.floor
+    ?.trim()
+    .match(/^(?:tầng\s*|floor\s*)?(-?\d+)$/i);
+  const selectedFloorValue = selectedFloorMatch
+    ? Number(selectedFloorMatch[1])
+    : Number.NaN;
+  const selectedFloorSupportsBle =
+    Number.isInteger(selectedFloorValue) &&
+    selectedFloorValue >= -5 &&
+    selectedFloorValue <= 120;
   const needsTimetableSlot = !!selectedSection;
   const isSelectedLocationReady =
     selectedRoom?.status === 'ACTIVE' &&
@@ -199,11 +217,20 @@ export const CreateSessionModal = ({
         toast.error('Phòng học chưa liên kết với Building đã hiệu chuẩn GPS');
         return;
       }
+      if (
+        values.bleVerificationMode === 'REQUIRED' &&
+        !selectedFloorSupportsBle
+      ) {
+        toast.error('Chế độ BLE bắt buộc cần cấu hình tầng từ -5 đến 120 dạng số.');
+        return;
+      }
 
       const data: CreateSessionFormData = {
         title: values.title,
         openAt: openDateObj.toISOString(),
         closeAt: closeDateObj.toISOString(),
+        bleVerificationMode: values.bleVerificationMode,
+        bleRssiThreshold: values.bleRssiThreshold,
         courseSectionId: selectedSection.id,
         ...(selectedCohorts.length > 0
           ? {
@@ -469,6 +496,48 @@ export const CreateSessionModal = ({
             )}
           </div>
 
+          <div className="rounded-xl border border-violet-200 bg-violet-50/60 p-4">
+            <h3 className="text-sm font-semibold text-gray-800">
+              Xác thực tầng bằng Bluetooth
+            </h3>
+            <div className="mt-3 grid gap-3 md:grid-cols-2">
+              <label className="text-xs font-medium text-gray-600">
+                Chế độ BLE
+                <select
+                  {...register('bleVerificationMode')}
+                  className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="DISABLED">Tắt BLE</option>
+                  <option value="OPTIONAL">Tùy chọn (GPS/QR dự phòng)</option>
+                  <option value="REQUIRED">Bắt buộc, có QR dự phòng</option>
+                </select>
+              </label>
+              <label className="text-xs font-medium text-gray-600">
+                Ngưỡng RSSI (dBm)
+                <input
+                  type="number"
+                  min={-100}
+                  max={-30}
+                  {...register('bleRssiThreshold', {
+                    valueAsNumber: true,
+                    min: -100,
+                    max: -30,
+                  })}
+                  className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
+                />
+              </label>
+            </div>
+            <p className="mt-2 text-xs text-gray-600">
+              RSSI chỉ là tín hiệu gần đúng, không chứng minh chắc chắn tầng. Khi BLE không đạt, lượt điểm danh được chuyển sang REVIEW/QR.
+            </p>
+            {bleVerificationMode === 'REQUIRED' &&
+              !selectedFloorSupportsBle && (
+                <p role="alert" className="mt-2 text-xs font-medium text-amber-800">
+                  Phòng cần có số tầng dạng số (-5 đến 120) trước khi bật chế độ bắt buộc.
+                </p>
+              )}
+          </div>
+
           <CohortSelector
             value={selectedCohorts}
             onChange={setSelectedCohorts}
@@ -567,6 +636,8 @@ export const CreateSessionModal = ({
                 (!!rosterError && selectedCohorts.length === 0) ||
                 !selectedSection ||
                 !isSelectedLocationReady ||
+                (bleVerificationMode === 'REQUIRED' &&
+                  !selectedFloorSupportsBle) ||
                 (selectedSection.activeEnrollmentCount === 0 &&
                   selectedCohorts.length === 0) ||
                 selectedSection.timetable.length === 0 ||

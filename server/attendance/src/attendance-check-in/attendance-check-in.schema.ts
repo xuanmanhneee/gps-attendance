@@ -8,6 +8,30 @@ export const CHECK_IN_REQUEST_SCHEMA: FastifySchema = {
     properties: {
       sessionId: { type: 'integer' },
       qrToken: { type: 'string', maxLength: 2048 },
+      bleEvidence: {
+        type: 'object',
+        required: ['bluetoothEnabled', 'detected'],
+        additionalProperties: false,
+        properties: {
+          bluetoothEnabled: { type: 'boolean' },
+          detected: { type: 'boolean' },
+          sessionShortId: {
+            type: 'string',
+            pattern: '^[0-9a-fA-F]{8}$',
+          },
+          floor: { type: 'integer', minimum: -5, maximum: 120 },
+          rssi: { type: 'number', minimum: -127, maximum: 0 },
+          rollingToken: {
+            type: 'string',
+            pattern: '^[0-9a-fA-F]{10}$',
+          },
+          scanDurationMs: { type: 'integer', minimum: 0, maximum: 10000 },
+          advertisementType: {
+            type: 'string',
+            enum: ['ANDROID_SERVICE_DATA', 'IOS_ROTATING_UUID'],
+          },
+        },
+      },
       location: {
         type: 'object',
         required: [

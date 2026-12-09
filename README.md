@@ -27,6 +27,8 @@
 4. Redis tiếp nhận dữ liệu trên luồng nóng; worker ghi dữ liệu theo lô xuống PostgreSQL.
 5. Prometheus, Grafana, Docker Compose, GitHub Actions và k6 hỗ trợ quan sát, kiểm thử và vận hành.
 
+**Bối cảnh tải và trọng tâm giải pháp:** Điểm danh thường tập trung trong một cửa sổ ngắn đầu/cuối buổi học; nhiều thiết bị có thể gửi yêu cầu gần như đồng thời, trong khi các thời điểm còn lại tải thấp hơn. Đây là đặc trưng nghiệp vụ dùng để thiết kế và tạo kịch bản kiểm thử, không phải số liệu telemetry đã thu thập từ một học kỳ vận hành thật. Trọng tâm của đồ án là tiếp nhận burst có kiểm soát, trả kết quả nhanh, chuyển phần ghi bền vững sang worker theo lô và đối soát được dữ liệu sau đó; các chức năng mobile, dashboard và BLE phục vụ quy trình này chứ không thay thế trọng tâm chịu tải.
+
 ### 1.2. Lý do chọn đề tài và hạn chế của giải pháp hiện hữu
 
 | Cách làm                                        | Hạn chế thường gặp                                                                         |
@@ -299,7 +301,7 @@ Mẫu [`docker-compose.ha.yml`](./docker-compose.ha.yml) mô phỏng một maste
 | Sentinel   | `REDIS_SENTINELS`, `REDIS_MASTER_NAME`, tùy chọn `REDIS_SENTINEL_PASSWORD`                           | Client tìm master thông qua Sentinel để hỗ trợ failover; cần các service ở cùng mạng và khai báo đúng tên master. |
 | HA mẫu    | Một master, hai replica, ba Sentinel; persistence `appendfsync everysec`, `maxmemory-policy noeviction` | Mô phỏng kiến trúc và hỗ trợ kiểm thử; không tự chứng minh RPO/RTO hay khả năng failover production.                |
 
-Attempt worker chia việc theo `sessionId % WORKER_SHARDS`, dùng khóa `attendance:attempts:worker-lock:{shard}` và shard queue riêng. Mặc định `WORKER_SHARDS=1`; khi đổi số shard phải dừng/cập nhật đồng bộ toàn bộ API và worker theo runbook, vì thay đổi giữa các tiến trình cũ/mới có thể làm sai lệch cách phân công. Shard là cơ chế phân hoạch công việc, không thay thế idempotency, kiểm tra thứ tự dữ liệu hoặc giám sát backlog từng shard.
+Attempt worker chia việc theo `sessionId % WORKER_SHARDS`, dùng khóa `attendance:attempts:worker-lock:{shard}` và shard queue riêng. Cấu hình đã chọn sau Phase 3 là `WORKER_SHARDS=2`; khi đổi số shard phải drain queue rồi dừng/cập nhật đồng bộ toàn bộ API và Worker theo runbook, vì thay đổi giữa các tiến trình cũ/mới có thể làm sai lệch cách phân công. Shard là cơ chế phân hoạch công việc, không thay thế idempotency, kiểm tra thứ tự dữ liệu hoặc giám sát backlog từng shard.
 
 ### 2.4. Ngăn xếp công nghệ
 
@@ -343,6 +345,8 @@ Yêu cầu chức năng được phân rã theo bốn phân hệ sử dụng ch�
 | FR-M08 | Xử lý lỗi quá tải              | Theo header `Retry-After` của response `503`, tự retry tối đa một lần nếu hợp lệ.                   | Không retry vô hạn; người dùng nhận thông báo rõ ràng.                 |
 | FR-M09 | Chế độ kiểm thử/dev            | Hiển thị GPS thô, accuracy, device ID và trạng thái attestation/demo trong môi trường cho phép.        | Thông tin chẩn đoán; không xem là bằng chứng production.                  |
 | FR-M10 | Xem và cập nhật hồ sơ          | Xem thông tin học tập, liên hệ và cập nhật các trường được phép trên hồ sơ cá nhân.                 | Hồ sơ được lưu qua API người dùng hiện tại.                              |
+| FR-M11 | Quên và đặt lại mật khẩu    | Nhận OTP qua email đã xác minh, nhập mã 6 số trong 5 phút, đặt mật khẩu mới và đăng nhập lại.     | OTP được gửi có cooldown 60 giây; phiên refresh cũ bị thu hồi.             |
+| FR-M12 | Xác minh BLE tại lớp             | Sinh viên quét beacon phiên trong tối đa 2,5 giây song song GPS; gửi bằng chứng BLE nếu có. Cần native build, không hoạt động trong Expo Go. | Backend xác minh mã phiên, tầng, HMAC, RSSI và kết hợp với GPS/QR theo mode. |
 
 ##### 3.1.1.2. Ứng dụng web (Quản trị viên và giảng viên)
 
@@ -353,7 +357,7 @@ Yêu cầu chức năng được phân rã theo bốn phân hệ sử dụng ch�
 | FR-W01 | Quản lý danh tính và phân quyền | Admin                           | Tạo/cập nhật account, user, role, unit và tag; áp dụng quyền truy cập theo role trung tính.  | Danh bạ, account, role và audit thay đổi.                            |
 | FR-W02 | Quản lý Location Registry           | Admin                           | Quản lý campus, building, room, tọa độ tâm, bán kính, trạng thái active và verified.       | Building/Room có thể dùng cho phiên đã hiệu chuẩn.               |
 | FR-W03 | Quản lý học vụ                    | Admin/Organizer                 | Quản lý term, course, course section, timetable và enrollment/roster; nạp danh sách sinh viên từ Excel/CSV. | Danh sách lớp học phần, lịch và sinh viên. |
-| FR-W04 | Tạo và cấu hình phiên            | Organizer/Admin                 | Chọn section/slot, rút tọa độ/radius từ Building, nhập thời gian và tiêu chí participant.  | Phiên mới, roster record `absent` và job lifecycle.                 |
+| FR-W04 | Tạo và cấu hình phiên            | Organizer/Admin                 | Chọn section/slot, rút tọa độ/radius từ Building, nhập thời gian, tiêu chí participant, BLE mode và RSSI threshold. | Phiên mới, roster record `absent` và job lifecycle. |
 | FR-W05 | Theo dõi live attendance             | Organizer/Admin                 | Xem trạng thái, khoảng cách, accuracy, device và attempt theo thời gian thực hoặc polling.    | Bảng live attendance, thống kê và cảnh báo.                        |
 | FR-W06 | Duyệt attempt REVIEW                 | Organizer/Admin sở hữu phiên | Xem bằng chứng, duyệt hoặc từ chối attempt, nhập lý do/note, ghi audit và history.           | Attendance record được cập nhật; attempt có kết quả phê duyệt. |
 | FR-W07 | Chỉnh sửa attendance thủ công     | Organizer/Admin được phép   | Cập nhật trạng thái record trong cửa sổ nghiệp vụ với lý do bắt buộc.                     | Record/history/audit mới và actor thực hiện thay đổi.              |
@@ -399,7 +403,9 @@ Bộ phận vận hành giám sát chất lượng dịch vụ, hiệu năng, sa
 | Yêu cầu/đích                 | Hiện trạng xác nhận                                                                                                                                                    |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | HTTP `p95 < 250 ms`            | Đạt trong một số kịch bản local có tải giới hạn; không đạt ở mọi mức tải. Chưa phải SLA production                                                      |
-| Tối thiểu `150 req/s`        | Đã có benchmark local ở 150 và 175 req/s; khuyến nghị pilot vẫn giới hạn ban đầu ở mức không quá 150 req/s                                                 |
+| Tải pilot đơn máy             | Khuyến nghị vận hành `80–100 req/s` (4.800–6.000 lượt/phút theo tốc độ nạp danh nghĩa); lượt soak laptop 100 req/s đã chạy nhưng gate flush chính thức FAIL |
+| BLE xác minh phòng/tầng       | Có protocol, backend policy và native module Android/iOS trong source; chưa xác nhận native build, radio hoặc độ chính xác phân tầng trên điện thoại thật |
+| Benchmark `150–175 req/s`     | Đã có benchmark local ở 150 và 175 req/s với cấu hình/lượt đo khác; không dùng làm ngưỡng pilot laptop mặc định hoặc cam kết production                   |
 | Không mất/ghi trùng dữ liệu | Có queue, retry/flush, idempotency và bài đối soát test; không thể suy rộng thành bảo đảm tuyệt đối khi chưa kiểm tra failure mode trên hạ tầng thật |
 | Redis HA                         | Có cấu hình Sentinel mẫu, chưa xác nhận failover production                                                                                                         |
 | Play Integrity/App Attest        | Có code và checklist; chưa có bằng chứng nghiệm thu trên thiết bị thật/staging                                                                                  |
@@ -410,8 +416,8 @@ Bộ phận vận hành giám sát chất lượng dịch vụ, hiệu năng, sa
 
 | Thuộc tính          | Giả định kiểm thử/thiết kế                                                                      | Giới hạn trong báo cáo                                                                                                      |
 | --------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| Hiệu năng           | Mức tải review đặt mốc pilot; request hot path qua Redis và không chờ ghi DB đồng bộ.       | Mức `150 req/s` là benchmark đã ghi nhận hoặc khuyến nghị pilot, không nên đọc thành SLA production mặc định. |
-| Khả năng chịu tải | Queue attempt và worker batch, backpressure 503, partition worker và replica/HA tham khảo.          | Chưa chứng minh mọi mức tải trên hạ tầng production/Linux native hoặc khi Redis/PostgreSQL thất bại.                 |
+| Hiệu năng           | Request hot path qua Redis và không chờ ghi DB đồng bộ; chế độ laptop đơn máy khuyến nghị `80–100 req/s`.       | Soak laptop ở 100 req/s đạt các chỉ số HTTP nhưng không đạt gate hoàn tất flush trong timeout; không phải SLA production. |
+| Khả năng chịu tải | Queue attempt và worker batch, backpressure 503, worker partition và replica theo cấu hình được đo.          | Chỉ có bằng chứng cho workload/máy đã ghi nhận; chưa chứng minh mọi tải, Linux native/production hoặc failure mode Redis/PostgreSQL. |
 | Tính sẵn sàng      | Redis Sentinel mẫu, reconciler flush và retry webhook; timeout/lease/healthcheck được thiết kế. | Chưa có kết quả failover và khôi phục thực tế đầy đủ để kết luận RPO/RTO production.                           |
 | Toàn vẹn dữ liệu  | Unique key, transaction, queue idempotency, batch upsert và audit/history.                            | Chưa bảo đảm chống mất dữ liệu tuyệt đối với mọi failure mode của disk/network/power.                             |
 | Bảo mật             | JWT/refresh rotation, RBAC, attestation challenge, secret/config và error code chuẩn.                | Nghiệm thu attestation/secret/network thật vẫn cần điện thoại và hạ tầng staging.                                     |
@@ -425,11 +431,21 @@ Bộ phận vận hành giám sát chất lượng dịch vụ, hiệu năng, sa
 
 Kiến trúc hợp nhất được tổ chức thành bốn khối phân hệ triển khai. Luồng dữ liệu chính đi từ thiết bị khách tới Backend API, sau đó tách thành hai nhánh: phản hồi hot-path lưu đệm trong Redis và xử lý bền vững bất đồng bộ do Worker thực hiện.
 
+**Thiết kế tổng quan theo vấn đề tải:** Khi check-in dồn vào cùng thời điểm, API không ghi đồng bộ nhiều bảng PostgreSQL cho từng request. API xác thực và thẩm định trước, sau đó ghi hot state/attempt vào Redis; worker xử lý attempt theo batch và finalizer ghi attendance vào PostgreSQL theo batch. Rate limit và Backpressure giới hạn lượng việc được nhận, còn metrics và đối soát phân biệt tốc độ phản hồi với tốc độ ghi bền vững. Vì vậy, mục tiêu không phải “nhận vô hạn”, mà là hấp thụ burst trong giới hạn tài nguyên, từ chối có kiểm soát khi backlog vượt ngưỡng và bảo toàn khả năng retry/đối soát.
+
+| Áp lực trong giờ điểm danh | Cơ chế trong thiết kế | Cải thiện cụ thể và bằng chứng hiện có |
+|---|---|---|
+| Nhiều check-in đến đồng thời | 3 API replicas; Redis hot path thay cho việc chờ ghi attendance đồng bộ từng request | Laptop soak `100 req/s × 1800s` ghi nhận HTTP P95/P99 `10.592/25.753 ms`, 0 HTTP errors; đây chỉ là kết quả request path, không chứng minh flush đạt gate. |
+| Ghi nhiều bảng theo từng attempt | Attempt queue, 1 Worker với `WORKER_SHARDS=2`, batch attempt 250; batch final attendance 100 | Lượt kiểm tra 200 req/s × 60s ghi nhận `checkInDatabaseReads=0` theo metric được instrument. Không diễn giải metric này thành tổng số SQL query bằng 0. |
+| Worker chậm hơn tốc độ nhận request | Backpressure ngưỡng 2.000 và trả 503 khi backlog vượt ngưỡng | Soak laptop không có 503, nhưng verifier chính thức vẫn timeout khi flush: 4/10 session finalized, buffer còn 108.060. Điều này cho thấy bảo vệ request không đồng nghĩa worker drain đủ nhanh. |
+| Cần duy trì tính toàn vẹn sau khi nhận tải | Idempotency, transaction/batch, chỉ dọn buffer sau commit và reconciliation | Recheck muộn đạt 180.100 attendance rows, 0 duplicates, buffer 0; tuy nhiên gate chính thức vẫn FAIL do timeout 180 giây. |
+
 ```mermaid
 flowchart TB
     subgraph C["Khối 1 - Ứng dụng khách / Client & Frontend"]
         direction LR
-        M["Mobile App - Sinh viên<br/>GPS / Device ID / Attestation"]
+        M["Mobile App - Sinh viên<br/>GPS / BLE Scanner / Device ID / Attestation"]
+        TEACHER_MOBILE["Mobile App - Organizer/Admin<br/>BLE Broadcaster"]
         WEB["Admin Dashboard - Giảng viên / Quản trị viên<br/>Phiên / Roster / Review / Báo cáo"]
         INT["Hệ thống tích hợp<br/>API Key / External ID"]
     end
@@ -438,7 +454,7 @@ flowchart TB
         direction LR
         GW["Controller / DTO / API Gateway"]
         GUARD["JwtAuthGuard / RolesGuard<br/>Rate Limit / Backpressure"]
-        VALID["Validation Engine<br/>Geo / Mock / Timestamp / Integrity"]
+        VALID["Validation Engine<br/>Geo / Mock / Timestamp / BLE / QR / Integrity"]
         GW --> GUARD --> VALID
     end
 
@@ -465,6 +481,8 @@ flowchart TB
     end
 
     M -->|"HTTPS / JWT / GPS / Integrity"| GW
+    TEACHER_MOBILE -->|"HTTPS / JWT / yêu cầu token BLE"| GW
+    GW -->|"Token BLE theo phiên"| TEACHER_MOBILE
     WEB -->|"HTTPS / REST / JWT"| GW
     INT -->|"API Key / External API"| GW
 
@@ -491,10 +509,81 @@ flowchart TB
 
 1. **Chuẩn bị:** Organizer/admin tạo phiên từ section/timetable và Building; hệ thống tạo roster `absent`, cache context và lịch prewarm/finalize.
 2. **Mở phiên:** Scheduler nạp roster vào Redis trước giờ mở; Backend công bố phiên `open` trong cửa sổ thời gian hợp lệ.
-3. **Sinh viên check-in:** Mobile thu thập GPS, device và attestation, gửi request qua Backend; guard kiểm tra token, role, device, cooldown và backlog.
-4. **Thẩm định:** Validation engine kiểm tra mock, Haversine, accuracy, timestamp, attestation và device; kết quả `VALID`, `REVIEW` hoặc `REJECTED` được ghi đệm.
+3. **Sinh viên check-in:** Mobile thu thập GPS, device/attestation và (nếu native BLE khả dụng) quét beacon; guard kiểm tra token, role, device, cooldown và backlog.
+4. **Thẩm định:** Validation engine kiểm tra mock, Haversine, accuracy, timestamp, attestation, BLE và QR; policy của phiên quyết định `VALID`, `REVIEW` hoặc `REJECTED`.
 5. **Xử lý nền:** Worker ghi attempt/history/integrity/audit theo batch; trạng thái live được giữ trên Redis trong thời gian phiên.
 6. **Chốt và giám sát:** Sau review window/scheduler/reconciler, Worker khóa snapshot, bulk upsert PostgreSQL, tạo webhook outbox nếu cần rồi dọn Redis; Prometheus/Grafana theo dõi backlog, latency và lỗi.
+
+**Sơ đồ thực thi check-in: hot path và ghi bền vững bất đồng bộ**
+
+```mermaid
+flowchart TD
+    M["Mobile participant<br/>GPS + device/integrity + BLE nếu native khả dụng + QR tùy chọn"]
+    REQ["POST /v0/attendance/check-in"]
+    LB["Nginx / load balancer"]
+    API["Một trong 3 Backend API"]
+    GUARD{"JWT, role, rate limit<br/>và Backpressure cho phép?"}
+    STOP["Từ chối request<br/>ví dụ backlog vượt ngưỡng trả 503"]
+    CHECK["Kiểm tra session open, roster,<br/>timestamp, device và attestation"]
+    POLICY["Đánh giá geofence + BLE + QR<br/>theo policy của phiên"]
+    VERDICT["VALID / REVIEW / REJECTED<br/>kèm reasons và evidence"]
+    HOT["Redis hot path<br/>attendance buffer + attempt queue"]
+    RESP["API trả kết quả đồng bộ"]
+    WORKER["1 Worker / 2 shards<br/>đọc attempt queue theo batch"]
+    EVIDENCE["PostgreSQL transaction/batch<br/>attempt + history + audit + integrity"]
+    FINALIZE["Scheduler / finalizer<br/>claim lease và khóa snapshot buffer"]
+    RECORDS["PostgreSQL<br/>bulk upsert attendance + webhook outbox"]
+    CLEAR["Sau commit: hoàn tất job<br/>và dọn buffer Redis"]
+    OBS["Prometheus / Grafana<br/>latency, outcome, backlog, flush, tài nguyên"]
+
+    M --> REQ --> LB --> API --> GUARD
+    GUARD -->|Không| STOP
+    GUARD -->|Có| CHECK --> POLICY --> VERDICT --> HOT
+    HOT --> RESP --> M
+    HOT --> WORKER --> EVIDENCE
+    HOT --> FINALIZE --> RECORDS --> CLEAR
+    CLEAR --> HOT
+    API -. metrics .-> OBS
+    WORKER -. metrics .-> OBS
+    FINALIZE -. flush metrics .-> OBS
+```
+
+**Luồng tải và các thành phần chịu tải trong chế độ máy đơn**
+
+```mermaid
+sequenceDiagram
+    participant Client as Mobile hoặc k6
+    participant LB as Nginx / load-balancer
+    participant API as Backend API x3
+    participant Redis
+    participant Worker as Backend Worker x1
+    participant PG as PostgreSQL
+    participant Monitor as Prometheus / Grafana
+
+    Client->>LB: REST check-in (HTTPS qua tunnel pilot; HTTP trong perf local)
+    LB->>API: HTTP nội bộ, phân phối request
+    API->>Redis: Đọc context, kiểm tra backlog, xác thực, cập nhật buffer và enqueue attempt
+    API-->>Client: Trả kết quả đồng bộ
+    Worker->>Redis: Poll queue, claim batch và lấy lease theo shard
+    Worker->>PG: Ghi batch, attempt, history, audit và integrity
+    Worker->>Redis: Hoàn tất flush, dọn buffer sau commit
+    Monitor->>API: Scrape health và API metrics
+    Monitor->>Worker: Scrape worker, queue và batch metrics
+```
+
+| Thành phần | Cấu hình trong perf stack | Vai trò khi chịu tải |
+|---|---|---|
+| Nginx/load balancer | Một container | Ingress và phân phối request đến API; client không truy cập Redis/PostgreSQL trực tiếp. |
+| Backend API | 3 replicas; mặc định tối đa 2 CPU/2 GiB mỗi replica | Xác thực, rate limit/backpressure, GPS/device validation và đường ghi nóng Redis. |
+| Redis | 1 CPU; container tối đa 512 MiB, `maxmemory=384 MiB`, `noeviction` | Session/roster context, attempt queue, attendance buffer, lease và cache. |
+| Backend Worker | 1 replica, 2 CPU/2 GiB; `WORKER_SHARDS=2` | Batch consume, retry/reconcile, two-phase flush và ghi bền vững. |
+| PostgreSQL | 2 CPU/2 GiB | Lưu attendance, attempts, history, audit và integrity checks. |
+| Prometheus/Grafana | Một cặp container | Thu thập health, queue, request latency, flush và resource telemetry. |
+| k6/load generator | Chạy cùng laptop trong Laptop Soak | Tạo tải nhưng đồng thời tranh chấp CPU/RAM với API, Worker và datastore. |
+
+Perf Compose đặt giới hạn container, không phải tài nguyên được giữ chỗ. Trong lượt đo laptop ngày 2026-12-08, Docker Desktop báo 12 CPU và khoảng 8,15 GiB RAM; giới hạn bộ nhớ cộng dồn của các service có thể cao hơn RAM Docker được cấp, nên không suy ra cấu hình này có headroom tương đương máy chủ riêng. Số liệu đo và kết quả gate được ghi tại Chương 5.
+
+**Mô hình tải cần phân biệt:** `req/s` là tốc độ phát request của k6, không phải số sinh viên đồng thời hay tốc độ xử lý bền vững của Worker. Tại mức tải danh nghĩa `100 req/s`, lưu lượng số học là `6.000 request/phút` và `180.000 request/30 phút`; warm-up `40 req/s × 20s` tạo thêm 800 request. Soak dùng 10 session fixture nhưng không đồng nghĩa chỉ có 10 user/VU. API tối ưu thời gian phản hồi bằng cách ghi nóng vào Redis; khả năng hoàn tất của toàn hệ thống còn phụ thuộc Worker drain queue, batch ghi PostgreSQL và finalization. Vì vậy phải đọc riêng HTTP latency, backlog, thời gian flush và số dòng sau đối soát.
 
 ##### 3.2.1.2. Cấu trúc phân tầng nội bộ và các cơ chế kỹ thuật cốt lõi
 
@@ -644,7 +733,7 @@ Backpressure được thiết kế theo ngưỡng queue backlog `2.000` (có th�
 
 **Phân vùng tiến trình nền (`Worker Sharding`)**
 
-Worker shard dùng phần dư session ID để phân công nhóm khóa. Đặt `WORKER_SHARDS=1` giữ cách chạy hiện tại; khi mở rộng, phải đồng bộ cấu hình ở API/worker, kiểm soát thay đổi số shard và theo dõi queue, batch duration, lỗi flush.
+Worker shard dùng phần dư session ID để phân công nhóm khóa. Cấu hình vận hành được chọn là `WORKER_SHARDS=2`; mức `1` là cấu hình đối chứng/rollback đã được benchmark. Trước khi đổi shard phải drain queue và dừng đồng bộ API/Worker, sau đó theo dõi queue, batch duration và lỗi flush.
 
 **Giám sát vòng lặp sự kiện (`MonitoringService`)**
 
@@ -656,9 +745,9 @@ Worker shard dùng phần dư session ID để phân công nhóm khóa. Đặt `
 
 | Vai trò           | Use case chính                                                                                                                          |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `participant`    | Đăng nhập, xem phiên/lịch được phân công, xác thực thiết bị, check-in GPS/QR, tra cứu lịch sử và thông báo cá nhân |
-| `organizer`      | Tạo và quản lý phiên của mình, xem roster/live attendance, duyệt attempt và điều chỉnh trạng thái điểm danh              |
-| `admin`          | Quản lý tài khoản/người dùng, học vụ, đơn vị/thẻ, địa điểm, thiết bị và phiên trên toàn hệ thống                |
+| `participant`    | Đăng nhập, xem phiên/lịch được phân công, xác thực thiết bị, check-in GPS/BLE/QR, tra cứu lịch sử và thông báo cá nhân |
+| `organizer`      | Tạo và quản lý phiên của mình, phát beacon BLE trên mobile, xem roster/live attendance, duyệt attempt và điều chỉnh trạng thái điểm danh |
+| `admin`          | Quản lý tài khoản/người dùng, học vụ, đơn vị/thẻ, địa điểm, thiết bị và phiên trên toàn hệ thống; có thể phát beacon BLE |
 | Integration client | Đồng bộ đơn vị/người dùng; tạo, tra cứu, hủy phiên và nhận webhook theo API key                                           |
 
 RBAC nội bộ dùng role trung tính; ánh xạ từ hệ thống bên ngoài cần được thực hiện tại ranh giới tích hợp. JWT mang định danh `User.id` cho nghiệp vụ; `Account.id` dùng cho tài khoản/xác thực và không thay thế `User.id`.
@@ -675,7 +764,7 @@ flowchart LR
         auth(["Đăng nhập, làm mới và đăng xuất"])
         profile(["Xem/cập nhật hồ sơ"])
         assignedSessions(["Xem lịch và phiên được phân công"])
-        checkIn(["Check-in GPS và quét QR động"])
+        checkIn(["Check-in GPS, quét BLE và QR động"])
         deviceAttestation(["Đăng ký/xác thực thiết bị"])
         history(["Tra cứu lịch sử, tổng quan và sự kiện"])
         notifications(["Xem thông báo điểm danh"])
@@ -684,6 +773,7 @@ flowchart LR
         sessionMonitoring(["Xem roster, chi tiết và live attendance"])
         review(["Duyệt attempt và điều chỉnh attendance"])
         qrLocation(["Tạo QR động, xác minh vị trí organizer"])
+        bleBeacon(["Phát beacon BLE xoay vòng cho phiên"])
         analyticsExport(["Xem analytics và xuất báo cáo"])
         deviceTrust(["Quản lý thiết bị tin cậy"])
 
@@ -711,6 +801,7 @@ flowchart LR
     organizer --- sessionMonitoring
     organizer --- review
     organizer --- qrLocation
+    organizer --- bleBeacon
     organizer --- analyticsExport
     organizer --- deviceTrust
     organizer --- teachingData
@@ -722,6 +813,7 @@ flowchart LR
     admin --- sessionMonitoring
     admin --- review
     admin --- qrLocation
+    admin --- bleBeacon
     admin --- analyticsExport
     admin --- deviceTrust
     admin --- teachingData
@@ -740,7 +832,7 @@ flowchart LR
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Tác nhân chính  | Organizer hoặc Admin                                                                                                                                                              |
 | Tiền điều kiện | Đăng nhập, thuộc course section được phép, Building/Room đã được hiệu chuẩn                                                                                         |
-| Luồng chính      | Chọn section/slot → hệ thống tải tọa độ/radius từ Location Registry → nhập thời gian và chính sách → tạo session/roster → pre-warm Redis và lập lịch finalize |
+| Luồng chính      | Chọn section/slot → hệ thống tải tọa độ/radius từ Location Registry → nhập thời gian, policy và BLE mode/threshold → tạo session/roster → pre-warm Redis và lập lịch finalize |
 | Ngoại lệ         | Section không tồn tại, không thuộc quyền, tọa độ chưa verified, thời gian không hợp lệ, import roster lỗi                                                           |
 | Hậu điều kiện  | Session ở trạng thái hợp lệ, roster/context sẵn sàng và job lifecycle được ghi nhận                                                                                    |
 
@@ -750,9 +842,9 @@ flowchart LR
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Tác nhân chính  | Participant                                                                                                                                                           |
 | Tiền điều kiện | Phiên đang mở, sinh viên thuộc roster, có JWT, GPS/permission và device attestation khi bắt buộc                                                             |
-| Luồng chính      | Gửi dữ liệu → guard xác thực → kiểm tra timestamp/roster/rate limit/device → tính Haversine và confidence → ghi Redis/queue → trả VALID/REVIEW/REJECTED |
-| Ngoại lệ         | Phiên đóng/không tồn tại, TTL cache thiếu, mock, outside, stale/future GPS, duplicate device, nonce replay, attempt quá giới hạn, queue 503                 |
-| Hậu điều kiện  | VALID tạo/cập nhật trạng thái present; REVIEW chờ duyệt; REJECTED ghi lý do; worker persist bằng chứng bất đồng bộ                                      |
+| Luồng chính      | Thu GPS và quét BLE song song → gửi GPS/device/attestation/bleEvidence/QR nếu có → guard xác thực → kiểm tra timestamp/roster/rate limit/device → áp dụng geofence và BLE policy → ghi Redis/queue → trả verdict |
+| Ngoại lệ         | Phiên đóng/không tồn tại, cache thiếu, mock, outside, GPS cũ, duplicate device, nonce replay, BLE sai tầng/token/RSSI, BLE không khả dụng, attempt quá giới hạn, queue 503 |
+| Hậu điều kiện  | `VALID` tạo/cập nhật present; `REVIEW` chờ xử lý; `REJECTED` giữ lý do; worker persist attempt/evidence bất đồng bộ |
 
 ##### UC-03: Duyệt trường hợp REVIEW
 
@@ -791,10 +883,22 @@ flowchart LR
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Tác nhân chính  | Người dùng đã đăng nhập (participant, organizer hoặc admin) |
 | Tiền điều kiện | Access token hợp lệ; API xác định đúng `User.id` từ JWT. |
-| Luồng chính      | Mở hồ sơ → tải `GET /v0/users/me` → chỉnh sửa trường cho phép → gửi `PATCH /v0/users/me` → hiển thị dữ liệu đã lưu. |
+| Luồng chính      | Mở hồ sơ → tải `GET /v0/users/me` → cập nhật thông tin qua `PATCH /v0/users/me`; email đổi riêng qua request mã xác minh và xác nhận mã. |
 | Quy tắc giao diện | Giới tính chọn `Nam`, `Nữ`, `LGBT`; hình thức đào tạo chọn `Chính Quy`, `Không chính quy`, `Hợp đồng`; trường ngày vào công tác chỉ hiển thị cho nhân sự. |
-| Ngoại lệ         | Token hết hạn, dữ liệu ngày/email không hợp lệ hoặc user không còn tồn tại; giao diện báo lỗi và không hiển thị thành công giả. |
-| Hậu điều kiện  | Hồ sơ của đúng người dùng được cập nhật; email/mã người dùng/role vẫn theo chính sách quản lý của ứng dụng web. |
+| Ngoại lệ         | Token hết hạn, dữ liệu ngày/email không hợp lệ, email đã được sử dụng, mã xác minh sai/hết hạn hoặc user không còn tồn tại; giao diện báo lỗi và không hiển thị thành công giả. |
+| Hậu điều kiện  | Hồ sơ đúng người dùng được cập nhật; email chỉ đổi sau khi mã gửi đến địa chỉ mới được xác minh. Mã người dùng/role vẫn do hệ thống quản lý. |
+
+##### UC-07: Phát và xác minh beacon BLE theo tầng
+
+| Hạng mục | Đặc tả |
+| --- | --- |
+| Tác nhân chính | Organizer/Admin phát beacon; Participant quét beacon khi check-in |
+| Tiền điều kiện | Phiên đang mở, gắn phòng có tầng dạng số, BLE không bị `DISABLED`; app cài native development/release build có module BLE |
+| Luồng phát | Organizer mở màn hình BLE → app gọi `GET /v0/attendance-sessions/:sessionId/ble-beacon-token` → backend kiểm tra quyền sở hữu/role và trạng thái phiên → cấp token HMAC theo cửa sổ 30 giây → app phát và refresh khoảng 25 giây |
+| Luồng quét | Participant bấm check-in → GPS và BLE scan chạy song song tối đa 2,5 giây → app chọn beacon có RSSI mạnh nhất khớp session → gửi `bleEvidence` kèm check-in |
+| Quy tắc quyết định | Backend kiểm tra session short ID, tầng, rolling token và RSSI threshold. `OPTIONAL` giữ GPS làm luồng chính; `REQUIRED` có thể chuyển trường hợp đủ điều kiện sang `REVIEW`; QR chỉ override ở các nhánh policy cho phép |
+| Ngoại lệ/giới hạn | Expo Go không chứa module BLE riêng; mất permission/Bluetooth hoặc app hiện tại chưa có module được ghi nhận là không có evidence. RSSI là heuristic, không chứng minh tuyệt đối vị trí/tầng |
+| Hậu điều kiện | Assessment được lưu ở `AttendanceAttempt.metadata.ble` và audit; Dashboard hiển thị trạng thái, RSSI và tầng để đối soát |
 
 #### 3.2.3. Cơ sở dữ liệu
 
@@ -828,15 +932,15 @@ Prisma schema hiện có **27 models**; migration còn tạo bảng `session_qr_
 | `IntegrationClient` / `integration_clients`                        | API key hash, webhook URL/secret, limit, active                                                  | Chủ sở hữu phiên tích hợp và webhook; không lưu API key dạng rõ                                                         |
 | `Campus` / `campuses`                                              | code, name                                                                                       | Một campus có nhiều buildings                                                                                                   |
 | `Building` / `buildings`                                           | campus, tọa độ, radius, accuracy threshold, lecturer radius, verified/status                  | Tọa độ được quản lý tập trung; `verified` và `ACTIVE` là điều kiện cho sử dụng                                 |
-| `Room` / `rooms`                                                   | mã/tên, tầng, building, trạng thái, tọa độ tùy chọn                                    | Có thể gắn course section, timetable slot và attendance session; thao tác registry chỉ cho gắn với địa điểm loại `BUILDING` |
+| `Room` / `rooms`                                                   | mã/tên, tầng, building, trạng thái, tọa độ tùy chọn                                    | Có thể gắn course section, timetable slot và attendance session; BLE dùng tầng dạng số trong Room; thao tác registry chỉ cho gắn với địa điểm loại `BUILDING` |
 | `AcademicTerm` / `academic_terms`                                  | năm học, học kỳ, ngày bắt đầu/kết thúc                                                 | Unique `(academicYear, semester)`                                                                                                |
 | `Course` / `courses`                                               | code, tên, credits, unit, active                                                                | Một course có nhiều course sections                                                                                             |
 | `CourseSection` / `course_sections`                                | mã lớp, course, term, lecturer, room, capacity                                                 | Unique `(termId, code)`; cha của enrollment/timetable/session                                                                   |
 | `ClassEnrollment` / `class_enrollments`                            | section, user, status active/withdrawn/completed                                                 | Composite key `(courseSectionId,userId)`; tạo roster session                                                                    |
 | `TimetableSlot` / `timetable_slots`                                | ngày trong tuần/ngày cụ thể, start/end minute, room                                         | Thuộc course section; session có thể tham chiếu slot                                                                           |
-| `AttendanceSession` / `attendance_sessions`                        | creator, thời gian, status, tọa độ/radius, criteria, building/room/section/slot, finalizedAt | Integration uniqueness `(integrationClientId,externalId)`; là aggregate gắn record, attempt, history, integrity, QR và outbox |
+| `AttendanceSession` / `attendance_sessions`                        | creator, thời gian, status, tọa độ/radius, criteria, BLE mode/RSSI threshold, building/room/section/slot, finalizedAt | Integration uniqueness `(integrationClientId,externalId)`; là aggregate gắn record, attempt, history, integrity, QR, BLE token và outbox |
 | `AttendanceRecord` / `attendance_records`                          | status absent/present/late/excused, check-in GPS, device, distance, updater                      | Unique `(sessionId,userId)`; status không có `review`                                                                        |
-| `AttendanceAttempt` / `attendance_attempts`                        | payload GPS, distance, device, mock, result, reasons, review actor/note                          | Một request/thử kiểm tra; queueId unique; có thể được review và liên kết event                                          |
+| `AttendanceAttempt` / `attendance_attempts`                        | payload GPS, distance, device, mock, result, reasons, review actor/note, JSONB metadata (gồm BLE evidence/assessment) | Một request/thử kiểm tra; queueId unique; có thể được review và liên kết event |
 | `AttendanceHistoryEvent` / `attendance_history_events`             | loại event, status/result, reason/note, subject/actor/sourceKey                                 | Lịch sử theo session/user; sourceKey unique hỗ trợ idempotency                                                                 |
 | `LecturerLocationVerification` / `lecturer_location_verifications` | lecturer GPS, accuracy, client/server time, distance, PASS/WARNING                               | Anchor phụ theo session, được dùng cho Dual-Anchor                                                                            |
 | `RegisteredDevice` / `registered_devices`                          | user/device/platform/model, trust status, App Attest key/counter, first/last seen, blockedAt     | Unique `(userId,deviceId)`; trust `UNVERIFIED/TRUSTED/BLOCKED`                                                                 |
@@ -867,6 +971,10 @@ Các điểm thiết kế:
 - Attendance record duy nhất theo `@@unique([sessionId, userId])`.
 - `AttendanceAttempt` lưu kết quả kiểm tra; `AttendanceHistoryEvent` và `AuditLog` cung cấp lịch sử nghiệp vụ và truy vết.
 - `REVIEW` là kết quả/attempt cần xử lý, không phải một trạng thái attendance record độc lập.
+- Cấu hình xác minh BLE nằm trên `AttendanceSession`: `bleVerificationMode` là chuỗi `DISABLED | OPTIONAL | REQUIRED` (không phải PostgreSQL enum), mặc định `OPTIONAL`; `bleRssiThreshold` là số nguyên dBm, mặc định `-80`. Tầng lấy từ `Room.floor` và cần parse được trong khoảng `-5..120`.
+- Không thêm bảng cho BLE. `AttendanceAttempt.metadata` JSONB giữ assessment, ví dụ:
+  `ble: { mode, status, reason, bluetoothEnabled, detected, expectedFloor, detectedFloor, rssi, rssiThreshold, sessionShortIdValid, rollingTokenValid, scanDurationMs, advertisementType }`.
+  Đây là bằng chứng kiểm toán/phân tích, không phải trạng thái attendance riêng. Session context đã có cấu hình/Room để check-in đánh giá BLE mà không thêm một lần đọc DB chỉ dành cho BLE.
 
 Quy tắc dữ liệu học vụ yêu cầu mỗi địa điểm loại `BUILDING` có đủ 10 phòng, mã theo dạng
 `<buildingCode>.1` đến `<buildingCode>.10` (ví dụ `A27.1`, `A27.2`). Danh sách
@@ -1024,12 +1132,14 @@ Production repositories được bind qua DI token/interface; mock repositories 
 #### Xác thực, định danh và refresh-token rotation
 
 - Hai nhóm endpoint login tách role: `/v0/user/auth/*` chỉ nhận `participant`; `/v0/admin/auth/*` nhận `organizer` và `admin`.
+- Trường đăng nhập nhận `Account.username`; nếu không tìm thấy thì backend thử `User.code` (MSSV) và email khớp duy nhất đã xác minh. Email trùng/chưa xác minh không được dùng làm định danh đăng nhập; lỗi sai tài khoản/mật khẩu vẫn trả cùng thông điệp chung.
 - Hai nhóm endpoint có biến thể `POST /google` để nhận Google ID token khi provider đã được cấu hình. Server xác minh email Google, ưu tiên Google subject đã liên kết; nếu chưa liên kết thì chỉ gắn subject vào đúng một hồ sơ và account đang hoạt động có email khớp. Không tìm được duy nhất một user hoặc không có account phù hợp thì đăng nhập bị từ chối; hệ thống không tự tạo user/account mới. Web cần `VITE_GOOGLE_CLIENT_ID`; mobile cấu hình client ID theo platform và server cần audience Google tương ứng.
 - Password được so sánh bằng bcrypt. Access token dùng `JWT_SECRET`/`EXPIRES_IN`; refresh token dùng `REFRESH_TOKEN_SECRET`/`REFRESH_TOKEN_EXPIRES_IN`.
 - JWT `sub` là `User.id`, không phải `Account.id`. `AuthenticatedUser.userId` được dùng cho các thao tác nghiệp vụ; Account giữ username, password hash tùy chọn, Google subject tùy chọn và status, đồng thời là parent của refresh sessions.
 - Bảng `refresh_sessions` chỉ lưu token hash, JTI, family ID, thời hạn, thu hồi và quan hệ `replacedBySessionId`. Khi refresh, transaction xoay token; replay token cũ kích hoạt cơ chế phát hiện reuse/thu hồi family.
 - Logout thu hồi refresh session và sử dụng Redis blacklist cho token/JTI; client vẫn cần xóa token local khi logout.
 - `JwtAuthGuard` chỉ xác thực danh tính; `RolesGuard` kiểm tra role; controller/session service còn áp dụng ownership như organizer chỉ được xem/sửa phiên của mình trừ admin.
+- Đặt lại mật khẩu qua email OTP được tách thành `PasswordResetController`/`PasswordResetService`. API công khai gồm `POST /v0/auth/forgot-password/request` và `POST /v0/auth/forgot-password/confirm`; cả hai đều có global ThrottlerGuard và rate limit riêng của controller.
 
 #### Danh mục API theo module
 
@@ -1038,8 +1148,9 @@ Các endpoint nghiệp vụ được gom theo module để chương chính tập
 | Nhóm API               | Route chính                                                   | Vai trò          | Chức năng                                           |
 | ----------------------- | -------------------------------------------------------------- | ----------------- | ----------------------------------------------------- |
 | Xác thực              | `/v0/user/auth/*`, `/v0/admin/auth/*`                      | Public/JWT        | Login, refresh, logout                                |
+| Đặt lại mật khẩu  | `/v0/auth/forgot-password/request`, `/v0/auth/forgot-password/confirm` | Public (rate limit) | Yêu cầu OTP qua email đã xác minh, xác nhận OTP và đổi mật khẩu |
 | Người dùng/tổ chức | `/v0/users/me`, `/v0/users/*`, `/v0/accounts/*`, `/units/*`, `/tags/*` | JWT/role | Đọc/cập nhật profile; account, unit và tag |
-| Phiên điểm danh      | `/v0/attendance-sessions/*`                                  | Organizer/admin   | Tạo/đóng/hủy, roster/import, live, QR, review, analytics |
+| Phiên điểm danh      | `/v0/attendance-sessions/*`                                  | Organizer/admin   | Tạo/đóng/hủy, roster/import, live, QR/BLE token, review, analytics |
 | Check-in                | `/v0/attendance/*`                                           | Participant       | Challenge, registration, check-in, record/history     |
 | Địa điểm/thiết bị | `/v0/location-registry/*`, `/v0/admin/devices/*`           | Admin/authorized  | Campus/building/room và device trust                 |
 | Tích hợp              | `/v1/integration/*`                                          | API key           | Đồng bộ LMS, session và webhook                   |
@@ -1076,6 +1187,7 @@ Các kiểm tra gồm:
 - Xác thực người dùng, phiên mở, roster và tính duy nhất check-in.
 - Kiểm tra dữ liệu tọa độ, accuracy, timestamp và cờ mock.
 - Tính khoảng cách geofence theo Haversine và xét sai số GPS.
+- Đánh giá BLE từ evidence tùy chọn: kiểm tra short ID phiên, token HMAC theo cửa sổ thời gian, tầng phòng và `RSSI >= bleRssiThreshold`; kết quả cùng raw indicators được ghi trong metadata của attempt.
 - Kiểm tra trust/attestation của thiết bị theo luồng được cấu hình.
 - Tính score để phân loại VALID/REVIEW/REJECTED; các điều kiện cứng có thể từ chối bất kể score.
 - Ghi attempt và sự kiện; worker xử lý ghi bền vững theo batch.
@@ -1083,6 +1195,23 @@ Các kiểm tra gồm:
 `VALID` đòi hỏi kết quả validation hợp lệ, attestation hợp lệ (hoặc demo/trust waiver theo cấu hình) và thiết bị không ở trạng thái `UNVERIFIED`; nếu chưa thỏa điều kiện tin cậy, attempt có thể được ghi nhận là `REVIEW`. Các reason như `MOCK_LOCATION`, `OUT_OF_RANGE`, `TOO_MANY_ATTEMPTS`, `DUPLICATE_DEVICE`, `DEVICE_BLOCKED`, `LOW_LOCATION_ACCURACY`, `UNCERTAIN_BOUNDARY` và `DEVICE_ATTESTATION_FAILED` giúp giảng viên/admin truy vết quyết định.
 
 Session có thể được tạo từ lớp học phần và timetable, dùng tọa độ/bán kính Building thay vì để từng người nhập tùy ý. Tùy luồng, hệ thống hỗ trợ dynamic QR; QR có thể hỗ trợ một số trường hợp `REVIEW` do boundary/accuracy thấp. Xác minh vị trí giảng viên (dual-anchor) đo khoảng cách đến anchor; ngưỡng mặc định 25 m hoặc giá trị cấu hình theo phiên. Luồng integration hỗ trợ đồng bộ unit/user, tạo/tra cứu/hủy phiên và phát webhook qua outbox.
+
+##### BLE beacon và policy kết hợp GPS/QR
+
+Organizer/Admin phát beacon từ màn hình mobile khi phiên đang mở và phòng có tầng hợp lệ. Backend cấp token qua `GET /v0/attendance-sessions/:sessionId/ble-beacon-token`; endpoint kiểm tra quyền và mode phiên. Token đổi theo cửa sổ 30 giây, client làm mới khoảng 25 giây. Android quảng bá trên service UUID `7a4e0001-8c2b-4d9a-9f1e-2312718d0101`; payload dữ liệu gồm session short ID 4 byte, floor 1 byte có dấu và rolling token HMAC-SHA256 5 byte. iOS dùng service UUID có prefix hệ thống và dữ liệu phiên/token nhúng trong phần UUID để scanner lọc. Backend chấp nhận cửa sổ hiện tại hoặc cửa sổ liền trước; secret ký lấy từ `ATTENDANCE_QR_SECRET` (tối thiểu 32 byte). BLE không cần Beacon phần cứng riêng, nhưng cần thiết bị broadcaster và scanner có BLE native.
+
+Mobile bắt đầu lấy GPS và scan BLE đồng thời; scan mặc định 2.500 ms. Scanner lọc session short ID và chọn candidate có RSSI mạnh nhất; backend vẫn xác thực lại token/tầng/RSSI, không tin kết quả chọn ở client. Evidence không có hoặc Bluetooth/module không dùng được được lưu đúng trạng thái, không giả thành BLE pass.
+
+| GPS ban đầu | BLE assessment / mode | Kết quả theo policy |
+|---|---|---|
+| `VALID` | `OPTIONAL`, BLE không có/không đạt | Giữ GPS result `VALID` |
+| `VALID` | BLE pass ở `OPTIONAL` hoặc `REQUIRED` | `VALID`, reason `BLE_VERIFIED` |
+| `REVIEW` chỉ do `UNCERTAIN_BOUNDARY`/`LOW_LOCATION_ACCURACY` | BLE pass | Có thể nâng thành `VALID` |
+| `VALID` | `REQUIRED`, BLE không đạt | `REVIEW`; QR hợp lệ có thể resolve nhánh này |
+| `REJECTED` chỉ do `OUT_OF_RANGE` | BLE pass | Chuyển `REVIEW`, không nâng thẳng thành `VALID`; QR không override |
+| `REJECTED` do mock hoặc lý do cứng khác | BLE pass | Giữ `REJECTED` |
+
+`DISABLED` bỏ qua đánh giá BLE. `OPTIONAL` cho phép tiếp tục quy trình GPS/QR nếu thiếu BLE; `REQUIRED` buộc review khi GPS chưa bị hard-reject và BLE không pass. QR chỉ resolve các nhánh được policy cho phép. RSSI phụ thuộc thiết bị, vật liệu công trình và môi trường vô tuyến nên là tín hiệu heuristic; chưa có bằng chứng hiện trường để tuyên bố độ chính xác tầng 98% hay chặn nhầm tầng tuyệt đối.
 
 ##### Bảng quyết định validation
 
@@ -1190,6 +1319,26 @@ Worker attempt queue polling theo interval 250 ms, khóa shard để không hai 
 
 `/health` và `/v0/health` trả trạng thái phục vụ health check; `degraded` dành cho cảnh báo dịch vụ nhưng API còn hoạt động, `overloaded` phản ánh queue vượt backpressure threshold, còn lỗi không truy vấn được dependency được thể hiện riêng. Endpoint metrics đọc Redis queue length bằng `ZCARD`, đồng bộ bộ đếm DB fallback Redis vào Prometheus và ghi Event Loop metrics tại thời điểm scrape. Cảnh báo hiện tại có summary rejection ratio; threshold alert mặc định là 35%.
 
+#### 4.2.4. API quên mật khẩu và đặt lại mật khẩu bằng OTP
+
+Luồng đặt lại mật khẩu được tách khỏi endpoint đăng nhập và chỉ áp dụng cho account đã liên kết email đã xác minh. `PasswordResetController` đăng ký hai endpoint công khai:
+
+| Endpoint | Tham số | TTL/rate limit | Kết quả |
+|---|---|---|---|
+| `POST /v0/auth/forgot-password/request` | `{ email }` | Cooldown Redis 60 giây; controller limit 5 request/phút | Trả thông điệp chung để không tiết lộ email có tài khoản hay không |
+| `POST /v0/auth/forgot-password/confirm` | `{ email, code, newPassword }` | OTP TTL 300 giây; controller limit 10 request/phút | Đổi mật khẩu hoặc báo mã sai/hết hạn/vượt số lần |
+
+Luồng xử lý:
+
+1. Chuẩn hóa email và kiểm tra cấu hình `EMAIL_VERIFICATION_SECRET` cùng SMTP.
+2. Đặt Redis cooldown bằng `SET NX`/TTL; nếu đang cooldown, trả thông điệp chung thay vì gửi lại email.
+3. Tìm đúng một `User` có email khớp, `emailVerified=true`, cùng một `Account` liên kết đang `active`.
+4. Tạo OTP 6 chữ số; lưu HMAC-SHA256 của `(secret, normalizedEmail, code)` trong Redis cùng `userId`, `accountId` và `attempts=0`; OTP gốc chỉ gửi qua email.
+5. Khi xác nhận, so OTP bằng `timingSafeEqual`. Sai OTP tăng `attempts` atomically bằng Lua; sau 5 lần OTP bị xóa. OTP đúng được kiểm tra lại email/user/account trước khi đổi dữ liệu.
+6. Băm mật khẩu mới bằng bcrypt, cập nhật password hash và thu hồi toàn bộ refresh session của `Account.id` trong Unit of Work/transaction. Redis challenge được consume atomically để ngăn replay; sau commit, ghi audit event `PASSWORD_RESET` cho account.
+
+Response không phân biệt tài khoản không tồn tại, email chưa xác minh, account không active hoặc email trùng. Mã lỗi SMTP/OTP được phân tách theo domain trong shared package nhưng response request vẫn chung để giảm enumeration. Luồng chưa phải bảo mật production đã nghiệm thu cho đến khi smoke test SMTP thật, Redis thật và refresh-session revocation trên staging.
+
 ### 4.3. Ứng dụng di động và thư viện dùng chung
 
 #### 4.3.1. Mobile Client
@@ -1208,6 +1357,14 @@ môi trường phát triển.
   ứng dụng mở URL dashboard từ `EXPO_PUBLIC_LECTURER_WEB_URL` (mặc định
   `http://localhost:5173/dashboard`); đây không phải URL mặc định dùng được từ
   điện thoại thật nếu dashboard không chạy trên cùng thiết bị.
+- `/(tabs)/ble-broadcast` là màn hình Organizer/Admin phát beacon cho phiên
+  đang mở có tầng; giữ ứng dụng ở foreground trong lúc điểm danh (đặc biệt
+  trên iOS, hệ điều hành có thể dừng quảng bá khi app ra nền).
+- Profile Bluetooth đọc trạng thái native thật. Trạng thái `NativeModuleUnavailable`
+  nghĩa app hiện tại chưa chứa BLE module, không chứng minh phần cứng điện thoại
+  không hỗ trợ. Expo Go SDK 54 không nạp module native riêng của dự án; GPS/QR
+  tiếp tục được dùng theo cấu hình phiên, còn phát/quét BLE cần cài development
+  build hoặc APK/release build đã tích hợp module.
 - `location.ts` yêu cầu vị trí độ chính xác cao, đọc cờ mock từ native API và có fallback accuracy lớn (ví dụ `9999 m`) khi không lấy được giá trị đáng tin cậy.
 - `device-id.ts` tạo/lưu Device ID bằng `SecureStore` (KeyStore/Keychain); `integrity.ts` thu thập dữ liệu attestation theo khả năng platform.
 - Expo Go/demo không tương đương bản native có chứng thực phần cứng.
@@ -1221,8 +1378,10 @@ môi trường phát triển.
 | `/(tabs)/profile`           | Thông tin người dùng, trạng thái đăng nhập và logout                              |
 | `/profile/details`         | Chi tiết hồ sơ và cập nhật thông tin cá nhân                                      |
 | `/login`                    | Đăng nhập participant                                                                    |
+| `/forgot-password`          | Yêu cầu OTP qua email đã xác minh, nhập mã 6 số, đặt mật khẩu mới và quay lại login |
 | `/attendance/[id]`          | Chi tiết phiên và thao tác điểm danh                                                  |
 | `/attendance-location/[id]` | Bản đồ vị trí, khoảng cách và trạng thái geofence                                 |
+| `/(tabs)/ble-broadcast`     | Organizer/Admin phát beacon BLE xoay vòng cho phiên có tầng |
 | `/notifications`            | Sự kiện và nhắc nhở điểm danh; trạng thái đã đọc được lưu trên thiết bị |
 | `/dev`                      | GPS thô, accuracy, device ID; chỉ dùng cho phát triển                                  |
 
@@ -1234,13 +1393,20 @@ quy`/`Hợp đồng`; participant có trường khóa học, còn organizer/admi
 ngày vào công tác. Ngày được gửi ở dạng ngày ISO (`YYYY-MM-DD`), dù giao diện
 mobile hiển thị/nhập theo `dd/mm/yyyy`.
 
+Màn hình `/forgot-password` là luồng recovery theo hai bước: nhập email, nhận
+OTP và xác nhận OTP/mật khẩu mới. Mobile hiển thị countdown resend 60 giây,
+kiểm tra mã 6 số và mật khẩu ít nhất 8 ký tự trước khi gọi API; sau khi thành
+công, app chuyển về `/login` sau 1,5 giây. `AuthAPI` dùng đúng hai endpoint
+public của backend; không lưu OTP trên local storage và không hiển thị trạng thái
+tài khoản ẩn danh khác biệt cho email không tồn tại.
+
 #### 4.3.2. Shared package và HTTP client
 
 `@gps-attendance/shared` định nghĩa `ApiResponse<T>` dạng discriminated union, error code dạng namespaced `SCREAMING_SNAKE_CASE`, DTO vị trí/check-in, thông tin thiết bị và contract dùng chung giữa client/server.
 
 `FetchHttpClient` cung cấp Bearer token, timeout 30 giây, `ApiError`, conditional GET/ETag và xử lý 401. Với `503 ATTENDANCE_SYSTEM_OVERLOADED`, client tôn trọng `Retry-After` và retry tối đa một lần; các lỗi khác không bị biến thành thành công giả.
 
-Các contract dùng chung gồm `Location` (lat/lon/accuracy/timestamp/mock), `Device` (device ID/platform/model), `DeviceIntegrity`, `CheckInRequest`, kết quả `VALID/REVIEW/REJECTED`, session/record response, Auth tokens, Integration API và error codes theo namespace. `getConditional()` gửi `If-None-Match`; khi nhận 304 trả metadata `notModified` để UI giữ dữ liệu hiện có. Với lỗi response có `success:false`, client phát `ApiError(code,message,status,retryAfterMs)`; 401 kích hoạt callback logout/refresh theo auth layer.
+Các contract dùng chung gồm `Location` (lat/lon/accuracy/timestamp/mock), `Device` (device ID/platform/model), `DeviceIntegrity`, `BleEvidence` (bluetooth enabled/detected, session short ID, floor, RSSI, rolling token, scan time và advertisement type), `CheckInRequest`, kết quả `VALID/REVIEW/REJECTED`, session/record response, Auth tokens, Integration API và error codes theo namespace. `getConditional()` gửi `If-None-Match`; khi nhận 304 trả metadata `notModified` để UI giữ dữ liệu hiện có. Với lỗi response có `success:false`, client phát `ApiError(code,message,status,retryAfterMs)`; 401 kích hoạt callback logout/refresh theo auth layer.
 
 ### 4.4. Admin Dashboard
 
@@ -1302,7 +1468,13 @@ source của router chưa sử dụng.
    mỗi building với mã `<buildingCode>.1` đến `.10`. Schema không tự bảo đảm đủ
    số lượng này nên cần kiểm tra khi nhập dữ liệu học vụ.
 4. Organizer tạo session từ dashboard. Backend xác minh quyền, thời gian, roster,
-   vị trí và các điều kiện phiên; phiên đã mở được theo dõi ở trang chi tiết.
+   vị trí, BLE mode và RSSI threshold; phiên đã mở được theo dõi ở trang chi tiết.
+   Màn hình tạo/sửa session lưu mode `DISABLED/OPTIONAL/REQUIRED` và threshold;
+   việc dùng BLE cần Room có tầng số hợp lệ.
+5. Organizer mở tab **Phát BLE** trong mobile native build; app lấy rolling token
+   mới định kỳ và bắt đầu quảng bá. Participant quét trong lúc check-in. Session
+   detail hiển thị attempt reason/metadata để organizer rà soát, không dùng RSSI
+   để tự kết luận chính xác tuyệt đối vị trí sinh viên.
 5. Organizer xem lý do REVIEW, duyệt/từ chối theo quyền và nhập note/reason;
    chỉnh attendance thủ công phải có lý do và tạo history/audit.
 6. Sau khi đóng phiên, worker/finalizer xử lý review window, flush dữ liệu và
@@ -1358,17 +1530,20 @@ Các test/build CI chứng minh tính đúng đắn của revision trong môi tr
 | `DATABASE_URL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`                     | Backend/Compose | Kết nối PostgreSQL và thông tin khởi tạo container                       |
 | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`                                              | Backend         | Redis standalone                                                               |
 | `REDIS_SENTINELS`, `REDIS_MASTER_NAME`, `REDIS_SENTINEL_PASSWORD`                         | Backend         | Sentinel endpoints, logical master và xác thực Sentinel                     |
-| `JWT_SECRET`, `ATTENDANCE_QR_SECRET`                                                        | Backend         | Ký access token và dynamic QR; cung cấp qua secret manager                  |
+| `JWT_SECRET`, `ATTENDANCE_QR_SECRET`                                                        | Backend         | JWT signing; dynamic QR/BLE rolling-token HMAC; cung cấp qua secret manager |
 | `ATTENDANCE_POLICY_PATH` / `ATTENDANCE_POLICY_FILE`                                         | Backend/Compose | Policy JSONC trong container và file host được mount read-only             |
-| `WORKER_SHARDS`, `APP_ROLE`                                                                 | Backend         | Shard count và role `api`/`worker`; thống nhất shard giữa các process |
+| `WORKER_SHARDS`, `APP_ROLE`                                                                 | Backend         | Cấu hình chuẩn `2` shard và role `api`/`worker`; thống nhất shard giữa các process |
 | `ATTEMPT_QUEUE_BACKPRESSURE_THRESHOLD`                                                        | Backend         | Mặc định 2.000 queued attempts trước overload                             |
-| `DB_POOL_MAX`, `HTTP_BACKLOG`, `UV_THREADPOOL_SIZE`                                       | Backend         | Pool DB, listen backlog, libuv thread pool; điều chỉnh sau đo tải         |
+| `DB_POOL_API_MAX`, `DB_POOL_WORKER_MAX`, `DB_POOL_MAX` | Compose/Backend | Compose ánh xạ pool API/Worker riêng (`2/3`) sang `DB_POOL_MAX` mỗi Prisma pool; `DB_POOL_MAX` là fallback legacy. |
+| `HTTP_BACKLOG`, `UV_THREADPOOL_SIZE` | Backend | Listen backlog và libuv thread pool; cấu hình hiện tại `4096/64`, chỉ thay đổi sau benchmark. |
 | `GOOGLE_APPLICATION_CREDENTIALS_JSON`, `GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME`                 | Backend         | Cấu hình Google Play Integrity                                               |
 | `APPLE_APP_ATTEST_APP_ID`, `APPLE_APP_ATTEST_ROOT_CA_PEM`, `APPLE_APP_ATTEST_ENVIRONMENT` | Backend         | Cấu hình Apple App Attest                                                    |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_ANDROID_CLIENT_ID`, `GOOGLE_IOS_CLIENT_ID`                     | Backend         | Audience được chấp nhận khi xác minh Google OAuth ID token                  |
 | `VITE_GOOGLE_CLIENT_ID`, `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`, `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID`, `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` | Web/Mobile | Client ID công khai theo nền tảng; cấu hình theo OAuth project/environment tương ứng |
+| `EMAIL_VERIFICATION_SECRET`                                                                   | Backend         | Secret tối thiểu 32 ký tự để HMAC OTP đặt lại mật khẩu/xác minh email; phải riêng theo môi trường |
+| `EMAIL_SMTP_HOST`, `EMAIL_SMTP_PORT`, `EMAIL_SMTP_SECURE`, `EMAIL_SMTP_USER`, `EMAIL_SMTP_PASSWORD`, `EMAIL_FROM` | Backend | Cấu hình Nodemailer và địa chỉ người gửi cho OTP/email xác minh; cấp qua secret manager, không commit |
 
-Standalone compose chạy PostgreSQL 16 và Redis 7.4 với volume bền vững; Redis bật AOF, RDB snapshot và `noeviction`. `migrate` đợi PostgreSQL healthy rồi chạy `prisma migrate deploy`; API và worker đợi migration xong. API có healthcheck, Nginx public endpoint cổng 3000, dashboard cổng 8080. Secrets bắt buộc như `POSTGRES_PASSWORD`, `JWT_SECRET`, `ATTENDANCE_QR_SECRET` cần được khai báo trong `.env` local/secret manager; không đưa file `.env` thật vào repository. `ATTENDANCE_POLICY_PATH` trỏ đường dẫn bên trong container, còn `ATTENDANCE_POLICY_FILE` trỏ file host được mount.
+Standalone compose chạy PostgreSQL 16 và Redis 7.4 với volume bền vững; Redis bật AOF, RDB snapshot và `noeviction`. `migrate` đợi PostgreSQL healthy rồi chạy `prisma migrate deploy`; API và Worker đợi migration xong. Pool Compose đã đặt riêng API/Worker thành `2/3` mỗi Prisma pool; số API phải được scale thành 3 và Worker thành 1 theo lệnh triển khai. `WORKER_SHARDS=2`, Backpressure `2000`; PgBouncer không nằm trong topology đã chọn. API có healthcheck, Nginx public endpoint cổng 3000, dashboard cổng 8080. Secrets bắt buộc như `POSTGRES_PASSWORD`, `JWT_SECRET`, `ATTENDANCE_QR_SECRET` cần được khai báo trong `.env` local/secret manager; không đưa file `.env` thật vào repository. `ATTENDANCE_POLICY_PATH` trỏ đường dẫn bên trong container, còn `ATTENDANCE_POLICY_FILE` trỏ file host được mount.
 
 Các lệnh từ root monorepo:
 
@@ -1391,6 +1566,27 @@ Backend cần PostgreSQL/Redis và biến môi trường phù hợp; chỉ chạ
 
 Đo benchmark Linux-native theo [`server/attendance/perf/README.md`](./server/attendance/perf/README.md) và [`docker-compose.perf.linux.yml`](./docker-compose.perf.linux.yml). Load generator nên chạy trên máy riêng và truyền `TARGET_BASE_URL` qua mạng LAN/VPC; không dùng Docker Desktop local để kết luận năng lực production.
 
+##### Vận hành Pilot trên máy trạm đơn (Single-Host Laptop Mode)
+
+Chế độ này dành cho pilot giới hạn và kiểm thử khi toàn bộ stack cùng load generator chạy trên một laptop cá nhân; không yêu cầu máy chủ Linux hoặc phần cứng bổ sung. Ngưỡng vận hành khuyến nghị là **`80–100 req/s`**, tương đương **4.800–6.000 lượt điểm danh/phút theo tốc độ nạp danh nghĩa**. Đây là dải mục tiêu cần xác nhận trên chính máy, không phải công suất đã được bảo đảm. Giữ cấu hình vàng `3 API / 1 Worker`, pool API/Worker `2/3`, `WORKER_SHARDS=2`, Backpressure `2000`.
+
+Perf stack dùng PostgreSQL, Redis, ba API, một Worker, Nginx, Prometheus và Grafana. Trình tự khởi động đợi PostgreSQL/Redis healthy, chạy migration rồi mới cho API/Worker nhận tải. Lệnh khởi động dưới đây giữ nguyên named volumes; không dùng `down -v` hoặc xóa dữ liệu test:
+
+```powershell
+docker compose -f docker-compose.perf.yml up -d --wait --wait-timeout 180 --scale backend-api=3 --scale backend-worker=1
+docker compose -f docker-compose.perf.yml ps
+```
+
+Sau khi xác nhận tất cả service healthy, chạy Laptop Soak trên database test riêng:
+
+```powershell
+node scripts/run-perf-baseline.mjs --laptop-soak
+```
+
+Runner thực hiện warm-up `40 req/s × 20s`, soak liên tục `100 req/s × 1800s` trên 10 session, flush/đối soát rồi cooldown 20 giây; thu mẫu Docker stats mỗi 10 giây và lưu JSON/biểu đồ dưới `runs/<runId>/`. Chỉ dùng `--skip-build` nếu đã xác nhận image được build từ đúng source revision cần nghiệm thu. Trên laptop, k6 chạy chung máy với stack nên kết quả bao gồm tranh chấp tài nguyên; đây không phải phép đo load generator độc lập.
+
+Trước giờ mở lớp, cắm nguồn, tắt ứng dụng nền nặng, tránh build/test/VM song song, xác nhận log rotation Docker `local` `10m × 3`, và kiểm tra health/backup/monitoring. Để kết nối điện thoại thật, mở HTTPS tunnel được phê duyệt và chỉ expose ingress; không expose Redis/PostgreSQL. Lượt soak được ghi trong README chạy bằng k6 trên perf stack, không phải kiểm thử GPS/attestation qua điện thoại thật. Checklist đầy đủ và xử lý sự cố nằm trong [`docs/PILOT_RUNBOOK.md`](./docs/PILOT_RUNBOOK.md).
+
 ---
 
 ## CHƯƠNG 5. KIỂM THỬ, ĐÁNH GIÁ HIỆU NĂNG VÀ HƯỚNG PHÁT TRIỂN
@@ -1403,13 +1599,20 @@ Kết quả backend được ghi nhận là **64 test suites passed, 1 suite ski
 
 Backend E2E có kết quả lần xác nhận trước **20/20 passed**; kiểm tra API lifecycle/luồng tích hợp với database test. E2E đó không chạy lại trong lượt cập nhật tài liệu này, vì vậy phải xác nhận lại trên CI/revision sẽ release. Test skipped cần được xem xét theo ngữ cảnh, không gộp thành thành công nếu skip có nghĩa test chưa được thực thi.
 
+Nhóm password reset đã được kiểm tra bằng Jest với service mock Redis/SMTP,
+tài khoản và unit of work: generic response, cooldown, HMAC OTP, over-limit,
+expiry, cập nhật password hash và thu hồi refresh session. Kết quả xác nhận lần
+cập nhật là `auth.service.spec.ts` và `password-reset.service.spec.ts`:
+**2 suites passed, 21 tests passed**. Đây là bằng chứng logic unit/service,
+không thay SMTP provider, Redis server và email account thật.
+
 #### 5.1.2. Dashboard, mobile và cổng kiểm soát CI
 
 | Phạm vi                    |                      Kết quả ghi nhận | Cách kiểm tra                                                     |
 | --------------------------- | ---------------------------------------: | ------------------------------------------------------------------- |
 | Admin Dashboard             |          47 suites; 128/128 tests passed | `pnpm --filter @gps-attendance/admin-dashboard test`              |
 | Dashboard typecheck         |                             Thành công | `pnpm --filter @gps-attendance/admin-dashboard exec tsc --noEmit` |
-| Mobile                      | TypeScript `tsc --noEmit` thành công | `pnpm --filter @gps-attendance/mobile-client exec tsc --noEmit`   |
+| Mobile                      | TypeScript `tsc --noEmit` thành công; Expo web export đã kiểm tra route. BLE custom native module chưa được compile/test trên thiết bị thật; Expo Go không nạp module này. | `pnpm --filter @gps-attendance/mobile-client exec tsc --noEmit`; Expo export kiểm tra route |
 | Docker production packaging |              CI build image, không push | Backend và admin dashboard Dockerfiles                             |
 
 CI thực thi các nhóm trên ở job riêng, cùng backend unit/typecheck và E2E; test dashboard phụ thuộc shared package build qua package script. Các con số trên là snapshot kết quả đã ghi nhận, không khẳng định số test hiện tại sau mọi thay đổi repository.
@@ -1434,6 +1637,8 @@ Kiểm thử thủ công nhằm xác nhận hành vi nghiệp vụ và quyết �
 | TC-12 | Cập nhật hồ sơ cá nhân      | Sửa trường hồ sơ trên web và mobile, lưu rồi tải lại                                                   | `GET/PATCH /v0/users/me` trả dữ liệu mới; gender/study mode theo lựa chọn; staff lưu ngày công tác | Route/API và form có trong source                  | Cần smoke test web/mobile                |
 | TC-13 | Liên kết phòng với tòa nhà   | Tạo/sửa Room với building loại `BUILDING`, sau đó thử liên kết một địa điểm `FACILITY`                  | Chấp nhận Building; từ chối Facility; kiểm kê mỗi Building có danh mục phòng `.1`–`.10`             | Service kiểm tra loại Building có unit test; schema không enforce số phòng | Cần kiểm tra coverage dữ liệu học vụ     |
 | TC-14 | Đăng nhập Google              | Dùng ID token có email xác thực khớp một account; thử email không duy nhất hoặc role sai              | Account duy nhất được liên kết subject và nhận token; trường hợp mơ hồ/không đủ quyền bị từ chối     | Unit test kiểm tra liên kết account và email trùng; OAuth thiết bị thật chưa nghiệm thu | Cần test OAuth staging                  |
+| TC-15 | Quên/đặt lại mật khẩu     | Nhập email đã xác minh, nhận OTP, thử mã sai/sai quá số lần, xác nhận mã đúng và đăng nhập lại  | Request trả response chung; OTP đúng cập nhật password, revoke refresh; OTP sai/hết hạn không đổi mật khẩu | Service/controller/mobile đã triển khai; unit test 21/21 trong nhóm auth/reset đạt | Cần SMTP staging, account thật và smoke test Expo/native |
+| TC-16 | BLE theo tầng và fallback GPS/QR | Cấu hình session `OPTIONAL`/`REQUIRED`; thử beacon đúng/sai session, tầng, token, RSSI; thử BLE thiếu, GPS boundary/outside/mock và QR | Token/tầng/RSSI hợp lệ pass; OPTIONAL giữ fallback GPS; REQUIRED chuyển nhánh đủ điều kiện sang REVIEW; không để BLE override mock hoặc biến outside thành VALID | Backend unit tests cover token/policy; BLE evidence lưu trong attempt metadata và Dashboard có phần tóm tắt RSSI/tầng/reason | Unit test pass; chưa compile native/test radio Android/iOS thật; Expo Go không hỗ trợ custom module |
 
 Kết quả thực tế trong bảng được phân biệt từ tính năng hiện có và kiểm chứng thật. Các dòng attestation/GPS cần được đánh lại trên thiết bị Android/iOS staging trước khi ký nghiệm thu production.
 
@@ -1445,9 +1650,13 @@ Các số liệu hiện có được lấy từ môi trường local Docker Desk
 
 `VU` là virtual user, không đồng nghĩa `request/second`; tốc độ request còn phụ thuộc thời gian chờ và kịch bản.
 
+Khi trình bày kết quả chịu tải, cần tách ba câu hỏi: **API nhận request nhanh đến đâu**, **queue/worker drain nhanh đến đâu**, và **bao lâu dữ liệu attendance được ghi đầy đủ vào PostgreSQL**. Cơ chế Redis write-behind cải thiện việc tách request khỏi DB write; số liệu soak chứng minh request path ở lượt đo cụ thể, còn gate flush timeout cho thấy năng lực end-to-end chưa đạt tiêu chí nghiệm thu. Đây là kết luận chính về cải thiện và giới hạn hiện tại, không lấy p95 thấp hoặc 0 lỗi HTTP làm đại diện cho toàn pipeline.
+
 Quy trình Linux-native tách load generator khỏi server: trên đích chạy PostgreSQL, Redis, API replicas, worker và Nginx; cổng benchmark nhận `TARGET_BASE_URL` từ máy phát tải LAN/VPC. Dùng `.perf-data/load-data.json` làm fixture có access token tạm, truyền qua kênh an toàn rồi xóa sau test. Mỗi run cần lưu k6 summary, metrics scrape từng API replica, `docker stats`, `docker compose ps`, cấu hình CPU/RAM và `checkInDatabaseReads`. Kịch bản có `prepare`, `load` và `verify`; `before-flush` kiểm tra queue/Redis stage, `after-flush` đợi review window và đối chiếu PostgreSQL, outbox, số dòng và duplicates.
 
-#### 5.2.2. Kết quả các mức tải đã ghi nhận
+#### 5.2.2. Các benchmark lịch sử trước ma trận Phase 6
+
+Các kết quả trong mục này là những lượt benchmark local trước ma trận Phase 6, có cấu hình, image và thời lượng khác nhau. Giữ lại để truy nguyên lịch sử; không gộp hoặc dùng thay kết quả sizing cố định ở mục 5.2.4.
 
 | Kịch bản          | Kết quả chính                                                                                                 | Đánh giá                                                                                         |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -1602,17 +1811,202 @@ lượt network emulation mới) đã ghi nhận:
 
 Đây là kết quả của một workload/test cụ thể, không chứng minh mọi dạng lỗi tiến trình/mạng/Redis đều không thể mất dữ liệu. `checkInDatabaseReads` là metric được instrument, không phải thống kê mọi SQL query.
 
-Tài liệu perf hiện khuyến nghị bắt đầu pilot ở **không quá 150 req/s** cho đến khi đo lặp trên Linux native với load generator độc lập. Nếu giả định đều và mỗi request là một sinh viên check-in, 150 req/s tương đương phép quy đổi số học 9.000 check-in/phút; đây không phải cam kết số sinh viên có thể phục vụ đồng thời. Mục tiêu `p95 < 250 ms` cần được đánh giá theo từng endpoint, từng tải và từng môi trường.
+##### Laptop Continuous Soak 30 phút (2026-12-08)
+
+Đây là lượt chạy thực trên perf stack Docker Desktop của một laptop, không phải Linux native, staging hoặc kiểm thử qua mạng di động. Docker Desktop báo 12 CPU và khoảng 8,15 GiB RAM. Perf stack được xác nhận healthy trước khi đo; cấu hình là `3 API / 1 Worker`, pool `2/3`, `WORKER_SHARDS=2`, Backpressure `2000`; k6 chạy trên cùng host và tranh chấp tài nguyên với các service. Inspect container sau sự cố API exit 137 cho thấy `OOMKilled=false`, trường `Error` rỗng; log không đủ bằng chứng để kết luận nguyên nhân SIGKILL.
+
+| Tiêu chí | Kết quả đo | Đánh giá |
+|---|---:|---|
+| Warm-up | `40 req/s × 20s`; 800/800 request accepted | PASS |
+| Continuous soak | `100 req/s × 1800s`; 180.001 sent/completed/accepted trên 10 session | Tải hoàn tất |
+| Cooldown và tài nguyên | Cooldown 20 giây sau flush; Docker stats lấy mẫu mỗi 10 giây | Đã chạy, artifacts lưu trong run |
+| HTTP/application errors, 503 | 0 / 0 | PASS |
+| HTTP 502 / transport / dropped iterations | 0 / 0 / 0 | PASS |
+| `tooManyClients` / duplicate | 0 / 0 | PASS |
+| P95 / P99 | 10.592 / 25.753 ms | P95 dưới ngưỡng 250 ms |
+| Verifier chính thức (timeout 180s) | Exit code 1; chỉ 4/10 session finalized, PostgreSQL 88.540/180.100 attendance rows; verifier buffer 108.060 | **FAIL** |
+| Gate cuối của runner | `integrityReconciled=false`, `performancePassed=false`, `laptopSoakPassed=false` | **FAIL nghiệm thu** |
+| Recheck sau khi Worker drain | 10/10 session finalized; 180.100 rows (180.001 present, 99 absent); buffer/queued/pending/duplicate đều 0 | PASS muộn; không thay thế gate chính thức |
+
+Kết quả muộn còn ghi nhận 180.001 attempts, 360.002 history events, 360.002 audit logs, 180.001 integrity checks, 10 webhook deliveries và 180.100 webhook records. Trường `backlog/pending` của runner là `0/0` ngay ở lần kiểm tra đầu, nhưng buffer verifier vẫn còn 108.060; vì vậy không dùng hai trường này để kết luận flush đã hoàn tất. Chỉ recheck muộn mới xác nhận buffer về 0.
+
+Đỉnh tài nguyên ghi nhận trong 201 mẫu mỗi service (khoảng 10 giây/mẫu):
+
+| Service | Peak CPU | Peak RAM |
+|---|---:|---:|
+| API (tổng 3 replicas) | 277.86% | 843.2 MiB |
+| Worker | 126.08% | 426.5 MiB |
+| PostgreSQL | 79.61% | 1,161.22 MiB |
+| Redis | 101.18% | 363.2 MiB |
+
+CPU Docker có thể vượt 100% do nhiều lõi; Redis dùng tối đa cấu hình `384 MiB`, peak đo được `363,2 MiB`. Lượt chạy cho thấy request hot path giữ được các chỉ số HTTP ở tải 100 req/s trên laptop đó, nhưng **chưa chứng minh toàn bộ hệ thống đạt nghiệm thu tải liên tục**, vì flush không hoàn tất trong timeout chính thức. Đối soát muộn chứng minh dữ liệu cuối cùng đầy đủ sau khi Worker có thêm thời gian, không xóa bỏ lỗi gate timeout. Cũng không thể khẳng định chính xác revision mã nguồn/image nếu thiếu commit SHA hoặc digest gắn với run.
+
+Artifacts: [báo cáo chi tiết](./runs/laptop-soak-30m-report.md), [baseline result](./runs/20261208T052016398Z-20732/baseline-result.json), [gate check](./runs/20261208T052016398Z-20732/gate-check.json), [resource peaks](./runs/20261208T052016398Z-20732/metrics/resource-peaks-laptop-soak-r01.json), [resource graph](./runs/20261208T052016398Z-20732/metrics/resource-usage-laptop-soak-r01.svg), [late verification](./runs/20261208T052016398Z-20732/verify/verifier-after-flush-late.json).
+
+**Sơ đồ triển khai và thực thi Laptop Continuous Soak**
+
+```mermaid
+flowchart TD
+    HOST["Một laptop cá nhân<br/>Docker Desktop: 12 CPU, khoảng 8.15 GiB RAM"]
+    STACK["Perf stack cùng host<br/>LB + 3 API (pool 2 mỗi replica) + 1 Worker (pool 3)<br/>WORKER_SHARDS=2; Backpressure=2000<br/>PostgreSQL + Redis + Prometheus + Grafana"]
+    LIMITS["Cấu hình vàng tiết kiệm tài nguyên<br/>attempt/roster/final batch: 250/500/100"]
+    READY{"Containers healthy<br/>và fixture/database test sẵn sàng?"}
+    WARM["Warm-up k6<br/>40 req/s × 20s = 800 request"]
+    LOAD["Soak k6 liên tục<br/>100 req/s × 1800s; 10 session fixture<br/>danh nghĩa 180.000 request; thực tế 180.001"]
+    DRAIN["Sau tải: đóng/drain và flush<br/>cooldown 20s sau flush"]
+    TEST["Gate kiểm tra<br/>0 lỗi 503/502/transport, 0 duplicate,<br/>tooManyClients=0, queue/pending=0<br/>và đối soát đầy đủ attendance/buffer"]
+    PASS["PASS chỉ khi toàn bộ gate,<br/>bao gồm flush trong timeout, đạt"]
+    FAIL["Kết quả chính thức: FAIL<br/>timeout 180s; 4/10 session finalized;<br/>88.540/180.100 attendance rows;<br/>verifier buffer 108.060"]
+    LATE["Recheck sau khi Worker drain:<br/>10/10 session, 180.100 rows,<br/>buffer/queue/pending/duplicate = 0<br/>Không đổi FAIL ban đầu"]
+    STATS["Trong lúc chạy: Docker stats mỗi 10s<br/>201 mẫu; lưu resource peaks và SVG"]
+    K6["k6 chạy trên cùng laptop<br/>nên tranh chấp CPU/RAM với stack"]
+    RECOMMEND["Khuyến nghị vận hành đơn máy: 80–100 req/s<br/>không phải SLA/công suất bảo đảm"]
+
+    HOST --> STACK
+    STACK --> LIMITS
+    HOST --> K6
+    K6 --> READY
+    STACK --> READY
+    READY -->|Có| WARM --> LOAD --> DRAIN --> TEST
+    READY -->|Không| FAIL
+    TEST -->|Đạt hết điều kiện| PASS
+    TEST -->|Flush/verifier timeout| FAIL --> LATE
+    LOAD -. thu thập song song .-> STATS
+    LIMITS -. phạm vi khuyến nghị .-> RECOMMEND
+```
+
+`180.000` là số request danh nghĩa theo `100 × 1800`; con số thực tế `180.001` đến từ runner. P95/P99 của request không thay cho bước drain: tải HTTP đạt không đồng nghĩa toàn bộ pipeline đã persist. Runner backlog/pending `0/0` cũng không đủ để PASS khi verifier còn attendance buffer; gate phải kết thúc sau khi đối soát PostgreSQL và Redis.
+
+Đối với pilot đơn máy, ngưỡng vận hành khuyến nghị là **`80–100 req/s`** (4.800–6.000 check-in/phút theo tốc độ nạp danh nghĩa), không phải cam kết năng lực. Mức 150 req/s được giữ làm kết quả benchmark tham chiếu ở cấu hình/lượt đo khác, không dùng làm ngưỡng mặc định cho laptop. `req/s × 60` chỉ là tốc độ nạp số học, không phải số sinh viên đồng thời hay SLA. Mục tiêu `p95 < 250 ms` cần đánh giá theo endpoint, tải, thời gian drain và môi trường.
 
 ##### Trạng thái các deliverable nghiệm thu
 
 | Deliverable                | Bằng chứng hiện có                                                                                         | Trạng thái                                                               |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Toàn vẹn sau flush       | 20 × 60, 1 × 1.000 và mixed fixtures xác nhận đủ record, buffer/queue rỗng, không duplicate           | Đạt cho fixture local đã chạy                                         |
-| Latency/throughput         | Các lượt 150–250 req/s với RTT mô phỏng ~100 ms đạt HTTP p95 dưới 250 ms; burst 1.000/1.200 VU và mixed chưa đạt các checkpoint latency | Chưa đủ nghiệm thu SLA; benchmark hiện vẫn local |
+| Toàn vẹn sau flush       | 20 × 60, 1 × 1.000, mixed fixtures và late recheck 180.100 attendance xác nhận đủ record, buffer/queue rỗng, không duplicate | Đạt cho các fixture/recheck local; soak 30 phút fail gate timeout |
+| Latency/throughput         | Laptop soak `100 req/s × 1800s`: 0 HTTP errors, P95 10.592 ms; verifier chính thức hết hạn trước khi flush xong | Request path đạt số đo lượt này; chưa đạt nghiệm thu end-to-end/SLA |
 | Multi-session/live polling | 20 × 60 và 1 × 1.000 cùng poller đã chạy; trình duyệt tải 1.000 roster và poll khoảng 5 giây/lần | Chức năng hoạt động; chưa có telemetry DB read tích hợp           |
 | Production configuration   | Có Redis persistence, pool config, rate limit, Compose secrets và staging checklist                          | Chưa production-ready; cần Linux native và attestation thiết bị thật |
 | Operations runbook         | Có benchmark guide, pilot runbook, backup/restore, health/metrics và incident guidance                       | Đã có runbook ban đầu; sizing production chưa được nghiệm thu    |
+
+#### 5.2.4. Báo cáo tổng hợp tối ưu hiệu năng Phase 1–7
+
+Phần này tổng hợp các quyết định và kết quả của lộ trình tối ưu PostgreSQL/Redis/Worker, sizing và chuẩn bị staging. Các số liệu Phase 1–6 được đo trong perf stack local/Docker Desktop; chúng không phải SLA hoặc kết quả nghiệm thu production. Phase 7 đã tạo quy trình triển khai/hoàn tác nhưng **chưa triển khai lên staging**.
+
+##### 5.2.4.1. Baseline và nguyên tắc đo
+
+- Baseline Phase 1 là run `20261207T062215418Z-22664`: 3 API replicas, 1 Worker, internal 150 req/s × 60 giây, HTTP P95 khoảng 5.54–6.99 ms, không có HTTP error hoặc duplicate. PostgreSQL `max_connections=100`; CPU đỉnh baseline được ghi nhận 83.43%.
+- Ma trận Phase 1 dùng fixture/session mới cho mỗi repeat và cooldown 15 giây sau flush. Từ Phase 3 trở đi có warm-up trước các lượt đo; Phase 6 dùng warm-up `40 req/s × 20s` và cooldown 20 giây.
+- Tiêu chí ổn định P95 là **relative spread ≤20% HOẶC absolute spread ≤5.0 ms**. Vì đây là điều kiện OR, spread tuyệt đối nhỏ có thể đạt dù tỷ lệ tương đối cao.
+- `too many clients`, HTTP errors, dropped iteration, duplicate và backlog sau flush được kiểm tra riêng. HTTP 503 do Backpressure được tính là lỗi ứng dụng; 502/transport errors là lỗi hạ tầng.
+- Cấu hình attempt queue, roster buffer và final attendance flush là ba tham số độc lập `250 / 500 / 100`; không gộp thành một batch size.
+
+##### 5.2.4.2. Phase 1 — PostgreSQL connection pool
+
+Prisma dùng PrismaPg adapter; pool API và Worker được cấu hình riêng. Tính ngân sách cần tính hai Prisma pools cho mỗi process, một tool pool và 15 kết nối dự phòng quản trị:
+
+`2 × ((3 API × Pool_API) + (1 Worker × Pool_Worker)) + 1 tool + 15 reserve < 100`
+
+| Tier | Pool API / Worker | Ngân sách tối đa | HTTP P95 qua 3 lần (ms) | DB CPU tối đa | Active/idle đỉnh | Kết quả |
+|---|---:|---:|---|---:|---:|---|
+| **Small** | **2 / 3** | **34/100** | **9.945 / 6.336 / 7.501** | **48.12%** (baseline 83.43%) | 1 / 6 | **Chọn** — thấp nhất đạt gate |
+| Medium | 4 / 6 | 52/100 | 8.532 / 6.389 / 6.118 | 43.93% | 1 / 6 | Đạt; giữ làm cấu hình rollback |
+| Large | 8 / 12 | 88/100 | 11.663 / 6.424 / 6.529 | 45.66% | 1 / 5 | Không đạt repeatability |
+
+Các tier đều không ghi nhận lỗi `too many clients`, lock wait hoặc client đang chờ pool tại thời điểm quan sát. Không diễn giải pool-acquire-wait là 0 ms nếu histogram không có mẫu. Cấu hình 15/15 cũ có ngân sách 136/100, vượt `max_connections`, không dùng để rollback. Mặc định vận hành được chốt ở Small; Medium 4/6 là rollback an toàn.
+
+##### 5.2.4.3. Phase 2 — Truy vấn và index PostgreSQL
+
+Đối chiếu Prisma schema và bảng vật lý: `AttendanceRecord → attendance_records`, `AttendanceAttempt → attendance_attempts`, `AttendanceHistoryEvent → attendance_history_events`, `AuditLog → audit_logs`. Các index hiện hữu đã phục vụ bộ lọc session/user trong workload đã đo. Phát hiện khác biệt schema/live index, nhưng không có bằng chứng query nóng cần index mới.
+
+| Truy vấn/luồng | Kế hoạch đo được | Kết luận |
+|---|---|---|
+| Attendance theo session | Bitmap Index Scan qua unique `(session_id,user_id)`; khoảng 32 ms; sort khoảng 4.3 MB khi trả toàn bộ rows | Không có Seq Scan trên bảng attendance lớn; sort là chi phí trả tập kết quả rất rộng |
+| Attempts theo result | Bitmap Index Scan trên index session/user/timestamp; khoảng 191 ms gồm aggregation | Không thêm index chỉ để tối ưu phép tổng hợp đọc |
+| Attempts/history mới nhất | Dùng index hiện có, sau đó external sort khoảng 2.5/3.0 MB; khoảng 37/325 ms | Chưa chứng minh index khác cải thiện ròng so với write amplification |
+| Chi tiết user của toàn bộ participants | Record lookup index-only; quét `users` vì truy vấn yêu cầu gần như toàn bộ users | Không phải truy vấn ghi nóng; cần cân nhắc giới hạn/pagination payload riêng |
+
+Tổng `pg_stat_statements.total_exec_time` của các câu ghi trong một lần chạy, tính bằng ms (không phải latency của một câu lệnh đơn):
+
+| Bảng/luồng ghi | Baseline | Phase 1 Small | Phase 2 trước index |
+|---|---:|---:|---:|
+| `attendance_records` | 1,332 | 2,661 | 1,988 |
+| `attendance_attempts` | 980 | 1,639 | 1,670 |
+| `attendance_history_events` | 3,511 | 6,283 | 5,476 |
+| `audit_logs` | 2,139 | 5,011 | 5,007 |
+| `device_integrity_checks` | 1,385 | 3,226 | 4,435 |
+
+`pg_stat_statements` cho thấy phần lớn tổng execution time thuộc các câu insert/batch vào attendance, attempts, history, audit và device integrity; số liệu giữa các run dao động và không tự chứng minh cần index. Không tạo migration/index mới. Giữ bản sửa session-detail để chia nhỏ lookup registered-device, giới hạn tối đa 25.000 user/device pairs (50.000 bind values/query), tránh giới hạn bind parameter PostgreSQL.
+
+Ba repeat 150 req/s đạt đối soát nhưng HTTP P95 là `21.655 / 9.108 / 6.811 ms`, spread 14.844 ms nên **không đạt repeatability**. Pool-waiting clients và lock waits là 0; pool-acquire histogram không có mẫu hợp lệ. Read workload cơ bản đạt khoảng 3.07 ms P95; truy vấn detail lớn trả payload khoảng 319 MB, 5 lần đọc/30 giây với P95 khoảng 6.55 giây. Kết luận là không thêm index, không phải hiệu năng đọc lớn đã được tối ưu.
+
+##### 5.2.4.4. Phase 3 — Worker, shard và batch
+
+Ma trận giữ pool 2/3, topology 3 API, các batch 250/500/100 và Redis. Kết quả cho workload internal 150 req/s × 60 giây:
+
+| Worker / shards | HTTP P95 qua 3 lần (ms) | Spread | DB CPU tối đa | Worker CPU tối đa | Queue đỉnh | Quyết định |
+|---|---|---:|---:|---:|---:|---|
+| 1 / 1 | 9.503 / 13.661 / 10.983 | 4.16 ms | 48.07% | 94.90% | 257 | Baseline so sánh |
+| 2 / 1 | 9.426 / 8.935 / 9.875 | 0.94 ms | 110.53% | 82.52% | 177 | Không chọn; thêm Worker, DB CPU cao |
+| **1 / 2** | **10.409 / 7.932 / 8.134** | **2.48 ms** | **57.98%** | **69.28%** | **190** | **Chọn — đạt ngưỡng tuyệt đối ≤5 ms** |
+| 1 / 4 | 9.268 / 17.111 / 7.617 | 9.49 ms | 61.71% | 142.13% | 300 | Không đạt repeatability |
+| 2 / 2 | 14.097 / 11.048 / 7.802 | 6.29 ms | 79.37% | — | 104 | Không đạt repeatability |
+| 2 / 4 | 8.663 / 8.504 / 7.493 | 1.17 ms | 90.10% | — | 117 | Đạt nhưng không cần thêm Worker |
+
+Cấu hình chọn là 3 API / 1 Worker / `WORKER_SHARDS=2`, pool 2/3, batches 250/500/100, poll 250 ms. Flush P95 tối đa đo được 0.477 giây, DB lock wait 0, không có lỗi `too many clients`. Thử riêng attempt batch 500 cho HTTP P95 `8.604 / 7.847 / 14.157 ms`, spread 6.31 ms và drift tương đối 80.43%; không đạt repeatability nên giữ 250. Thử restart Worker khi backlog 144: hồi phục sau khoảng 8.95 giây; sau flush có 9.001 attempts, duplicate 0, pending/queue/backlog 0.
+
+##### 5.2.4.5. Phase 4 — Quyết định PgBouncer
+
+**Không triển khai PgBouncer ở cấu hình hiện tại.** Ngân sách pool Small là 34/100; pool-waiting-client bằng 0 trong các phép đo có gauge, không có lỗi kết nối hoặc `too many clients`. `pg_stat_activity` ghi nhận đỉnh thực tế 7 connections (không phải 6 như ước tính ban đầu), vẫn thấp so với giới hạn 100. PgBouncer chưa được benchmark; quyết định dựa trên việc chưa có dấu hiệu nghẽn pool đủ để biện minh thêm proxy/hop mạng.
+
+Đánh giá lại nếu mở rộng quá 15 API replicas, ngân sách/tải tiến gần 80% `max_connections`, pool wait duy trì lớn hơn 0 hoặc xuất hiện lỗi cạn kết nối. Redis Sentinel chỉ cung cấp HA/failover, không chia tải.
+
+##### 5.2.4.6. Phase 5 — Redis key patterns và Redis Cluster
+
+Runtime vẫn là Redis Standalone (có thể dùng Sentinel), ioredis thường; không chuyển key hoặc bật Cluster. Kiểm toán mã cho thấy chưa có hash tags `{...}`. Một số Lua đa khóa sẽ gây `CROSSSLOT` nếu chuyển thẳng sang Cluster:
+
+| Nhóm thao tác | Key patterns hiện tại (rút gọn) | Rủi ro khi chuyển Cluster |
+|---|---|---|
+| Check-in/attempt queue | `attendance:attempts:pending`, `...:pending-index`, `...:queue`, `...:queue:shard:<n>`, `...:count:<session>:<user>` | Các script create/complete/ack/promote/park và khởi tạo shard index thao tác nhiều slot |
+| Buffer/check-in/session flush | `attendance:buffer:<session>`, `...:buffer-flushing:<session>`, `...:buffer-version:<session>`, `attendance:open-buffers`, `attendance:device:<session>:<device>` | Multi-key script chéo slot; global `open-buffers` không đồng slot với mỗi phiên |
+| Rate limit/scheduler | `rate_limit:<key>`; `scheduler:index`, `scheduler:data`, `scheduler:lock:<job>` | Device guard gửi nhiều dimension trong một script; scheduler scripts dùng index/data/lock khác key |
+| Nonce, attestation, lease và webhook | `attendance:attestation:challenge:<nonce>`, `attendance:app-attest:<user>:<device>`, lease/lock theo một key | Các script một key không gặp CROSSSLOT; pipeline nhiều key cần Cluster-aware client nhưng không atomic |
+
+Tag `{sessionId}` có thể đồng vị trí buffer của một phiên nhưng gom toàn bộ người dùng cùng phiên vào một slot, tạo nguy cơ hot slot. Chia tải phiên lớn cần thiết kế tag composite như `{sessionId:participantShard}` và thay đổi flush thành điều phối nhiều shard; không thể giữ một Lua atomic toàn phiên xuyên nhiều slot. Trước khi di trú cần Cluster-aware client, script một-slot, migration versioned/idempotent, drain queue, đối soát counts/TTL và kế hoạch rollback. Đây là khuyến nghị tương lai, không phải thay đổi runtime đã triển khai.
+
+##### 5.2.4.7. Phase 6 — Ma trận sizing cố định
+
+Runtime cố định: 3 API / 1 Worker / shard 2 / pool 2/3 / batch 250-500-100 / Redis Standalone. Mỗi run dùng fixture/session mới; Backpressure, rate limit và integrity checks luôn bật. Lỗi 503 dưới đây là Backpressure; tất cả kịch bản ghi nhận 0 lỗi 502/transport, `tooManyClients=0`, duplicates 0 và queue/backlog sau flush bằng 0.
+
+| Kịch bản | HTTP P95 qua các lượt (ms) | P99 qua các lượt (ms) | Accepted req/s | Lỗi ứng dụng 503 | Queue đỉnh / flush P95 đỉnh | Kết luận |
+|---|---|---|---:|---:|---:|---|
+| Pilot `150 × 60s`, lượt đầu | 9.287 / 7.208 / 7.594 | 20.570 / 13.702 / 10.641 | 150.000 / 150.017 / 150.000 | 0 | 168 / 0.975s | Đạt loạt này; spread 2.080 ms |
+| Pilot kiểm tra lại `150 × 60s` | 18.654 / 10.479 / 9.958 | 49.277 / 29.288 / 18.595 | 150.017 mỗi lượt | 0 | 264 / 0.767s | Không đạt repeatability; spread 8.697 ms |
+| Target `200 × 300s` | 7.633 / 9.328 / 88.236 | 15.084 / 35.698 / 432.804 | 200.000 / 200.000 / 193.667 | 1.902 (ở lượt 3) | 2.135 / 4.025s | Không đạt; queue vượt ngưỡng 2.000 |
+| Stress `250 × 300s` | 10.703 / 20.203 / 7.914 | 31.804 / 52.293 / 21.622 | 250.003 / 250.003 / 250.000 | 0 | 711 / 1.450s | Không lỗi nhưng P95 không ổn định |
+| Mạng di động RTT ~100 ms, `200 × 60s` | 123.780 / 123.181 / 118.448 | 143.590 / 141.937 / 122.696 | 200.017 mỗi lượt | 0 | 352 / 0.963s | Relative spread 4.50%; đạt tương đối |
+| Soak chuẩn repo `200 × 300s`, 3 lượt | 7.309 / 20.767 / 11.789 | 12.806 / 86.628 / 32.646 | 200.000 mỗi lượt | 0 | 1.271 / 2.015s | Integrity đạt, P95 không ổn định; tổng 15 phút |
+| Burst `300 × 30s`, 3 lượt | 461.859 / 48.323 / 282.299 | 731.904 / 143.553 / 903.876 | 249.433 / 284.833 / 290.800 | 2.249 tổng | 2.128 / 3.688s | Không đạt; backlog về 0 sau ~9–12s |
+
+Runner network/soak dùng một warm-up trước chuỗi profile, không warm-up riêng giữa từng profile; kết quả được báo riêng, không gộp Pilot kiểm tra lại với loạt đầu. Soak là 3 × 5 phút, **không phải một lượt continuous 30 phút**. Burst runner không có client retry nên không có số liệu retry. Đây là các giới hạn cần giữ khi diễn giải bảng.
+
+Đối soát tiêu biểu: Target sau flush có 58.100 attempts, 60.100 attendance rows và 116.200 history/audit mỗi loại; mỗi lượt Soak có 60.000 attempts, 60.100 attendance rows và 120.000 history/audit mỗi loại. Network có 12.001 attempts, 12.100 attendance rows và 24.002 history/audit mỗi loại. Tất cả đều không duplicate, queue/pending/backlog sau flush bằng 0; lỗi `too many clients` bằng 0.
+
+CPU/RAM đỉnh theo container trong các profile: Pilot gộp lượt đầu/kiểm tra lại API 72.14%/307.6 MiB, Worker 80.14%/375.1 MiB, PostgreSQL 49.40%/515.4 MiB, Redis 99.67%/279.3 MiB. Target: API 161.69%/347.0 MiB, Worker 155.82%/515.5 MiB, PostgreSQL 135.65%/978.1 MiB, Redis 123.68%/302.8 MiB. Stress: API 84.62%/355.6 MiB, Worker 101.65%/597.3 MiB, PostgreSQL 122.53%/725.1 MiB, Redis 100.25%/348.1 MiB. Network: API 80.89%/319.0 MiB, Worker 71.76%/419.4 MiB, PostgreSQL 80.40%/368.2 MiB, Redis 41.35%/286.4 MiB. Soak: API 190.59%/327.3 MiB, Worker 100.30%/529.2 MiB, PostgreSQL 69.43%/885.2 MiB, Redis 102.11%/374.1 MiB. Burst: API 104.59%/310.2 MiB, Worker 101.93%/505.6 MiB, PostgreSQL 57.07%/210.6 MiB, Redis 97.00%/306.7 MiB. CPU là phần trăm theo một logical CPU và có thể vượt 100% trong container nhiều core; Redis đạt/xấp xỉ 100% ở nhiều profile, cần theo dõi headroom. Trong Soak, PostgreSQL RAM tăng giữa các lượt nhưng thời lượng 15 phút không đủ để kết luận memory leak.
+
+**Kết luận sizing:** 150 req/s chỉ là mức trần Pilot thận trọng để bắt đầu có giám sát, không phải năng lực bảo đảm. 200 req/s không ổn định và có 503; 250 req/s không phát sinh lỗi ở lượt Stress nhưng P95 không lặp lại; 300 req/s Burst kích hoạt Backpressure. Tất cả fixture đã đối soát sạch sau flush, nhưng điều đó không thay thế kiểm thử failure mode hay soak dài hạn.
+
+##### 5.2.4.8. Phase 7 — Staging rollout, rollback và cổng Pilot
+
+Cấu hình đích được ghi nhận: 3 API replicas / 1 Worker / `WORKER_SHARDS=2`; pool API/Worker 2/3; batch attempt/roster/final flush 250/500/100; Redis Standalone/Sentinel, không PgBouncer; Backpressure 2.000, rate limit và integrity checks bật. Perf Compose đã dùng giới hạn mẫu API/Worker/PostgreSQL 2 CPU và 2 GiB, Redis 1 CPU và 512 MiB; đây là giới hạn benchmark, không mặc định là sizing production.
+
+Quy trình lên staging theo từng nhóm thay đổi: pool PostgreSQL → truy vấn/index → Worker/shard/batch. Mỗi đợt phải lưu commit, Docker image digest, sao lưu cấu hình liền trước; chạy smoke test, benchmark xác nhận ngắn ở 150 req/s, chốt phiên và kiểm tra `duplicates=0`, `backlog=0`. Trước mọi thay đổi `WORKER_SHARDS`, drain queue, dừng đồng bộ toàn bộ API và Worker, cập nhật chung một giá trị rồi mới khởi động lại; không để producer/consumer chạy khác shard mapping.
+
+Rollback pool về Medium 4/6 có ngân sách 52/100. Rollback shard yêu cầu drain và dừng đồng bộ writers/workers; nếu Redis queue còn tồn đọng thì tiếp tục drain hoặc giữ tiến trình cùng mapping cũ, không xóa queue để “làm sạch”. Chỉ xem xét xả khẩn cấp theo runbook và sau khi đã ghi nhận/đối soát dữ liệu.
+
+**Cổng Pilot hiện chưa mở:** Phase 6 cho thấy Pilot repeat không ổn định. Laptop Continuous Soak 30 phút đã chạy ngày 2026-12-08 trên Docker Desktop, nhưng verifier chính thức hết hạn trước khi hoàn tất flush; kết quả không phải PASS end-to-end và không thay thế soak Linux/Staging với k6 ở host riêng. Kiểm thử thiết bị thật Play Integrity/App Attest và Redis Sentinel failover cũng còn là điều kiện vận hành. Hoàn tất các điều kiện này trước khi tải lớp học phần thực tế. Sổ tay từng bước và lệnh thao tác nằm tại [`docs/STAGING_ROLLOUT_AND_ROLLBACK.md`](./docs/STAGING_ROLLOUT_AND_ROLLBACK.md); hướng dẫn benchmark tại [`server/attendance/perf/README.md`](./server/attendance/perf/README.md).
+
+Các báo cáo/run artifacts định lượng Phase 1–6 hiện được lưu cục bộ dưới `runs/` và bị Git ignore; không đảm bảo được phân phối cùng repository. Khi bàn giao cần archive các tệp summary/CSV/JSON và raw k6/metrics lên kho artifact nội bộ có quyền truy cập phù hợp, không commit fixture/token hoặc secret.
 
 ### 5.3. Pilot Runbook và nghiệm thu thiết bị thật
 
@@ -1622,10 +2016,12 @@ Runbook vận hành chi tiết nằm trong [`docs/PILOT_RUNBOOK.md`](./docs/PILO
 2. Đồng bộ `WORKER_SHARDS` giữa các tiến trình và xác nhận shard/lock hoạt động.
 3. Xác nhận PostgreSQL, Redis (standalone/Sentinel), backup gần nhất và dashboard Prometheus/Grafana.
 4. Xác nhận credentials staging Play Integrity/App Attest, package/bundle ID và test trên thiết bị thật.
-5. Thực hiện check-in thử ở ngoài/trong geofence, vị trí accuracy kém, thiết bị không đủ integrity và luồng QR dự phòng.
-6. Khi backlog tăng hoặc 503 xuất hiện, kiểm tra queue, flush duration, worker logs, Redis và DB trước khi tăng tải; không tắt Backpressure để che lỗi.
-7. Mọi chỉnh sửa attendance thủ công phải có quyền phù hợp và AuditLog.
-8. Diễn tập Redis failover và restore dữ liệu trên môi trường staging trước khi phụ thuộc vào quy trình trong sự cố thật.
+5. Nếu bật BLE, cài native development/release build thay vì Expo Go; cấp quyền scan/advertise, kiểm tra hai thiết bị có Bluetooth, thử phát ở foreground và xác nhận đúng session/tầng/RSSI. Hiệu chuẩn threshold tại phòng học; không xem kiểm thử unit hoặc RSSI là chứng minh đúng tầng.
+6. Thực hiện check-in thử ở ngoài/trong geofence, vị trí accuracy kém, thiết bị không đủ integrity và luồng QR dự phòng.
+7. Khi backlog tăng hoặc 503 xuất hiện, kiểm tra queue, flush duration, worker logs, Redis và DB trước khi tăng tải; không tắt Backpressure để che lỗi.
+8. Mọi chỉnh sửa attendance thủ công phải có quyền phù hợp và AuditLog.
+9. Diễn tập Redis failover và restore dữ liệu trên môi trường staging trước khi phụ thuộc vào quy trình trong sự cố thật.
+10. Khi pilot cần reset password, xác nhận SMTP/From domain, `EMAIL_VERIFICATION_SECRET` riêng môi trường, Redis OTP/cooldown, email đã xác minh và account active. Thử đúng một OTP, OTP sai quá 5 lần, gửi lại sau 60 giây, OTP hết hạn sau 5 phút và kiểm tra refresh session cũ không còn dùng được.
 
 Mã QR động có thể là phương án dự phòng tại giảng đường nếu được hỗ trợ/cấu hình cho phiên; không nên hiểu là bỏ toàn bộ xác thực và audit. Cuối học kỳ cần backup, restore kiểm chứng, đối soát attendance với roster và giữ lại audit theo chính sách lưu trữ.
 
@@ -1644,6 +2040,8 @@ Mã QR động có thể là phương án dự phòng tại giảng đường n�
 | Dashboard route coverage   | Router đang chạy có dashboard, session detail, course sections, locations, devices và profile; một số route/page khác chỉ có trong router chưa mount | Thống nhất một router, bổ sung role guards ở UI nếu cần và smoke test từng route trên build release |
 | Mật khẩu mặc định khi import | Luồng nạp roster đồng bộ mật khẩu về MSSV theo yêu cầu hiện tại; MSSV là giá trị dễ đoán | Bắt buộc đổi mật khẩu lần đầu hoặc chuyển sang liên kết/mã kích hoạt dùng một lần trước production |
 | Tính lặp lại của image build | `pnpm install --frozen-lockfile` và build perf image từ checkout hiện tại đã thành công sau khi đồng bộ cấu hình overrides | Xác nhận lại build image trong CI sạch và giữ kiểm tra lockfile trước benchmark/release |
+| Nghiệm thu quên mật khẩu | Backend/mobile OTP, unit test và shared contract đã triển khai; SMTP/Redis/email account staging chưa chứng minh end-to-end | Xác nhận email thật, TTL/cooldown, giới hạn sai, thu hồi refresh session, chống enumeration và key rotation |
+| BLE native và hiệu chuẩn tầng | Backend token/policy, Android/iOS module source, mobile flow và dashboard cấu hình/summary đã có; chưa có native build hoặc đo radio trên thiết bị thật | Build APK/iOS native phù hợp, test permission/foreground/background và BLE scan/advertise; đo RSSI tại phòng, hành lang, tầng trên/dưới rồi hiệu chỉnh threshold |
 
 Monorepo hiện có các thành phần cốt lõi cho một hệ thống điểm danh đa nền tảng: API NestJS, client Expo, dashboard React/Vite, shared contracts, PostgreSQL/Prisma, Redis queue, policy JSONC, backpressure, Event Loop/Prometheus metrics, worker shard, cấu hình Sentinel, CI và backup/restore workflow.
 
@@ -1656,6 +2054,8 @@ Các hạng mục cần hoàn thiện trước khi tuyên bố sẵn sàng tri�
 5. Chạy lại toàn bộ E2E/backup-restore trước release và thực hiện diễn tập khôi phục có người chịu trách nhiệm.
 6. Pilot 1–2 khoa/lớp học phần, theo dõi backlog, tỷ lệ VALID/REVIEW/REJECTED, khiếu nại, lỗi thiết bị và chất lượng GPS trước khi mở rộng.
 7. Chỉ xem xét nhận diện khuôn mặt hoặc yếu tố sinh trắc học sau khi đánh giá pháp lý, quyền riêng tư, bảo mật dữ liệu và sự đồng thuận.
+8. Smoke test luồng quên mật khẩu trên staging bằng email thật; xác nhận OTP TTL/cooldown, thử sai/hết hạn, đổi mật khẩu thành công và thu hồi refresh session.
+9. Hoàn tất build native BLE và hiệu chuẩn trên thiết bị/phòng thật trước khi bật `REQUIRED`; trong thời gian chưa nghiệm thu, giữ `OPTIONAL` hoặc `DISABLED` và thông báo rõ Expo Go chỉ dùng GPS/QR.
 
 ### 5.5. Tài liệu tham chiếu trong repository
 
@@ -1668,6 +2068,7 @@ Các hạng mục cần hoàn thiện trước khi tuyên bố sẵn sàng tri�
 - [Policy JSONC mẫu](./server/attendance/config/attendance-policy.example.jsonc)
 - [Benchmark và hướng dẫn Linux native](./server/attendance/perf/README.md)
 - [Pilot Runbook](./docs/PILOT_RUNBOOK.md)
+- [Staging rollout và rollback](./docs/STAGING_ROLLOUT_AND_ROLLBACK.md)
 - [Checklist App Attest/Play Integrity](./docs/ATTESTATION_STAGING_CHECKLIST.md)
 - [Prometheus scrape config](./infra/monitoring/prometheus.yml)
 - [Grafana dashboard mẫu](./infra/monitoring/grafana-dashboard.json)
@@ -1686,7 +2087,7 @@ Các route bên dưới dùng prefix `/v0` trừ khi ghi khác. Static route c�
 | ----------------- | --------------------- | ------------------------------------------------------------------------------ | --------------------- | -------------------------------------- |
 | Auth participant  | POST                  | `/v0/user/auth/login`, `/v0/user/auth/google`, `/v0/user/auth/refresh`, `/v0/user/auth/logout` | Public/JWT | Đăng nhập participant bằng mật khẩu/Google, refresh, logout |
 | Auth admin        | POST                  | `/v0/admin/auth/login`, `/v0/admin/auth/google`, `/v0/admin/auth/refresh`, `/v0/admin/auth/logout` | Public/JWT | Đăng nhập admin/organizer bằng mật khẩu/Google, refresh, logout |
-| User              | GET/PATCH             | `/v0/users/me`                                                               | JWT                   | Profile cá nhân                      |
+| User              | GET/PATCH/POST        | `/v0/users/me`, `/v0/users/me/email-change/{request,confirm}`                | JWT                   | Đọc/sửa profile; đổi email có xác minh |
 | User              | GET                   | `/v0/users`, `/v0/users/:id`                                               | Admin                 | Danh sách/chi tiết                   |
 | Account           | POST/GET              | `/v0/accounts`, `/v0/accounts/:id`                                         | Admin                 | Tạo/tra cứu tài khoản              |
 | Unit              | GET/POST/PATCH        | `/units/*`                                                                   | JWT/role              | Unit và unit tree                     |
@@ -1700,7 +2101,7 @@ Các route bên dưới dùng prefix `/v0` trừ khi ghi khác. Static route c�
 | Timetable         | POST/PATCH/DELETE     | `/v0/attendance-sessions/sections/:sectionId/timetable/*`                     | Admin                 | Quản lý thời khóa biểu            |
 | Session detail    | GET/PATCH/DELETE      | `/:id`, `/:id/detail`                                                      | JWT/ownership         | Chi tiết, cập nhật, xóa            |
 | Session lifecycle | POST/PATCH            | `/:id/close`, `/:id/cancel`                                                | Creator/admin         | Đóng/hủy                            |
-| Live/QR           | GET                   | `/:id/live-attendance`, `/:id/dynamic-qr`                                  | Organizer owner/admin | Snapshot và QR động                 |
+| Live/QR/BLE       | GET                   | `/:id/live-attendance`, `/:id/dynamic-qr`, `/:id/ble-beacon-token`         | Organizer owner/admin | Snapshot, QR động và token BLE xoay vòng |
 | Review            | POST/PATCH            | `/:id/attempts/:attemptId/review`, `/:sessionId/records/:userId/status`    | Organizer owner/admin | Duyệt hoặc sửa attendance có audit |
 | Dual-Anchor       | POST                  | `/:id/lecturer-location-verification`                                        | Organizer/admin       | Gửi vị trí giảng viên             |
 | Attestation       | POST                  | `/v0/attendance/attestation-challenge`, `/app-attest/register`             | Participant           | Challenge và đăng ký key           |

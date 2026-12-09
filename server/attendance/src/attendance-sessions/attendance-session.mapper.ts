@@ -17,6 +17,8 @@ export function toAttendanceSessionResponse(
     roomId: session.roomId ?? null,
     timetableSlotId: session.timetableSlotId ?? null,
     locationSource: session.locationSource ?? 'MANUAL',
+    bleVerificationMode: session.bleVerificationMode ?? 'OPTIONAL',
+    bleRssiThreshold: session.bleRssiThreshold ?? -80,
     location: {
       building: session.building ?? null,
       room: session.room ?? null,

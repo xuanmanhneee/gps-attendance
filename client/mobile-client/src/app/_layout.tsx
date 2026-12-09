@@ -22,6 +22,7 @@ export default function RootLayout() {
         <Stack screenOptions={{ headerShown: false, statusBarHidden: true }}>
           <Stack.Screen name="index" />
           <Stack.Screen name="login" />
+          <Stack.Screen name="forgot-password" />
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="attendance/[id]" options={{ headerShown: false }} />
           <Stack.Screen name="attendance-location/[id]" options={{ headerShown: false }} />

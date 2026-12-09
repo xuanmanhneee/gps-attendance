@@ -1,7 +1,14 @@
 name: gps-attendance-perf
 
+x-default-logging: &default-logging
+  driver: local
+  options:
+    max-size: '10m'
+    max-file: '3'
+
 services:
   postgres:
+    logging: *default-logging
     image: postgres:16-alpine
     command:
       - postgres
@@ -25,6 +32,7 @@ services:
       retries: 12
 
   redis:
+    logging: *default-logging
     image: redis:7.4-alpine
     command:
       - redis-server
@@ -55,6 +63,7 @@ services:
       start_period: 5s
 
   backend-api:
+    logging: *default-logging
     image: gps-attendance-perf-api:local
     build:
       context: .
@@ -96,6 +105,7 @@ services:
       retries: 20
 
   backend-worker:
+    logging: *default-logging
     image: gps-attendance-perf-api:local
     build:
       context: .
@@ -128,6 +138,7 @@ services:
       retries: 20
 
   migrate:
+    logging: *default-logging
     image: gps-attendance-perf-api:local
     build:
       context: .
@@ -142,6 +153,7 @@ services:
     restart: 'no'
 
   load-balancer:
+    logging: *default-logging
     image: nginx:1.28-alpine
     ports:
       - '127.0.0.1:3100:80'
@@ -161,6 +173,7 @@ services:
       retries: 20
 
   prometheus:
+    logging: *default-logging
     image: prom/prometheus:v3.5.0
     ports:
       - '127.0.0.1:9090:9090'
@@ -175,6 +188,7 @@ services:
     restart: unless-stopped
 
   grafana:
+    logging: *default-logging
     image: grafana/grafana:11.6.1
     ports:
       - '127.0.0.1:3301:3000'
@@ -194,6 +208,7 @@ services:
     restart: unless-stopped
 
   prepare:
+    logging: *default-logging
     image: gps-attendance-perf-api:local
     build:
       context: .
@@ -218,6 +233,7 @@ services:
         condition: service_healthy
 
   verify:
+    logging: *default-logging
     image: gps-attendance-perf-api:local
     build:
       context: .
@@ -242,6 +258,7 @@ services:
         condition: service_healthy
 
   load:
+    logging: *default-logging
     image: grafana/k6:2.3.0
     profiles: ['load']
     entrypoint: ['k6', 'run']
@@ -266,6 +283,7 @@ services:
         condition: service_healthy
 
   load-mobile-network:
+    logging: *default-logging
     build:
       context: .
       dockerfile: server/attendance/perf/Dockerfile.k6-netem
@@ -291,6 +309,7 @@ services:
         condition: service_healthy
 
   schedule-flush:
+    logging: *default-logging
     image: gps-attendance-perf-api:local
     build:
       context: .

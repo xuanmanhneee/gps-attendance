@@ -35,10 +35,14 @@ Các endpoint trả `void` hiện chỉ có field `success` sau khi serialize.
 
 | Method | Path                     | Quyền                                             | Body                     | Data trả về                     |
 | ------ | ------------------------ | ------------------------------------------------- | ------------------------ | ------------------------------- |
-| `POST` | `/v0/user/auth/login`    | Public; chỉ tài khoản `participant`               | `{ username, password }` | `{ accessToken, refreshToken }` |
+| `POST` | `/v0/user/auth/login`    | Public; chỉ tài khoản `participant`               | `{ username, password }`; `username` nhận account username, user code hoặc email đã xác minh duy nhất | `{ accessToken, refreshToken }` |
 | `POST` | `/v0/user/auth/refresh`  | Public                                            | `{ refreshToken }`       | `{ accessToken, refreshToken }` |
-| `POST` | `/v0/admin/auth/login`   | Public; chỉ `admin` hoặc `organizer`              | `{ username, password }` | `{ accessToken, refreshToken }` |
+| `POST` | `/v0/admin/auth/login`   | Public; chỉ `admin` hoặc `organizer`              | `{ username, password }`; `username` nhận account username, user code hoặc email đã xác minh duy nhất | `{ accessToken, refreshToken }` |
 | `POST` | `/v0/admin/auth/refresh` | Public; token phải thuộc `admin` hoặc `organizer` | `{ refreshToken }`       | `{ accessToken, refreshToken }` |
+| `POST` | `/v0/auth/forgot-password/request` | Public; giới hạn gửi lại 60 giây | `{ email }` | `{ message }`; phản hồi chung, không tiết lộ email có tài khoản hay không |
+| `POST` | `/v0/auth/forgot-password/confirm` | Public | `{ email, code, newPassword }` | `{ message }`; OTP 6 số có hiệu lực 5 phút |
+
+Đặt lại mật khẩu chỉ gửi OTP tới email đã xác minh. Mã sai quá 5 lần bị xóa; đổi mật khẩu sẽ thu hồi toàn bộ refresh session của tài khoản và ghi audit event `PASSWORD_RESET` sau khi transaction cập nhật thành công. Nếu gửi OTP qua SMTP thất bại, API trả lỗi dịch vụ thay vì trả response thành công giả.
 
 ## Attendance sessions
 
@@ -53,6 +57,7 @@ Các endpoint trả `void` hiện chỉ có field `success` sau khi serialize.
 | `GET`   | `/v0/attendance-sessions/me`                    | JWT                           | Không có                         | `MyAttendanceSessionResponse[]`            |
 | `GET`   | `/v0/attendance-sessions/student-cohorts`       | JWT, `organizer` hoặc `admin` | Không có                         | Danh sách cohort/lớp hành chính            |
 | `GET`   | `/v0/attendance-sessions/:id`                   | JWT, `admin` hoặc `organizer` | Không có                         | `AttendanceSessionDetailResponse`          |
+| `GET`   | `/v0/attendance-sessions/:sessionId/ble-beacon-token` | JWT, organizer tạo phiên hoặc admin | Không có; phiên phải đang mở và bật BLE | Token BLE xoay vòng 30 giây |
 | `GET`   | `/v0/attendance-sessions/:id/criteria`          | JWT, organizer tạo phiên      | Không có                         | `{ criteria: UserFilterCriteria \| null }` |
 
 `participantCriteria` có thể lọc theo `unitFilter`, `tagFilter`, `codeFilter`
@@ -89,9 +94,39 @@ Body:
   },
   "integrity": {
     "integrityToken": null
+  },
+  "bleEvidence": {
+    "bluetoothEnabled": true,
+    "detected": true,
+    "sessionShortId": "00000001",
+    "floor": 3,
+    "rssi": -68,
+    "rollingToken": "0123456789",
+    "scanDurationMs": 2400,
+    "advertisementType": "ANDROID_SERVICE_DATA"
   }
 }
 ```
+
+`bleEvidence` là tùy chọn. Endpoint cấp beacon trả các trường
+`serviceUuid`, `sessionShortId`, `floor`, `rollingToken`, `iosServiceUuid` và
+`expiresInSeconds`; app giảng viên cần làm mới token khoảng mỗi 25 giây.
+Token HMAC chỉ hợp lệ trong cửa sổ 30 giây hiện tại hoặc cửa sổ ngay trước đó.
+Phòng phải có `floor` dạng số để phát beacon. `bleVerificationMode` nhận
+`DISABLED`, `OPTIONAL` (mặc định) hoặc `REQUIRED`; `bleRssiThreshold` mặc định
+là `-80 dBm`.
+
+Ở chế độ `OPTIONAL`, lỗi/thiếu BLE không làm hỏng check-in GPS bình thường;
+BLE hợp lệ có thể xác nhận vị trí GPS biên, nhưng không thể tự hợp thức hóa GPS
+bị từ chối do mock location. Ở chế độ `REQUIRED`, thiếu hoặc sai BLE đưa kết
+quả đủ điều kiện sang `REVIEW`; QR động có thể hoàn tất xác minh trong các
+trường hợp được policy cho phép. Bằng chứng được lưu trong
+`AttendanceAttempt.metadata.ble` và hiển thị tại nhật ký kiểm toán của phiên.
+
+Ứng dụng cần native development build để dùng BLE; Expo Go không bao gồm module
+native này. iOS quảng bá mã phiên/tầng/token trong rotating service UUID, còn
+Android dùng service data. RSSI là tín hiệu gần đúng, không phải bảo đảm tuyệt
+đối về tầng; hiệu chuẩn thực tế và QR fallback vẫn cần thiết.
 
 Data trả về là discriminated union:
 
@@ -120,6 +155,9 @@ Reason có thể trả về:
 
 - Validation: `LOW_CONFIDENCE_SCORE`, `MOCK_LOCATION`, `OUT_OF_RANGE`,
   `INVALID_LOCATION_TIMESTAMP`.
+- BLE: `BLE_REQUIRED`, `BLE_NOT_DETECTED`, `BLE_UNAVAILABLE`,
+  `BLE_INVALID_TOKEN`, `BLE_WRONG_FLOOR`, `BLE_WEAK_SIGNAL`,
+  `BLE_SESSION_MISMATCH`, `BLE_VERIFIED`.
 - Check-in: `TOO_MANY_ATTEMPTS`, `DUPLICATE_DEVICE`.
 
 ## Attendance review
@@ -202,8 +240,14 @@ audit thất bại, quyết định Redis không bị hoàn tác và lỗi đư�
 | ------ | ----------------------- | -------------- | -------------------- | --------------------- |
 | `GET`  | `/v0/users`             | Public         | Không có             | `User[]`              |
 | `GET`  | `/v0/users/me`          | JWT            | Không có             | `UserProfileResponse` |
+| `PATCH` | `/v0/users/me` | JWT | Hồ sơ cá nhân (không gồm email) | `UserProfileResponse` |
+| `POST` | `/v0/users/me/email-change/request` | JWT | `{ email }` | `{ message }`; gửi mã đổi email, hoặc xác minh lại email hiện tại nếu chưa xác minh |
+| `GET` | `/v0/users/me/email-change/status` | JWT | Không có | `{ pendingEmail }`; email chờ xác minh hoặc `null` |
+| `POST` | `/v0/users/me/email-change/confirm` | JWT | `{ code }` | `UserProfileResponse`; lưu email và đánh dấu đã xác minh sau khi OTP hợp lệ |
 | `GET`  | `/v0/users/:id`         | Public         | Không có             | `User \| undefined`   |
 | `POST` | `/v0/users/test-filter` | Public         | `UserFilterCriteria` | `number[]` user ID    |
+
+`UserProfileResponse.emailVerified` cho biết email đã được xác minh bằng mã hay chưa. Các email đã tồn tại trước khi có trạng thái này được xem là chưa xác minh.
 
 ## Tags
 

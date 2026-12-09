@@ -79,11 +79,11 @@ export class CreateCourseSectionDto {
   @Min(1)
   roomId?: number;
 
-  @ApiPropertyOptional({ example: 60, minimum: 1, maximum: 300 })
+  @ApiPropertyOptional({ example: 60, minimum: 1, maximum: 10000 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(300)
+  @Max(10000)
   capacity?: number;
 }

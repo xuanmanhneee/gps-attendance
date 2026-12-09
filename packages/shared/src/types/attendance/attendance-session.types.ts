@@ -7,6 +7,7 @@ import type {
 } from './attendance-record.types';
 
 export type SessionStatus = 'pending' | 'open' | 'closed' | 'cancelled';
+export type BleVerificationMode = 'DISABLED' | 'OPTIONAL' | 'REQUIRED';
 
 export interface AttendanceSessionResponse {
   id: number;
@@ -20,6 +21,8 @@ export interface AttendanceSessionResponse {
   roomId?: number | null;
   timetableSlotId?: number | null;
   locationSource?: 'MANUAL' | 'BUILDING_REGISTRY';
+  bleVerificationMode: BleVerificationMode;
+  bleRssiThreshold: number;
   location?: {
     building: { id: number; code: string; name: string } | null;
     room: {
@@ -56,6 +59,7 @@ export interface AttendanceAttemptDto {
   reviewedBy?: number | null;
   reviewNote?: string | null;
   reviewReason?: string | null;
+  metadata?: Record<string, unknown> | null;
 }
 
 export interface LecturerAttendanceAnalytics {
@@ -68,6 +72,17 @@ export interface LecturerAttendanceAnalytics {
   excusedCount: number;
   attendanceRate: number;
   reviewCount: number;
+  reviewItems: Array<{
+    attemptId: number;
+    sessionId: number;
+    sessionTitle: string;
+    sessionOpenAt: string;
+    userId: number;
+    userCode: string;
+    fullname: string;
+    reasons: string[];
+    attemptedAt: string;
+  }>;
   atRiskStudents: Array<{
     userId: number;
     userCode: string;
@@ -122,6 +137,8 @@ export interface CreateAttendanceSessionPayload {
   participantCriteria?: UserFilterCriteria;
   courseSectionId?: number;
   timetableSlotId?: number;
+  bleVerificationMode?: BleVerificationMode;
+  bleRssiThreshold?: number;
 }
 
 export type CreateAttendanceSessionRequest = CreateAttendanceSessionPayload;

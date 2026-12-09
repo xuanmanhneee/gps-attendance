@@ -127,6 +127,10 @@ const SessionCreatePage = () => {
   const codeIncludeText = useWatch({ control, name: 'codeIncludeText' });
   const codeExcludeText = useWatch({ control, name: 'codeExcludeText' });
   const cohortInclude = useWatch({ control, name: 'cohortInclude' });
+  const bleVerificationMode = useWatch({
+    control,
+    name: 'bleVerificationMode',
+  });
 
   useEffect(() => {
     let active = true;
@@ -162,6 +166,16 @@ const SessionCreatePage = () => {
   );
   const selectedRoom = selectedSlot?.room ?? selectedSection?.room;
   const selectedBuilding = selectedRoom?.building;
+  const selectedFloorMatch = selectedRoom?.floor
+    ?.trim()
+    .match(/^(?:tầng\s*|floor\s*)?(-?\d+)$/i);
+  const selectedFloorValue = selectedFloorMatch
+    ? Number(selectedFloorMatch[1])
+    : Number.NaN;
+  const selectedFloorSupportsBle =
+    Number.isInteger(selectedFloorValue) &&
+    selectedFloorValue >= -5 &&
+    selectedFloorValue <= 120;
   const isSelectedLocationReady =
     selectedRoom?.status === 'ACTIVE' &&
     selectedBuilding?.type === 'BUILDING' &&
@@ -237,6 +251,13 @@ const SessionCreatePage = () => {
       toast.error('Phòng học chưa liên kết với Building đã hiệu chuẩn GPS');
       return;
     }
+    if (
+      bleVerificationMode === 'REQUIRED' &&
+      !selectedFloorSupportsBle
+    ) {
+      toast.error('Chế độ BLE bắt buộc cần cấu hình tầng từ -5 đến 120 dạng số.');
+      return;
+    }
 
     const isDetailsValid = await trigger(DETAILS_STEP_FIELDS, {
       shouldFocus: true,
@@ -263,6 +284,14 @@ const SessionCreatePage = () => {
     }
     if (!selectedSection || !selectedSlot || !isSelectedLocationReady) {
       toast.error('Vui lòng chọn lớp học phần có phòng đã hiệu chuẩn GPS và ca học');
+      setCurrentStep(DETAILS_STEP_INDEX);
+      return;
+    }
+    if (
+      values.bleVerificationMode === 'REQUIRED' &&
+      !selectedFloorSupportsBle
+    ) {
+      toast.error('Chế độ BLE bắt buộc cần cấu hình tầng từ -5 đến 120 dạng số.');
       setCurrentStep(DETAILS_STEP_INDEX);
       return;
     }
@@ -510,6 +539,50 @@ const SessionCreatePage = () => {
                           </p>
                         </div>
                       )}
+                    </section>
+
+                    <section className="space-y-3 rounded-xl border border-violet-200 bg-violet-50/60 p-4">
+                      <div>
+                        <h2 className="text-sm font-bold text-ink">
+                          Xác thực tầng bằng Bluetooth
+                        </h2>
+                        <p className="mt-1 text-xs text-muted">
+                          RSSI là tín hiệu gần đúng, không đảm bảo phân tầng tuyệt đối. Khi BLE không đạt, điểm danh sẽ chuyển sang REVIEW/QR.
+                        </p>
+                      </div>
+                      <div className="grid gap-3 md:grid-cols-2">
+                        <label className="block text-xs font-medium text-muted">
+                          Chế độ BLE
+                          <select
+                            {...register('bleVerificationMode')}
+                            className={`${INPUT_CLASS} mt-1.5`}
+                          >
+                            <option value="DISABLED">Tắt BLE</option>
+                            <option value="OPTIONAL">Tùy chọn (GPS/QR dự phòng)</option>
+                            <option value="REQUIRED">Bắt buộc, có QR dự phòng</option>
+                          </select>
+                        </label>
+                        <label className="block text-xs font-medium text-muted">
+                          Ngưỡng RSSI (dBm)
+                          <input
+                            type="number"
+                            min={-100}
+                            max={-30}
+                            {...register('bleRssiThreshold', {
+                              valueAsNumber: true,
+                              min: -100,
+                              max: -30,
+                            })}
+                            className={`${INPUT_CLASS} mt-1.5`}
+                          />
+                        </label>
+                      </div>
+                      {bleVerificationMode === 'REQUIRED' &&
+                        !selectedFloorSupportsBle && (
+                          <p role="alert" className="text-xs font-medium text-amber-800">
+                            Phòng cần có số tầng dạng số (-5 đến 120) trước khi bật chế độ bắt buộc.
+                          </p>
+                        )}
                     </section>
 
                     {/* Thời gian — gọn 1 card, 2 hàng */}

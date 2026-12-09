@@ -29,4 +29,10 @@ export interface IAccountRepository {
     },
     ctx?: ITransactionContext,
   ): Promise<Account>;
+
+  updatePasswordHash(
+    id: number,
+    passwordHash: string,
+    ctx?: ITransactionContext,
+  ): Promise<boolean>;
 }

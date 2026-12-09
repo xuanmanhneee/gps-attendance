@@ -156,7 +156,17 @@ pnpm build:shared
 ### Development
 ```bash
 pnpm dev:mobile
-# Scan QR code with Expo Go
+# Expo Go supports general app development; BLE requires a native build.
+```
+
+### Android BLE
+
+The local BLE module is not included in Expo Go. Install a newly built Android
+APK that includes the native module before testing BLE; rebuild after changes
+to files under `modules/ble-attendance/`.
+
+```bash
+eas build --profile preview --platform android
 ```
 
 ### Build

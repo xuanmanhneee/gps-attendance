@@ -4,6 +4,7 @@ import {
   Controller,
   Get,
   Patch,
+  Post,
   NotFoundException,
   Param,
   ParseIntPipe,
@@ -22,6 +23,9 @@ import { User } from './user.model';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { UpdateMyProfileDto } from './dto/update-my-profile.dto';
+import { RequestMyEmailChangeDto } from './dto/request-my-email-change.dto';
+import { ConfirmMyEmailChangeDto } from './dto/confirm-my-email-change.dto';
+import { UserEmailChangeService } from './user-email-change.service';
 
 @ApiTags('users')
 @ApiBearerAuth()
@@ -29,6 +33,7 @@ import { UpdateMyProfileDto } from './dto/update-my-profile.dto';
 export class UserController {
   constructor(
     private readonly usersService: UsersService,
+    private readonly userEmailChangeService: UserEmailChangeService,
   ) {}
 
   @ApiOperation({ summary: 'Lấy thông tin profile người dùng hiện tại' })
@@ -66,12 +71,57 @@ export class UserController {
     return { success: true, data: this.toProfileResponse(user) };
   }
 
+  @ApiOperation({
+    summary: 'Gửi mã xác minh để đổi hoặc xác minh email hiện tại',
+  })
+  @UseGuards(JwtAuthGuard)
+  @Post('me/email-change/request')
+  async requestEmailChange(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: RequestMyEmailChangeDto,
+  ): Promise<ApiResponse<{ message: string }>> {
+    await this.userEmailChangeService.requestChange(req.user.userId, dto.email);
+    return {
+      success: true,
+      data: { message: 'Mã xác minh đã được gửi đến email.' },
+    };
+  }
+
+  @ApiOperation({
+    summary: 'Lấy email đang chờ xác minh của người dùng hiện tại',
+  })
+  @UseGuards(JwtAuthGuard)
+  @Get('me/email-change/status')
+  async getEmailChangeStatus(
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ApiResponse<{ pendingEmail: string | null }>> {
+    const pendingEmail = await this.userEmailChangeService.getPendingEmail(
+      req.user.userId,
+    );
+    return { success: true, data: { pendingEmail } };
+  }
+
+  @ApiOperation({ summary: 'Xác minh và cập nhật email người dùng hiện tại' })
+  @UseGuards(JwtAuthGuard)
+  @Post('me/email-change/confirm')
+  async confirmEmailChange(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: ConfirmMyEmailChangeDto,
+  ): Promise<ApiResponse<UserProfileDto>> {
+    const user = await this.userEmailChangeService.confirmChange(
+      req.user.userId,
+      dto.code,
+    );
+    return { success: true, data: this.toProfileResponse(user) };
+  }
+
   private toProfileResponse(user: User): UserProfileDto {
     return {
       code: user.code,
       role: user.role,
       fullname: user.fullname,
       email: user.email ?? null,
+      emailVerified: user.emailVerified ?? false,
       phone: user.phone ?? null,
       dateOfBirth: user.dateOfBirth ?? null,
       gender: user.gender ?? null,

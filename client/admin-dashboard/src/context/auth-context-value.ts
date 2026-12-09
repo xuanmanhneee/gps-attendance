@@ -3,7 +3,10 @@ import { createContext } from 'react';
 import type {
   GoogleLoginRequest,
   LoginRequest,
+  RequestMyEmailChangeRequest,
   UpdateMyProfileRequest,
+  ConfirmMyEmailChangeRequest,
+  MyEmailChangeStatusResponse,
   UserProfileResponse,
 } from '@gps-attendance/shared';
 
@@ -20,6 +23,9 @@ export interface AuthContextValue {
   login: (request: LoginRequest, rememberMe?: boolean) => Promise<void>;
   googleLogin: (request: GoogleLoginRequest) => Promise<void>;
   updateProfile: (request: UpdateMyProfileRequest) => Promise<void>;
+  requestEmailChange: (request: RequestMyEmailChangeRequest) => Promise<void>;
+  getEmailChangeStatus: () => Promise<MyEmailChangeStatusResponse>;
+  confirmEmailChange: (request: ConfirmMyEmailChangeRequest) => Promise<void>;
   logout: () => Promise<void>;
 }
 

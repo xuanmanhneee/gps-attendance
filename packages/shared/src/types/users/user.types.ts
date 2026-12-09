@@ -11,6 +11,7 @@ export interface UserProfileResponse {
   role: Role;
   fullname: string;
   email?: string | null;
+  emailVerified: boolean;
   phone?: string | null;
   dateOfBirth?: string | null;
   gender?: string | null;
@@ -23,7 +24,6 @@ export interface UserProfileResponse {
 
 export interface UpdateMyProfileRequest {
   fullname: string;
-  email: string | null;
   phone: string | null;
   dateOfBirth: string | null;
   gender: string | null;
@@ -34,8 +34,19 @@ export interface UpdateMyProfileRequest {
   workStartDate: string | null;
 }
 
-export type UserProfileDto = UserProfileResponse;
+export interface RequestMyEmailChangeRequest {
+  email: string;
+}
 
+export interface ConfirmMyEmailChangeRequest {
+  code: string;
+}
+
+export interface MyEmailChangeStatusResponse {
+  pendingEmail: string | null;
+}
+
+export type UserProfileDto = UserProfileResponse;
 
 export interface CreateUserRequest {
   code: string;

@@ -1,15 +1,15 @@
 import { Injectable, Inject } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { UNIT_OF_WORK } from '../common/unit-of-work/unit-of-work.token';
-import type { IUnitOfWork } from '../common/unit-of-work/unit-of-work.interface';
+import type {
+  ITransactionContext,
+  IUnitOfWork,
+} from '../common/unit-of-work/unit-of-work.interface';
 import { USER_REPOSITORY } from '../users/user.repository.token';
 import { ACCOUNT_REPOSITORY } from './account.repository.token';
 import type { IAccountRepository } from './account.repository';
 
-import type {
-  Account,
-  CreateAccountWithUserInput,
-} from './account.model';
+import type { Account, CreateAccountWithUserInput } from './account.model';
 import type { User } from '../users/user.model';
 import type { IUserRepository } from '../users/user.repository';
 
@@ -69,5 +69,13 @@ export class AccountService {
 
   async linkGoogleIdentity(userId: number, googleId: string): Promise<boolean> {
     return this.accountRepository.linkGoogleIdentity(userId, googleId);
+  }
+
+  async updatePasswordHash(
+    id: number,
+    passwordHash: string,
+    ctx?: ITransactionContext,
+  ): Promise<boolean> {
+    return this.accountRepository.updatePasswordHash(id, passwordHash, ctx);
   }
 }

@@ -58,6 +58,8 @@ describe('AuthService', () => {
         role: 'participant',
         fullname: 'Nguyen Van A',
       }),
+      findByCode: jest.fn().mockResolvedValue(undefined),
+      findAllByEmail: jest.fn().mockResolvedValue([]),
     };
     jwtService = {
       sign: jest.fn().mockImplementation(() => `mock-token-${++tokenCounter}`),
@@ -90,6 +92,7 @@ describe('AuthService', () => {
       create: jest.fn().mockResolvedValue(undefined),
       rotate: jest.fn().mockResolvedValue({ status: 'rotated', accountId: 10 }),
       revokeFamilyByTokenHash: jest.fn().mockResolvedValue([]),
+      revokeAllByAccountId: jest.fn().mockResolvedValue(undefined),
     };
     unitOfWork = {
       runInTransaction: jest.fn(
@@ -126,6 +129,87 @@ describe('AuthService', () => {
 
       const result = await authService.validateUser('testuser', rawPassword);
       expect(result).toEqual(mockUser);
+    });
+
+    it('authenticates with the user code when it differs from account username', async () => {
+      const rawPassword = 'password123';
+      const hashedPassword = await bcrypt.hash(rawPassword, 10);
+      accountService.findByUsername = jest.fn().mockResolvedValue(undefined);
+      usersService.findByCode = jest.fn().mockResolvedValue({
+        id: 1,
+        code: '2312686',
+        role: 'participant',
+      });
+      accountService.findByUserId = jest.fn().mockResolvedValue({
+        id: 10,
+        userId: 1,
+        username: 'student-account',
+        passwordHash: hashedPassword,
+        googleId: null,
+        status: 'active',
+      });
+
+      const result = await authService.validateUser('2312686', rawPassword);
+
+      expect(result).toEqual({
+        ...mockUser,
+        username: 'student-account',
+      });
+      expect(usersService.findByCode).toHaveBeenCalledWith('2312686');
+    });
+
+    it('authenticates with a unique verified email', async () => {
+      const rawPassword = 'password123';
+      const hashedPassword = await bcrypt.hash(rawPassword, 10);
+      accountService.findByUsername = jest.fn().mockResolvedValue(undefined);
+      usersService.findAllByEmail = jest.fn().mockResolvedValue([
+        {
+          id: 1,
+          code: '2312686',
+          role: 'participant',
+          email: 'student@example.edu',
+          emailVerified: true,
+        },
+      ]);
+      accountService.findByUserId = jest.fn().mockResolvedValue({
+        id: 10,
+        userId: 1,
+        username: 'student-account',
+        passwordHash: hashedPassword,
+        googleId: null,
+        status: 'active',
+      });
+
+      const result = await authService.validateUser(
+        ' STUDENT@example.edu ',
+        rawPassword,
+      );
+
+      expect(result).toEqual({
+        ...mockUser,
+        username: 'student-account',
+      });
+      expect(usersService.findAllByEmail).toHaveBeenCalledWith(
+        'STUDENT@example.edu',
+      );
+    });
+
+    it('does not authenticate with an unverified email', async () => {
+      accountService.findByUsername = jest.fn().mockResolvedValue(undefined);
+      usersService.findAllByEmail = jest.fn().mockResolvedValue([
+        {
+          id: 1,
+          code: '2312686',
+          role: 'participant',
+          email: 'student@example.edu',
+          emailVerified: false,
+        },
+      ]);
+
+      await expect(
+        authService.validateUser('student@example.edu', 'password'),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(accountService.findByUserId).not.toHaveBeenCalled();
     });
 
     it('rejects a username that does not exist', async () => {

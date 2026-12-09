@@ -12,6 +12,45 @@ Quy trình triển khai cuốn chiếu, cấu hình chuẩn và hoàn tác chi t
 
 Redis Sentinel giúp chuyển đổi master nhưng không thay thế backup. AOF `appendfsync everysec` vẫn có thể mất dữ liệu Redis mới ghi trong khoảng thời gian chưa flush xuống đĩa; PostgreSQL và backup đã kiểm chứng là căn cứ phục hồi dữ liệu bền vững.
 
+## Chế độ vận hành Pilot trên máy trạm đơn (Single-Host Laptop Mode)
+
+Chế độ này dành cho pilot và kiểm thử có API, Worker, PostgreSQL, Redis, giám sát và load generator chạy trên **một laptop cá nhân**; không cần máy chủ Linux hoặc phần cứng bổ sung. Load generator chia sẻ CPU/RAM với dịch vụ, vì vậy không chạy soak trong giờ học hoặc đồng thời với benchmark khác.
+
+Ngưỡng vận hành khuyến nghị khi chạy đơn máy là **`80–100 req/s`** (tương đương **4.800–6.000 lượt điểm danh/phút** theo tốc độ nạp danh nghĩa). Đây là dải mục tiêu cần xác minh trên chính laptop, không phải cam kết năng lực; bắt đầu ở mức thấp và giảm tải nếu CPU/RAM, backlog hoặc độ trễ tăng không ổn định.
+
+Giữ nguyên cấu hình vàng tiết kiệm tài nguyên đã tối ưu:
+
+- API/Worker: **`3 API / 1 Worker`**.
+- PostgreSQL pool: API **`2`**, Worker **`3`**.
+- `WORKER_SHARDS=2` đồng nhất trên API và Worker.
+- `ATTEMPT_QUEUE_BACKPRESSURE_THRESHOLD=2000`; không tắt hoặc nâng ngưỡng để che cảnh báo.
+
+### Checklist laptop trước giờ mở lớp
+
+- [ ] Cắm nguồn, tắt chế độ ngủ/tiết kiệm pin; đặt máy thoáng khí và bảo đảm đủ dung lượng trống.
+- [ ] Đóng ứng dụng nền nặng; không chạy build, test, VM hoặc tác vụ đồng bộ lớn trong giờ học.
+- [ ] Xác nhận Docker ổn định, cấu hình quota phù hợp và toàn bộ API, Worker, PostgreSQL, Redis cùng health checks đều sẵn sàng.
+- [ ] Giới hạn Docker log rotation. Perf Compose local đặt `max-size=10m`, `max-file=3` bằng logging driver `local` (có hiệu lực khi tạo lại container); với Docker/Compose khác, xác nhận giới hạn tương đương đã có hiệu lực trước buổi học.
+- [ ] Mở HTTPS tunnel được phê duyệt để thiết bị di động thật kết nối tới laptop; xác minh TLS và truy cập từ mạng di động. Chỉ expose ingress cần thiết, không expose PostgreSQL/Redis và không ghi token vào log.
+- [ ] Kiểm tra cấu hình vàng, roster, địa điểm/tọa độ, phiên học và dashboard giám sát; chạy smoke test bằng thiết bị thật trước khi sinh viên check-in.
+- [ ] Chỉ dùng Laptop Soak trên perf stack cô lập với database/Redis test riêng. Không dùng fixture hoặc token load-test với API/database đang phục vụ lớp; giữ `LOAD_TEST_MODE=false` trên pilot thật.
+
+### Nghiệm thu Laptop Continuous Soak 30 phút
+
+Trước khi mở pilot, có thể chạy một lượt kiểm tra liên tục: warm-up **`40 req/s × 20s`**, sau đó soak **`100 req/s × 1800s`**, flush/đối soát và cooldown **20s**. Kiểm tra kế hoạch mà không khởi động/dừng container:
+
+```powershell
+node scripts/run-perf-baseline.mjs --laptop-soak --dry-run
+```
+
+Chỉ thực thi khi perf stack healthy, không có lớp học hoặc benchmark khác dùng chung laptop:
+
+```powershell
+node scripts/run-perf-baseline.mjs --laptop-soak
+```
+
+Nghiệm thu tự động yêu cầu `0` lỗi ứng dụng/Backpressure `503`, `0` lỗi `502`/transport, `0` duplicate, backlog/pending sau flush bằng `0` và `0` lỗi `too many clients`. Runner ghi mẫu CPU/RAM Docker mỗi 10 giây cho API, Worker, PostgreSQL và Redis, cùng biểu đồ và đỉnh sử dụng tài nguyên. P95/P99 của một lượt là số đo quan sát; một lượt không chứng minh độ lặp P95. Nếu stack chưa healthy hoặc thiếu tài nguyên, hoãn soak và ghi rõ lý do/kết quả trong [báo cáo Laptop Soak](../runs/laptop-soak-30m-report.md), không tự ước lượng số liệu.
+
 ## 2. Trước khi mở phiên
 
 ### Cấu hình và khả năng phục hồi

@@ -202,30 +202,30 @@ describe('AttendanceSessionQueryService', () => {
     expect(prisma.classEnrollment.findMany).not.toHaveBeenCalled();
   });
 
-  it('expands an existing section capacity to 300', async () => {
+  it('expands an existing section capacity to 10000', async () => {
     const prisma = {
       courseSection: {
         findUnique: jest.fn().mockResolvedValue({ id: 4, capacity: 40 }),
-        update: jest.fn().mockResolvedValue({ id: 4, capacity: 300 }),
+        update: jest.fn().mockResolvedValue({ id: 4, capacity: 10000 }),
       },
     };
     const service = makeService(prisma);
 
     await expect(service.expandCourseSectionCapacity(4)).resolves.toEqual({
       id: 4,
-      capacity: 300,
+      capacity: 10000,
     });
     expect(prisma.courseSection.update).toHaveBeenCalledWith({
       where: { id: 4 },
-      data: { capacity: 300 },
+      data: { capacity: 10000 },
       select: { id: true, capacity: true },
     });
   });
 
-  it('does not update a section that already has capacity 300', async () => {
+  it('does not update a section that already has capacity 10000', async () => {
     const prisma = {
       courseSection: {
-        findUnique: jest.fn().mockResolvedValue({ id: 4, capacity: 300 }),
+        findUnique: jest.fn().mockResolvedValue({ id: 4, capacity: 10000 }),
         update: jest.fn(),
       },
     };
@@ -233,7 +233,7 @@ describe('AttendanceSessionQueryService', () => {
 
     await expect(service.expandCourseSectionCapacity(4)).resolves.toEqual({
       id: 4,
-      capacity: 300,
+      capacity: 10000,
     });
     expect(prisma.courseSection.update).not.toHaveBeenCalled();
   });
@@ -258,6 +258,9 @@ describe('AttendanceSessionQueryService', () => {
       attendanceSession: {
         findMany: jest.fn().mockResolvedValue([
           {
+            id: 12,
+            title: 'Session Twelve',
+            openAt: new Date('2026-09-01T08:00:00.000Z'),
             attendanceRecords: [
               {
                 userId: 4,
@@ -275,7 +278,15 @@ describe('AttendanceSessionQueryService', () => {
                 user: { code: 'S005', fullname: 'Student Five' },
               },
             ],
-            attempts: [{ id: 90 }],
+            attempts: [
+              {
+                id: 90,
+                userId: 5,
+                reasons: ['LOW_LOCATION_ACCURACY'],
+                serverTimestamp: new Date('2026-09-01T08:01:00.000Z'),
+                user: { code: 'S005', fullname: 'Student Five' },
+              },
+            ],
           },
         ]),
       },
@@ -296,6 +307,19 @@ describe('AttendanceSessionQueryService', () => {
       absentCount: 1,
       attendanceRate: 67,
       reviewCount: 1,
+      reviewItems: [
+        {
+          attemptId: 90,
+          sessionId: 12,
+          sessionTitle: 'Session Twelve',
+          sessionOpenAt: '2026-09-01T08:00:00.000Z',
+          userId: 5,
+          userCode: 'S005',
+          fullname: 'Student Five',
+          reasons: ['LOW_LOCATION_ACCURACY'],
+          attemptedAt: '2026-09-01T08:01:00.000Z',
+        },
+      ],
       atRiskStudents: [
         {
           userId: 4,
@@ -305,6 +329,36 @@ describe('AttendanceSessionQueryService', () => {
         },
       ],
     });
+  });
+
+  it('returns all absent students so the dashboard can monitor everyone above its absence threshold', async () => {
+    const students = Array.from({ length: 11 }, (_, index) => ({
+      userId: index + 1,
+      status: 'absent',
+      user: {
+        code: `S${String(index + 1).padStart(3, '0')}`,
+        fullname: `Student ${index + 1}`,
+      },
+    }));
+    const sessions = Array.from({ length: 6 }, (_, index) => ({
+      id: index + 1,
+      title: `Session ${index + 1}`,
+      openAt: new Date(`2026-09-${String(index + 1).padStart(2, '0')}T08:00:00.000Z`),
+      attendanceRecords: students,
+      attempts: [],
+    }));
+    const service = makeService({
+      attendanceSession: {
+        findMany: jest.fn().mockResolvedValue(sessions),
+      },
+    });
+
+    const analytics = await service.getLecturerAnalytics(2);
+
+    expect(analytics.atRiskStudents).toHaveLength(11);
+    expect(
+      analytics.atRiskStudents.every((student) => student.absentCount === 6),
+    ).toBe(true);
   });
 
   it('imports existing student codes and reports unknown codes', async () => {
@@ -441,7 +495,7 @@ describe('AttendanceSessionQueryService', () => {
     expect(tx.classEnrollment.upsert).not.toHaveBeenCalled();
   });
 
-  it('caps sections without an explicit capacity at 300 students', async () => {
+  it('uses the 10000-student default capacity when no capacity is set', async () => {
     const students = Array.from({ length: 301 }, (_, index) => ({
       id: index + 1,
       code: `S${String(index + 1).padStart(3, '0')}`,
@@ -452,7 +506,7 @@ describe('AttendanceSessionQueryService', () => {
     const tx = {
       classEnrollment: {
         findMany: jest.fn().mockResolvedValue([]),
-        count: jest.fn().mockResolvedValue(0),
+        count: jest.fn().mockResolvedValue(9999),
         upsert: jest.fn().mockResolvedValue({}),
       },
       user: {
@@ -481,9 +535,9 @@ describe('AttendanceSessionQueryService', () => {
       students.map(({ code }) => code),
     );
 
-    expect(result.importedCodes).toHaveLength(300);
-    expect(result.capacityExceededCodes).toEqual(['S301']);
-    expect(tx.classEnrollment.upsert).toHaveBeenCalledTimes(300);
+    expect(result.importedCodes).toHaveLength(1);
+    expect(result.capacityExceededCodes).toHaveLength(300);
+    expect(tx.classEnrollment.upsert).toHaveBeenCalledTimes(1);
   });
 
   it('creates a student account with a hashed student-code initial password', async () => {

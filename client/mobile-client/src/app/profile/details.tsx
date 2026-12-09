@@ -26,7 +26,6 @@ const NOT_UPDATED = 'Chưa cập nhật';
 
 interface EditableProfile {
   fullname: string;
-  email: string;
   phone: string;
   dateOfBirth: string;
   gender: string;
@@ -39,7 +38,6 @@ interface EditableProfile {
 
 const EMPTY_PROFILE: EditableProfile = {
   fullname: '',
-  email: '',
   phone: '',
   dateOfBirth: '',
   gender: '',
@@ -52,7 +50,6 @@ const EMPTY_PROFILE: EditableProfile = {
 
 const profileToForm = (data: UserProfileResponse): EditableProfile => ({
   fullname: data.fullname ?? '',
-  email: data.email ?? '',
   phone: data.phone ?? '',
   dateOfBirth: formatDateForInput(data.dateOfBirth ?? ''),
   gender: data.gender ?? '',
@@ -107,7 +104,7 @@ function DetailRow({
   label: string;
   value: string;
   placeholder?: string;
-  onChangeText: (text: string) => void;
+  onChangeText?: (text: string) => void;
   keyboardType?: React.ComponentProps<typeof TextInput>['keyboardType'];
 }) {
   return (
@@ -117,6 +114,7 @@ function DetailRow({
         accessibilityLabel={label}
         value={value}
         onChangeText={onChangeText}
+        editable={Boolean(onChangeText)}
         placeholder={placeholder ?? NOT_UPDATED}
         placeholderTextColor="#A1AAA4"
         keyboardType={keyboardType}
@@ -221,6 +219,16 @@ export default function PersonalInformationScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
+  const [isEmailManagerOpen, setIsEmailManagerOpen] = useState(false);
+  const [isLoadingEmailStatus, setIsLoadingEmailStatus] = useState(false);
+  const [isRequestingEmailCode, setIsRequestingEmailCode] = useState(false);
+  const [isConfirmingEmail, setIsConfirmingEmail] = useState(false);
+  const [hasRequestedEmailCode, setHasRequestedEmailCode] = useState(false);
+  const [newEmail, setNewEmail] = useState('');
+  const [emailCode, setEmailCode] = useState('');
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const [emailRequestError, setEmailRequestError] = useState('');
 
   const loadProfile = useCallback(async () => {
     setIsLoading(true);
@@ -250,8 +258,144 @@ export default function PersonalInformationScreen() {
   const isStaff = (profile?.role ?? user?.role) === 'admin'
     || (profile?.role ?? user?.role) === 'organizer';
 
+  const emailStatus = emailRequestError
+    ? {
+        label: 'Gửi mã thất bại',
+        description: emailRequestError,
+        badgeStyle: styles.emailStatusFailed,
+        badgeTextStyle: styles.emailStatusFailedText,
+      }
+    : pendingEmail
+      ? {
+          label: 'Chờ xác minh',
+          description: profile?.email?.trim().toLowerCase() ===
+            pendingEmail.trim().toLowerCase()
+            ? 'Mã đã được gửi đến email hiện tại. Nhập mã để hoàn tất xác minh.'
+            : 'Email đang chờ xác minh. Nhập mã được gửi đến địa chỉ mới để hoàn tất cập nhật.',
+          badgeStyle: styles.emailStatusPending,
+          badgeTextStyle: styles.emailStatusPendingText,
+        }
+      : profile?.email
+        ? profile.emailVerified
+          ? {
+              label: 'Đã xác minh',
+              description: 'Địa chỉ email hiện tại đã được xác minh.',
+              badgeStyle: styles.emailStatusVerified,
+              badgeTextStyle: styles.emailStatusVerifiedText,
+            }
+          : {
+              label: 'Chưa xác minh',
+              description:
+                'Địa chỉ email hiện tại chưa được xác minh. Gửi mã đến địa chỉ này để dùng email đặt lại mật khẩu.',
+              badgeStyle: styles.emailStatusUnverified,
+              badgeTextStyle: styles.emailStatusUnverifiedText,
+            }
+        : {
+            label: 'Chưa cập nhật',
+            description: 'Bạn chưa thêm địa chỉ email cho tài khoản.',
+            badgeStyle: styles.emailStatusUnverified,
+            badgeTextStyle: styles.emailStatusUnverifiedText,
+          };
+  const isVerifyingCurrentEmail = Boolean(
+    profile?.email &&
+      !profile.emailVerified &&
+      newEmail.trim().toLowerCase() === profile.email.trim().toLowerCase(),
+  );
+
   const updateField = (field: keyof EditableProfile, value: string) => {
     setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const openEmailModal = async () => {
+    setIsEmailModalOpen(true);
+    setIsLoadingEmailStatus(true);
+    try {
+      const { pendingEmail: activePendingEmail } =
+        await userApi.getEmailChangeStatus();
+      setPendingEmail(activePendingEmail);
+      if (activePendingEmail) {
+        setNewEmail(activePendingEmail);
+        setHasRequestedEmailCode(true);
+      } else {
+        setNewEmail(
+          profile?.email && !profile.emailVerified ? profile.email : '',
+        );
+        setEmailCode('');
+        setHasRequestedEmailCode(false);
+      }
+    } catch (error) {
+      Alert.alert(
+        'Không tải được trạng thái email',
+        error instanceof Error ? error.message : 'Vui lòng thử lại sau.',
+      );
+    } finally {
+      setIsLoadingEmailStatus(false);
+    }
+  };
+
+  const handleRequestEmailCode = async () => {
+    const email = newEmail.trim().toLowerCase();
+    if (!email) {
+      Alert.alert('Thiếu email', 'Vui lòng nhập địa chỉ email mới.');
+      return;
+    }
+
+    setIsRequestingEmailCode(true);
+    try {
+      await userApi.requestEmailChange({ email });
+      setNewEmail(email);
+      setPendingEmail(email);
+      setEmailCode('');
+      setHasRequestedEmailCode(true);
+      setEmailRequestError('');
+      Alert.alert(
+        'Đã gửi mã',
+        isVerifyingCurrentEmail
+          ? 'Kiểm tra hộp thư email hiện tại để lấy mã xác minh.'
+          : 'Kiểm tra hộp thư email mới để lấy mã xác minh.',
+      );
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Không gửi được mã xác minh.';
+      setEmailRequestError(message);
+      Alert.alert('Gửi mã thất bại', message);
+    } finally {
+      setIsRequestingEmailCode(false);
+    }
+  };
+
+  const handleConfirmEmailChange = async () => {
+    if (emailCode.length !== 6) {
+      Alert.alert('Mã chưa hợp lệ', 'Vui lòng nhập mã xác minh gồm 6 chữ số.');
+      return;
+    }
+
+    const verifyingCurrentEmail = isVerifyingCurrentEmail;
+    setIsConfirmingEmail(true);
+    try {
+      const updatedProfile = await userApi.confirmEmailChange({ code: emailCode });
+      setProfile(updatedProfile);
+      setForm(profileToForm(updatedProfile));
+      setPendingEmail(null);
+      setNewEmail('');
+      setEmailCode('');
+      setHasRequestedEmailCode(false);
+      setIsEmailManagerOpen(false);
+      setEmailRequestError('');
+      Alert.alert(
+        'Email đã xác minh',
+        verifyingCurrentEmail
+          ? 'Địa chỉ email hiện tại đã được xác minh.'
+          : 'Địa chỉ email đã được cập nhật và xác minh.',
+      );
+    } catch (error) {
+      Alert.alert(
+        'Không thể xác minh email',
+        error instanceof Error ? error.message : 'Vui lòng thử lại sau.',
+      );
+    } finally {
+      setIsConfirmingEmail(false);
+    }
   };
 
   const handleSave = async () => {
@@ -269,15 +413,9 @@ export default function PersonalInformationScreen() {
       Alert.alert('Ngày vào công tác không hợp lệ', 'Vui lòng nhập ngày theo dạng dd/mm/yyyy.');
       return;
     }
-    if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
-      Alert.alert('Email không hợp lệ', 'Vui lòng kiểm tra lại địa chỉ email.');
-      return;
-    }
-
     const nullable = (value: string) => value.trim() || null;
     const payload: UpdateMyProfileRequest = {
       fullname: form.fullname.trim(),
-      email: nullable(form.email),
       phone: nullable(form.phone),
       dateOfBirth,
       gender: nullable(form.gender),
@@ -356,9 +494,25 @@ export default function PersonalInformationScreen() {
             </View>
 
             <Text style={styles.sectionTitle}>Thông tin cá nhân</Text>
-            <Text style={styles.helpText}>Chỉnh sửa thông tin bên dưới rồi nhấn “Cập nhật thông tin” để lưu. Ngày nhập theo dạng dd/mm/yyyy.</Text>
+            <Text style={styles.helpText}>Chạm vào email để xem trạng thái hoặc cập nhật sau khi xác minh. Chỉnh sửa thông tin còn lại bên dưới rồi nhấn “Cập nhật thông tin” để lưu.</Text>
             <View style={styles.infoCard}>
-              <DetailRow label="Email" value={form.email} onChangeText={(value) => updateField('email', value)} keyboardType="email-address" />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Email: ${profile?.email || NOT_UPDATED}. Chạm để xem trạng thái hoặc quản lý email.`}
+                onPress={() => void openEmailModal()}
+                style={({ pressed }) => [styles.detailRow, pressed && styles.emailRowPressed]}
+              >
+                <Text style={styles.detailLabel}>Email</Text>
+                <View style={styles.emailValue}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.detailValue, !profile?.email && styles.placeholderValue]}
+                  >
+                    {profile?.email || NOT_UPDATED}
+                  </Text>
+                  <MaterialCommunityIcons name="chevron-right" size={17} color="#738078" />
+                </View>
+              </Pressable>
               <DetailRow label="Số điện thoại" value={form.phone} onChangeText={(value) => updateField('phone', value)} keyboardType="phone-pad" />
               <DetailRow label="Ngày sinh" value={form.dateOfBirth} onChangeText={(value) => updateField('dateOfBirth', formatDateInput(value))} placeholder="dd/mm/yyyy" keyboardType="numbers-and-punctuation" />
               <SelectRow
@@ -403,6 +557,220 @@ export default function PersonalInformationScreen() {
               {isSaving ? <ActivityIndicator size="small" color="#FFFFFF" /> : <MaterialCommunityIcons name="account-edit-outline" size={17} color="#FFFFFF" />}
               <Text style={styles.updateButtonText}>{isSaving ? 'Đang lưu...' : 'Cập nhật thông tin'}</Text>
             </Pressable>
+
+            <Modal
+              visible={isEmailModalOpen}
+              transparent
+              animationType="slide"
+              onRequestClose={() => {
+                setIsEmailModalOpen(false);
+                setIsEmailManagerOpen(false);
+              }}
+            >
+              <KeyboardAvoidingView
+                style={styles.emailModalBackdrop}
+                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Đóng thông tin email"
+                  style={StyleSheet.absoluteFill}
+                  onPress={() => {
+                    setIsEmailModalOpen(false);
+                    setIsEmailManagerOpen(false);
+                  }}
+                />
+                <View
+                  style={[
+                    styles.emailModalSheet,
+                    { paddingBottom: Math.max(insets.bottom, 16) },
+                  ]}
+                >
+                  <ScrollView
+                    keyboardShouldPersistTaps="handled"
+                    showsVerticalScrollIndicator={false}
+                  >
+                    <View style={styles.emailModalHeader}>
+                      <Text style={styles.emailModalTitle}>Thông tin email</Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Đóng thông tin email"
+                        onPress={() => {
+                          setIsEmailModalOpen(false);
+                          setIsEmailManagerOpen(false);
+                        }}
+                        style={styles.emailModalClose}
+                      >
+                        <MaterialCommunityIcons name="close" size={20} color="#68736D" />
+                      </Pressable>
+                    </View>
+
+                    <View style={[styles.emailStatusBadge, emailStatus.badgeStyle]}>
+                      <Text style={[styles.emailStatusText, emailStatus.badgeTextStyle]}>
+                        {emailStatus.label}
+                      </Text>
+                    </View>
+
+                    <View style={styles.emailModalDetails}>
+                      <Text style={styles.emailModalLabel}>Địa chỉ email hiện tại</Text>
+                      <Text style={styles.emailModalValue}>
+                        {profile?.email || NOT_UPDATED}
+                      </Text>
+                      {pendingEmail && (
+                        <>
+                          <Text style={styles.emailModalLabel}>Email đang chờ xác minh</Text>
+                          <Text style={styles.emailModalValue}>{pendingEmail}</Text>
+                        </>
+                      )}
+                      <Text style={styles.emailModalLabel}>Trạng thái cập nhật</Text>
+                      <Text style={styles.emailStatusDescription}>
+                        {isLoadingEmailStatus
+                          ? 'Đang tải trạng thái...'
+                          : emailStatus.description}
+                      </Text>
+                    </View>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => setIsEmailManagerOpen((current) => !current)}
+                      style={({ pressed }) => [
+                        styles.emailManageButton,
+                        pressed && styles.emailManageButtonPressed,
+                      ]}
+                    >
+                      <Text style={styles.emailManageButtonText}>
+                        {isEmailManagerOpen ? 'Ẩn quản lý email' : 'Quản lý email'}
+                      </Text>
+                    </Pressable>
+
+                    {isEmailManagerOpen && (
+                      <View style={styles.emailManagerForm}>
+                        <Text style={styles.emailInputLabel}>
+                          {isVerifyingCurrentEmail
+                            ? 'Email hiện tại cần xác minh'
+                            : 'Email mới'}
+                        </Text>
+                        <TextInput
+                          accessibilityLabel={
+                            isVerifyingCurrentEmail
+                              ? 'Email hiện tại cần xác minh'
+                              : 'Email mới'
+                          }
+                          value={newEmail}
+                          onChangeText={(value) => {
+                            setNewEmail(value);
+                            setEmailRequestError('');
+                          }}
+                          editable={
+                            (!hasRequestedEmailCode || Boolean(emailRequestError)) &&
+                            !isRequestingEmailCode
+                          }
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          keyboardType="email-address"
+                          maxLength={254}
+                          placeholder="tenban@example.com"
+                          placeholderTextColor="#A1AAA4"
+                          style={[
+                            styles.emailTextInput,
+                            hasRequestedEmailCode &&
+                              !emailRequestError &&
+                              styles.emailTextInputDisabled,
+                          ]}
+                        />
+                        <View style={styles.emailActions}>
+                          <Pressable
+                            accessibilityRole="button"
+                            onPress={() => void handleRequestEmailCode()}
+                            disabled={
+                              isRequestingEmailCode ||
+                              isConfirmingEmail ||
+                              !newEmail.trim()
+                            }
+                            style={({ pressed }) => [
+                              styles.emailPrimaryButton,
+                              pressed && styles.emailPrimaryButtonPressed,
+                              (isRequestingEmailCode || !newEmail.trim()) &&
+                                styles.emailButtonDisabled,
+                            ]}
+                          >
+                            {isRequestingEmailCode ? (
+                              <ActivityIndicator size="small" color="#FFFFFF" />
+                            ) : (
+                              <Text style={styles.emailPrimaryButtonText}>
+                                {hasRequestedEmailCode
+                                  ? 'Gửi lại mã'
+                                    : isVerifyingCurrentEmail
+                                      ? 'Xác minh email hiện tại'
+                                      : 'Gửi mã xác minh'}
+                              </Text>
+                            )}
+                          </Pressable>
+                          {hasRequestedEmailCode && (
+                            <Pressable
+                              accessibilityRole="button"
+                              onPress={() => {
+                                setHasRequestedEmailCode(false);
+                                setEmailCode('');
+                                setNewEmail('');
+                                setEmailRequestError('');
+                              }}
+                              disabled={isRequestingEmailCode || isConfirmingEmail}
+                              style={styles.emailChangeButton}
+                            >
+                              <Text style={styles.emailChangeButtonText}>Đổi email</Text>
+                            </Pressable>
+                          )}
+                        </View>
+
+                        {hasRequestedEmailCode && (
+                          <View style={styles.emailCodeForm}>
+                            <Text style={styles.emailInputLabel}>Mã xác minh 6 chữ số</Text>
+                            <TextInput
+                              accessibilityLabel="Mã xác minh 6 chữ số"
+                              value={emailCode}
+                              onChangeText={(value) =>
+                                setEmailCode(value.replace(/\D/g, '').slice(0, 6))
+                              }
+                              editable={!isConfirmingEmail}
+                              keyboardType="number-pad"
+                              maxLength={6}
+                              autoComplete="one-time-code"
+                              placeholder="000000"
+                              placeholderTextColor="#A1AAA4"
+                              style={styles.emailTextInput}
+                            />
+                            <Pressable
+                              accessibilityRole="button"
+                              onPress={() => void handleConfirmEmailChange()}
+                              disabled={
+                                isConfirmingEmail ||
+                                isRequestingEmailCode ||
+                                emailCode.length !== 6
+                              }
+                              style={({ pressed }) => [
+                                styles.emailConfirmButton,
+                                pressed && styles.emailPrimaryButtonPressed,
+                                (isConfirmingEmail || emailCode.length !== 6) &&
+                                  styles.emailButtonDisabled,
+                              ]}
+                            >
+                              {isConfirmingEmail ? (
+                                <ActivityIndicator size="small" color="#FFFFFF" />
+                              ) : (
+                                <Text style={styles.emailPrimaryButtonText}>
+                                  Xác nhận email
+                                </Text>
+                              )}
+                            </Pressable>
+                          </View>
+                        )}
+                      </View>
+                    )}
+                  </ScrollView>
+                </View>
+              </KeyboardAvoidingView>
+            </Modal>
           </>
         )}
       </ScrollView>
@@ -435,10 +803,47 @@ const styles = StyleSheet.create({
   detailLabel: { color: '#68736D', fontSize: 9 },
   detailValue: { flex: 1, color: '#34443A', fontSize: 9, fontWeight: '600', textAlign: 'right' },
   selectValue: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4 },
+  emailValue: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4 },
+  emailRowPressed: { backgroundColor: '#F3F8F5' },
   placeholderValue: { color: '#A1AAA4', fontWeight: '400' },
   detailInput: { flex: 1, minHeight: 32, color: '#34443A', fontSize: 9, fontWeight: '600', textAlign: 'right', paddingVertical: 4, paddingHorizontal: 0 },
   modalBackdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 18, backgroundColor: 'rgba(0, 0, 0, 0.35)' },
   modalSheet: { width: '100%', maxWidth: 420, paddingHorizontal: 15, paddingTop: 16, borderRadius: 16, backgroundColor: '#FFFFFF' },
+  emailModalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0, 0, 0, 0.4)' },
+  emailModalSheet: { width: '100%', maxHeight: '90%', paddingHorizontal: 18, paddingTop: 18, borderTopLeftRadius: 20, borderTopRightRadius: 20, backgroundColor: '#FFFFFF' },
+  emailModalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  emailModalTitle: { color: '#26352D', fontSize: 17, fontWeight: '800' },
+  emailModalClose: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: '#F3F6F4' },
+  emailStatusBadge: { alignSelf: 'flex-start', marginTop: 3, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999 },
+  emailStatusFailed: { backgroundColor: '#FEF2F2' },
+  emailStatusPending: { backgroundColor: '#FFF7E6' },
+  emailStatusVerified: { backgroundColor: '#E8F5E9' },
+  emailStatusUnverified: { backgroundColor: '#F1F4F2' },
+  emailStatusText: { fontSize: 11, fontWeight: '800' },
+  emailStatusFailedText: { color: '#B42318' },
+  emailStatusPendingText: { color: '#9A6700' },
+  emailStatusVerifiedText: { color: '#006837' },
+  emailStatusUnverifiedText: { color: '#68736D' },
+  emailModalDetails: { marginTop: 15, gap: 5 },
+  emailModalLabel: { marginTop: 5, color: '#68736D', fontSize: 10, fontWeight: '700' },
+  emailModalValue: { color: '#26352D', fontSize: 13, fontWeight: '700', marginBottom: 3 },
+  emailStatusDescription: { color: '#647068', fontSize: 12, lineHeight: 18 },
+  emailManageButton: { minHeight: 44, marginTop: 16, borderRadius: 10, borderWidth: 1, borderColor: COLORS.primary, alignItems: 'center', justifyContent: 'center' },
+  emailManageButtonPressed: { backgroundColor: '#E8F5E9' },
+  emailManageButtonText: { color: COLORS.primary, fontSize: 13, fontWeight: '800' },
+  emailManagerForm: { marginTop: 15, paddingTop: 15, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E8ECE9', gap: 8 },
+  emailInputLabel: { color: '#34443A', fontSize: 12, fontWeight: '700' },
+  emailTextInput: { minHeight: 46, paddingHorizontal: 12, borderWidth: 1, borderColor: '#D8E0DA', borderRadius: 9, color: '#26352D', fontSize: 14 },
+  emailTextInputDisabled: { backgroundColor: '#F3F6F4', color: '#68736D' },
+  emailActions: { flexDirection: 'row', gap: 8, marginTop: 3 },
+  emailPrimaryButton: { flex: 1, minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: COLORS.primary, paddingHorizontal: 12 },
+  emailPrimaryButtonPressed: { opacity: 0.82 },
+  emailPrimaryButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  emailChangeButton: { minHeight: 46, justifyContent: 'center', paddingHorizontal: 12, borderWidth: 1, borderColor: '#D8E0DA', borderRadius: 9 },
+  emailChangeButtonText: { color: '#34443A', fontSize: 12, fontWeight: '700' },
+  emailCodeForm: { marginTop: 12, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E8ECE9', gap: 8 },
+  emailConfirmButton: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: '#26352D', paddingHorizontal: 12 },
+  emailButtonDisabled: { opacity: 0.5 },
   modalTitle: { marginBottom: 8, color: '#26352D', fontSize: 14, fontWeight: '800' },
   modalOption: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E8ECE9' },
   modalOptionText: { color: '#34443A', fontSize: 13 },

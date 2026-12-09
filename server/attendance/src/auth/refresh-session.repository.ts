@@ -29,4 +29,9 @@ export interface IRefreshSessionRepository {
     tokenHash: string,
     ctx: ITransactionContext,
   ): Promise<string[]>;
+
+  revokeAllByAccountId(
+    accountId: number,
+    ctx: ITransactionContext,
+  ): Promise<void>;
 }

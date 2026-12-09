@@ -74,4 +74,16 @@ export class InMemoryAccountRepository implements IAccountRepository {
 
     return account;
   }
+
+  updatePasswordHash(
+    id: number,
+    passwordHash: string,
+  ): Promise<boolean> {
+    const account = this.accounts.find((candidate) => candidate.id === id);
+    if (!account) return Promise.resolve(false);
+
+    account.passwordHash = passwordHash;
+    account.updatedAt = new Date();
+    return Promise.resolve(true);
+  }
 }

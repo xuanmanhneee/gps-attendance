@@ -30,6 +30,7 @@ import { GeoService } from '../geo/geo.service';
 
 // Mỗi batch tối đa 50.000 bind parameters, thấp hơn giới hạn 65.535 của PostgreSQL.
 const REGISTERED_DEVICE_LOOKUP_BATCH_SIZE = 25_000;
+const MAX_COURSE_SECTION_CAPACITY = 10_000;
 
 type RegisteredDeviceAttemptPair = {
   userId: number;
@@ -446,12 +447,15 @@ export class AttendanceSessionQueryService {
     if (!section) {
       throw new NotFoundException('Không tìm thấy lớp học phần.');
     }
-    if (section.capacity === null || section.capacity >= 300) {
+    if (
+      section.capacity === null ||
+      section.capacity >= MAX_COURSE_SECTION_CAPACITY
+    ) {
       return section;
     }
     return this.prisma.courseSection.update({
       where: { id: sectionId },
-      data: { capacity: 300 },
+      data: { capacity: MAX_COURSE_SECTION_CAPACITY },
       select: { id: true, capacity: true },
     });
   }
@@ -588,7 +592,7 @@ export class AttendanceSessionQueryService {
       ),
       ...importableRows
         .filter(({ existingUser }) => !existingUser)
-        .slice(0, 300),
+        .slice(0, MAX_COURSE_SECTION_CAPACITY),
     ];
     for (let index = 0; index < rowsNeedingPasswordHash.length; index += 50) {
       await Promise.all(
@@ -676,7 +680,10 @@ export class AttendanceSessionQueryService {
         );
         const availableSlots = Math.max(
           0,
-          Math.min(section.capacity ?? 300, 300) - activeEnrollmentCount,
+          Math.min(
+            section.capacity ?? MAX_COURSE_SECTION_CAPACITY,
+            MAX_COURSE_SECTION_CAPACITY,
+          ) - activeEnrollmentCount,
         );
         const acceptedRows = candidates.slice(0, availableSlots);
         const capacityExceededCodes = candidates
@@ -1075,6 +1082,7 @@ export class AttendanceSessionQueryService {
         serverTimestamp: attempt.serverTimestamp.toISOString(),
         result: attempt.result,
         reasons: attempt.reasons,
+        metadata: attempt.metadata as Record<string, unknown> | null,
         reviewedAt: attempt.reviewedAt?.toISOString() ?? null,
         reviewedBy: attempt.reviewedBy,
         reviewNote: attempt.reviewNote,
@@ -1156,6 +1164,9 @@ export class AttendanceSessionQueryService {
     const sessions = await this.prisma.attendanceSession.findMany({
       where: isAdmin ? {} : { createdBy: lecturerId },
       select: {
+        id: true,
+        title: true,
+        openAt: true,
         attendanceRecords: {
           select: {
             userId: true,
@@ -1165,7 +1176,13 @@ export class AttendanceSessionQueryService {
         },
         attempts: {
           where: { result: 'REVIEW' },
-          select: { id: true },
+          select: {
+            id: true,
+            userId: true,
+            reasons: true,
+            serverTimestamp: true,
+            user: { select: { code: true, fullname: true } },
+          },
         },
       },
     });
@@ -1228,8 +1245,25 @@ export class AttendanceSessionQueryService {
         (left, right) =>
           right.absentCount - left.absentCount ||
           left.attendanceRate - right.attendanceRate,
+      );
+    const reviewItems = sessions
+      .flatMap((session) =>
+        session.attempts.map((attempt) => ({
+          attemptId: attempt.id,
+          sessionId: session.id,
+          sessionTitle: session.title,
+          sessionOpenAt: session.openAt.toISOString(),
+          userId: attempt.userId,
+          userCode: attempt.user.code,
+          fullname: attempt.user.fullname,
+          reasons: attempt.reasons,
+          attemptedAt: attempt.serverTimestamp.toISOString(),
+        })),
       )
-      .slice(0, 10);
+      .sort(
+        (left, right) =>
+          Date.parse(right.attemptedAt) - Date.parse(left.attemptedAt),
+      );
 
     return {
       totalSessions: sessions.length,
@@ -1244,6 +1278,7 @@ export class AttendanceSessionQueryService {
         (sum, session) => sum + session.attempts.length,
         0,
       ),
+      reviewItems,
       atRiskStudents,
     };
   }
@@ -1430,6 +1465,14 @@ export class AttendanceSessionQueryService {
       latitude: session.latitude,
       longitude: session.longitude,
       radius: session.radius,
+      gpsAccuracyThreshold: session.gpsAccuracyThreshold ?? null,
+      lecturerValidationRadius: session.lecturerValidationRadius ?? null,
+      buildingId: session.buildingId ?? null,
+      roomId: session.roomId ?? null,
+      timetableSlotId: session.timetableSlotId ?? null,
+      locationSource: session.locationSource ?? 'MANUAL',
+      bleVerificationMode: session.bleVerificationMode ?? 'OPTIONAL',
+      bleRssiThreshold: session.bleRssiThreshold ?? -80,
       openAt: session.openAt.toISOString(),
       closeAt: session.closeAt.toISOString(),
       status: session.status,

@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
+import { MdSearch } from 'react-icons/md';
 import DashboardSidebar from '../components/DashboardSidebar';
 import { locationRegistryApi } from '../api/location-registry.api';
 import type {
@@ -21,6 +22,23 @@ interface BuildingDraft {
   status: 'ACTIVE' | 'INACTIVE';
 }
 
+const normalizeSearchText = (value: string) =>
+  value
+    .toLocaleLowerCase('vi')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+
+const matchesSearch = (
+  query: string,
+  values: Array<string | null | undefined>,
+) => {
+  const normalizedQuery = normalizeSearchText(query.trim());
+  return !normalizedQuery || values.some((value) =>
+    normalizeSearchText(value ?? '').includes(normalizedQuery),
+  );
+};
+
 const toDraft = (building: LocationRegistryBuilding): BuildingDraft => ({
   latitude: String(building.latitude),
   longitude: String(building.longitude),
@@ -38,6 +56,8 @@ const LocationRegistryPage = () => {
   const [campuses, setCampuses] = useState<LocationRegistryCampus[]>([]);
   const [buildings, setBuildings] = useState<LocationRegistryBuilding[]>([]);
   const [rooms, setRooms] = useState<LocationRegistryRoom[]>([]);
+  const [buildingSearch, setBuildingSearch] = useState('');
+  const [roomSearch, setRoomSearch] = useState('');
   const [drafts, setDrafts] = useState<Record<number, BuildingDraft>>({});
   const [newBuildingCampusId, setNewBuildingCampusId] = useState('');
   const [newBuildingCode, setNewBuildingCode] = useState('');
@@ -53,6 +73,34 @@ const LocationRegistryPage = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [savingId, setSavingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const filteredBuildings = useMemo(
+    () =>
+      buildings.filter((building) =>
+        matchesSearch(buildingSearch, [
+          building.code,
+          building.name,
+          building.type,
+          building.status,
+          building.campus.code,
+          building.campus.name,
+        ]),
+      ),
+    [buildings, buildingSearch],
+  );
+  const filteredRooms = useMemo(
+    () =>
+      rooms.filter((room) =>
+        matchesSearch(roomSearch, [
+          room.code,
+          room.name,
+          room.floor,
+          room.status,
+          room.building?.code,
+          room.building?.name,
+        ]),
+      ),
+    [roomSearch, rooms],
+  );
 
   const loadBuildings = async () => {
     try {
@@ -345,9 +393,29 @@ const LocationRegistryPage = () => {
           </section>
         )}
 
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <label className="relative w-full sm:max-w-sm">
+            <span className="sr-only">Tìm tòa nhà</span>
+            <MdSearch aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-lg text-slate-400" />
+            <input
+              type="search"
+              value={buildingSearch}
+              onChange={(event) => setBuildingSearch(event.target.value)}
+              placeholder="Tìm mã, tên, khuôn viên hoặc loại tòa nhà"
+              className="h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            />
+          </label>
+          <p aria-live="polite" className="text-xs text-slate-500">
+            {filteredBuildings.length} / {buildings.length} tòa nhà
+          </p>
+        </div>
+        <div
+          role="region"
+          aria-label="Danh sách tòa nhà, cuộn dọc"
+          className="max-h-[820px] overflow-x-auto overflow-y-scroll rounded-xl border border-slate-200 bg-white shadow-sm"
+        >
           <table className="min-w-[1180px] w-full text-left text-sm">
-            <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+            <thead className="sticky top-0 z-10 bg-slate-50 text-xs uppercase text-slate-500">
               <tr>
                 <th className="px-3 py-3">Mã / loại</th>
                 <th className="px-3 py-3">Địa điểm</th>
@@ -362,7 +430,7 @@ const LocationRegistryPage = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {buildings.map((building) => {
+              {filteredBuildings.map((building) => {
                 const draft = drafts[building.id] ?? toDraft(building);
                 return (
                   <tr key={building.id} className="align-top hover:bg-slate-50/70">
@@ -410,8 +478,12 @@ const LocationRegistryPage = () => {
                   </tr>
                 );
               })}
-              {!isLoading && buildings.length === 0 && (
-                <tr><td colSpan={10} className="p-8 text-center text-slate-500">Không có dữ liệu registry.</td></tr>
+              {!isLoading && filteredBuildings.length === 0 && (
+                <tr>
+                  <td colSpan={10} className="p-8 text-center text-slate-500">
+                    {buildings.length === 0 ? 'Không có dữ liệu registry.' : 'Không tìm thấy tòa nhà phù hợp.'}
+                  </td>
+                </tr>
               )}
             </tbody>
           </table>
@@ -441,13 +513,33 @@ const LocationRegistryPage = () => {
               </button>
             </form>
           )}
-          <div className="overflow-x-auto">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="relative w-full sm:max-w-sm">
+              <span className="sr-only">Tìm phòng theo tòa nhà</span>
+              <MdSearch aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-lg text-slate-400" />
+              <input
+                type="search"
+                value={roomSearch}
+                onChange={(event) => setRoomSearch(event.target.value)}
+                placeholder="Tìm mã phòng, tầng hoặc tòa nhà"
+                className="h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              />
+            </label>
+            <p aria-live="polite" className="text-xs text-slate-500">
+              {filteredRooms.length} / {rooms.length} phòng
+            </p>
+          </div>
+          <div
+            role="region"
+            aria-label="Danh sách Rooms theo Buildings, cuộn dọc"
+            className="max-h-[500px] overflow-x-auto overflow-y-scroll rounded-lg border border-slate-100"
+          >
             <table className="min-w-[650px] w-full text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+              <thead className="sticky top-0 z-10 bg-slate-50 text-xs uppercase text-slate-500">
                 <tr><th className="px-3 py-2">Phòng</th><th className="px-3 py-2">Tầng</th><th className="px-3 py-2">Building</th><th className="px-3 py-2">Trạng thái</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {rooms.map((room) => (
+                {filteredRooms.map((room) => (
                   <tr key={room.id}>
                     <td className="px-3 py-2">
                       <strong>{room.code}</strong>
@@ -472,8 +564,12 @@ const LocationRegistryPage = () => {
                     <td className="px-3 py-2">{room.status}</td>
                   </tr>
                 ))}
-                {!isLoading && rooms.length === 0 && (
-                  <tr><td colSpan={4} className="p-5 text-center text-slate-500">Chưa có dữ liệu phòng học.</td></tr>
+                {!isLoading && filteredRooms.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="p-5 text-center text-slate-500">
+                      {rooms.length === 0 ? 'Chưa có dữ liệu phòng học.' : 'Không tìm thấy phòng phù hợp.'}
+                    </td>
+                  </tr>
                 )}
               </tbody>
             </table>

@@ -22,10 +22,14 @@ import {
   AttendanceSessionResponse,
   AttendanceSessionErrorCode,
   MyAttendanceSessionResponse,
+  BleBeaconToken,
 } from '@gps-attendance/shared';
 import { AttendanceSessionsService } from './attendance-sessions.service';
 import { AttendanceSessionQueryService } from './attendance-session-query.service';
 import { DynamicQrService } from './dynamic-qr.service';
+import {
+  DynamicBleBeaconService,
+} from './dynamic-ble-beacon.service';
 import { toAttendanceSessionResponse } from './attendance-session.mapper';
 import { CreateAttendanceSessionDto } from './dto/create-attendance-session.dto';
 import { UpdateAttendanceSessionDto } from './dto/update-attendance-session.dto';
@@ -50,6 +54,8 @@ export class AttendanceSessionsController {
     private readonly attendanceSessionsService: AttendanceSessionsService,
     private readonly attendanceSessionQueryService: AttendanceSessionQueryService,
     private readonly dynamicQrService: DynamicQrService = new DynamicQrService(),
+    private readonly dynamicBleBeaconService: DynamicBleBeaconService =
+      new DynamicBleBeaconService(),
   ) {}
 
   @ApiOperation({ summary: 'Tạo session điểm danh mới (lecturer)' })
@@ -179,7 +185,7 @@ export class AttendanceSessionsController {
   }
 
   @ApiOperation({
-    summary: 'Mở rộng sức chứa lớp học phần lên 300 sinh viên (admin)',
+    summary: 'Mở rộng sức chứa lớp học phần lên 10.000 sinh viên (admin)',
   })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
@@ -282,6 +288,43 @@ export class AttendanceSessionsController {
       user.userId,
     );
     return { success: true, data: sessions.map(toAttendanceSessionResponse) };
+  }
+
+  @ApiOperation({ summary: 'Cấp token BLE xoay vòng cho phòng học hiện tại' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('organizer', 'admin')
+  @Get(':sessionId/ble-beacon-token')
+  async getBleBeaconToken(
+    @Param('sessionId', ParseIntPipe) sessionId: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<ApiResponse<BleBeaconToken>> {
+    const session =
+      await this.attendanceSessionsService.findCachedByIdForUser(sessionId, {
+        userId: user.userId,
+        role: user.role,
+      });
+    const now = new Date();
+    if (
+      session.status !== 'open' ||
+      now < session.openAt ||
+      now > session.closeAt
+    ) {
+      throw new BadRequestException({
+        code: AttendanceSessionErrorCode.SESSION_NOT_OPEN,
+        message: 'Chỉ phiên đang mở mới được phát tín hiệu BLE.',
+      });
+    }
+    if ((session.bleVerificationMode ?? 'OPTIONAL') === 'DISABLED') {
+      throw new BadRequestException({
+        code: 'BLE_VERIFICATION_DISABLED',
+        message: 'Phiên này đã tắt xác minh BLE.',
+      });
+    }
+
+    return {
+      success: true,
+      data: this.dynamicBleBeaconService.issueToken(session, now),
+    };
   }
 
   @ApiOperation({ summary: 'Thống kê chuyên cần và sinh viên cần quan tâm' })

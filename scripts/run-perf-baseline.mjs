@@ -26,7 +26,15 @@ const composeChoice =
 const dryRun = args.includes('--dry-run');
 const skipBuild = args.includes('--skip-build');
 const internalOnly = args.includes('--internal-only');
-const profileScope = internalOnly ? 'internal-only' : 'full';
+const laptopSoak = args.includes('--laptop-soak');
+if (laptopSoak && (internalOnly || continueFromRunId)) {
+  throw new Error('--laptop-soak cannot be combined with --internal-only or --continue-from');
+}
+const profileScope = laptopSoak
+  ? 'laptop-soak'
+  : internalOnly
+    ? 'internal-only'
+    : 'full';
 if (!['local', 'linux'].includes(composeChoice)) {
   throw new Error('--compose must be local or linux');
 }
@@ -37,20 +45,36 @@ const composeFile =
     : 'docker-compose.perf.yml';
 const composeArgs = ['compose', '-f', composeFile];
 const config = {
-  apiReplicas: Number(process.env.BASELINE_API_REPLICAS ?? 3),
-  workerReplicas: Number(process.env.BASELINE_WORKER_REPLICAS ?? 1),
-  loadSessions: Number(process.env.BASELINE_LOAD_SESSIONS ?? 1),
-  repetitions: Number(process.env.BASELINE_REPETITIONS ?? 3),
+  apiReplicas: laptopSoak ? 3 : Number(process.env.BASELINE_API_REPLICAS ?? 3),
+  workerReplicas: laptopSoak
+    ? 1
+    : Number(process.env.BASELINE_WORKER_REPLICAS ?? 1),
+  loadSessions: Number(
+    process.env.BASELINE_LOAD_SESSIONS ?? (laptopSoak ? 10 : 1),
+  ),
+  repetitions: laptopSoak
+    ? 1
+    : Number(process.env.BASELINE_REPETITIONS ?? 3),
   p95Ms: Number(process.env.PERF_P95_MS ?? 250),
-  warmupRate: Number(process.env.BASELINE_WARMUP_RATE ?? 40),
-  warmupSeconds: Number(process.env.BASELINE_WARMUP_SECONDS ?? 20),
+  warmupRate: laptopSoak
+    ? 40
+    : Number(process.env.BASELINE_WARMUP_RATE ?? 40),
+  warmupSeconds: laptopSoak
+    ? 20
+    : Number(process.env.BASELINE_WARMUP_SECONDS ?? 20),
   internalRate: Number(process.env.BASELINE_INTERNAL_RATE ?? 150),
   internalSeconds: Number(process.env.BASELINE_INTERNAL_SECONDS ?? 60),
   networkRate: Number(process.env.BASELINE_NETWORK_RATE ?? 150),
   networkSeconds: Number(process.env.BASELINE_NETWORK_SECONDS ?? 60),
-  soakRate: Number(process.env.BASELINE_SOAK_RATE ?? 150),
-  soakSeconds: Number(process.env.BASELINE_SOAK_SECONDS ?? 300),
-  cooldownSeconds: Number(process.env.BASELINE_COOLDOWN_SECONDS ?? 20),
+  soakRate: laptopSoak
+    ? 100
+    : Number(process.env.BASELINE_SOAK_RATE ?? 150),
+  soakSeconds: laptopSoak
+    ? 1800
+    : Number(process.env.BASELINE_SOAK_SECONDS ?? 300),
+  cooldownSeconds: laptopSoak
+    ? 20
+    : Number(process.env.BASELINE_COOLDOWN_SECONDS ?? 20),
   stabilityMaxDriftPercent: Number(
     process.env.BASELINE_STABILITY_MAX_DRIFT_PERCENT ?? 20,
   ),
@@ -61,6 +85,13 @@ const config = {
   networkJitterMs: Number(process.env.NETWORK_JITTER_MS ?? 10),
   networkLossPercent: Number(process.env.NETWORK_LOSS_PERCENT ?? 0),
 };
+if (laptopSoak) {
+  process.env.PERF_DB_POOL_API_MAX = '2';
+  process.env.PERF_DB_POOL_WORKER_MAX = '3';
+  process.env.PERF_DB_POOL_TOOL_MAX = '1';
+  process.env.WORKER_SHARDS = '2';
+  process.env.ATTEMPT_QUEUE_BACKPRESSURE_THRESHOLD = '2000';
+}
 
 const positiveIntegerNames = [
   'apiReplicas',
@@ -84,7 +115,7 @@ for (const name of positiveIntegerNames) {
     throw new Error(`${name} must be a positive integer`);
   }
 }
-if (config.repetitions < 3) {
+if (!laptopSoak && config.repetitions < 3) {
   throw new Error('BASELINE_REPETITIONS must be at least 3');
 }
 if (
@@ -142,7 +173,9 @@ if (
 }
 
 function expectedRunCount(repetitions, scope = profileScope) {
-  return 1 + repetitions * (scope === 'internal-only' ? 1 : 3);
+  const measuredProfiles =
+    scope === 'internal-only' || scope === 'laptop-soak' ? 1 : 3;
+  return 1 + repetitions * measuredProfiles;
 }
 
 const runId =
@@ -241,7 +274,9 @@ function calculateStability() {
   const profileNames =
     profileScope === 'internal-only'
       ? ['internal']
-      : ['internal', 'network-rtt100', 'soak'];
+      : profileScope === 'laptop-soak'
+        ? ['laptop-soak']
+        : ['internal', 'network-rtt100', 'soak'];
   return profileNames.map((profile) => {
     const runs = repetitions
       .filter((result) => result.profile === profile && result.k6)
@@ -275,7 +310,9 @@ function calculateStability() {
         ),
       thresholdPercent: config.stabilityMaxDriftPercent,
       thresholdAbsoluteMs: config.stabilityMaxDriftAbsoluteMs,
+      assessed: profileScope !== 'laptop-soak',
       stable:
+        profileScope !== 'laptop-soak' &&
         enoughRuns &&
         ((driftPercent !== null &&
           driftPercent <= config.stabilityMaxDriftPercent) ||
@@ -311,12 +348,61 @@ function calculateGateCheck(complete = false) {
     );
   });
   const stabilityPassed =
-    complete &&
-    stability.length === (profileScope === 'internal-only' ? 1 : 3) &&
-    stability.every((result) => result.stable);
+    profileScope === 'laptop-soak'
+      ? null
+      : complete &&
+        stability.length === (profileScope === 'internal-only' ? 1 : 3) &&
+        stability.every((result) => result.stable);
   const performancePassed =
     allRunsRecorded && repetitions.every((result) => result.ok);
   const noInfrastructureInterruptions = infrastructureFailures.length === 0;
+  const laptopSoakChecks =
+    profileScope === 'laptop-soak'
+      ? {
+          noApplicationHttpErrors: repetitions.every(
+            (result) =>
+              result.k6 &&
+              result.k6?.applicationHttpFailures === 0 &&
+              result.k6?.backpressure503 === 0,
+          ),
+          no502OrTransportErrors: repetitions.every(
+            (result) =>
+              result.k6 &&
+              result.k6?.infrastructureHttp502 === 0 &&
+              result.k6?.infrastructureTransportFailures === 0,
+          ),
+          noDuplicates: repetitions.every(
+            (result) =>
+              result.reconciliation &&
+              result.reconciliation.duplicates === 0,
+          ),
+          noBacklogAfterFlush: repetitions.every(
+            (result) =>
+              result.reconciliation &&
+              result.reconciliation.backlog === 0,
+          ),
+          noTooManyClients: repetitions.every(
+            (result) =>
+              Number.isInteger(result.tooManyClientsErrors) &&
+              result.tooManyClientsErrors === 0,
+          ),
+          resourceTelemetryCaptured: repetitions.every((result) =>
+            ['backend-api', 'backend-worker', 'postgres', 'redis'].every(
+              (service) =>
+                (result.resourceSummary?.services?.[service]?.sampleCount ??
+                  0) > 0,
+            ),
+          ),
+        }
+      : null;
+  const laptopSoakPassed =
+    laptopSoakChecks !== null &&
+    complete &&
+    allRunsRecorded &&
+    noInfrastructureInterruptions &&
+    integrityReconciled &&
+    performancePassed &&
+    Object.values(laptopSoakChecks).every(Boolean);
   return {
     allRunsRecorded,
     noInfrastructureInterruptions,
@@ -326,6 +412,8 @@ function calculateGateCheck(complete = false) {
     stability,
     stabilityPassed,
     performancePassed,
+    laptopSoakChecks,
+    laptopSoakPassed,
     readyForPhase1:
       profileScope === 'full' &&
       complete &&
@@ -1189,6 +1277,186 @@ async function captureDockerStats(outputDirectory) {
   if (rows) await appendFile(filePath, `${rows}\n`);
 }
 
+function dockerMemoryToBytes(value) {
+  const memoryValue = value.split('/')[0].trim();
+  const match = memoryValue.match(/^([\d.]+)\s*(B|kB|MB|GB|TB|KiB|MiB|GiB|TiB)?$/);
+  if (!match) return null;
+  const units = {
+    B: 1,
+    kB: 1_000,
+    MB: 1_000_000,
+    GB: 1_000_000_000,
+    TB: 1_000_000_000_000,
+    KiB: 1_024,
+    MiB: 1_048_576,
+    GiB: 1_073_741_824,
+    TiB: 1_099_511_627_776,
+  };
+  return Number(match[1]) * units[match[2] ?? 'B'];
+}
+
+async function writeDockerResourceSummary(outputDirectory) {
+  const statsText = await readFile(
+    path.join(outputDirectory, 'docker-stats.csv'),
+    'utf8',
+  );
+  const rows = parseCsv(statsText);
+  const headers = rows[0] ?? [];
+  const indexes = Object.fromEntries(headers.map((header, index) => [header, index]));
+  const requiredHeaders = [
+    'timestamp',
+    'container',
+    'cpu',
+    'memory',
+  ];
+  if (requiredHeaders.some((header) => indexes[header] === undefined)) {
+    throw new Error('Docker stats CSV is missing required resource columns');
+  }
+
+  const serviceNames = ['backend-api', 'backend-worker', 'postgres', 'redis'];
+  const samplesByTimestamp = new Map();
+  let containerSamples = 0;
+  for (const row of rows.slice(1)) {
+    const container = row[indexes.container] ?? '';
+    const service = serviceNames.find((name) =>
+      container.includes(`-${name}-`),
+    );
+    if (!service) continue;
+
+    const timestamp = row[indexes.timestamp];
+    const cpuPercent = Number((row[indexes.cpu] ?? '').replace('%', ''));
+    const memoryBytes = dockerMemoryToBytes(row[indexes.memory] ?? '');
+    if (!Number.isFinite(cpuPercent) || memoryBytes === null) continue;
+
+    const byService = samplesByTimestamp.get(timestamp) ?? new Map();
+    const sample = byService.get(service) ?? {
+      cpuPercent: 0,
+      memoryBytes: 0,
+      containers: new Set(),
+    };
+    sample.cpuPercent += cpuPercent;
+    sample.memoryBytes += memoryBytes;
+    sample.containers.add(container);
+    byService.set(service, sample);
+    samplesByTimestamp.set(timestamp, byService);
+    containerSamples += 1;
+  }
+
+  const timestamps = [...samplesByTimestamp.keys()].sort();
+  const series = Object.fromEntries(
+    serviceNames.map((service) => [
+      service,
+      timestamps.map((timestamp) => samplesByTimestamp.get(timestamp).get(service) ?? null),
+    ]),
+  );
+  const services = Object.fromEntries(
+    serviceNames.map((service) => {
+      const values = series[service].filter(Boolean);
+      const peakCpu = values.reduce(
+        (peak, sample) =>
+          sample.cpuPercent > (peak?.cpuPercent ?? -Infinity) ? sample : peak,
+        null,
+      );
+      const peakMemory = values.reduce(
+        (peak, sample) =>
+          sample.memoryBytes > (peak?.memoryBytes ?? -Infinity)
+            ? sample
+            : peak,
+        null,
+      );
+      return [
+        service,
+        {
+          sampleCount: values.length,
+          containerCount: new Set(values.flatMap((sample) => [...sample.containers])).size,
+          peakCpuPercent: peakCpu ? Number(peakCpu.cpuPercent.toFixed(2)) : null,
+          peakCpuAt: peakCpu
+            ? timestamps[series[service].indexOf(peakCpu)]
+            : null,
+          peakMemoryMiB: peakMemory
+            ? Number((peakMemory.memoryBytes / 1_048_576).toFixed(2))
+            : null,
+          peakMemoryAt: peakMemory
+            ? timestamps[series[service].indexOf(peakMemory)]
+            : null,
+        },
+      ];
+    }),
+  );
+  const resourceSummary = {
+    sampleIntervalSeconds: 10,
+    timestampCount: timestamps.length,
+    containerSamples,
+    aggregation: 'API values are summed across running replicas at each sample.',
+    services,
+  };
+  await writeJson(
+    path.join(outputDirectory, 'resource-peaks.json'),
+    resourceSummary,
+  );
+
+  const colors = {
+    'backend-api': '#2563eb',
+    'backend-worker': '#16a34a',
+    postgres: '#d97706',
+    redis: '#dc2626',
+  };
+  const chartWidth = 1120;
+  const plotLeft = 100;
+  const plotRight = 1080;
+  const plotWidth = plotRight - plotLeft;
+  const pointsFor = (service, field, top, height, maximum) =>
+    series[service]
+      .map((sample, index) => {
+        if (!sample) return null;
+        const x =
+          plotLeft +
+          (timestamps.length <= 1
+            ? 0
+            : (index / (timestamps.length - 1)) * plotWidth);
+        const value = field === 'memoryBytes'
+          ? sample.memoryBytes / 1_048_576
+          : sample.cpuPercent;
+        const y = top + height - (value / maximum) * height;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .filter(Boolean)
+      .join(' ');
+  const drawPanel = (title, field, top, height, unit) => {
+    const values = serviceNames.flatMap((service) =>
+      series[service]
+        .filter(Boolean)
+        .map((sample) =>
+          field === 'memoryBytes'
+            ? sample.memoryBytes / 1_048_576
+            : sample.cpuPercent,
+        ),
+    );
+    const maximum = Math.max(1, Math.ceil(Math.max(0, ...values) / 4) * 4);
+    const grid = Array.from({ length: 5 }, (_, index) => {
+      const y = top + (height / 4) * index;
+      const label = Math.round(maximum * (1 - index / 4));
+      return `<line x1="${plotLeft}" y1="${y}" x2="${plotRight}" y2="${y}" stroke="#e2e8f0"/><text x="${plotLeft - 12}" y="${y + 4}" text-anchor="end" fill="#64748b" font-size="12">${label} ${unit}</text>`;
+    }).join('');
+    const lines = serviceNames
+      .map(
+        (service) =>
+          `<polyline fill="none" stroke="${colors[service]}" stroke-width="2" points="${pointsFor(service, field, top, height, maximum)}"/>`,
+      )
+      .join('');
+    return `<text x="${plotLeft}" y="${top - 14}" fill="#0f172a" font-size="16" font-weight="600">${title}</text>${grid}${lines}`;
+  };
+  const legend = serviceNames
+    .map(
+      (service, index) =>
+        `<g transform="translate(${plotLeft + index * 235},594)"><line x1="0" y1="0" x2="20" y2="0" stroke="${colors[service]}" stroke-width="3"/><text x="28" y="4" fill="#334155" font-size="12">${service}</text></g>`,
+    )
+    .join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${chartWidth}" height="620" viewBox="0 0 ${chartWidth} 620"><rect width="100%" height="100%" fill="white"/><text x="${plotLeft}" y="24" fill="#0f172a" font-size="18" font-weight="700">Container resource usage</text>${drawPanel('CPU peak over time (Docker %; API replicas summed)', 'cpuPercent', 65, 190, '%')}${drawPanel('Memory usage over time (replicas summed)', 'memoryBytes', 330, 190, 'MiB')}${legend}<text x="${plotLeft}" y="618" fill="#64748b" font-size="11">${timestamps[0] ?? ''} — ${timestamps[timestamps.length - 1] ?? ''}; raw samples in docker-stats.csv</text></svg>`;
+  await writeFile(path.join(outputDirectory, 'resource-usage.svg'), svg);
+  return resourceSummary;
+}
+
 async function startDockerStatsSampler(outputDirectory, caseId) {
   await captureDockerStats(outputDirectory);
   let inFlight = false;
@@ -1324,6 +1592,7 @@ async function runCase({
   let expectedPresent = 0;
   let stopStatsSampler;
   let stopPostgresActivitySampler;
+  let resourceSummary = null;
   const k6Service = useNetworkShaping ? 'load-mobile-network' : 'load';
   let k6TimedOut = false;
   let skipContainerFollowUp = false;
@@ -1576,6 +1845,16 @@ async function runCase({
         recordInfrastructureError(caseId, error);
       });
     }
+    await writeDockerResourceSummary(outputDirectory)
+      .then((summary) => {
+        resourceSummary = summary;
+      })
+      .catch((error) => {
+        failures.push(
+          `${caseId}: resource summary failed: ${error instanceof Error ? error.message : error}`,
+        );
+        recordInfrastructureError(caseId, error);
+      });
     if (stopPostgresActivitySampler) {
       await stopPostgresActivitySampler().catch((error) => {
         failures.push(
@@ -1691,6 +1970,7 @@ async function runCase({
           2,
       },
       tooManyClientsErrors,
+      resourceSummary,
       k6ExitCode,
       beforeVerifyExitCode,
       scheduleFlushExitCode,
@@ -1784,7 +2064,14 @@ async function runCase({
         Boolean(afterVerify) &&
         sentCountFor(summary) >= expectedRequests &&
         acceptedCountFor(summary) === sentCountFor(summary) &&
+        readMetricCount(summary, 'check_in_application_http_failures') === 0 &&
+        readMetricCount(summary, 'check_in_backpressure_503') === 0 &&
         readMetricCount(summary, 'check_in_infrastructure_failures') === 0 &&
+        readMetricCount(summary, 'check_in_infrastructure_http_502') === 0 &&
+        readMetricCount(
+          summary,
+          'check_in_infrastructure_transport_failures',
+        ) === 0 &&
         readMetric(summary, 'http_req_failed{endpoint:check-in}', 'rate') ===
           0 &&
         readMetric(summary, 'dropped_iterations', 'count') === 0 &&
@@ -1803,7 +2090,12 @@ async function runCase({
         afterVerify?.queuedAttempts === 0 &&
         afterVerify?.pendingAttempts === 0 &&
         afterVerify?.duplicateRecords === 0 &&
-        tooManyClientsErrors === 0,
+        tooManyClientsErrors === 0 &&
+        (!laptopSoak ||
+          ['backend-api', 'backend-worker', 'postgres', 'redis'].every(
+            (service) =>
+              (resourceSummary?.services?.[service]?.sampleCount ?? 0) > 0,
+          )),
     };
     await writeJson(path.join(outputDirectory, 'run-summary.json'), result);
     repetitions.push(result);
@@ -1841,6 +2133,41 @@ function summaryMarkdown(complete = false) {
   });
   const stability = calculateStability();
   const status = getRunStatus(complete);
+  const gateCheck = calculateGateCheck(complete);
+  const laptopSoakResult = repetitions.find(
+    (result) => result.profile === 'laptop-soak',
+  );
+  const laptopSoakChecks = gateCheck.laptopSoakChecks
+    ? [
+        '',
+        '## Laptop Soak acceptance checks',
+        '',
+        `- Overall Laptop Soak checks: **${gateCheck.laptopSoakPassed ? 'PASS' : complete ? 'FAIL' : 'PENDING'}**`,
+        `- Zero application HTTP errors / Backpressure 503: **${gateCheck.laptopSoakChecks.noApplicationHttpErrors ? 'PASS' : 'FAIL'}**`,
+        `- Zero HTTP 502 / transport errors: **${gateCheck.laptopSoakChecks.no502OrTransportErrors ? 'PASS' : 'FAIL'}**`,
+        `- Zero duplicates: **${gateCheck.laptopSoakChecks.noDuplicates ? 'PASS' : 'FAIL'}**`,
+        `- Backlog after flush is zero: **${gateCheck.laptopSoakChecks.noBacklogAfterFlush ? 'PASS' : 'FAIL'}**`,
+        `- Zero too-many-clients errors: **${gateCheck.laptopSoakChecks.noTooManyClients ? 'PASS' : 'FAIL'}**`,
+        `- CPU/RAM telemetry for API, Worker, PostgreSQL and Redis: **${gateCheck.laptopSoakChecks.resourceTelemetryCaptured ? 'PASS' : 'FAIL'}**`,
+        '- P95 repeatability: **NOT ASSESSED** (single 30-minute soak; repeatability requires separate runs).',
+        ...(laptopSoakResult?.resourceSummary
+          ? [
+              '',
+              '| Service | Peak CPU (%) | Peak RAM (MiB) |',
+              '|---|---:|---:|',
+              ...['backend-api', 'backend-worker', 'postgres', 'redis'].map(
+                (service) => {
+                  const peak =
+                    laptopSoakResult.resourceSummary.services[service];
+                  return `| ${service} | ${peak.peakCpuPercent ?? '-'} | ${peak.peakMemoryMiB ?? '-'} |`;
+                },
+              ),
+              '',
+              `Resource graph: [resource-usage.svg](./${laptopSoakResult.caseId}/resource-usage.svg); raw 10-second samples: [docker-stats.csv](./${laptopSoakResult.caseId}/docker-stats.csv).`,
+            ]
+          : []),
+      ]
+    : [];
   return [
     '# Performance baseline summary',
     '',
@@ -1875,8 +2202,9 @@ function summaryMarkdown(complete = false) {
     '|---|---:|---|---:|---:|---|---|',
     ...stability.map(
       (entry) =>
-        `| ${entry.profile} | ${entry.repeats} | ${entry.p95Ms.join(', ') || '-'} | ${entry.absoluteSpreadMs === null ? '-' : entry.absoluteSpreadMs.toFixed(2)} | ${entry.maxToMinDriftPercent === null ? '-' : `${entry.maxToMinDriftPercent.toFixed(2)}%`} | ${entry.monotonicIncrease ? 'yes' : 'no'} | ${entry.stable ? 'PASS' : entry.repeats === config.repetitions ? 'FAIL' : 'PENDING'} |`,
+        `| ${entry.profile} | ${entry.repeats} | ${entry.p95Ms.join(', ') || '-'} | ${entry.absoluteSpreadMs === null ? '-' : entry.absoluteSpreadMs.toFixed(2)} | ${entry.maxToMinDriftPercent === null ? '-' : `${entry.maxToMinDriftPercent.toFixed(2)}%`} | ${entry.monotonicIncrease ? 'yes' : 'no'} | ${entry.assessed === false ? 'NOT ASSESSED' : entry.stable ? 'PASS' : entry.repeats === config.repetitions ? 'FAIL' : 'PENDING'} |`,
     ),
+    ...laptopSoakChecks,
     '',
     'Every repetition uses a newly prepared attendance session and fixture. The runner preserves the perf database and writes per-run summaries, verifier reports, Prometheus range queries, PostgreSQL query statistics, Docker resource samples, and Compose logs under this run directory.',
     ...(infrastructureFailures.length > 0
@@ -2090,6 +2418,37 @@ function buildAssembledSummary(runData, gateCheck) {
     (gateCheck.allRunsRecorded
       ? 'COMPLETED_WITH_THRESHOLD_FAILURES'
       : 'INCOMPLETE');
+  const laptopSoakResult = (runData.repetitions ?? []).find(
+    (result) => result.profile === 'laptop-soak',
+  );
+  const laptopSoakSummary = gateCheck.laptopSoakChecks
+    ? [
+        '',
+        '## Laptop Soak checks',
+        '',
+        `- Overall Laptop Soak checks: **${gateCheck.laptopSoakPassed ? 'PASS' : status === 'IN_PROGRESS' ? 'PENDING' : 'FAIL'}**`,
+        ...Object.entries(gateCheck.laptopSoakChecks).map(
+          ([name, passed]) => `- ${name}: **${passed ? 'PASS' : 'FAIL'}**`,
+        ),
+        '- P95 repeatability: **NOT ASSESSED** (single 30-minute soak).',
+        ...(laptopSoakResult?.resourceSummary
+          ? [
+              '',
+              '| Service | Peak CPU (%) | Peak RAM (MiB) |',
+              '|---|---:|---:|',
+              ...['backend-api', 'backend-worker', 'postgres', 'redis'].map(
+                (service) => {
+                  const peak =
+                    laptopSoakResult.resourceSummary.services[service];
+                  return `| ${service} | ${peak.peakCpuPercent ?? '-'} | ${peak.peakMemoryMiB ?? '-'} |`;
+                },
+              ),
+              '',
+              'Resource graph: `metrics/resource-usage-laptop-soak-r01.svg`; raw samples: `metrics/docker-stats.csv`.',
+            ]
+          : []),
+      ]
+    : [];
   const markdown = [
     '# Performance baseline summary',
     '',
@@ -2099,7 +2458,7 @@ function buildAssembledSummary(runData, gateCheck) {
     `- Compose: \`${runData.composeFile}\``,
     `- API replicas / workers: ${runData.config?.apiReplicas ?? '-'} / ${runData.config?.workerReplicas ?? '-'}`,
     `- Cooldown after flush: ${runData.config?.cooldownSeconds ?? 20}s`,
-    `- P95 repeatability threshold: relative <=${gateCheck.stabilityThresholdPercent}% OR absolute <=${gateCheck.stabilityThresholdAbsoluteMs} ms`,
+    `- P95 repeatability threshold: ${gateCheck.stabilityPassed === null ? 'not assessed for a single continuous soak' : `relative <=${gateCheck.stabilityThresholdPercent}% OR absolute <=${gateCheck.stabilityThresholdAbsoluteMs} ms`}`,
     ...(runData.continuation
       ? [
           `- Continued from run: \`${runData.continuation.sourceRunId}\``,
@@ -2118,7 +2477,7 @@ function buildAssembledSummary(runData, gateCheck) {
     '|---|---:|---|---:|---:|---|',
     ...stability.map(
       (entry) =>
-        `| ${entry.profile} | ${entry.repeats} | ${entry.p95Ms.join(', ') || '-'} | ${entry.absoluteSpreadMs === null ? '-' : entry.absoluteSpreadMs.toFixed(2)} | ${entry.maxToMinDriftPercent === null ? '-' : `${entry.maxToMinDriftPercent.toFixed(2)}%`} | ${entry.stable ? 'PASS' : entry.repeats === (runData.config?.repetitions ?? 3) ? 'FAIL' : 'PENDING'} |`,
+        `| ${entry.profile} | ${entry.repeats} | ${entry.p95Ms.join(', ') || '-'} | ${entry.absoluteSpreadMs === null ? '-' : entry.absoluteSpreadMs.toFixed(2)} | ${entry.maxToMinDriftPercent === null ? '-' : `${entry.maxToMinDriftPercent.toFixed(2)}%`} | ${entry.assessed === false ? 'NOT ASSESSED' : entry.stable ? 'PASS' : entry.repeats === (runData.config?.repetitions ?? 3) ? 'FAIL' : 'PENDING'} |`,
     ),
     '',
     '## Gate check',
@@ -2126,9 +2485,10 @@ function buildAssembledSummary(runData, gateCheck) {
     `- All requested k6 summaries: **${gateCheck.allRunsRecorded ? 'PASS' : 'FAIL'}**`,
     `- No infrastructure interruptions: **${gateCheck.noInfrastructureInterruptions ? 'PASS' : 'FAIL'}**`,
     `- Post-flush integrity reconciliation: **${gateCheck.integrityReconciled ? 'PASS' : 'FAIL'}**`,
-    `- Repeatability threshold: **${gateCheck.stabilityPassed ? 'PASS' : 'FAIL'}**`,
+    `- Repeatability threshold: **${gateCheck.stabilityPassed === null ? 'NOT ASSESSED' : gateCheck.stabilityPassed ? 'PASS' : 'FAIL'}**`,
     `- Performance thresholds: **${gateCheck.performancePassed ? 'PASS' : 'FAIL'}**`,
     `- Diagnostic artifacts complete: **${gateCheck.diagnosticsComplete ? 'PASS' : 'FAIL'}**`,
+    ...laptopSoakSummary,
     '',
     'Prometheus time-series and per-container resource samples are in `metrics/`; PostgreSQL query and activity snapshots are in `postgres/`; after-flush verifier JSON is in `verify/`; compose and test logs are in `logs/`; configuration and redacted environment snapshots are in `config/`.',
     '',
@@ -2164,6 +2524,13 @@ function evaluateSavedGate(runData) {
     return Boolean(
       reconciliation &&
       reconciliation.attempts === result.k6?.accepted &&
+      result.k6?.sent === result.k6?.accepted &&
+      result.k6?.completed === result.k6?.accepted &&
+      reconciliation.integrity === reconciliation.attempts &&
+      reconciliation.attendancePresent === reconciliation.attempts &&
+      reconciliation.attendanceRecords === result.fixtureUsers &&
+      reconciliation.attendancePresent + reconciliation.attendanceAbsent ===
+        reconciliation.attendanceRecords &&
       reconciliation.history === reconciliation.attempts * 2 &&
       reconciliation.audit === reconciliation.attempts * 2 &&
       reconciliation.duplicates === 0 &&
@@ -2174,7 +2541,9 @@ function evaluateSavedGate(runData) {
   const profileNames =
     savedProfileScope === 'internal-only'
       ? ['internal']
-      : ['internal', 'network-rtt100', 'soak'];
+      : savedProfileScope === 'laptop-soak'
+        ? ['laptop-soak']
+        : ['internal', 'network-rtt100', 'soak'];
   const stability = profileNames.map((profile) => {
     const profileRuns = savedRuns
       .filter((result) => result.profile === profile && result.k6)
@@ -2201,7 +2570,9 @@ function evaluateSavedGate(runData) {
       maxToMinDriftPercent: drift,
       thresholdPercent: savedConfig.stabilityMaxDriftPercent ?? 20,
       thresholdAbsoluteMs: savedConfig.stabilityMaxDriftAbsoluteMs ?? 5,
+      assessed: savedProfileScope !== 'laptop-soak',
       stable:
+        savedProfileScope !== 'laptop-soak' &&
         complete &&
         ((drift !== null &&
           drift <= (savedConfig.stabilityMaxDriftPercent ?? 20)) ||
@@ -2210,10 +2581,60 @@ function evaluateSavedGate(runData) {
     };
   });
   const stabilityPassed =
-    allRunsRecorded && stability.every((result) => result.stable);
+    savedProfileScope === 'laptop-soak'
+      ? null
+      : allRunsRecorded && stability.every((result) => result.stable);
   const performancePassed =
     allRunsRecorded && savedRuns.every((result) => result.ok);
   const complete = Boolean(runData.completedAt) && allRunsRecorded;
+  const laptopSoakChecks =
+    savedProfileScope === 'laptop-soak'
+      ? {
+          noApplicationHttpErrors:
+            allRunsRecorded &&
+            savedRuns.every(
+              (result) =>
+                result.k6.applicationHttpFailures === 0 &&
+                result.k6.backpressure503 === 0,
+            ),
+          no502OrTransportErrors:
+            allRunsRecorded &&
+            savedRuns.every(
+              (result) =>
+                result.k6.infrastructureHttp502 === 0 &&
+                result.k6.infrastructureTransportFailures === 0,
+            ),
+          noDuplicates:
+            allRunsRecorded &&
+            savedRuns.every(
+              (result) => result.reconciliation?.duplicates === 0,
+            ),
+          noBacklogAfterFlush:
+            allRunsRecorded &&
+            savedRuns.every(
+              (result) => result.reconciliation?.backlog === 0,
+            ),
+          noTooManyClients:
+            allRunsRecorded &&
+            savedRuns.every((result) => result.tooManyClientsErrors === 0),
+          resourceTelemetryCaptured:
+            allRunsRecorded &&
+            savedRuns.every((result) =>
+              ['backend-api', 'backend-worker', 'postgres', 'redis'].every(
+                (service) =>
+                  (result.resourceSummary?.services?.[service]?.sampleCount ??
+                    0) > 0,
+              ),
+            ),
+        }
+      : null;
+  const laptopSoakPassed =
+    laptopSoakChecks !== null &&
+    complete &&
+    noInfrastructureInterruptions &&
+    integrityReconciled &&
+    performancePassed &&
+    Object.values(laptopSoakChecks).every(Boolean);
   return {
     allRunsRecorded,
     noInfrastructureInterruptions,
@@ -2223,6 +2644,8 @@ function evaluateSavedGate(runData) {
     stability,
     stabilityPassed,
     performancePassed,
+    laptopSoakChecks,
+    laptopSoakPassed,
     readyForPhase1:
       savedProfileScope === 'full' &&
       complete &&
@@ -2268,6 +2691,8 @@ async function assembleBaselineArtifacts() {
     postgresActivitySnapshots: 0,
     dockerStatSamples: 0,
     dockerStatsCases: 0,
+    resourceSummaryFiles: 0,
+    resourceGraphFiles: 0,
     missingArtifacts: [],
   };
 
@@ -2342,6 +2767,24 @@ async function assembleBaselineArtifacts() {
       } else if (fileName === 'docker-stats.csv') {
         dockerStatFiles.push(path.join(sourceCase, fileName));
         inventory.dockerStatsCases += 1;
+      } else if (fileName === 'resource-peaks.json') {
+        if (await copyIfPresent(
+          path.join(sourceCase, fileName),
+          path.join(destinationRoot, 'metrics', `resource-peaks-${caseId}.json`),
+        )) {
+          inventory.resourceSummaryFiles += 1;
+        } else {
+          inventory.missingArtifacts.push(`${caseId}: resource peaks`);
+        }
+      } else if (fileName === 'resource-usage.svg') {
+        if (await copyIfPresent(
+          path.join(sourceCase, fileName),
+          path.join(destinationRoot, 'metrics', `resource-usage-${caseId}.svg`),
+        )) {
+          inventory.resourceGraphFiles += 1;
+        } else {
+          inventory.missingArtifacts.push(`${caseId}: resource graph`);
+        }
       } else if (fileName === 'pg_stat_statements.csv') {
         const csvText = await readFile(path.join(sourceCase, fileName), 'utf8');
         const rows = parseCsv(csvText);
@@ -2517,7 +2960,20 @@ async function assembleBaselineArtifacts() {
     inventory.postgresActivitySnapshots > 0 &&
     inventory.dockerStatsCases === inventory.expectedRuns &&
     inventory.dockerStatSamples > 0 &&
+    (sourceData.profileScope !== 'laptop-soak' ||
+      (inventory.resourceSummaryFiles === inventory.expectedRuns &&
+        inventory.resourceGraphFiles === inventory.expectedRuns)) &&
     inventory.missingArtifacts.length === 0;
+  inventory.gateCheck.resourceTelemetryComplete =
+    sourceData.profileScope !== 'laptop-soak' ||
+    (inventory.resourceSummaryFiles === inventory.expectedRuns &&
+      inventory.resourceGraphFiles === inventory.expectedRuns);
+  if (sourceData.profileScope === 'laptop-soak') {
+    inventory.gateCheck.laptopSoakPassed =
+      inventory.gateCheck.laptopSoakPassed &&
+      inventory.gateCheck.resourceTelemetryComplete &&
+      inventory.gateCheck.diagnosticsComplete;
+  }
   inventory.gateCheck.readyForPhase1 =
     inventory.gateCheck.readyForPhase1 &&
     inventory.gateCheck.diagnosticsComplete;
@@ -2647,16 +3103,32 @@ async function main() {
     resultsDirectory: resultRoot,
     prometheusUrl,
     config,
-    sequence: [
-      `Warm-up: ${config.warmupRate} req/s x ${config.warmupSeconds}s`,
-      `Internal: ${config.internalRate} req/s x ${config.internalSeconds}s x ${config.repetitions}`,
-      ...(internalOnly
-        ? []
-        : [
-            `Network emulation: ${config.networkRate} req/s x ${config.networkSeconds}s x ${config.repetitions}`,
-            `Soak: ${config.soakRate} req/s x ${config.soakSeconds}s x ${config.repetitions}`,
-          ]),
-    ],
+    laptopRuntime: laptopSoak
+      ? {
+          apiReplicas: 3,
+          workerReplicas: 1,
+          apiPoolMax: 2,
+          workerPoolMax: 3,
+          workerShards: 2,
+          backpressureThreshold: 2000,
+        }
+      : undefined,
+    sequence: laptopSoak
+      ? [
+          'Warm-up: 40 req/s x 20s',
+          'Laptop Continuous Soak: 100 req/s x 1800s x 1',
+          'Flush and reconcile; then cooldown: 20s',
+        ]
+      : [
+          `Warm-up: ${config.warmupRate} req/s x ${config.warmupSeconds}s`,
+          `Internal: ${config.internalRate} req/s x ${config.internalSeconds}s x ${config.repetitions}`,
+          ...(internalOnly
+            ? []
+            : [
+                `Network emulation: ${config.networkRate} req/s x ${config.networkSeconds}s x ${config.repetitions}`,
+                `Soak: ${config.soakRate} req/s x ${config.soakSeconds}s x ${config.repetitions}`,
+              ]),
+        ],
     ...(continuation ? { continuation } : {}),
   };
   activePlan = plan;
@@ -2761,27 +3233,40 @@ async function main() {
     console.log('Prometheus exposes required metrics from every replica');
   }
 
-  const profiles = [
-    {
-      profile: 'internal',
-      rate: config.internalRate,
-      durationSeconds: config.internalSeconds,
-      useNetworkShaping: false,
-    },
-    {
-      profile: 'network-rtt100',
-      rate: config.networkRate,
-      durationSeconds: config.networkSeconds,
-      useNetworkShaping: true,
-    },
-    {
-      profile: 'soak',
-      rate: config.soakRate,
-      durationSeconds: config.soakSeconds,
-      useNetworkShaping: false,
-    },
-  ];
-  const selectedProfiles = internalOnly ? profiles.slice(0, 1) : profiles;
+  const profiles = laptopSoak
+    ? [
+        {
+          profile: 'laptop-soak',
+          rate: config.soakRate,
+          durationSeconds: config.soakSeconds,
+          useNetworkShaping: false,
+        },
+      ]
+    : [
+        {
+          profile: 'internal',
+          rate: config.internalRate,
+          durationSeconds: config.internalSeconds,
+          useNetworkShaping: false,
+        },
+        {
+          profile: 'network-rtt100',
+          rate: config.networkRate,
+          durationSeconds: config.networkSeconds,
+          useNetworkShaping: true,
+        },
+        {
+          profile: 'soak',
+          rate: config.soakRate,
+          durationSeconds: config.soakSeconds,
+          useNetworkShaping: false,
+        },
+      ];
+  const selectedProfiles = laptopSoak
+    ? profiles
+    : internalOnly
+      ? profiles.slice(0, 1)
+      : profiles;
   if (warmupResult.safeToContinue) {
     for (const profile of selectedProfiles) {
       const completedIterations = repetitions.filter(
@@ -2801,7 +3286,11 @@ async function main() {
   }
 
   for (const analysis of calculateStability()) {
-    if (analysis.repeats === config.repetitions && !analysis.stable) {
+    if (
+      profileScope !== 'laptop-soak' &&
+      analysis.repeats === config.repetitions &&
+      !analysis.stable
+    ) {
       failures.push(
         `${analysis.profile}: P95 spread ${analysis.absoluteSpreadMs?.toFixed(2) ?? '-'} ms and relative drift ${analysis.maxToMinDriftPercent?.toFixed(2) ?? '-'}% exceed the ${config.stabilityMaxDriftAbsoluteMs} ms / ${config.stabilityMaxDriftPercent}% stability tolerance`,
       );

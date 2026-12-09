@@ -688,6 +688,12 @@ export class RedisAttendanceCheckInStore
         createdAt: new Date(attempt.createdAt),
         result: attempt.result,
         reasons: attempt.reasons,
+        ...(attempt.input.metadata
+          ? {
+              metadata:
+                attempt.input.metadata as Prisma.InputJsonValue,
+            }
+          : {}),
       })),
       skipDuplicates: true,
     });
@@ -790,6 +796,9 @@ export class RedisAttendanceCheckInStore
           status: attempt.result,
           reasons: attempt.reasons,
           distanceMeters: attempt.input.distanceToCenter,
+          ...(attempt.input.metadata
+            ? { metadata: attempt.input.metadata }
+            : {}),
         } as Prisma.InputJsonValue;
         return [
           {
@@ -801,6 +810,9 @@ export class RedisAttendanceCheckInStore
               longitude: attempt.input.longitude,
               accuracy: attempt.input.accuracy,
               deviceId: attempt.input.deviceId,
+              ...(attempt.input.metadata
+                ? { metadata: attempt.input.metadata }
+                : {}),
             } as Prisma.InputJsonValue,
           },
           {

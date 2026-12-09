@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["BleAttendanceModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.bleattendance.BleAttendanceModule"]
+  }
+}

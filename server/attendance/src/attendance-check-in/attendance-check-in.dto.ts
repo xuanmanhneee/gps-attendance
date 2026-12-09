@@ -21,6 +21,7 @@ import {
   Location,
   Device,
   DeviceIntegrity,
+  BleEvidence,
   AppAttestRegistrationRequest,
 } from '@gps-attendance/shared';
 
@@ -189,6 +190,57 @@ export class AppAttestRegistrationDto implements AppAttestRegistrationRequest {
   nonce!: string;
 }
 
+export class BleEvidenceDto implements BleEvidence {
+  @ApiProperty()
+  @IsBoolean()
+  bluetoothEnabled!: boolean;
+
+  @ApiProperty()
+  @IsBoolean()
+  detected!: boolean;
+
+  @ApiProperty({ required: false, example: '0000002a' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(8)
+  sessionShortId?: string;
+
+  @ApiProperty({ required: false, minimum: -5, maximum: 120 })
+  @IsOptional()
+  @IsInt()
+  @Min(-5)
+  @Max(120)
+  floor?: number;
+
+  @ApiProperty({ required: false, minimum: -127, maximum: 0 })
+  @IsOptional()
+  @IsNumber()
+  @Min(-127)
+  @Max(0)
+  rssi?: number;
+
+  @ApiProperty({ required: false, example: 'a1b2c3d4e5' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  rollingToken?: string;
+
+  @ApiProperty({ required: false, minimum: 0, maximum: 10000 })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  scanDurationMs?: number;
+
+  @ApiProperty({
+    required: false,
+    enum: ['ANDROID_SERVICE_DATA', 'IOS_ROTATING_UUID'],
+  })
+  @IsOptional()
+  @IsIn(['ANDROID_SERVICE_DATA', 'IOS_ROTATING_UUID'])
+  advertisementType?: 'ANDROID_SERVICE_DATA' | 'IOS_ROTATING_UUID';
+}
+
 // -----------------------------------------------------------------------------
 // Check-in
 // -----------------------------------------------------------------------------
@@ -206,6 +258,12 @@ export class CheckInRequestDto implements CheckInRequest {
   @IsString()
   @MaxLength(2048)
   qrToken?: string;
+
+  @ApiProperty({ required: false, type: BleEvidenceDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => BleEvidenceDto)
+  bleEvidence?: BleEvidenceDto;
 
   @ApiProperty({
     type: LocationDto,

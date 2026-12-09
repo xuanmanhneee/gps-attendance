@@ -19,3 +19,17 @@ export interface LoginResponse {
 export interface RefreshRequest {
   refreshToken: string;
 }
+
+export interface RequestPasswordResetRequest {
+  email: string;
+}
+
+export interface ConfirmPasswordResetRequest {
+  email: string;
+  code: string;
+  newPassword: string;
+}
+
+export interface PasswordResetResponse {
+  message: string;
+}

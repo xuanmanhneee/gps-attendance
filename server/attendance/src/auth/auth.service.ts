@@ -55,7 +55,25 @@ export class AuthService {
     username: string,
     password: string,
   ): Promise<AuthenticatedUser> {
-    const account = await this.accountService.findByUsername(username);
+    const identifier = username.trim();
+    let account = await this.accountService.findByUsername(identifier);
+
+    if (!account) {
+      const userByCode = await this.usersService.findByCode(identifier);
+      if (userByCode) {
+        account = await this.accountService.findByUserId(userByCode.id);
+      }
+    }
+
+    if (!account) {
+      const usersByEmail = await this.usersService.findAllByEmail(identifier);
+      if (
+        usersByEmail.length === 1 &&
+        usersByEmail[0]?.emailVerified === true
+      ) {
+        account = await this.accountService.findByUserId(usersByEmail[0].id);
+      }
+    }
 
     if (!account) {
       throw new UnauthorizedException({

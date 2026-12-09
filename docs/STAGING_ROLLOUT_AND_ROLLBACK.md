@@ -4,7 +4,7 @@
 
 Tài liệu này chuẩn hóa quy trình triển khai cấu hình hiệu năng đã chọn và việc hoàn tác an toàn. Cấu hình trong bảng dưới đây là mục tiêu để xác minh trên Staging, không phải tuyên bố rằng Staging hoặc Production đã triển khai xong.
 
-**Cổng Pilot hiện chưa được mở.** Giai đoạn 6 ghi nhận lỗi Backpressure ở mức 200 req/s và Burst 300 req/s; các lượt Pilot kiểm tra lại và Soak không đạt độ lặp P95. Chưa có Soak liên tục 30 phút trên Linux Staging với máy phát tải riêng. Mức 150 req/s là trần Pilot thận trọng để tiếp tục xác minh, không phải cam kết năng lực Production.
+**Cổng Pilot hiện chưa được mở.** Giai đoạn 6 ghi nhận lỗi Backpressure ở mức 200 req/s và Burst 300 req/s; các lượt Pilot kiểm tra lại và Soak không đạt độ lặp P95. Chưa có Soak liên tục 30 phút ở chế độ máy trạm đơn. Mức `80–100 req/s` dưới đây là mục tiêu nghiệm thu thận trọng cho một laptop, chưa phải công suất đã được chứng minh hoặc cam kết Production.
 
 ## Phần 1 — Golden Configuration
 
@@ -49,6 +49,8 @@ Tài liệu này chuẩn hóa quy trình triển khai cấu hình hiệu năng �
 | `REDIS_PASSWORD` | Secret tùy topology | Không đặt trực tiếp trong lệnh hoặc log. |
 | `REDIS_SENTINELS`, `REDIS_MASTER_NAME`, `REDIS_SENTINEL_PASSWORD` | Chỉ cấu hình khi Staging đã triển khai Sentinel và kiểm thử failover | Để trống khi dùng Standalone. |
 | `JWT_SECRET`, `ATTENDANCE_QR_SECRET` | Secret riêng cho môi trường | Luân chuyển theo quy trình Secret Manager; không tái sử dụng secret local/perf. |
+| `EMAIL_VERIFICATION_SECRET` | Secret ngẫu nhiên riêng, tối thiểu 32 ký tự | Dùng để băm mã xác minh; không dùng lại JWT secret. |
+| `EMAIL_SMTP_HOST`, `EMAIL_SMTP_PORT`, `EMAIL_SMTP_SECURE`, `EMAIL_SMTP_USER`, `EMAIL_SMTP_PASSWORD`, `EMAIL_FROM` | SMTP relay và sender đã xác thực | Cấp credentials qua Secret Manager; không đưa secrets vào compose file hoặc log. |
 | `ATTENDANCE_POLICY_PATH` | `/run/config/attendance-policy.jsonc` trong Compose | Mount file policy đã duyệt và đọc được bởi API/Worker. |
 | `GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME`, `GOOGLE_APPLICATION_CREDENTIALS_JSON` | Thông tin ứng dụng/credential Staging | Cấp credentials qua Secret Manager. |
 | `APPLE_APP_ATTEST_APP_ID`, `APPLE_APP_ATTEST_ROOT_CA_PEM`, `APPLE_APP_ATTEST_ENVIRONMENT` | App ID và CA đã xác minh cho Staging | Dùng `development` hoặc `production` đúng với build đã ký. |
@@ -221,7 +223,50 @@ Xác minh cả ba API và Worker có `WORKER_SHARDS=1`, pool `4/6`, health sẵn
 - Không chạy `FLUSHALL`, `FLUSHDB`, `DEL`, `UNLINK`, `ZREM` hàng loạt hoặc xóa Redis/PostgreSQL volume để xử lý backlog. Queue Redis là dữ liệu nghiệp vụ chưa persist; giữ nguyên AOF/volume và để Worker tương thích drain.
 - Không chạy `docker compose down -v`, `prisma migrate reset`, restore đè database hoặc script verifier mang tính xóa trên Staging có dữ liệu cần giữ.
 
-## Phần 4 — Linux/Staging và tiêu chí mở cổng Pilot
+## Chế độ vận hành Pilot trên máy trạm đơn (Single-Host Laptop Mode)
+
+Chế độ này dành cho pilot và kiểm thử có toàn bộ API, Worker, PostgreSQL, Redis, công cụ quan sát và load generator chạy trên **một laptop cá nhân**. Không yêu cầu máy chủ Linux hoặc phần cứng bổ sung. Do `k6` dùng chung CPU/RAM với Docker, không dùng mức 200 req/s từ sizing cũ làm mục tiêu cho chế độ này.
+
+Ngưỡng vận hành khuyến nghị là **`80–100 req/s`**, tương đương **4.800–6.000 lượt điểm danh/phút** theo tốc độ nạp danh nghĩa. Đây là dải tải mục tiêu để kiểm tra trên máy cụ thể, không bảo đảm mọi laptop đạt được; kết quả còn phụ thuộc giới hạn CPU/RAM, nhiệt độ, Docker Desktop và ứng dụng nền.
+
+Giữ nguyên cấu hình vàng đã tối ưu cho máy đơn:
+
+| Thành phần | Cấu hình giữ nguyên |
+|---|---|
+| API / Worker | `3 API / 1 Worker` |
+| PostgreSQL pool | API `2`, Worker `3` |
+| `WORKER_SHARDS` | `2` trên tất cả API và Worker |
+| Batch | attempt `250`, roster `500`, attendance `100`; polling `250 ms` |
+| Backpressure | `ATTEMPT_QUEUE_BACKPRESSURE_THRESHOLD=2000`, luôn bật |
+
+### Checklist chuẩn bị laptop trước giờ mở lớp
+
+- [ ] Cắm nguồn AC, tắt chế độ tiết kiệm pin/ngủ tự động và đặt máy ở nơi thoáng; không chạy soak trong giờ học.
+- [ ] Đóng ứng dụng nền nặng (VM, build/test lớn, đồng bộ/backup, trình duyệt nhiều tab); để trống đủ RAM và dung lượng đĩa cho Docker volumes, log và fixture.
+- [ ] Xác nhận Docker Desktop/Engine đang ổn định, CPU/RAM quota không bị giới hạn ngoài dự kiến; PostgreSQL, Redis, cả ba API, Worker và health checks đều healthy trước khi bắt đầu.
+- [ ] Giới hạn Docker log rotation. Perf Compose local đặt logging driver `local`, `max-size=10m`, `max-file=3`; cấu hình này có hiệu lực khi container được tạo lại. Nếu dùng cấu hình Docker khác, kiểm tra daemon/Compose có giới hạn tương đương thay vì để log tăng vô hạn. Đổi cấu hình daemon trước giờ học vì có thể cần restart Docker.
+- [ ] Mở HTTPS tunnel đã được phê duyệt để thiết bị Android/iOS thật truy cập API trên laptop; kiểm tra chứng thư TLS và kết nối từ mạng di động. Chỉ expose ingress ứng dụng cần thiết, tuyệt đối không expose PostgreSQL/Redis; bảo vệ tunnel bằng cơ chế truy cập phù hợp và không đưa token vào log.
+- [ ] Kiểm tra cấu hình vàng `3 API / 1 Worker`, pool `2/3`, shards `2`, Backpressure `2000`; không scale thêm tiến trình hoặc tăng ngưỡng để vượt cảnh báo.
+- [ ] Chạy smoke test bằng một thiết bị thật, xác nhận login, phiên điểm danh, GPS/check-in và theo dõi queue/backlog; giữ `LOAD_TEST_MODE=false` trên ứng dụng pilot thật.
+- [ ] Chỉ chạy Laptop Soak trên perf stack cô lập với database/Redis test riêng. Không trỏ fixture/token test đến cơ sở dữ liệu hoặc API đang phục vụ lớp học.
+
+### Laptop Continuous Soak 30 phút
+
+Runner `--laptop-soak` cố định warm-up `40 req/s × 20s`, sau đó một lượt soak liên tục `100 req/s × 1800s`; sau k6, runner kiểm tra trước-flush, flush queue, kiểm tra sau-flush rồi cooldown `20s`. Mặc định fixture phân bố trên 10 session. Dry-run không khởi động hoặc dừng container:
+
+```powershell
+node scripts/run-perf-baseline.mjs --laptop-soak --dry-run
+```
+
+Chỉ chạy thực thi sau khi toàn bộ perf stack healthy, không có benchmark khác đang chạy và laptop còn đủ tài nguyên:
+
+```powershell
+node scripts/run-perf-baseline.mjs --laptop-soak
+```
+
+Runner tự kiểm tra `0` lỗi ứng dụng/Backpressure `503`, `0` lỗi `502`/transport, `0` duplicate, backlog/pending sau flush bằng `0`, `0` lỗi `too many clients`, đối soát attendance/history/audit/integrity và thu Docker stats 10 giây/lần. Báo cáo run có biểu đồ `resource-usage.svg`, `resource-peaks.json` theo API/Worker/PostgreSQL/Redis và dữ liệu nguồn `docker-stats.csv`. Một soak đơn không chứng minh độ lặp P95; ghi nhận P95/P99 như số đo của lượt đó, không đánh dấu stability đã nghiệm thu. Nếu tải gây Backpressure, OOM/container restart hoặc xu hướng RAM/backlog tăng liên tục, dừng kiểm thử an toàn, giữ guard và giảm tải trước lượt kế tiếp.
+
+## Phần 4 — Nghiệm thu tùy chọn trên Linux/Staging
 
 ### Xác minh tải trên Linux native
 
@@ -270,8 +315,10 @@ Xác minh cả ba API và Worker có `WORKER_SHARDS=1`, pool `4/6`, health sẵn
 Chỉ mở cho lớp học phần thử nghiệm sau khi người phụ trách vận hành và đại diện nghiệp vụ ký xác nhận toàn bộ:
 
 - [ ] Smoke test đăng nhập, health, tạo phiên test, check-in và xem kết quả trên Android/iOS thật; staging dùng credentials/attestation thật của staging, `LOAD_TEST_MODE=false`.
-- [ ] Linux benchmark 150 req/s chạy từ máy riêng, ba fixture mới; app errors/503/502/transport đều `0`, dropped iterations `0`, P95 dưới ngưỡng đã thống nhất (mặc định test harness `50ms`) và độ lặp đạt `relative spread ≤20% OR absolute spread ≤5ms`.
-- [ ] Soak liên tục 30 phút hoàn tất; P95/backlog ổn định, Redis CPU còn headroom, RAM không có dấu hiệu tăng không kiểm soát, PostgreSQL không có lock/pool starvation.
+- [ ] Đã hoàn thành một trong hai quy trình nghiệm thu tải đã chọn: (a) **Single-Host Laptop Mode** ở `80–100 req/s`, với laptop-soak `100 req/s × 1800s`; hoặc (b) Linux/Staging benchmark `150 req/s` từ máy phát tải riêng theo quy trình tùy chọn bên dưới. Không yêu cầu mua thêm máy chủ cho lựa chọn laptop.
+- [ ] Với Laptop Mode, warm-up `40 req/s × 20s` và cooldown `20s` sau flush đã được áp dụng; tự động kiểm tra `0` lỗi 503/502/transport, `0` duplicates, backlog/pending bằng `0`, `0` lỗi `too many clients`, đối soát attendance/history/audit/integrity đạt và có biểu đồ/đỉnh CPU-RAM cho API, Worker, PostgreSQL, Redis. Lưu rõ kết quả của lượt đơn; không tuyên bố độ lặp P95 đã đạt nếu chưa chạy đủ lượt riêng.
+- [ ] Nếu chọn Linux/Staging: ba fixture mới, app errors/503/502/transport đều `0`, dropped iterations `0`, P95 dưới ngưỡng đã thống nhất (mặc định test harness `50ms`) và độ lặp đạt `relative spread ≤20% OR absolute spread ≤5ms`.
+- [ ] Soak liên tục 30 phút của topology đã chọn hoàn tất; P95/backlog không có xu hướng mất ổn định, Redis còn headroom CPU, RAM không tăng không kiểm soát và PostgreSQL không có lock/pool starvation.
 - [ ] Backpressure 2,000, Rate Limit và integrity checks vẫn bật; thử cảnh báo/diễn tập rollback không làm mất queue.
 - [ ] Đối soát sạch: duplicates `0`, backlog/pending `0`, không `too many clients`; báo cáo lưu fixture ID, image digest, commit SHA, resource limits, metrics, lỗi và người xác nhận.
 - [ ] Có lịch trực/đầu mối rollback và quy trình hỗ trợ giảng viên trong giờ học.
@@ -287,6 +334,6 @@ Nếu một điều kiện chưa đạt, giữ Pilot đóng hoặc giới hạn 
 | 3 — Worker/shard/batch | 3 API/1 Worker, shard 2, batch 250/500/100, poll 250ms; rollback shard 1 sau drain | [phase3-summary.md](../runs/phase3-summary.md), [phase3-rollback.json](../runs/phase3-rollback.json) |
 | 4 — PgBouncer | Chưa triển khai; đánh giá lại khi đạt ngưỡng kết nối/pool wait đã ghi | [phase4-decision.md](../runs/phase4-decision.md) |
 | 5 — Redis | Standalone/Sentinel; chưa sẵn sàng cho Cluster; không đổi key/hash tags trong rollout này | [phase5-summary.md](../runs/phase5-summary.md) |
-| 6 — Sizing | 6 profile đã chạy; có Backpressure/độ biến động P95; 30 phút Linux continuous soak vẫn còn là điều kiện mở Pilot | [phase6-sizing-report.md](../runs/phase6-sizing-report.md), [phase6-sizing-results.csv](../runs/phase6-sizing-results.csv), [phase6-sizing-results.json](../runs/phase6-sizing-results.json) |
+| 6 — Sizing | 6 profile đã chạy; có Backpressure/độ biến động P95; continuous soak 30 phút (Laptop hoặc Linux) vẫn cần thực thi và lưu bằng chứng trước khi mở Pilot | [phase6-sizing-report.md](../runs/phase6-sizing-report.md), [phase6-sizing-results.csv](../runs/phase6-sizing-results.csv), [phase6-sizing-results.json](../runs/phase6-sizing-results.json) |
 
 Các báo cáo dưới `runs/` đang bị Git ignore trong repository. Trước khi bàn giao cho nhóm khác, cần lưu trữ/đính kèm chúng trong kho tài liệu nội bộ được phê duyệt; không giả định các đường dẫn local trên sẽ có trong checkout mới. Hướng dẫn benchmark Linux gốc: [perf README](../server/attendance/perf/README.md).

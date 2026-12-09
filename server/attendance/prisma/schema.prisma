@@ -191,22 +191,23 @@ model Unit {
 }
 
 model User {
-  id          Int      @id @default(autoincrement())
-  code        String   @unique @db.VarChar(50)
-  role        Role
-  fullname    String   @db.VarChar(150)
-  unitId      Int?     @map("unit_id")
-  email       String?  @db.VarChar(254)
-  phone       String?  @db.VarChar(30)
-  dateOfBirth String?  @map("date_of_birth") @db.VarChar(10)
-  gender      String?  @db.VarChar(30)
-  address     String?  @db.VarChar(255)
-  programName String?  @map("program_name") @db.VarChar(150)
-  cohort      String?  @db.VarChar(50)
-  studyMode   String?  @map("study_mode") @db.VarChar(50)
+  id            Int      @id @default(autoincrement())
+  code          String   @unique @db.VarChar(50)
+  role          Role
+  fullname      String   @db.VarChar(150)
+  unitId        Int?     @map("unit_id")
+  email         String?  @db.VarChar(254)
+  emailVerified Boolean  @default(false) @map("email_verified")
+  phone         String?  @db.VarChar(30)
+  dateOfBirth   String?  @map("date_of_birth") @db.VarChar(10)
+  gender        String?  @db.VarChar(30)
+  address       String?  @db.VarChar(255)
+  programName   String?  @map("program_name") @db.VarChar(150)
+  cohort        String?  @db.VarChar(50)
+  studyMode     String?  @map("study_mode") @db.VarChar(50)
   workStartDate String?  @map("work_start_date") @db.VarChar(10)
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
 
   unit                          Unit?                          @relation(fields: [unitId], references: [id], onDelete: Restrict)
   account                       Account?
@@ -309,6 +310,8 @@ model AttendanceSession {
   roomId                   Int?                  @map("room_id")
   timetableSlotId          Int?                  @map("timetable_slot_id")
   locationSource           SessionLocationSource @default(MANUAL) @map("location_source")
+  bleVerificationMode      String                @default("OPTIONAL") @map("ble_verification_mode") @db.VarChar(16)
+  bleRssiThreshold         Int                   @default(-80) @map("ble_rssi_threshold")
   createdAt                DateTime              @default(now()) @map("created_at")
   updatedAt                DateTime              @updatedAt @map("updated_at")
 
@@ -400,6 +403,7 @@ model AttendanceAttempt {
   serverTimestamp  DateTime                 @default(now()) @map("server_timestamp")
   result           AttendanceAttemptResult?
   reasons          String[]                 @default([])
+  metadata         Json?                    @db.JsonB
   reviewedBy       Int?                     @map("reviewed_by")
   reviewedAt       DateTime?                @map("reviewed_at")
   reviewNote       String?                  @map("review_note") @db.VarChar(500)

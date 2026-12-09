@@ -7,6 +7,8 @@ import { PrismaUserRepository } from './infra/prisma/prisma-user.repository';
 import { TagModule } from '../tags/tag.module';
 import { UnitModule } from '../units/units.module';
 import { PrismaModule } from '../prisma/prisma.module';
+import { EmailSenderService } from './email-sender.service';
+import { UserEmailChangeService } from './user-email-change.service';
 
 @Module({
   imports: [TagModule, UnitModule, PrismaModule],
@@ -18,7 +20,14 @@ import { PrismaModule } from '../prisma/prisma.module';
     },
     UsersService,
     UserFilterService,
+    EmailSenderService,
+    UserEmailChangeService,
   ],
-  exports: [USER_REPOSITORY, UsersService, UserFilterService],
+  exports: [
+    USER_REPOSITORY,
+    UsersService,
+    UserFilterService,
+    EmailSenderService,
+  ],
 })
 export class UsersModule {}

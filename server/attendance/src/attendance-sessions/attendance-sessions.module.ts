@@ -12,6 +12,7 @@ import { LecturerLocationVerificationService } from './lecturer-location-verific
 import { SessionFlushReconcilerService } from './session-flush-reconciler.service';
 import { RedisModule } from '../redis/redis.module';
 import { DynamicQrService } from './dynamic-qr.service';
+import { DynamicBleBeaconService } from './dynamic-ble-beacon.service';
 
 @Module({
   imports: [UsersModule, AttendanceRecordModule, GeoModule, RedisModule],
@@ -26,7 +27,12 @@ import { DynamicQrService } from './dynamic-qr.service';
     LecturerLocationVerificationService,
     SessionFlushReconcilerService,
     DynamicQrService,
+    DynamicBleBeaconService,
   ],
-  exports: [AttendanceSessionsService, DynamicQrService],
+  exports: [
+    AttendanceSessionsService,
+    DynamicQrService,
+    DynamicBleBeaconService,
+  ],
 })
 export class AttendanceSessionsModule {}

@@ -1,4 +1,4 @@
-import type { CreateUserRequest, Role } from '@gps-attendance/shared';
+import type { Role } from '@gps-attendance/shared';
 
 export interface User {
   id: number;
@@ -7,6 +7,7 @@ export interface User {
   unitId: number | null;
   fullname: string;
   email?: string | null;
+  emailVerified?: boolean;
   phone?: string | null;
   dateOfBirth?: string | null;
   gender?: string | null;
@@ -20,16 +21,19 @@ export interface User {
   updatedAt: Date;
 }
 
-export type UserProfileUpdate = Partial<Pick<
-  User,
-  | 'fullname'
-  | 'email'
-  | 'phone'
-  | 'dateOfBirth'
-  | 'gender'
-  | 'address'
-  | 'programName'
-  | 'cohort'
-  | 'studyMode'
-  | 'workStartDate'
->>;
+export type UserProfileUpdate = Partial<
+  Pick<
+    User,
+    | 'fullname'
+    | 'email'
+    | 'emailVerified'
+    | 'phone'
+    | 'dateOfBirth'
+    | 'gender'
+    | 'address'
+    | 'programName'
+    | 'cohort'
+    | 'studyMode'
+    | 'workStartDate'
+  >
+>;

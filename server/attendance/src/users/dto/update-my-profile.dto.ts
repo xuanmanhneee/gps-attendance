@@ -1,7 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsDateString,
-  IsEmail,
   IsOptional,
   IsString,
   MaxLength,
@@ -14,12 +13,6 @@ export class UpdateMyProfileDto {
   @MinLength(2)
   @MaxLength(150)
   fullname!: string;
-
-  @ApiPropertyOptional({ example: 'an.nguyen@example.edu.vn', nullable: true })
-  @IsOptional()
-  @IsEmail()
-  @MaxLength(254)
-  email?: string | null;
 
   @ApiPropertyOptional({ example: '0123456789', nullable: true })
   @IsOptional()

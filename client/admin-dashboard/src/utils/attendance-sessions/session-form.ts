@@ -6,6 +6,7 @@
  */
 import type {
   CreateAttendanceSessionRequest,
+  BleVerificationMode,
   SessionStatus,
   UpdateAttendanceSessionRequest,
 } from '@gps-attendance/shared';
@@ -29,6 +30,8 @@ export type SessionFormValues = {
   codeIncludeText: string;
   codeExcludeText: string;
   cohortInclude: string[];
+  bleVerificationMode: BleVerificationMode;
+  bleRssiThreshold: number;
 };
 
 /** Field thật của form; mọi message đều gắn được vào một input cụ thể. */
@@ -90,6 +93,8 @@ export const createDefaultSessionFormValues = (
     codeIncludeText: '',
     codeExcludeText: '',
     cohortInclude: [],
+    bleVerificationMode: 'OPTIONAL',
+    bleRssiThreshold: -80,
   };
 };
 
@@ -265,6 +270,8 @@ export const buildCreateSessionRequest = (
     radius: values.radius,
     openAt: combineLocalDateTime(values.openDate, values.openTime),
     closeAt: combineLocalDateTime(values.closeDate, values.closeTime),
+    bleVerificationMode: values.bleVerificationMode,
+    bleRssiThreshold: values.bleRssiThreshold,
     ...(participantCriteria && { participantCriteria }),
   };
 };

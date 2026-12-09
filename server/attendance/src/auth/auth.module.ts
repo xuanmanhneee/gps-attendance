@@ -4,7 +4,9 @@ import type { SignOptions } from 'jsonwebtoken';
 import { ConfigService } from '@nestjs/config';
 import { AdminAuthController } from './controllers/admin-auth.controller';
 import { UserAuthController } from './controllers/user-auth.controller';
+import { PasswordResetController } from './controllers/password-reset.controller';
 import { AuthService } from './auth.service';
+import { PasswordResetService } from './password-reset.service';
 import { UsersModule } from '../users/users.module';
 import { AccountModule } from '../account/account.module';
 import { JwtStrategy } from './strategies/jwt.strategy';
@@ -36,9 +38,14 @@ import { PrismaRefreshSessionRepository } from './infra/prisma/prisma-refresh-se
     }),
   ],
 
-  controllers: [AdminAuthController, UserAuthController],
+  controllers: [
+    AdminAuthController,
+    UserAuthController,
+    PasswordResetController,
+  ],
   providers: [
     AuthService,
+    PasswordResetService,
     JwtStrategy,
     LocalStrategy,
     AuditLogService,

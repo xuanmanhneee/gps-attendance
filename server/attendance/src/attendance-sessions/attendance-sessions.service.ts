@@ -50,6 +50,7 @@ import {
   deviceTrustCacheKey,
   deviceTrustWarmCacheKey,
 } from '../device-trust/device-trust-cache';
+import { parseRoomFloor } from './dynamic-ble-beacon.service';
 
 const SESSION_FLUSH_JOB = 'attendance-session.flush';
 const SESSION_PREWARM_JOB = 'attendance-session.prewarm';
@@ -119,6 +120,17 @@ export class AttendanceSessionsService implements OnModuleInit {
       createdBy,
       creatorRole,
     );
+    const bleVerificationMode = dto.bleVerificationMode ?? 'OPTIONAL';
+    if (
+      bleVerificationMode === 'REQUIRED' &&
+      parseRoomFloor(resolved.roomFloor) === null
+    ) {
+      throw new BadRequestException({
+        code: 'BLE_FLOOR_NOT_CONFIGURED',
+        message:
+          'Chế độ BLE bắt buộc cần phòng có số tầng từ -5 đến 120 dạng số.',
+      });
+    }
     const userIds = await this.userFilterService.resolveUserIds(
       dto.participantCriteria,
       resolved.userIds,
@@ -145,6 +157,8 @@ export class AttendanceSessionsService implements OnModuleInit {
         timetableSlotId: resolved.timetableSlotId,
         courseSectionId: resolved.courseSectionId,
         locationSource: resolved.locationSource,
+        bleVerificationMode,
+        bleRssiThreshold: dto.bleRssiThreshold ?? -80,
         openAt,
         closeAt,
         createdBy,
@@ -234,6 +248,7 @@ export class AttendanceSessionsService implements OnModuleInit {
     timetableSlotId: number | null;
     courseSectionId: number | null;
     locationSource: 'MANUAL' | 'BUILDING_REGISTRY';
+    roomFloor: string | null;
     userIds: number[];
   }> {
     if (dto.courseSectionId !== undefined) {
@@ -365,6 +380,7 @@ export class AttendanceSessionsService implements OnModuleInit {
         timetableSlotId: slot?.id ?? null,
         courseSectionId: section.id,
         locationSource: 'BUILDING_REGISTRY',
+        roomFloor: room.floor,
         userIds: section.enrollments.map((enrollment) => enrollment.userId),
       };
     }

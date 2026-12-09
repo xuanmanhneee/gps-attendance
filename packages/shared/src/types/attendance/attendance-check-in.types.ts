@@ -99,6 +99,14 @@ export type AttendanceValidationReason =
 
 export type AttendanceCheckInReason =
   | AttendanceValidationReason
+  | 'BLE_REQUIRED'
+  | 'BLE_NOT_DETECTED'
+  | 'BLE_UNAVAILABLE'
+  | 'BLE_INVALID_TOKEN'
+  | 'BLE_WRONG_FLOOR'
+  | 'BLE_WEAK_SIGNAL'
+  | 'BLE_SESSION_MISMATCH'
+  | 'BLE_VERIFIED'
   | 'TOO_MANY_ATTEMPTS'
   | 'DUPLICATE_DEVICE'
   | 'DEVICE_UNVERIFIED'
@@ -114,9 +122,21 @@ export interface CheckInRequest {
 
   /** Token QR động được quét tại lớp học (tùy chọn). */
   qrToken?: string;
+  bleEvidence?: BleEvidence;
   location: Location;
   device: Device;
   integrity: DeviceIntegrity;
+}
+
+export interface BleEvidence {
+  bluetoothEnabled: boolean;
+  detected: boolean;
+  sessionShortId?: string;
+  floor?: number;
+  rssi?: number;
+  rollingToken?: string;
+  scanDurationMs?: number;
+  advertisementType?: 'ANDROID_SERVICE_DATA' | 'IOS_ROTATING_UUID';
 }
 
 export interface AttendanceReviewRequest {

@@ -33,6 +33,7 @@ import { COLORS } from '../../constants/theme';
 import { useAuth } from '../../context/auth-context';
 import { checkDeviceSecurity } from '../../services/integrity';
 import { buildCheckInPayload } from '../../services/attendance';
+import { scanAttendanceBeacon } from '../../services/ble-attendance';
 import { useNow } from '../../hooks/use-now';
 import {
   LocationAccuracyError,
@@ -411,39 +412,70 @@ export default function AttendanceSessionDetailScreen() {
       appAlert('Đã điểm danh', 'Bạn đã có trạng thái điểm danh cho phiên này.');
       return;
     }
-    const currentLocation = await requestCurrentLocation(true);
-    if (!currentLocation) return;
-
-    const { latitude, longitude, accuracy } = currentLocation.coords;
-    if (
-      typeof latitude !== 'number' || latitude < -90 || latitude > 90 ||
-      typeof longitude !== 'number' || longitude < -180 || longitude > 180
-    ) {
-      appAlert('Lỗi tọa độ', 'Tọa độ GPS không hợp lệ. Vui lòng kiểm tra lại thiết bị.');
-      return;
-    }
-    let currentAccuracy: number;
+    setIsCheckingIn(true);
     try {
-      currentAccuracy = sanitizeLocationAccuracy(accuracy);
-    } catch (error) {
-      if (!(error instanceof LocationAccuracyError)) throw error;
-      appAlert(
-        'Sai số GPS không hợp lệ',
-        'Không xác định được sai số GPS hoặc sai số vượt quá 100 m. Hãy ra chỗ thoáng rồi thử lại.',
-      );
-      return;
-    }
+      const [currentLocation, bleEvidence] = await Promise.all([
+        requestCurrentLocation(true),
+        session.bleVerificationMode === 'DISABLED'
+          ? Promise.resolve(undefined)
+          : scanAttendanceBeacon(session.id).catch((error: unknown) => {
+              console.warn(
+                'BLE scan failed; continuing with GPS/QR fallback:',
+                error,
+              );
+              return {
+                bluetoothEnabled: false,
+                detected: false,
+                scanDurationMs: 0,
+                advertisementType:
+                  Platform.OS === 'ios'
+                    ? ('IOS_ROTATING_UUID' as const)
+                    : ('ANDROID_SERVICE_DATA' as const),
+              };
+            }),
+      ]);
+      if (!currentLocation) return;
 
-    try {
-      setIsCheckingIn(true);
+      const { latitude, longitude, accuracy } = currentLocation.coords;
+      if (
+        typeof latitude !== 'number' ||
+        latitude < -90 ||
+        latitude > 90 ||
+        typeof longitude !== 'number' ||
+        longitude < -180 ||
+        longitude > 180
+      ) {
+        appAlert(
+          'Lỗi tọa độ',
+          'Tọa độ GPS không hợp lệ. Vui lòng kiểm tra lại thiết bị.',
+        );
+        return;
+      }
+      let currentAccuracy: number;
+      try {
+        currentAccuracy = sanitizeLocationAccuracy(accuracy);
+      } catch (error) {
+        if (!(error instanceof LocationAccuracyError)) throw error;
+        appAlert(
+          'Sai số GPS không hợp lệ',
+          'Không xác định được sai số GPS hoặc sai số vượt quá 100 m. Hãy ra chỗ thoáng rồi thử lại.',
+        );
+        return;
+      }
+
       if (!token) throw new Error('Phiên đăng nhập đã hết hạn');
-      const payload = await buildCheckInPayload(session.id, {
-        latitude,
-        longitude,
-        accuracy: currentAccuracy,
-        timestamp: currentLocation.timestamp,
-        isMockLocation: currentLocation.mocked ?? false,
-      }, token);
+      const payload = await buildCheckInPayload(
+        session.id,
+        {
+          latitude,
+          longitude,
+          accuracy: currentAccuracy,
+          timestamp: currentLocation.timestamp,
+          isMockLocation: currentLocation.mocked ?? false,
+        },
+        token,
+      );
+      if (bleEvidence) payload.bleEvidence = bleEvidence;
       if (qrToken) payload.qrToken = qrToken;
       const response = await AttendanceAPI.checkIn(
         payload,

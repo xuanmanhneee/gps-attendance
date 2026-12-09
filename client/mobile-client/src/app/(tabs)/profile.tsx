@@ -29,6 +29,12 @@ import { useAuth } from '../../context/auth-context';
 import { userApi } from '../../api/user.api';
 import { checkDeviceSecurity } from '../../services/integrity';
 import { withExponentialBackoff } from '../../services/retry';
+import {
+  getBluetoothState,
+  requestBluetoothPermissions,
+  subscribeBluetoothState,
+  type BluetoothState,
+} from '../../services/ble-attendance';
 import { appAlert } from '../../utils/app-alert';
 
 type PermissionState = 'granted' | 'denied' | 'disabled' | 'unknown';
@@ -89,6 +95,8 @@ export default function ProfileScreen() {
   const [profile, setProfile] = useState<UserProfileResponse | null>(null);
   const [attendanceSummary, setAttendanceSummary] = useState<StudentAttendanceSummary | null>(null);
   const [gpsState, setGpsState] = useState<PermissionState>('unknown');
+  const [bluetoothState, setBluetoothState] =
+    useState<BluetoothState>('Unknown');
   const [wifiConnected, setWifiConnected] = useState<boolean | null>(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
@@ -124,6 +132,15 @@ export default function ProfileScreen() {
       setGpsState('unknown');
       setWifiConnected(null);
       setHasMockLocation(null);
+    }
+  }, []);
+
+  const refreshBluetoothStatus = useCallback(async () => {
+    try {
+      setBluetoothState(await getBluetoothState());
+    } catch (error) {
+      console.warn('Unable to read Bluetooth state:', error);
+      setBluetoothState('Unknown');
     }
   }, []);
 
@@ -166,6 +183,19 @@ export default function ProfileScreen() {
       appStateSubscription.remove();
     };
   }, [loadAttendanceSummary, loadProfile, refreshDeviceStatus]);
+
+  useEffect(() => {
+    void refreshBluetoothStatus();
+    const bluetoothSubscription =
+      subscribeBluetoothState(setBluetoothState);
+    const appStateSubscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshBluetoothStatus();
+    });
+    return () => {
+      bluetoothSubscription?.remove();
+      appStateSubscription.remove();
+    };
+  }, [refreshBluetoothStatus]);
 
   const openSettings = async (target: SettingsTarget) => {
     try {
@@ -246,10 +276,46 @@ export default function ProfileScreen() {
     ]);
   };
 
-  const handleBluetoothPress = () => {
+  const handleBluetoothPress = async () => {
+    let currentState: BluetoothState;
+    try {
+      currentState = await getBluetoothState();
+    } catch (error) {
+      console.error('Unable to check Bluetooth state:', error);
+      appAlert('Không đọc được Bluetooth', 'Hãy kiểm tra trạng thái trong cài đặt thiết bị.');
+      return;
+    }
+    setBluetoothState(currentState);
+    if (currentState === 'NativeModuleUnavailable') {
+      appAlert(
+        'Cần cài bản app hỗ trợ BLE',
+        'Bản app hiện tại chưa chứa native BLE module (ví dụ Expo Go hoặc APK cũ). Hãy cài lại bản Android được build sau khi thêm BLE. Điểm danh GPS/QR vẫn dùng được.',
+      );
+      return;
+    }
+    if (currentState === 'PoweredOn') {
+      appAlert('Bluetooth đã bật', 'Thiết bị sẵn sàng quét hoặc phát tín hiệu BLE.');
+      return;
+    }
+    if (currentState === 'Unauthorized') {
+      const granted = await requestBluetoothPermissions();
+      if (granted) {
+        try {
+          currentState = await getBluetoothState();
+          setBluetoothState(currentState);
+          if (currentState === 'PoweredOn') return;
+        } catch (error) {
+          console.error('Unable to refresh Bluetooth state:', error);
+        }
+      }
+    }
     Alert.alert(
-      'Trạng thái Bluetooth',
-      'Ứng dụng hiện chưa có quyền/API để đọc trạng thái Bluetooth. Bạn có thể kiểm tra trực tiếp trong Cài đặt thiết bị.',
+      'Bluetooth chưa sẵn sàng',
+      currentState === 'Unsupported'
+        ? 'Thiết bị này không có bộ điều hợp BLE. Điểm danh GPS/QR vẫn có thể tiếp tục theo cấu hình phiên.'
+        : currentState === 'Unauthorized'
+          ? 'Cần cấp quyền Bluetooth trong cài đặt hệ điều hành.'
+          : 'Bật Bluetooth để quét hoặc phát tín hiệu BLE.',
       [
         { text: 'Đóng', style: 'cancel' },
         { text: 'Mở cài đặt', onPress: () => void openSettings('bluetooth') },
@@ -308,6 +374,18 @@ export default function ProfileScreen() {
     : wifiConnected
       ? 'Đã kết nối'
       : 'Chưa kết nối';
+  const bluetoothLabel =
+    bluetoothState === 'PoweredOn'
+      ? 'Đã bật'
+      : bluetoothState === 'PoweredOff'
+        ? 'Đang tắt'
+        : bluetoothState === 'Unauthorized'
+          ? 'Chưa cấp quyền'
+          : bluetoothState === 'Unsupported'
+            ? 'Không hỗ trợ'
+            : bluetoothState === 'NativeModuleUnavailable'
+              ? 'Cần cài bản hỗ trợ BLE'
+            : 'Đang kiểm tra';
   const green = '#16834B';
   const amber = '#A56A00';
   const red = '#C2413A';
@@ -417,9 +495,17 @@ export default function ProfileScreen() {
           <StatusRow
             icon="bluetooth"
             label="Bluetooth"
-            value="Kiểm tra trong cài đặt"
-            statusColor={amber}
-            onPress={handleBluetoothPress}
+            value={bluetoothLabel}
+            statusColor={
+              bluetoothState === 'PoweredOn'
+                ? green
+                : bluetoothState === 'PoweredOff' ||
+                    bluetoothState === 'Unknown' ||
+                    bluetoothState === 'NativeModuleUnavailable'
+                  ? amber
+                  : red
+            }
+            onPress={() => void handleBluetoothPress()}
           />
         </View>
 

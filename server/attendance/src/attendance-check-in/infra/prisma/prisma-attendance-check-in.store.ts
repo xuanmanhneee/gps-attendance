@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 
 import { PrismaService } from '../../../common/database/prisma.service';
-import type { AttendanceAttemptResult } from '@prisma/client';
+import type { AttendanceAttemptResult, Prisma } from '@prisma/client';
 import type { AttendanceAttemptInput } from '../../repositories/attendance-check-in-attempt.repository';
 import { IAttendanceCheckInAttemptRepository } from '../../repositories/attendance-check-in-attempt.repository';
 import { IAttendanceCheckInDeviceUsageRepository } from '../../repositories/attendance-check-in-device-usage.repository';
@@ -30,6 +30,9 @@ export class PrismaAttendanceCheckInStore
         distanceToCenter: input.distanceToCenter,
         deviceId: input.deviceId,
         isMockLocation: input.isMockLocation,
+        ...(input.metadata
+          ? { metadata: input.metadata as Prisma.InputJsonValue }
+          : {}),
       },
     });
 

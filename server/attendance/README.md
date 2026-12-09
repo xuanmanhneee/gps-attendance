@@ -110,7 +110,7 @@ Không có HTTP controller riêng; Auth dùng service này.
 | File | Việc |
 |---|---|
 | `users.module.ts` | PrismaUserRepository, UsersService, UserFilterService |
-| `user.controller.ts` | `GET/PATCH /v0/users/me`, `GET /v0/users` và `GET /v0/users/:id` (admin), test-filter endpoint |
+| `user.controller.ts` | `GET/PATCH /v0/users/me`, `POST /v0/users/me/email-change/{request,confirm}` (đổi email hoặc xác minh email hiện tại), `GET /v0/users` và `GET /v0/users/:id` (admin), test-filter endpoint |
 | `users.service.ts` | CRUD đọc user |
 | `user-filter.service.ts` | phân bổ sinh viên theo code/unit/tag criteria; đây là nguồn sự thật về include/exclude semantics |
 | `user.model.ts` | domain User |
@@ -356,10 +356,18 @@ REFRESH_TOKEN_SECRET=<different-random-secret>
 REFRESH_TOKEN_EXPIRES_IN=14d
 REDIS_HOST=127.0.0.1
 REDIS_PORT=6379
+EMAIL_VERIFICATION_SECRET=<different-random-secret-at-least-32-characters>
+EMAIL_SMTP_HOST=<smtp-host>
+EMAIL_SMTP_PORT=587
+EMAIL_SMTP_SECURE=false
+EMAIL_SMTP_USER=<smtp-user>
+EMAIL_SMTP_PASSWORD=<smtp-password>
+EMAIL_FROM=<verified-sender-address>
 SEED_ADMIN_PASSWORD / SEED_LECTURER_PASSWORD
 ```
 
 Không commit giá trị thật. `prisma/seed.ts` chỉ cho phép chạy `NODE_ENV=development`; mật khẩu seed lấy từ `SEED_*_PASSWORD`.
+Đổi email hồ sơ cần gửi mã xác minh qua SMTP; khi chưa cấu hình các biến `EMAIL_*`, API trả lỗi dịch vụ không khả dụng thay vì cập nhật email chưa xác minh. Dùng secret riêng tối thiểu 32 ký tự và truyền thông tin SMTP qua secret manager trong môi trường triển khai.
 
 ---
 

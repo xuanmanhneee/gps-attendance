@@ -1,4 +1,7 @@
 import type {
+  ConfirmMyEmailChangeRequest,
+  MyEmailChangeStatusResponse,
+  RequestMyEmailChangeRequest,
   UpdateMyProfileRequest,
   UserProfileResponse,
 } from '@gps-attendance/shared';
@@ -12,6 +15,26 @@ export const usersApi = {
 
   updateMe(request: UpdateMyProfileRequest) {
     return httpClient.patch<UserProfileResponse>('/v0/users/me', request);
+  },
+
+  requestEmailChange(request: RequestMyEmailChangeRequest) {
+    return httpClient.post<{ message: string }>(
+      '/v0/users/me/email-change/request',
+      request,
+    );
+  },
+
+  getEmailChangeStatus() {
+    return httpClient.getFresh<MyEmailChangeStatusResponse>(
+      '/v0/users/me/email-change/status',
+    );
+  },
+
+  confirmEmailChange(request: ConfirmMyEmailChangeRequest) {
+    return httpClient.post<UserProfileResponse>(
+      '/v0/users/me/email-change/confirm',
+      request,
+    );
   },
 
   /**

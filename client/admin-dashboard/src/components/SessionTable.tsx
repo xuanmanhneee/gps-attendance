@@ -12,6 +12,7 @@ import { EmptyState } from './EmptyState';
 import { toast } from 'react-toastify';
 import { ApiError } from '@gps-attendance/shared';
 import { DataState } from './ui/DataState';
+import { MdAccessTime, MdLocationOn } from 'react-icons/md';
 
 interface SessionTableProps {
   sessions: AttendanceSessionResponse[];
@@ -31,10 +32,17 @@ const statusBadge: Record<SessionStatus, string> = {
 };
 
 const statusLabel: Record<SessionStatus, string> = {
-  open: '🟢 Đang diễn ra',
-  pending: '⏳ Sắp diễn ra',
-  closed: '⚫ Đã kết thúc',
-  cancelled: '⛔ Đã hủy',
+  open: 'Đang diễn ra',
+  pending: 'Sắp diễn ra',
+  closed: 'Đã kết thúc',
+  cancelled: 'Đã hủy',
+};
+
+const statusDot: Record<SessionStatus, string> = {
+  open: 'bg-emerald-500',
+  pending: 'bg-amber-500',
+  closed: 'bg-slate-400',
+  cancelled: 'bg-rose-500',
 };
 
 const formatDateTime = (iso: string) =>
@@ -172,44 +180,50 @@ const SessionTable = ({
       <div className="space-y-6">
         {Object.entries(sessionsByDate).map(([date, dateSessions]) => (
           <section key={date} className="space-y-3">
-            <div className="flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-blue-600"></span>
-              <h2 className="text-sm font-bold tracking-tight text-slate-700">
-                {date}
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-blue-600" />
+                <h2 className="text-base font-semibold tracking-tight text-slate-800">
+                  {date}
+                </h2>
+              </div>
+              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
+                {dateSessions.length} phiên
+              </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {dateSessions.map((session) => (
                 <article
                   key={session.id}
-                  className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4.5 shadow-xs transition hover:shadow-md hover:border-slate-300"
+                  className="flex min-h-44 flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-200 hover:shadow-md"
                 >
                   <div>
                     <div className="mb-3 flex items-start justify-between gap-2">
                       <h3
-                        className="font-bold text-slate-900 text-base line-clamp-1"
+                        className="line-clamp-2 text-base font-semibold text-slate-900"
                         title={session.title}
                       >
                         {session.title}
                       </h3>
 
                       <span
-                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusBadge[session.status]}`}
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${statusBadge[session.status]}`}
                       >
+                        <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${statusDot[session.status]}`} />
                         {statusLabel[session.status]}
                       </span>
                     </div>
 
-                    <div className="space-y-1.5 text-xs text-slate-600">
-                      <p className="flex items-center gap-1.5">
-                        <span className="text-slate-400">🕒</span>
+                    <div className="space-y-2 text-sm text-slate-600">
+                      <p className="flex items-center gap-2">
+                        <MdAccessTime aria-hidden="true" className="shrink-0 text-base text-slate-400" />
                         {formatDateTime(session.openAt)} –{' '}
                         {formatDateTime(session.closeAt)}
                       </p>
 
-                      <p className="flex items-center gap-1.5">
-                        <span className="text-slate-400">📍</span>
+                      <p className="flex items-center gap-2">
+                        <MdLocationOn aria-hidden="true" className="shrink-0 text-base text-slate-400" />
                         Bán kính: <span className="font-semibold text-blue-600">{session.radius}m</span>
                       </p>
                     </div>

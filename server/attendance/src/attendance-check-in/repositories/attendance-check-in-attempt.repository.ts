@@ -11,6 +11,7 @@ export interface AttendanceAttemptInput {
   isMockLocation: boolean;
   platform?: string;
   model?: string | null;
+  metadata?: Record<string, unknown>;
 }
 
 export interface IAttendanceCheckInAttemptRepository {

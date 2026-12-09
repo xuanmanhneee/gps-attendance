@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 
 import type {
+  ConfirmMyEmailChangeRequest,
   LoginRequest,
+  RequestMyEmailChangeRequest,
   UpdateMyProfileRequest,
 } from '@gps-attendance/shared';
 
@@ -108,6 +110,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setUser(updatedUser);
   };
 
+  const requestEmailChange = async (request: RequestMyEmailChangeRequest) => {
+    await usersApi.requestEmailChange(request);
+  };
+
+  const getEmailChangeStatus = async () => usersApi.getEmailChangeStatus();
+
+  const confirmEmailChange = async (request: ConfirmMyEmailChangeRequest) => {
+    const updatedUser = await usersApi.confirmEmailChange(request);
+    clearGetCache();
+    setUser(updatedUser);
+  };
+
   const logout = async () => {
     const accessToken = tokenService.get();
     const refreshToken = tokenService.getRefresh();
@@ -130,7 +144,17 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   return (
     <AuthContext.Provider
-      value={{ user, isLoading, login, googleLogin, updateProfile, logout }}
+      value={{
+        user,
+        isLoading,
+        login,
+        googleLogin,
+        updateProfile,
+        requestEmailChange,
+        getEmailChangeStatus,
+        confirmEmailChange,
+        logout,
+      }}
     >
       {children}
     </AuthContext.Provider>

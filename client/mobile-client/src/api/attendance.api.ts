@@ -12,6 +12,7 @@ import type {
   StudentAttendanceHistoryItemDto,
   StudentAttendanceSummary,
   AttendanceHistoryEventDto,
+  BleBeaconToken,
 } from '@gps-attendance/shared';
 
 export type AttendanceHistoryItem = StudentAttendanceHistoryItemDto;
@@ -52,6 +53,25 @@ export const AttendanceAPI = {
   ): Promise<ApiResponse<AttendanceSession>> {
     return http.get<ApiResponse<AttendanceSession>>(
       `/v0/attendance-sessions/${sessionId}/detail`,
+      token,
+    );
+  },
+
+  async getCreatedSessions(
+    token: string,
+  ): Promise<ApiResponse<AttendanceSession[]>> {
+    return http.get<ApiResponse<AttendanceSession[]>>(
+      '/v0/attendance-sessions/created-by-me',
+      token,
+    );
+  },
+
+  async getBleBeaconToken(
+    sessionId: number,
+    token: string,
+  ): Promise<ApiResponse<BleBeaconToken>> {
+    return http.get<ApiResponse<BleBeaconToken>>(
+      `/v0/attendance-sessions/${sessionId}/ble-beacon-token`,
       token,
     );
   },

@@ -96,6 +96,14 @@ describe('RedisAttendanceCheckInStore', () => {
         isMockLocation: false,
         platform: 'android',
         model: 'Pixel',
+        metadata: {
+          ble: {
+            status: 'PASS',
+            rssi: -68,
+            expectedFloor: 3,
+            detectedFloor: 3,
+          },
+        },
       },
       createdAt: '2026-11-08T19:00:00.000Z',
       result: 'APPROVED',
@@ -157,6 +165,14 @@ describe('RedisAttendanceCheckInStore', () => {
             userId: 24,
             result: 'APPROVED',
             reasons: [],
+            metadata: {
+              ble: {
+                status: 'PASS',
+                rssi: -68,
+                expectedFloor: 3,
+                detectedFloor: 3,
+              },
+            },
           }),
         ],
         skipDuplicates: true,
@@ -175,7 +191,18 @@ describe('RedisAttendanceCheckInStore', () => {
     );
     expect(prisma.attendanceHistoryEvent.createMany).toHaveBeenCalled();
     expect(prisma.deviceIntegrityCheck.createMany).toHaveBeenCalled();
-    expect(prisma.auditLog.createMany).toHaveBeenCalled();
+    expect(prisma.auditLog.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.arrayContaining([
+          expect.objectContaining({
+            action: 'CHECK_IN_RESULT',
+            metadata: expect.objectContaining({
+              metadata: queuedAttempt.input.metadata,
+            }),
+          }),
+        ]),
+      }),
+    );
 
     const redisScripts = redis.eval.mock.calls.map(([script]) => script);
     const acknowledgeIndex = redisScripts.findIndex((script) =>

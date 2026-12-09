@@ -60,7 +60,8 @@ Root `_layout.tsx`: `AuthProvider`, theme dark/light, Stack (`index`, `login`, `
 | File | Route | Việc |
 |---|---|---|
 | `index.tsx` | `/` | Redirect: signed in → `/(tabs)`, chưa → `/login`. Phần template Expo phía trên file đã comment. |
-| `login.tsx` | `/login` | Form MSSV/mật khẩu, logo DLU, campus footer. Không chọn giảng viên sẽ gọi `user/auth/login`; chọn giảng viên sẽ gọi `admin/auth/login`. |
+| `login.tsx` | `/login` | Form MSSV/mật khẩu, logo DLU, campus footer. Không chọn giảng viên sẽ gọi `user/auth/login`; chọn giảng viên sẽ gọi `admin/auth/login`. Liên kết “Quên mật khẩu?” mở màn hình đặt lại mật khẩu. |
+| `forgot-password.tsx` | `/forgot-password` | Yêu cầu OTP qua email, xác nhận mã 6 số và cập nhật mật khẩu mới; gửi lại sau 60 giây. |
 | `(tabs)/_layout.tsx` | tabs | Điểm danh, Lịch học, Lịch sử, Thông tin |
 | `(tabs)/index.tsx` | tab điểm danh | Tải phiên của sinh viên, vị trí/GPS và gửi check-in |
 | `(tabs)/schedule.tsx` | tab lịch học | Danh sách phiên/lịch học liên quan đến sinh viên |
@@ -90,10 +91,12 @@ Root `_layout.tsx`: `AuthProvider`, theme dark/light, Stack (`index`, `login`, `
 | Hàm | HTTP |
 |---|---|
 | `login` | `POST /v0/user/auth/login`; nếu chọn đăng nhập giảng viên thì `POST /v0/admin/auth/login` |
+| `requestPasswordReset` | `POST /v0/auth/forgot-password/request` |
+| `confirmPasswordReset` | `POST /v0/auth/forgot-password/confirm` |
 | `refreshToken` | `POST /v0/user/auth/refresh` với `refreshToken` trong body |
 | `logout` | `POST /v0/user/auth/logout` |
 
-`api/user.api.ts` gọi `GET/PATCH /v0/users/me` để đọc/cập nhật hồ sơ.
+`api/user.api.ts` gọi `GET/PATCH /v0/users/me` để đọc/cập nhật hồ sơ. Chạm vào dòng Email trong `/profile/details` để xem trạng thái và mở quy trình đổi email hoặc xác minh lại email hiện tại; ứng dụng dùng `POST /v0/users/me/email-change/request`, `GET /v0/users/me/email-change/status` và `POST /v0/users/me/email-change/confirm`. Email chỉ được lưu/đánh dấu xác minh sau khi mã hợp lệ.
 
 ### `services/token-storage.ts`
 

@@ -1,5 +1,6 @@
 import { SessionStatus } from '@gps-attendance/shared';
 import type { UserFilterCriteria } from '@gps-attendance/shared';
+import type { BleVerificationMode } from '@gps-attendance/shared';
 
 export interface AttendanceSession {
   id: number;
@@ -18,6 +19,8 @@ export interface AttendanceSession {
   timetableSlotId?: number | null;
   courseSectionId?: number | null;
   locationSource?: 'MANUAL' | 'BUILDING_REGISTRY';
+  bleVerificationMode?: BleVerificationMode;
+  bleRssiThreshold?: number;
   geofence?: {
     latitude: number;
     longitude: number;
@@ -50,6 +53,8 @@ export interface CreateAttendanceSessionRecord {
   timetableSlotId?: number | null;
   courseSectionId?: number | null;
   locationSource?: 'MANUAL' | 'BUILDING_REGISTRY';
+  bleVerificationMode?: BleVerificationMode;
+  bleRssiThreshold?: number;
   openAt: Date;
   closeAt: Date;
   createdBy: number;
