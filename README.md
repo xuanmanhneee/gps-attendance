@@ -1639,8 +1639,59 @@ Kiểm thử thủ công nhằm xác nhận hành vi nghiệp vụ và quyết �
 | TC-14 | Đăng nhập Google              | Dùng ID token có email xác thực khớp một account; thử email không duy nhất hoặc role sai              | Account duy nhất được liên kết subject và nhận token; trường hợp mơ hồ/không đủ quyền bị từ chối     | Unit test kiểm tra liên kết account và email trùng; OAuth thiết bị thật chưa nghiệm thu | Cần test OAuth staging                  |
 | TC-15 | Quên/đặt lại mật khẩu     | Nhập email đã xác minh, nhận OTP, thử mã sai/sai quá số lần, xác nhận mã đúng và đăng nhập lại  | Request trả response chung; OTP đúng cập nhật password, revoke refresh; OTP sai/hết hạn không đổi mật khẩu | Service/controller/mobile đã triển khai; unit test 21/21 trong nhóm auth/reset đạt | Cần SMTP staging, account thật và smoke test Expo/native |
 | TC-16 | BLE theo tầng và fallback GPS/QR | Cấu hình session `OPTIONAL`/`REQUIRED`; thử beacon đúng/sai session, tầng, token, RSSI; thử BLE thiếu, GPS boundary/outside/mock và QR | Token/tầng/RSSI hợp lệ pass; OPTIONAL giữ fallback GPS; REQUIRED chuyển nhánh đủ điều kiện sang REVIEW; không để BLE override mock hoặc biến outside thành VALID | Backend unit tests cover token/policy; BLE evidence lưu trong attempt metadata và Dashboard có phần tóm tắt RSSI/tầng/reason | Unit test pass; chưa compile native/test radio Android/iOS thật; Expo Go không hỗ trợ custom module |
+| TC-17 | Vùng ranh giới geofence và sai số GPS | Đặt thiết bị lần lượt tại tâm, gần ranh giới bên trong, ngay ranh giới, gần ranh giới bên ngoài và xa hơn bán kính; ghi khoảng cách, sai số GPS, timestamp, tín hiệu BLE/QR và kết quả attestation | INSIDE chỉ khi toàn vùng sai số nằm trong bán kính; OUTSIDE khi biên gần nhất vẫn ngoài bán kính; UNCERTAIN chuyển REVIEW/REJECTED theo policy và không suy diễn thành VALID chỉ vì khoảng cách hiển thị nhỏ hơn bán kính | Quy tắc `INSIDE/OUTSIDE/UNCERTAIN` có unit test; cần lưu bằng chứng thực địa theo từng thiết bị và build | Cần kiểm thử thiết bị thật, đối chiếu giảng viên và nghiệm thu policy |
 
 Kết quả thực tế trong bảng được phân biệt từ tính năng hiện có và kiểm chứng thật. Các dòng attestation/GPS cần được đánh lại trên thiết bị Android/iOS staging trước khi ký nghiệm thu production.
+
+##### 5.1.3.1. Quy trình kiểm thử GPS ở ranh giới
+
+Bài kiểm thử này dành cho tình huống thực địa phổ biến: khoảng cách đến tâm geofence và sai số GPS có cùng độ lớn, ví dụ thiết bị cách tâm 11 m, bán kính 11 m và sai số GPS ±11 m. Kết quả không được kết luận chỉ từ số khoảng cách hiển thị trên bản đồ.
+
+**Chuẩn bị:**
+
+- Tạo một phiên test riêng, không dùng dữ liệu/lớp học thật.
+- Ghi rõ tọa độ tâm phiên, bán kính `r`, ngưỡng `gpsAccuracyThreshold`, chế độ BLE/QR và thời gian mở/đóng.
+- Cắm nguồn thiết bị, bật dịch vụ vị trí chính xác cao, cấp quyền Location/Camera khi cần và kiểm tra không bật ứng dụng Fake GPS.
+- Chuẩn bị Android/iOS thật để kiểm tra Play Integrity/App Attest; ghi model thiết bị, phiên bản OS/app và thời điểm kiểm thử.
+- Xác định trước năm vị trí theo khoảng cách đo bằng Google Maps hoặc mốc thực địa: tâm, bên trong, ranh giới, bên ngoài và xa ngoài.
+
+**Các bước thực hiện:**
+
+| Bước | Thao tác | Dữ liệu phải lưu |
+|---|---|---|
+| 1 | Đứng tại tâm; chờ GPS ổn định; lấy ít nhất 5 mẫu, mỗi mẫu cách nhau 10 giây | Kinh độ, vĩ độ, `accuracy`, timestamp, khoảng cách `d`, kết quả `VALID/REVIEW/REJECTED` |
+| 2 | Di chuyển vào phía trong ranh giới nhưng không chạm biên | Đánh dấu mốc thực địa; xác nhận có bao nhiêu mẫu trả `INSIDE` |
+| 3 | Di chuyển gần ranh giới; lặp 5 lần và lấy giá trị GPS mới mỗi lượt | Đối chiếu `d + accuracy <= r`, `d - accuracy > r` và các trường hợp `UNCERTAIN` |
+| 4 | Di chuyển ra vùng ngoài 5–10 m | Xác nhận không được nâng thành `VALID` chỉ vì BLE/QR pass khi đang mock hoặc ngoài geofence |
+| 5 | Tăng Accuracy bằng cách đổi vị trí môi trường: ngoài trời thoáng, trong nhà hoặc khu che sóng | Ghi sai số GPS thực tế, tình trạng Wi-Fi/4G và thay đổi trạng thái |
+| 6 | Kiểm tra từng tín hiệu bổ sung | BLE đúng/sai tầng/token, QR động hợp lệ/hết hạn và kết quả anchor giảng viên |
+| 7 | Kiểm tra attestation và trust | Thiết bị chưa xác minh, thiết bị bị block, trusted waiver và kết quả Android/iOS thực |
+
+**Cách phân loại kết quả đúng:**
+
+| Trạng thái GPS | Điều kiện | Kết quả mong đợi |
+|---|---|---|
+| `INSIDE` | `d + accuracy <= r` | Có thể tiếp tục sang policy; vẫn yêu cầu attestation/trust và các điều kiện cứng khác |
+| `OUTSIDE` | `d - accuracy > r` | `REJECTED`, `OUT_OF_RANGE`; BLE không được dùng để làm mock/outside thành `VALID` |
+| `UNCERTAIN` | Vùng sai số cắt qua ranh giới | `REVIEW` hoặc `REJECTED` theo Dual-Anchor, sai số, BLE/QR và device integrity |
+
+**Câu lệnh PASS/FAIL cho TC-17:**
+
+- PASS khi tất cả kết quả backend khớp công thức phân loại; mobile hiển thị rõ “chắc chắn trong vùng”, “gần ranh giới/cần xem xét” hoặc “chắc chắn ngoài vùng”; không tự động gộp thành “Trong phạm vi” chỉ dựa trên một tọa độ.
+- PASS khi `UNCERTAIN` không bị ghi thành `VALID` nếu thiếu attestation/trust hợp lệ hoặc thiếu tín hiệu hỗ trợ.
+- PASS khi mock location luôn giữ `REJECTED`, `MOCK_LOCATION`; device block giữ `DEVICE_BLOCKED`; duplicate device giữ `DUPLICATE_DEVICE`.
+- PASS khi việc Admin miễn attestation ghi đồng thời `DEVICE_ATTESTATION_FAILED` và `DEVICE_ATTESTATION_WAIVED_BY_ADMIN`, nhưng không che mất lỗi GPS hoặc vị trí ngoài geofence.
+- FAIL khi cùng một khoảng cách/sai số cho hai kết quả khác nhau dù build/config giống nhau, khi app hiển thị trong phạm vi trong khi server từ chối, hoặc khi QR/BLE nâng ngoài geofence/mock thành `VALID`.
+- Không PASS bài kiểm thử này nếu chỉ có Expo Go/demo attestation hoặc kết quả mô phỏng; attestation Android/iOS cần thiết bị thật và build native staging tương ứng.
+
+**Bằng chứng nghiệm thu tối thiểu:**
+
+- Ảnh màn hình mobile/admin tại từng mốc.
+- Bảng tọa độ, khoảng cách, Accuracy và kết quả server.
+- Request ID, thời điểm gửi, verdict attestation và trạng thái thiết bị.
+- Lý do API/reason, kết quả REVIEW/VALID/REJECTED và record sau phiên.
+- Git commit/build number, model thiết bị, OS, môi trường staging và người thực hiện.
+- Không lưu QR token, Play Integrity raw token, App Attest assertion/private key hoặc secret trong báo cáo.
 
 ### 5.2. Benchmark k6 và phân tích năng lực hệ thống
 

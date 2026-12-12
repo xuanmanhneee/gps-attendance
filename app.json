@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "extra": {
+      "eas": {
+        "projectId": "587cbd0d-df91-4a3b-8bfe-9bfac24468c1"
+      }
+    },
+    "android": {
+      "package": "com.bee_max_05.gpsattendance"
+    }
+  }
+}

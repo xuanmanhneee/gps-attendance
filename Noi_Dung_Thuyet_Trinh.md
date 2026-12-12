@@ -10,6 +10,212 @@
 
 ---
 
+# Lời thuyết trình đề xuất — 15 phút
+
+Phần này là kịch bản dùng trực tiếp, với mỗi slide khoảng 35–45 giây. Khi nói, người thuyết trình có thể thay các câu con bằng thao tác demo nhưng cần giữ nguyên ba mối kết luận: đã triển khai gì, đã kiểm thử gì và chưa nghiệm thu gì.
+
+## Slide 1 — Trang bìa
+
+“Xin kính chào quý thầy cô và hội đồng. Nhóm em xin trình bày đồ án: **Hệ thống điểm danh thông minh định vị GPS và chống gian lận đa tầng**.
+
+Đề tài được thực hiện bởi ba thành viên: Phạm Nguyễn Ngọc Phước, Phan Lê Xuân Mạnh và Mai Quý Phước. Mục tiêu của đồ án không chỉ là ghi nhận sinh viên có mặt, mà còn kiểm tra nơi điểm danh, thời gian điểm danh, thiết bị và lịch sử xử lý để giảm các trường hợp điểm danh hộ hoặc giả lập vị trí.”
+
+## Slide 2 — Bài toán thực tiễn và mục tiêu
+
+“Điểm danh truyền thống gặp nhiều hạn chế. Điểm danh bằng giấy tốn thời gian và khó truy vết; QR tĩnh có thể chụp hoặc chia sẻ; GPS đơn lẻ có thể bị Fake GPS hoặc bị sai do môi trường trong nhà.
+
+Ngoài ra, khi nhiều sinh viên check-in cùng lúc đầu buổi học, ghi trực tiếp từng giao dịch xuống cơ sở dữ liệu có thể tạo áp lực lock và tăng độ trễ.
+
+Đồ án đặt ba mục tiêu: xác thực nhiều tín hiệu, tiếp nhận tải đột biến có kiểm soát và lưu trữ dữ liệu để giảng viên hoặc quản trị viên có thể đối soát. Giải pháp kết hợp Mobile, Admin Dashboard, Backend, Redis và PostgreSQL.”
+
+## Slide 3 — Định vị Haversine
+
+“Ở backend, hệ thống không dựa hoàn toàn vào kết quả `inside` do mobile tự trả về. Server lấy kinh độ, vĩ độ và độ chính xác GPS, sau đó tính khoảng cách từ thiết bị đến tâm geofence bằng công thức Haversine.
+
+Gọi d là khoảng cách đo được, a là sai số GPS và r là bán kính phiên. Nếu d cộng a không vượt quá r, vị trí được phân loại `INSIDE`. Nếu d trừ a đã vượt r, nghĩa là vị trí vẫn ngoài ngay cả khi tính sai số theo hướng có lợi nhất, hệ thống phân loại `OUTSIDE` và từ chối.
+
+Nếu vùng sai số cắt qua ranh giới, hệ thống phân loại `UNCERTAIN`, không kết luận quá sớm. Vị trí cũ hoặc lệch đồng hồ quá giới hạn cũng không được chấp nhận.”
+
+## Slide 4 — Neo kép và BLE theo tầng
+
+“Với trường hợp GPS ở ranh giới, hệ thống cung cấp hai bằng chứng bổ sung. Thứ nhất là neo kép: giảng viên xác minh vị trí thực tế của lớp, sau đó backend so sánh vị trí sinh viên với neo đó.
+
+Thứ hai là BLE. Beacon được phát theo tầng, chứa định danh phiên, tầng và token xoay vòng. Sinh viên quét đồng thời GPS và BLE; backend kiểm tra lại session, tầng, token và RSSI. QR động 30 giây được giữ làm phương án dự phòng trong giảng đường.
+
+Cần lưu ý rằng BLE RSSI chịu ảnh hưởng bởi tường, vật liệu, nhiễu và thiết bị; nó là tín hiệu hỗ trợ, chưa phải bằng chứng tuyệt đối. Nhóm chưa có kết quả đo nhận diện tầng bằng thiết bị thật nên không khẳng định tỷ lệ chính xác 98% hoặc 100%.”
+
+## Slide 5 — Chứng thực phần cứng
+
+“Chứng thực thiết bị được thực hiện bằng Play Integrity trên Android và App Attest trên iOS.
+
+Backend cấp nonce gắn với người dùng, phiên và thiết bị. Challenge này có thời gian sống ngắn và chỉ được tiêu thụ một lần. Client tạo attestation dựa trên nonce, rồi server mới xác minh bằng chứng nhận được.
+
+Với iOS, bộ đếm assertion phải tăng đơn điệu để phát hiện replay. Trạng thái thiết bị trong Redis hoặc PostgreSQL cũng giúp phát hiện hai tài khoản dùng chung một thiết bị trong cùng phiên.
+
+Attestation chỉ xác minh tính toàn vẹn của môi trường ứng dụng hoặc thiết bị; nó không tự chứng minh người dùng đang đứng tại tọa độ nào. Hệ thống vì vậy kết hợp attestation với GPS, thời gian, mock-location và device usage.”
+
+## Slide 6 — Phiên đăng nhập và bảo mật tài khoản
+
+“Trong hệ thống, `Account` đại diện cho thông tin đăng nhập, còn `User` đại diện cho danh tính học vụ. JWT access token mang `User.id`, không dùng `Account.id` cho truy vấn nghiệp vụ.
+
+Refresh token được lưu dưới dạng hash cùng JTI và family ID. Khi refresh, server tạo mã mới và thu hồi mã cũ. Nếu phát hiện mã cũ được dùng lại trong cùng family, toàn bộ family có thể bị thu hồi.
+
+Hệ thống cũng hỗ trợ bcrypt, Google OAuth và OTP email quên mật khẩu. OTP là mã sáu số, thời hạn 300 giây và khóa sau năm lần nhập sai.”
+
+## Slide 7 — Hạ tầng chịu tải và xử lý bất đồng bộ
+
+“Slide này cần tách hai luồng dữ liệu. Thứ nhất là luồng attempt: yêu cầu check-in được ghi tạm trong Redis, xử lý verdict, sau đó Worker ghi lịch sử và bằng chứng xuống PostgreSQL.
+
+Thứ hai là trạng thái live của phiên: roster và trạng thái present/absent được giữ trong attendance buffer để dashboard đọc nhanh. Sau khi phiên đóng và kết thúc cửa sổ REVIEW, hệ thống mới flush buffer và chốt dữ liệu cuối.
+
+Vì vậy, Redis không phải nguồn dữ liệu lâu dài. PostgreSQL vẫn là nguồn bền vững; Redis giữ trạng thái nóng, queue và cache để giảm tải đồng bộ.
+
+Backpressure sẽ trả HTTP 503 khi attempt backlog vượt 2.000. Đây là cơ chế bảo vệ hệ thống, không phải cam kết tất cả request luôn được xử lý.”
+
+## Slide 8 — Công nghệ sử dụng
+
+“Backend sử dụng NestJS 11, Fastify và Prisma 7. PostgreSQL lưu dữ liệu quan hệ; Redis xử lý queue, Lua, cache và lease. Mobile dùng React Native với Expo; Dashboard dùng React và Vite.
+
+Các gói dùng chung được đặt trong `@gps-attendance/shared`, gồm DTO, kiểu dữ liệu và error code. Nhờ đó, Mobile, Dashboard và Backend sử dụng cùng hợp đồng dữ liệu.
+
+Prometheus thu metric, Grafana hiển thị queue và latency, k6 tạo tải; GitHub Actions kiểm tra build, test và Docker image.”
+
+## Slide 9 — Yêu cầu chức năng và phi chức năng
+
+“Yêu cầu chức năng được chia theo tác nhân. Participant dùng mobile để xem phiên và check-in; Organizer quản lý phiên và thẩm định REVIEW; Admin quản lý dữ liệu nền; Integration Client đồng bộ qua API.
+
+Yêu cầu phi chức năng bao gồm latency, throughput, toàn vẹn dữ liệu, bảo mật và khả năng quan sát. P95 nhỏ hơn 250 ms là ngưỡng trong một số benchmark nội bộ, không phải SLA production.
+
+Trong cấu hình laptop, nhóm tham chiếu dải vận hành 80–100 request mỗi giây. Mức 150 hoặc 250 request mỗi giây là benchmark local hoặc mô phỏng, không được hiểu là năng lực đã nghiệm thu cho production.”
+
+## Slide 10 — RBAC và Use Case tổng quát
+
+“Luồng bắt đầu khi Admin chuẩn bị Campus, Building, Room, lớp học phần, roster và lịch. Organizer chọn lớp và tạo phiên, hệ thống lấy tọa độ và bán kính từ Location Registry.
+
+Khi phiên mở, Participant gửi GPS, timestamp, thiết bị, integrity và bằng chứng BLE hoặc QR. Backend kiểm tra phiên, thời gian, roster, số lần thử, trùng thiết bị, mock-location, attestation và geofence.
+
+Kết quả hợp lệ thành VALID, kết quả chưa đủ bằng chứng thành REVIEW, còn trường hợp vi phạm cứng bị REJECTED. Organizer xử lý REVIEW hoặc sửa trạng thái có lý do. Sau cửa sổ xem xét, worker hoặc scheduler flush dữ liệu và finalize phiên.”
+
+## Slide 11 — Kiến trúc 4 khối
+
+“Kiến trúc gồm bốn khối. Khối thứ nhất là client: Mobile, Admin Dashboard và hệ thống tích hợp.
+
+Khối thứ hai là API: controller, guard, validation và policy. Khối thứ ba là Worker, Scheduler và Webhook. Khối thứ tư là dữ liệu: Redis, PostgreSQL và công cụ quan sát.
+
+Mobile và Dashboard không truy cập trực tiếp Redis hoặc PostgreSQL. Backend là ranh giới tin cậy; mọi request vẫn phải qua authorization và validation dù giao diện đã ẩn chức năng.”
+
+## Slide 12 — Luồng nóng Redis Lua
+
+“Khi request đến, BackpressureGuard kiểm tra attempt backlog trước. Nếu backlog vượt giới hạn, API trả 503 và hướng dẫn retry sau năm giây.
+
+Sau đó, API đọc session, roster và trạng thái thiết bị, tạo attempt pending, kiểm tra GPS, timestamp, mock-location, BLE, QR và attestation.
+
+Lua script cập nhật attendance buffer và claim device theo thao tác nguyên tử trong Redis. Worker sau đó lấy tối đa 250 attempt theo từng shard và ghi history, integrity và dữ liệu khác xuống PostgreSQL.
+
+Vì Redis và PostgreSQL là hai hệ thống riêng, luồng này không đảm bảo exactly-once một cách tự động. Hệ thống dùng idempotency key, unique constraint và acknowledgement sau khi persist thành công.”
+
+## Slide 13 — Pool, Sharding và Sentinel
+
+“Cấu hình pool của API và Worker được đặt riêng để tổng kết nối không vượt giới hạn PostgreSQL. API dùng 2 connection pool trong benchmark, Worker dùng 3.
+
+Worker sharding chia attempt theo `sessionId mod shard count`. Mỗi shard dùng lease để tránh hai process xử lý cùng partition.
+
+Redis Sentinel hỗ trợ phát hiện master và failover, nhưng không thay Redis Cluster và không bảo đảm dữ liệu không mất. Kiến trúc hiện benchmark dùng Redis Standalone; Sentinel vẫn chưa được nghiệm thu failover production.”
+
+## Slide 14 — Bộ máy chấm điểm rủi ro
+
+“Quyết định không dựa vào một điểm duy nhất. Policy hiện tại có ba trọng số: 40 điểm cho vị trí trong bán kính, 25 điểm cho không mock-location và 35 điểm cho toàn vẹn thiết bị.
+
+Điểm từ 80 trở lên có thể thành VALID, từ 60 đến dưới 80 thành REVIEW, và dưới 60 thành REJECTED. Tuy nhiên mock-location và ngoài geofence là luật cứng, nên không được điểm cao cứu.
+
+Ngưỡng này là chính sách nghiệp vụ, không phải xác suất gian lận đã được mô hình hóa. Hệ thống chưa dùng AI hoặc machine learning để tự hiệu chỉnh các ngưỡng này.”
+
+## Slide 15 — Kiến trúc dữ liệu tổng thể
+
+“PostgreSQL được chia theo các miền: danh tính, tổ chức, học vụ, địa điểm, phiên điểm danh, thiết bị, thông báo, tích hợp và audit.
+
+Nguồn dữ liệu bền vững gồm bảng session, record, attempt, history và integrity check. Schema hiện có khoảng 27 model Prisma, ngoài thêm migration cho session QR challenge.
+
+Redis là lớp nóng: buffer, queue, cache và lease. Hai lớp dữ liệu tách nhau, nhưng hệ thống luôn đối chiếu và flush để Redis hội tụ về PostgreSQL.”
+
+## Slide 16 — ERD cốt lõi điểm danh
+
+“Chuỗi dữ liệu học vụ bắt đầu từ Course, tiếp tục qua CourseSection, TimetableSlot và Room, rồi tạo AttendanceSession.
+
+Một người trong một phiên chỉ có một AttendanceRecord qua unique sessionId và userId. Các lần gửi lại được lưu riêng trong AttendanceAttempt.
+
+HistoryEvent lưu timeline thay đổi; AuditLog lưu người thực hiện thao tác quản trị; RegisteredDevice lưu thiết bị đã đăng ký; và DeviceIntegrityCheck lưu kết quả attestation.
+
+Nhờ phân tách như vậy, hệ thống vừa biết trạng thái hiện tại, vừa truy được vì sao trạng thái đó thay đổi.”
+
+## Slide 17 — Redis và chốt phiên 2 pha
+
+“Trước khi session được chốt, Redis giữ attendance buffer. Khi hết giờ đóng và cửa sổ review, Scheduler đặt cờ flushing và lấy snapshot của buffer.
+
+Worker hoặc job flush ghi từng lô 100 record xuống PostgreSQL. Khi batch cuối thành công, hệ thống ghi finalizedAt và tạo webhook outbox nếu cần. Chỉ sau đó Redis mới dọn buffer và cờ flushing.
+
+Nếu PostgreSQL lỗi, dữ liệu không bị xóa khỏi Redis. Reconciler quét mỗi 60 giây để tìm phiên quá hạn chưa finalize và thử lại.
+
+Đây là cơ chế two-phase ở cấp nghiệp vụ chứ không phải distributed transaction hoàn chỉnh giữa Redis và PostgreSQL.”
+
+## Slide 18 — Mobile và Shared package
+
+“Mobile thu thập vị trí, độ chính xác, timestamp, trạng thái mock, BLE evidence và attestation. Mobile không quyết định điểm danh cuối.
+
+Shared package cung cấp DTO và response contract cho cả Mobile, Dashboard và Backend. Fetch client hỗ trợ Bearer token, refresh 401 và ETag để giảm payload.
+
+BLE native module không tồn tại trong Expo Go; cần development hoặc release build để kiểm thử BLE thật. Bản đồ Leaflet chỉ là lớp hiển thị; kết luận trong phạm vi vẫn do backend quyết định.”
+
+## Slide 19 — Cổng quản trị Web
+
+“Admin Dashboard quản lý Location Registry, class, roster và thiết bị. Room được gắn Building và tầng để beacon có ngữ cảnh phù hợp.
+
+Giảng viên hoặc Organizer theo dõi live attendance, xem các trường hợp REVIEW, duyệt hoặc từ chối và xem Audit Timeline.
+
+Roster có thể import từ Excel hoặc CSV. UI có kiểm tra trước, nhưng backend vẫn là nơi xác nhận quyền, dữ liệu trùng và transaction đầy đủ.”
+
+## Slide 20 — Giám sát và DevOps
+
+“Prometheus scrape metric theo từng API và Worker. Grafana hiển thị queue backlog, batch flush, HTTP latency, outcome và event-loop.
+
+GitHub Actions chạy unit test, typecheck, build Dashboard/Mobile và build Docker image. Backup PostgreSQL dùng pg_dump theo custom format; script verify restore vào database tạm.
+
+CI/CD chỉ chứng minh revision và build pipeline. Nó không thay cho kiểm thử attestation thật, BLE radio, Redis failover hoặc staging SMTP.”
+
+## Slide 21 — Kiểm thử tự động và nghiệp vụ
+
+“Nhóm đã chạy unit test cho validation, policy, auth, Redis và worker. E2E kiểm tra API cùng database test, còn Dashboard có test riêng.
+
+Con số đã ghi nhận là 267 backend test pass, 20 E2E pass ở lần xác nhận trước, và 128 Dashboard test pass. Mobile đã pass TypeScript typecheck.
+
+Các con số này là snapshot của revision đã chạy. Khi release revision mới, cần chạy lại CI thay vì tự động kết luận mới nhất cũng đạt.”
+
+## Slide 22 — K6 và soak 30 phút
+
+“Các benchmark gồm 150, 175, 200 và 250 request mỗi giây là lượt local Docker Desktop. Một số lượt HTTP có P95 dưới ngưỡng 250 ms, nhưng không phải mọi benchmark đều ổn định.
+
+Laptop soak đã chạy 100 request mỗi giây trong 30 phút. Lượt này có HTTP 0 lỗi và queue drain tốt, nhưng gate chính thức vẫn FAIL vì verifier timeout trước khi flush hoàn tất.
+
+Recheck sau đó cho thấy đủ 180.100 attendance record và không duplicate. Tuy nhiên recheck muộn không thay gate FAIL ban đầu. Kết luận đúng là phần HTTP/local path hoạt động, còn bài soak end-to-end chưa đạt nghiệm thu.”
+
+## Slide 23 — Burst, mạng mô phỏng và phục hồi
+
+“Bài burst mô phỏng nhiều request đến gần như đồng thời. Ở một fixture 1.200 VU, hệ thống chấp nhận 1.200 check-in và 240 poll request, không có HTTP error.
+
+P95 handler là khoảng 230 ms, nhưng P95 end-to-end là 4,01 giây. Khoảng chênh lệch này gồm proxy, network, queue và thời gian client nhìn thấy response.
+
+Mạng mô phỏng RTT khoảng 100 ms cho P95 gần 118 ms ở mức tải cao. Redis restart trong fixture cho thấy dữ liệu buffer phục hồi. Tuy nhiên đây chưa phải chứng minh Redis Sentinel failover production hoặc zero data loss.”
+
+## Slide 24 — Tổng kết và hướng phát triển
+
+“Kết luận của đồ án là hệ thống đã hoàn thiện phần lớn implementation: Mobile, Dashboard, Backend, Redis hot path, Worker, PostgreSQL và monitoring.
+
+Điểm mạnh nhất là kiến trúc tách luồng request nhanh khỏi ghi bền vững và có backpressure khi tải quá cao. Tuy nhiên đồ án chưa mở pilot production.
+
+Các công việc còn lại là chạy benchmark Linux-native với load generator độc lập, nghiệm thu Play Integrity và App Attest bằng thiết bị thật, test BLE theo tầng, SMTP staging và Redis Sentinel failover.
+
+Sau các bài nghiệm thu đó, nhóm mới có thể chốt cấu hình pilot và đánh giá đúng khả năng chịu tải end-to-end.”
+
 ## Slide 1 — Trang bìa
 
 ### HỆ THỐNG ĐIỂM DANH THÔNG MINH ĐỊNH VỊ GPS VÀ CHỐNG GIAN LẬN ĐA TẦNG
@@ -179,45 +385,47 @@ stateDiagram-v2
 
 ### Nội dung cần nói
 
-- Nginx phân phối request đến 3 API replicas. API xác thực JWT và policy check-in, sau đó ghi attempt/trạng thái live vào Redis; PostgreSQL không phải nhận cả chuỗi ghi đồng bộ trước khi API trả phản hồi.
-- Redis là lớp tiếp nhận nóng, không thay PostgreSQL: attempt queue giữ từng lượt gửi; attendance buffer giữ trạng thái tổng hợp theo session/user. Một Worker xử lý queue trên 2 shard rồi ghi dữ liệu bền vững vào PostgreSQL.
-- Cấu hình đã chọn là pool API/Worker `2/3`, batch attempt `250`, roster/buffer initialization `500`, final attendance flush `100`; đây là ba batch cho ba công đoạn riêng.
-- Backpressure đọc backlog đã cache 500 ms; khi queue lớn hơn `2.000`, check-in bị từ chối bằng HTTP 503 và `Retry-After: 5` để Worker có thời gian drain.
-- Khi finalize, hệ thống đóng băng buffer, bulk upsert attendance và chỉ dọn buffer sau DB commit. Reconciler quét session cần phục hồi khoảng mỗi 60 giây.
+- Có hai đường dữ liệu cần phân biệt. Đường thứ nhất là **attempt**: mỗi lượt gửi được lưu tạm trong Redis, hoàn tất verdict rồi vào hàng đợi để worker ghi lịch sử, bằng chứng và thiết bị xuống PostgreSQL. Đường thứ hai là **trạng thái điểm danh live**: roster và trạng thái `present/absent` được giữ trong attendance buffer để Dashboard đọc nhanh; sau khi hết phiên và cửa sổ xử lý REVIEW, scheduler mới chốt buffer xuống bảng `attendance_records`.
+- Vì vậy, API không đợi các bảng audit/history hoàn tất từng thao tác mới trả verdict. Tuy nhiên Redis chỉ là lớp đệm và điều phối, không phải nguồn dữ liệu cuối; dữ liệu vẫn phải được ghi và đối soát với PostgreSQL.
+- Pipeline attempt chạy theo shard, mỗi batch tối đa `250`; worker quét khoảng mỗi `250 ms`. Roster được đưa vào buffer theo batch `500`; final attendance flush ghi theo batch DB `100`. Đây là ba giai đoạn khác nhau, không phải một batch chung.
+- Backpressure chặn sớm khi queue attempt vượt ngưỡng `2.000`: trả HTTP `503` cùng `Retry-After: 5`. Đây là cơ chế bảo vệ khi tốc độ nhận lớn hơn tốc độ xử lý, không phải cam kết worker luôn theo kịp.
+- Khi flush attendance, hệ thống khóa buffer của phiên, lấy snapshot, upsert vào PostgreSQL và chỉ xóa buffer sau khi quá trình lưu/chốt thành công. Job đối soát chạy mỗi `60 giây` để tìm phiên quá hạn chưa finalize và thử lại.
 - Perf stack đang dùng Redis Standalone. Sentinel mới ở mức hỗ trợ/mô phỏng lab, chưa nghiệm thu failover production. Kết quả soak và giới hạn flush được trình bày ở Slide 22.
 
 ### Luồng nóng
 
 - Client → Nginx → 3 API replicas.
-- API xác thực, áp dụng policy và cập nhật Redis queue/buffer.
-- API trả kết quả; Prometheus thu metrics từng API replica.
+- Guard đọc backlog và áp dụng backpressure trước khi xử lý check-in.
+- API xác thực phiên, roster, giới hạn lần thử, thiết bị, GPS, BLE/QR và integrity; dữ liệu nóng được cập nhật trong Redis.
+- API trả verdict `VALID`, `REVIEW` hoặc `REJECTED`; Prometheus thu metrics từng API replica.
 
 ### Luồng lạnh
 
-- 1 Worker / 2 shards lấy tối đa 250 attempt mỗi batch.
-- Ghi attempt, history, audit và integrity xuống PostgreSQL.
-- Khi session chốt: final attendance flush theo batch 100; buffer chỉ được xóa sau commit.
+- Worker nền xử lý attempt queue theo shard, tối đa `250` attempt mỗi batch; ghi `attendance_attempts`, lịch sử, integrity và thông tin thiết bị vào PostgreSQL rồi mới xác nhận/xóa item khỏi queue.
+- Scheduler chạy các job đến hạn; reconciler mỗi `60 giây` tìm phiên cần chốt bị bỏ sót hoặc chưa hoàn tất.
+- Khi session chốt: attendance buffer được ghi sang PostgreSQL theo batch `100`; webhook outbox, nếu có, được tạo trong transaction cuối; buffer chỉ được dọn sau khi việc chốt thành công.
 
 ### Cấu hình và bảo vệ tải
 
 - Topology: `Nginx → 3 API → Redis → 1 Worker → PostgreSQL`
-- `WORKER_SHARDS=2`; pool API/Worker `2/3`
+- `WORKER_SHARDS=2`; pool API/Worker `2/3` là cấu hình benchmark/pilot, không phải mặc định cho mọi môi trường.
 - Batch: attempt `250` / roster `500` / final flush `100`
-- Backpressure `2000`; vượt ngưỡng trả `503`, `Retry-After: 5`
+- Backpressure: ngưỡng `2000`, cache backlog `500 ms`; vượt ngưỡng trả `503`, `Retry-After: 5`
 - Redis perf: Standalone, AOF `everysec`, `noeviction`
 
 ```mermaid
 flowchart LR
     C["Mobile / Web / k6"] --> LB["Nginx"]
     LB --> API["3 API replicas"]
-    API -->|Validate + enqueue| R["Redis<br/>attempt queue + attendance buffer"]
+    API -->|Validate + cập nhật live state| R["Redis<br/>pending attempt + attempt queue<br/>attendance buffer"]
     API -. metrics .-> P["Prometheus → Grafana"]
-    R -->|2 shards / batch 250| W["1 Worker"]
+    R -->|2 shards / tối đa 250| W["Worker nền"]
     API -. "DB reads" .-> DB["PostgreSQL"]
-    W -->|Attempts / history / audit / integrity| DB
-    W -->|Final flush batch 100| DB
+    W -->|Attempt / history / integrity / device| DB
+    SCH["Scheduler + reconciler"] -->|Sau close + review window| BUF["Attendance buffer"]
+    BUF -->|Final flush batch 100| DB
+    DB -->|Thành công mới xóa buffer| BUF
     W -. metrics .-> P
-    DB -->|Sau commit mới dọn buffer| R
     R -. "backlog > 2.000" .-> BP["HTTP 503<br/>Retry-After: 5"]
 ```
 
@@ -282,10 +490,20 @@ flowchart TB
 ### Nội dung cần nói
 
 - Phân quyền nội bộ gồm 3 role: `participant`, `organizer`, `admin`; Integration Client là boundary ngoài bằng API key.
-- Participant chủ yếu thực hiện chứng thực thiết bị, nhận phiên, điểm danh và OTP email.
-- Organizer tạo/quản lý phiên, theo dõi attempt, phát BLE, duyệt REVIEW và chốt phiên.
-- Admin quản lý học vụ, Location Registry, thiết bị, account và roster; quyền ghi luôn được Backend kiểm tra dù UI có ẩn menu.
-- 8 use case cốt lõi ghép thành vòng đời: chuẩn bị -> mở phiên -> check-in -> thẩm định -> chốt -> lưu trữ/báo cáo.
+- Nghiệp vụ bắt đầu từ dữ liệu nền: Admin quản lý cơ sở, tòa nhà, phòng/tầng, lớp học phần, lịch học, ghi danh và tài khoản. Building cần được xác minh và hiệu chuẩn geofence trước khi được dùng làm nguồn vị trí cho phiên.
+- Organizer chọn lớp học phần/lịch học, tạo phiên với thời gian và roster. Backend kiểm tra quan hệ lớp-phòng-lịch, lấy tọa độ/bán kính từ Location Registry, rồi tạo session, các attendance record ban đầu ở trạng thái `absent` và audit trong transaction. Sau đó roster được nạp vào Redis; job pre-warm được đặt trước giờ mở tối đa `5 phút`, job flush được đặt sau giờ đóng cộng cửa sổ giải quyết REVIEW.
+- Khi phiên mở, Participant đăng nhập bằng JWT, lấy phiên được phân công và gửi check-in gồm GPS, thời điểm đo, device ID, bằng chứng integrity, BLE và/hoặc QR. Backend xác minh theo thứ tự: phiên/thời gian; thành viên roster và trạng thái hiện tại; giới hạn tần suất/trùng thiết bị; tính toàn vẹn thiết bị; vùng GPS và độ chính xác; cuối cùng áp dụng chính sách BLE/QR cho vùng biên hoặc trong nhà.
+- Kết quả không hợp lệ bị từ chối; kết quả chắc chắn hợp lệ thành `VALID`; trường hợp có bằng chứng chưa đủ kết luận được ghi `REVIEW` để giảng viên/organizer quyết định. Organizer có thể xem tiến độ, giải quyết REVIEW, sửa trạng thái có lý do và dấu vết audit. Hết cửa sổ xử lý, phiên được flush và finalize; nếu là phiên tích hợp thì webhook được gửi từ outbox.
+- `participant`, `organizer`, `admin` là ba role nội bộ; quyền vẫn được kiểm tra tại Backend, không dựa vào việc giao diện có ẩn nút hay không. Integration Client là boundary ngoài dùng API key.
+
+### Luồng nghiệp vụ đầu-cuối
+
+1. **Chuẩn bị dữ liệu:** Admin thiết lập Campus/Building/Room, tầng và geofence đã xác minh; đồng bộ Course, CourseSection, timetable và ClassEnrollment.
+2. **Tạo phiên:** Organizer chọn lớp/ca học. Backend xác thực phòng, lịch, Building và roster; tạo `AttendanceSession`, `AttendanceRecord(absent)` cho từng người đủ điều kiện và audit.
+3. **Chuẩn bị phiên:** Backend khởi tạo attendance buffer, cache session/roster và lập lịch pre-warm cùng job chốt phiên.
+4. **Điểm danh:** Participant gửi GPS + device + integrity; BLE/QR là bằng chứng bổ sung theo policy. Backend trả `VALID`, `REVIEW` hoặc từ chối kèm lý do.
+5. **Xử lý ngoại lệ:** Organizer xem live state, giải quyết REVIEW hoặc override có lý do; lịch sử và audit lưu người thực hiện.
+6. **Đóng và đối soát:** Sau giờ đóng cùng review window, scheduler flush trạng thái cuối xuống PostgreSQL, đánh dấu finalized; reconciler sẽ thử lại phiên bị bỏ sót.
 
 ### Tác nhân
 
@@ -306,11 +524,24 @@ flowchart TB
 - UC-08 Roster Import
 
 ```mermaid
-flowchart LR
-    P["participant"] --> U1["UC-01 / UC-03"]
-    O["organizer"] --> U2["UC-02 / UC-04 / UC-05"]
-    A["admin"] --> U3["UC-08 / UC-04"]
-    I["Integration"] --> U4["Đồng bộ / Webhook"]
+flowchart TD
+    A["Admin<br/>Location + học vụ + roster"] --> O["Organizer chọn lớp/ca<br/>tạo session"]
+    O --> V["Backend xác minh<br/>phòng + Building + thời gian + roster"]
+    V --> DB0["Transaction tạo session<br/>records absent + audit"]
+    DB0 --> PRE["Khởi tạo Redis buffer<br/>lập lịch pre-warm / flush"]
+    PRE --> OPEN{"Đến giờ mở<br/>và session còn hiệu lực?"}
+    OPEN -->|Có| P["Participant gửi GPS + device<br/>integrity + BLE/QR"]
+    P --> CHECK["Backend kiểm tra roster,<br/>replay/rate, GPS và policy"]
+    CHECK -->|Hợp lệ| VALID["VALID → Redis live buffer"]
+    CHECK -->|Cần xem xét| REVIEW["REVIEW → organizer duyệt"]
+    CHECK -->|Không hợp lệ| REJ["REJECTED + reasons"]
+    REVIEW --> DEC{"Quyết định"}
+    DEC -->|Approve| VALID
+    DEC -->|Reject| ABS["Giữ absent / lưu lý do"]
+    VALID --> CLOSE["Hết phiên + review window"]
+    ABS --> CLOSE
+    CLOSE --> FLUSH["Flush + finalize PostgreSQL"]
+    FLUSH --> OUT["History / báo cáo<br/>Webhook outbox nếu tích hợp"]
 ```
 
 ---
@@ -345,15 +576,16 @@ flowchart TB
 
 ### Nội dung cần nói
 
-- Pre-warm giảm truy vấn PostgreSQL vào đúng thời điểm đầu giờ.
-- Lua gom các thao tác vào một bước nguyên tử, hạn chế race condition giữa các API replica.
-- Redis cập nhật buffer và attempt queue trước; API trả verdict đồng bộ cho mobile.
-- Backpressure không làm queue tiếp tục tăng vô hạn mà chủ động từ chối request với `Retry-After: 5`.
-- Mục tiêu của cơ chế là bảo vệ chuỗi xử lý, không đồng nghĩa worker luôn drain kịp mọi mức tải.
+- Luồng check-in là đồng bộ ở phần xác minh và ghi trạng thái nóng, nhưng bất đồng bộ ở phần lưu attempt/history chi tiết. Trước khi controller chạy, `BackpressureGuard` kiểm tra queue; nếu vượt ngưỡng thì từ chối có hướng dẫn retry thay vì tiếp tục nhận vô hạn.
+- API lấy session, lecturer anchor, device trust và roster warm state từ Redis khi có sẵn; đồng thời tạo attempt đang chờ để mọi request đều có thể được truy vết. Backend kiểm tra timestamp GPS, session mở, người dùng thuộc roster, đã điểm danh hay chưa, rate limit, thiết bị trùng/blocked và attestation.
+- Backend tính khoảng cách Haversine và xét sai số GPS. `OUTSIDE` bị loại; `INSIDE` tiếp tục qua policy; `UNCERTAIN` được giữ REVIEW hoặc cân nhắc neo vị trí giảng viên/BLE/QR. BLE kiểm tra session ID, floor, HMAC rolling token và RSSI; QR là token HMAC theo session, xoay mỗi `30 giây`.
+- Khi được chấp nhận, Lua cập nhật attendance buffer và claim device nguyên tử để hai request cạnh tranh không cùng ghi một kết quả hoặc dùng chung thiết bị. REVIEW được lưu như trạng thái cần xử lý, không tự coi là đã có mặt. Attempt được đánh dấu verdict/lý do trong Redis và xếp hàng để worker persist.
+- Worker xử lý attempt theo shard và chỉ acknowledge sau khi batch persistence thành công. Backpressure, queue worker và final attendance flush là ba cơ chế khác nhau; chúng không nên được gộp thành một khái niệm “Redis queue”.
 - Pre-warm trước giờ mở **5 phút**
 - Roster batch **500**
-- Lua gom kiểm tra chốt phiên, device claim, buffer và queue
-- Cập nhật đệm trong **1 giao dịch nguyên tử**
+- Attempt pending → completed → shard queue
+- Lua cập nhật attendance buffer / claim device nguyên tử
+- Worker attempt batch tối đa **250**, poll khoảng **250 ms**
 - Backlog cache **500 ms**
 - Vượt `2000` → `HTTP 503` + `Retry-After: 5`
 
@@ -361,16 +593,26 @@ flowchart TB
 sequenceDiagram
     participant M as Mobile
     participant G as BackpressureGuard
-    participant R as Redis Lua
-    participant W as Worker
+    participant A as Attendance API
+    participant R as Redis
+    participant W as Attempt Worker
+    participant PG as PostgreSQL
     M->>G: check-in
-    G->>R: đọc backlog
+    G->>R: đọc backlog đã cache
     alt backlog > 2000
-        G-->>M: HTTP 503
+        G-->>M: HTTP 503 + Retry-After: 5
     else hợp lệ
-        G->>R: Lua nguyên tử
-        R-->>M: VALID / REVIEW / REJECTED
-        R->>W: enqueue attempt
+        G->>A: cho phép xử lý
+        A->>R: tạo attempt pending + rate-limit
+        A->>R: đọc session/roster/device cache
+        A->>A: xác minh GPS + integrity + BLE/QR
+        A->>R: Lua cập nhật buffer / claim device
+        A->>R: hoàn tất attempt + enqueue theo shard
+        A-->>M: VALID / REVIEW / REJECTED
+        W->>R: lấy tối đa 250 attempt
+        W->>PG: batch insert attempt/history/integrity
+        PG-->>W: ghi thành công
+        W->>R: acknowledge / xóa attempt khỏi queue
     end
 ```
 
@@ -445,11 +687,11 @@ flowchart TD
 
 ### Nội dung cần nói
 
-- CSDL được chuẩn hóa quanh định danh, học vụ, địa điểm, phiên, attempt/record, thiết bị và audit.
-- PostgreSQL giữ source of truth; Redis không thay thế ràng buộc unique, foreign key và transaction.
-- JSONB được dùng cho evidence trong metadata attempt như BLE/RSSI và attestation, thay vì tạo bảng riêng cho từng loại bằng chứng.
-- 8 miền giúp presentation diễn giải logic: từ Campus/Building/Room đến section/session và lịch sử check-in.
-- Khi flush, buffer Redis được đối chiếu với bảng attendance và các bảng attempt/history/audit/integrity.
+- PostgreSQL được tổ chức theo các miền nghiệp vụ có khóa ngoại rõ ràng: định danh/phân quyền; tổ chức; học vụ; địa điểm; phiên và kết quả điểm danh; thiết bị/integrity; tích hợp; thông báo và audit.
+- `AttendanceSession` là điểm nối phiên học với lịch/roster, vị trí và người tạo. `AttendanceRecord` là kết quả tổng hợp một người trong một phiên; `AttendanceAttempt` là từng lần thử; `AttendanceHistoryEvent` là nhật ký các sự kiện/ra quyết định. Ba bảng này trả lời ba câu hỏi khác nhau: kết quả cuối là gì, đã thử những gì, và trạng thái thay đổi theo lịch sử nào.
+- Quan hệ nhiều-nhiều giữa sinh viên và lớp học phần được biểu diễn bằng `ClassEnrollment`; thông tin phòng nằm ở `Room` liên kết Building trong Location Registry, còn CourseSection nối môn, kỳ, giảng viên, phòng và timetable.
+- PostgreSQL là nguồn dữ liệu bền vững, bảo đảm foreign key, unique constraint và transaction. Redis giữ cache, attempt queue và attendance buffer để phục vụ luồng nóng; buffer chỉ bị dọn sau khi dữ liệu được flush thành công.
+- Metadata JSONB chứa bằng chứng mở rộng như BLE/RSSI, còn các dữ kiện cần truy vấn/đối soát thường xuyên được đặt ở cột riêng có kiểu dữ liệu và index phù hợp.
 - PostgreSQL là nguồn dữ liệu bền vững.
 - Redis là buffer, queue, cache và lease.
 - 8 miền dữ liệu:
@@ -462,8 +704,8 @@ flowchart TD
   - Thông báo
   - Tích hợp
   - Kiểm toán
-- Chi tiết bảng theo miền: Định danh/tổ chức `6` bảng; Địa điểm `3`; Học vụ `5`; Phiên điểm danh `6`; Thiết bị `2`; Thông báo `3`; Tích hợp `2`; Kiểm toán `1`.
-- Tổng cộng 27 Prisma models cộng bảng QR `session_qr_challenges` tạo bằng migration = **28 bảng/ngắn trong sơ đồ ERD**.
+- Schema hiện có `27` Prisma models; migration bổ sung `session_qr_challenges` ngoài Prisma schema, tổng cộng `28` bảng vật lý theo tài liệu ERD hiện tại.
+- Tách rõ bảng giao dịch: `attendance_records` (kết quả hiện tại), `attendance_attempts` (các lần thử), `attendance_history_events` (timeline), `device_integrity_checks` (kết quả xác minh thiết bị), `audit_logs` (hành động quản trị).
 
 ```mermaid
 flowchart LR
@@ -482,11 +724,11 @@ flowchart LR
 
 ### Nội dung cần nói
 
-- Room cung cấp floor/tọa độ ngữ cảnh cho session; session là aggregate nghiệp vụ cho record, attempt và event.
-- AttendanceRecord lưu kết quả bền vững theo `(sessionId, userId)`; AttendanceAttempt lưu từng lần thử và lý do.
-- RegisteredDevice liên kết thiết bị với người dùng; DeviceIntegrityCheck lưu kết quả attestation theo ngữ cảnh.
-- AttendanceHistoryEvent truy vết thay đổi và quyết định review/override.
-- Unique key session-user và queue/source key là lớp bảo vệ lặp/record trùng ở DB, không phụ thuộc Redis.
+- Dữ liệu học vụ dẫn đến phiên theo chuỗi `Course → CourseSection → TimetableSlot/Room → AttendanceSession`; roster của lớp được nối với User qua `ClassEnrollment`, từ đó tạo một attendance record cho từng sinh viên đủ điều kiện.
+- `AttendanceSession` liên kết người tạo, phòng/tòa nhà/lịch, và có các quan hệ một-nhiều tới `AttendanceRecord`, `AttendanceAttempt`, `AttendanceHistoryEvent`, `DeviceIntegrityCheck` và webhook. `AttendanceRecord` có đúng một dòng cho mỗi cặp phiên-người dùng; nhiều lần gửi được lưu tách riêng trong AttendanceAttempt.
+- `RegisteredDevice` thuộc User và có unique `(userId, deviceId)`. `DeviceIntegrityCheck` có thể gắn với user, thiết bị đã đăng ký và session, giúp đối soát verdict thay vì chỉ lưu trong bộ nhớ của request.
+- `AttendanceHistoryEvent` nối session, người được ghi nhận, actor và attempt tùy loại sự kiện. `sourceKey`/`queueId` unique hỗ trợ retry idempotent; unique key không thay thế logic transaction nhưng ngăn nhân đôi khi xử lý lại.
+- Các index theo `(sessionId,userId,createdAt)`, `(sessionId,status,checkedInAt)`, `(userId,updatedAt)` và `(userId,result,createdAt)` phục vụ các truy vấn chính: live/history, kiểm tra trạng thái một phiên và danh sách attempt cần review.
 - `rooms → attendance_sessions`
 - `attendance_sessions → attendance_records / attendance_attempts`
 - `users → registered_devices → device_integrity_checks`
@@ -503,12 +745,25 @@ flowchart LR
 
 ```mermaid
 erDiagram
+    CAMPUS ||--o{ BUILDING : contains
+    BUILDING ||--o{ ROOM : contains
+    COURSE ||--o{ COURSE_SECTION : offers
+    ACADEMIC_TERM ||--o{ COURSE_SECTION : schedules
+    COURSE_SECTION ||--o{ CLASS_ENROLLMENT : has
+    USER ||--o{ CLASS_ENROLLMENT : enrolls
+    COURSE_SECTION ||--o{ TIMETABLE_SLOT : defines
+    ROOM ||--o{ TIMETABLE_SLOT : hosts
+    COURSE_SECTION ||--o{ ATTENDANCE_SESSION : creates
     ROOM ||--o{ ATTENDANCE_SESSION : uses
     ATTENDANCE_SESSION ||--o{ ATTENDANCE_RECORD : has
     ATTENDANCE_SESSION ||--o{ ATTENDANCE_ATTEMPT : receives
+    ATTENDANCE_SESSION ||--o{ ATTENDANCE_HISTORY_EVENT : records
     USER ||--o{ ATTENDANCE_RECORD : attends
+    USER ||--o{ ATTENDANCE_ATTEMPT : submits
     USER ||--o{ REGISTERED_DEVICE : owns
     REGISTERED_DEVICE ||--o{ DEVICE_INTEGRITY_CHECK : verifies
+    ATTENDANCE_SESSION ||--o{ DEVICE_INTEGRITY_CHECK : evaluates
+    ATTENDANCE_ATTEMPT ||--o{ ATTENDANCE_HISTORY_EVENT : explains
 ```
 
 ---
@@ -517,11 +772,10 @@ erDiagram
 
 ### Nội dung cần nói
 
-- Pha 1 đánh dấu session đang flush để check-in mới không ghi vào buffer snapshot cũ.
-- Worker tạo transaction PostgreSQL ghi attendance record theo batch 100 và webhook outbox nếu phiên tích hợp.
-- Pha 2 chỉ hoàn thành và dọn Redis sau commit DB thành công.
-- Nếu commit thất bại, Redis snapshot phải được giữ để reconciler retry thay vì xóa dữ liệu trước.
-- Reconciler quét session quá review window và lease Redis để session không bị bỏ sót khi tiến trình worker bị restart.
+- Có hai cơ chế nền quanh thời điểm chốt. Attempt worker lưu từng lần gửi theo batch; session flush chốt attendance buffer tổng hợp sau review window. Không nên hiểu attempt queue là nơi duy nhất lưu kết quả điểm danh.
+- Job flush được lập khi tạo phiên vào thời điểm `closeAt + review-resolution window`. Scheduler Redis kiểm tra job đến hạn mỗi `10 giây`, claim bằng lease; chỉ xóa job sau khi handler chạy thành công, lỗi thì retry có backoff. Ngoài ra, reconciler mỗi `60 giây` tìm phiên open/closed quá hạn nhưng chưa finalize, lấy lease để tránh nhiều process chốt cùng lúc.
+- Khi bắt đầu flush, Redis đặt cờ `flushing` và chụp buffer; các thao tác thay đổi attendance trong lúc đó bị chặn để tránh mất cập nhật. PostgreSQL upsert record theo batch `100`; batch cuối đánh dấu session `finalizedAt` và, với phiên tích hợp, tạo webhook outbox trong transaction.
+- Chỉ sau khi hàm ghi/chốt PostgreSQL thành công, Redis mới xóa attendance buffer và cờ flush. Nếu ghi DB lỗi, buffer còn để job/reconciler thử lại. Upsert theo unique `(sessionId,userId)` và nguồn sự kiện idempotent giúp xử lý lại an toàn.
 - Không gian key Redis gồm:
 
   - session context
@@ -533,24 +787,30 @@ erDiagram
   - rate-limit
   - OTP/cooldown
 - Device claim mặc định giữ đến effectiveCloseAt cộng retention; cấu hình policy hiện là `60 phút` và nonce TTL `120 giây`.
-- Pha 1: `BEGIN_SESSION_FLUSH_SCRIPT` khóa snapshot
-- Ghi batch attendance `100`
-- Tạo webhook outbox trong transaction
-- Pha 2: xóa Redis **chỉ sau PostgreSQL commit**
-- Reconciler quét mỗi `60 giây`
+- `BEGIN_SESSION_FLUSH_SCRIPT` đặt cờ khóa và snapshot; DB flush batch `100`.
+- `finalizedAt` và webhook outbox (nếu tích hợp) được ghi ở transaction cuối.
+- Chỉ xóa Redis **sau khi PostgreSQL ghi thành công**.
+- Scheduler tick `10 giây`; reconciler quét mỗi `60 giây`, tối đa `50` session/lượt.
 - Manual override không bị Worker ghi đè
 
 ```mermaid
 sequenceDiagram
-    participant S as Scheduler
+    participant J as Redis Scheduler
     participant R as Redis
     participant P as PostgreSQL
-    S->>R: begin flush
-    R-->>S: snapshot buffer
-    S->>P: transaction upsert
-    P-->>S: commit
-    S->>R: complete flush
-    R-->>S: clear committed buffer
+    participant C as Reconciler
+    J->>R: claim job bằng lease
+    J->>R: đặt cờ flushing + snapshot
+    R-->>J: attendance buffer
+    J->>P: upsert theo batch 100
+    J->>P: finalize + webhook outbox trong transaction cuối
+    P-->>J: commit thành công
+    J->>R: complete flush, xóa buffer/cờ
+    alt job lỗi hoặc phiên chưa finalize
+        J->>R: giữ job và retry backoff
+        C->>P: tìm session quá hạn chưa finalize
+        C->>R: lấy lease, thử flush lại
+    end
 ```
 
 ---
@@ -761,6 +1021,166 @@ xychart-beta
 - Hoàn thiện staging và benchmark hệ thống riêng
 - Hoàn thiện native build BLE, attestation staging và chạy lại soak gate đến PASS
 - Diễn tập Redis Sentinel, backup/restore và runbook vận hành production
+
+---
+
+## Phần bổ sung — Lý thuyết nền và cách hiểu theo từng đối tượng
+
+Phần này giải thích **vì sao** hệ thống chọn các cơ chế đã trình bày. Có thể dùng để trả lời câu hỏi phản biện hoặc diễn giải thêm khi người nghe chưa quen thuật ngữ; không cần đọc toàn bộ trong bài nói 15 phút.
+
+Khi trình bày mỗi chủ đề, nên đi theo bốn bước:
+
+1. Nêu nguyên lý chung trong kỹ thuật.
+2. Nói vấn đề nguyên lý đó giải quyết trong nghiệp vụ điểm danh.
+3. Chỉ ra hệ thống áp dụng nguyên lý ở thành phần nào.
+4. Nêu giới hạn hoặc bằng chứng còn thiếu, tránh khẳng định vượt quá kết quả đã đo.
+
+| Đối tượng / slide liên quan | Lý thuyết nền cần hiểu |
+|---|---|
+| Bài toán, yêu cầu, RBAC và nghiệp vụ — Slide 2, 9, 10 | Phân tích yêu cầu, actor/use case, kiểm soát truy cập theo vai trò, trạng thái nghiệp vụ và luồng đầu-cuối |
+| GPS, Haversine và vị trí trong nhà — Slide 3, 4 | Hình học mặt cầu, sai số đo, vùng bất định, hợp nhất tín hiệu và giới hạn của RSSI |
+| Attestation, nonce và đăng nhập — Slide 5, 6 | Challenge-response, freshness, chống replay, xác thực khác phân quyền, vòng đời access/refresh token |
+| Kiến trúc và công nghệ — Slide 7, 8, 11, 12 | Phân lớp, hot path/cold path, xử lý bất đồng bộ, queue, backpressure, eventual consistency |
+| Pool, shard, Sentinel và chốt phiên — Slide 13, 17 | Giới hạn tài nguyên, phân vùng tải, failover, idempotency, transaction boundary và phục hồi |
+| Đánh giá rủi ro — Slide 14 | Scoring đa tín hiệu, hard rule, threshold, trade-off false positive/false negative |
+| Cơ sở dữ liệu — Slide 15, 16 | Mô hình quan hệ, chuẩn hóa, khóa, constraint, transaction, current state và event/audit history |
+| Mobile, Web và contract — Slide 18, 19 | Client-server, source of truth, API contract, polling/ETag và ranh giới tin cậy |
+| Giám sát, CI/CD và backup — Slide 20 | Metrics/logs, kiểm thử nhiều tầng, backup/restore, RPO/RTO và điều kiện vận hành |
+| Kiểm thử và kết quả — Slide 21, 22, 23 | Test pyramid, throughput, latency percentile, burst/soak, repeatability và nghiệm thu end-to-end |
+| Kết luận — Slide 24 | Phân biệt thiết kế, triển khai, đo kiểm và chứng nhận production |
+
+### A. Bài toán nghiệp vụ, yêu cầu và phân quyền
+
+**Lý thuyết:** Phân tích nghiệp vụ bắt đầu từ tác nhân (actor), mục tiêu của họ và các điều kiện trước/sau của một use case. Yêu cầu chức năng mô tả hệ thống làm gì; yêu cầu phi chức năng mô tả chất lượng hoặc giới hạn như latency, tải, bảo mật, khả năng phục hồi. RBAC (Role-Based Access Control) gán quyền theo vai trò thay vì viết quyền riêng cho từng tài khoản.
+
+**Cách hiểu của nhóm:** Điểm danh không chỉ là “gửi tọa độ rồi đánh dấu có mặt”. Một phiên phải được tạo trên lớp/roster hợp lệ, chỉ người có trong roster mới check-in, organizer xử lý ngoại lệ và cuối cùng hệ thống chốt dữ liệu. Vì vậy, dùng use case và role để kiểm tra ai được làm gì; dùng trạng thái phiên và transaction để bảo đảm các bước tạo phiên không để lại dữ liệu dở dang.
+
+**Liên hệ triển khai:** `participant`, `organizer`, `admin` là role nghiệp vụ; backend phải kiểm tra quyền trên từng API. Việc ẩn nút trên Dashboard chỉ là UX, không phải cơ chế bảo mật. `Account` phục vụ đăng nhập, còn `User` là danh tính nghiệp vụ, vì vậy phải phân biệt `Account.id` và `User.id`.
+
+**Điểm cần nói rõ:** Có use case hoặc role trong sơ đồ không tự chứng minh luồng đã nghiệm thu. Cần đối chiếu API, test, quyền truy cập và kết quả chạy thật.
+
+### B. GPS, Haversine và độ bất định của phép đo
+
+**Lý thuyết:** GPS biểu diễn vị trí bằng vĩ độ/kinh độ trên bề mặt Trái Đất. Haversine xấp xỉ khoảng cách cung lớn giữa hai điểm trên mặt cầu; khác với phép trừ trực tiếp kinh/vĩ độ, công thức có xét độ cong Trái Đất. Điện thoại cũng gửi ước lượng accuracy, thường được hiểu là bán kính tin cậy do hệ điều hành/thiết bị ước lượng, không phải cam kết vị trí thật chắc chắn nằm trong vòng tròn đó.
+
+**Cách hiểu của nhóm:** Gọi `d` là khoảng cách đo được từ thiết bị đến tâm geofence, `a` là accuracy và `r` là bán kính cho phép. Nếu `d + a <= r`, ngay cả khi tính sai số theo hướng bất lợi, vị trí vẫn nằm trong vùng — đây là trường hợp `INSIDE`. Nếu `d - a > r`, vị trí vẫn nằm ngoài khi tính sai số theo hướng có lợi — đây là `OUTSIDE`. Nếu hai khoảng giao nhau với biên `r`, tín hiệu chưa đủ chắc chắn — đây là `UNCERTAIN`, nên cần thêm bằng chứng hoặc chuyển `REVIEW`.
+
+**Liên hệ triển khai:** Server tính lại khoảng cách từ tọa độ nhận được, kiểm tra timestamp và accuracy rồi mới áp dụng geofence. Không nên tin kết luận `inside=true` do mobile tự gửi.
+
+**Giới hạn:** Haversine chỉ tính khoảng cách bề mặt, không xác định tầng hoặc vị trí trong nhà. Accuracy do thiết bị báo có thể sai, GPS có thể bị giả lập; vì vậy GPS là một tín hiệu, không phải bằng chứng duy nhất.
+
+### C. BLE, QR động và hợp nhất nhiều tín hiệu
+
+**Lý thuyết:** Trong hệ thống nhiều cảm biến, mỗi tín hiệu có sai số và bối cảnh khác nhau. Kết hợp các tín hiệu độc lập hoặc bán độc lập có thể giảm phụ thuộc vào một phép đo đơn lẻ, nhưng không làm cho kết quả chắc chắn tuyệt đối. BLE RSSI là cường độ tín hiệu thu được; nó thường thay đổi theo khoảng cách nhưng còn bị ảnh hưởng bởi tường, cơ thể, vật liệu, hướng đặt beacon, nhiễu và thiết bị nhận.
+
+**Cách hiểu của nhóm:** GPS giúp kiểm tra vị trí ngoài trời; BLE có thể bổ sung bối cảnh beacon/tầng/phòng; QR động cung cấp thêm bằng chứng phiên đang hoạt động. Backend nên kiểm tra các bằng chứng này theo policy và gắn với đúng session, thay vì coi một RSSI hoặc một QR là sự thật độc lập.
+
+**QR động:** Mã được tạo từ bí mật/định danh phiên và khoảng thời gian hiện hành, sau đó luân phiên theo time window cấu hình. Hạn sử dụng ngắn thu hẹp khoảng thời gian mã bị lạm dụng, nhưng không ngăn hoàn toàn việc chụp/chia sẻ khi mã còn hiệu lực; cần kiểm tra session, thời gian, chữ ký/HMAC và trạng thái request ở server.
+
+**Giới hạn:** BLE/QR chưa chứng minh tầng hoặc danh tính người dùng một cách tuyệt đối. RSSI cần hiệu chuẩn theo tòa nhà và thiết bị; QR có thể bị relay/chia sẻ trong thời hạn hiệu lực. Cần thử thực địa, đo false accept/false reject và nêu rõ policy hiện tại.
+
+### D. Attestation, nonce và bảo mật tài khoản
+
+**Lý thuyết:** Challenge-response dùng một thử thách mới do server tạo; client phải tạo bằng chứng gắn với thử thách đó. Nonce là giá trị dùng một lần hoặc trong thời gian ngắn, giúp server phân biệt bằng chứng mới với request cũ. Attestation bổ sung bằng chứng về ứng dụng/thiết bị hoặc môi trường chạy, nhưng không chứng minh người cầm máy đang đứng tại tọa độ nào.
+
+**Cách hiểu của nhóm:** Server phát nonce gắn với user, session và device; client gửi bằng chứng tương ứng; server xác minh chữ ký/định danh ứng dụng và kiểm tra nonce chưa bị dùng. Với Apple App Attest, counter tăng đơn điệu giúp nhận ra assertion bị phát lại hoặc sai thứ tự.
+
+**Xác thực và phân quyền:** Authentication trả lời “ai đang đăng nhập?”; authorization trả lời “người này được phép làm gì?”. Access token thường ngắn hạn để gọi API; refresh token có vòng đời dài hơn và cần rotation/revocation. RBAC vẫn phải được backend kiểm tra kể cả khi JWT đã hợp lệ.
+
+**Giới hạn:** Attestation chứng minh một số thuộc tính của app/device theo provider, không phải bằng chứng tuyệt đối chống thiết bị bị chiếm quyền hay vị trí thật. Cấu hình code không thay thế việc lấy token/proof thật, kiểm tra bundle/package ID, replay và lỗi provider trên staging/thiết bị thật.
+
+### E. Kiến trúc, queue, backpressure và tính nhất quán
+
+**Lý thuyết:** Phân lớp client/API/worker/data tách trách nhiệm. API giữ phần cần phản hồi nhanh; worker xử lý công việc có thể hoàn tất sau. Queue giúp hấp thụ burst tạm thời, nhưng không tạo thêm công suất xử lý vô hạn. Nếu tốc độ request vào `λ` lớn hơn tốc độ worker xử lý `μ` trong thời gian dài, backlog sẽ tăng; đến giới hạn, hệ thống cần từ chối tải hoặc giảm tải.
+
+**Cách hiểu của nhóm:** API nhận và xác minh check-in, Redis giữ trạng thái nóng/queue, Worker ghi các sự kiện bền vững xuống PostgreSQL. API có thể trả lời trước khi mọi bảng history/audit đã được ghi xong, nên trạng thái “đã nhận” cần phân biệt với “đã persist và finalize”.
+
+**Backpressure:** Trả `503` kèm `Retry-After` là load shedding có kiểm soát. Đây là tín hiệu cho client rằng hệ thống tạm thời không thể nhận thêm; nó bảo vệ hệ thống nhưng request bị 503 không được tính là request thành công.
+
+**Eventual consistency:** Trong xử lý bất đồng bộ, Redis và PostgreSQL có thể tạm thời thể hiện các giai đoạn khác nhau. Hệ thống cần idempotency, retry và đối soát để hội tụ về trạng thái bền vững. Không nên gọi đây là “exactly once” chỉ vì có queue hoặc unique key; nhiều hệ thống thực tế xử lý ít nhất một lần và chống tác động lặp bằng idempotency.
+
+**Giới hạn:** Redis Lua có thể làm các thay đổi Redis nguyên tử với nhau, nhưng không tạo một transaction nguyên tử xuyên Redis và PostgreSQL. Vì vậy flush phải có ranh giới rõ: snapshot/lock, ghi DB, commit, rồi mới xóa buffer.
+
+### F. Pool, sharding, Sentinel và khả năng phục hồi
+
+**Connection pool:** Mở kết nối database tốn tài nguyên; pool tái sử dụng một số kết nối có giới hạn. Pool quá nhỏ tạo hàng chờ ở ứng dụng; pool quá lớn có thể làm PostgreSQL quá tải hoặc cạn `max_connections`. Kích thước pool cần tính theo số process/replica và mọi client khác, không chỉ một API instance.
+
+**Sharding:** Chia công việc thành các partition để nhiều worker xử lý song song. Khi session được ánh xạ bằng `sessionId % WORKER_SHARDS`, cùng session đi vào cùng shard, giúp giữ thứ tự/lock theo phạm vi. Tăng shard chỉ chia partition; nếu chỉ có một worker hoặc PostgreSQL là bottleneck, throughput không tự tăng.
+
+**Sentinel:** Redis Sentinel theo dõi master và hỗ trợ phát hiện/failover. Sentinel không chia dữ liệu/command theo shard như Redis Cluster và cũng không bảo đảm zero data loss; replication/failover cần đo RPO/RTO bằng diễn tập.
+
+**Cách hiểu của nhóm:** Pool kiểm soát số kết nối; shard phân chia công việc; Sentinel giúp tìm master sau sự cố. Ba cơ chế giải quyết ba vấn đề khác nhau, không thể dùng thay thế lẫn nhau.
+
+### G. Scoring và quyết định VALID/REVIEW/REJECTED
+
+**Lý thuyết:** Weighted scoring tổng hợp nhiều tín hiệu thành một điểm để xử lý dữ liệu không chắc chắn. Threshold chia điểm thành các vùng quyết định. Hard rule là điều kiện loại trực tiếp, dùng khi có dấu hiệu không thể bù bằng điểm ở tín hiệu khác.
+
+**Cách hiểu của nhóm:** GPS, mock-location và integrity có trọng số; một trường hợp vi phạm cứng như mock location/out-of-range có thể bị reject ngay. Vùng chưa đủ chứng cứ thì REVIEW để người có thẩm quyền xem xét, thay vì ép mọi request thành đúng/sai tự động.
+
+**Trade-off:** Threshold cao hơn thường giảm chấp nhận nhầm nhưng có thể tăng từ chối nhầm; threshold thấp hơn có thể làm trải nghiệm dễ hơn nhưng tăng rủi ro gian lận. Cần đo false positive/false negative bằng dữ liệu thử nghiệm thực tế trước khi tinh chỉnh.
+
+**Giới hạn:** Điểm số không phải xác suất gian lận trừ khi được hiệu chuẩn như một mô hình xác suất. Trọng số và ngưỡng hiện tại là policy nghiệp vụ; không nên nói “AI phát hiện gian lận” nếu hệ thống không dùng mô hình ML và chưa có dữ liệu đánh giá phù hợp.
+
+### H. Database, ERD, transaction và audit
+
+**Lý thuyết:** Cơ sở dữ liệu quan hệ tổ chức dữ liệu thành bảng và dùng primary key/foreign key để biểu diễn danh tính, quan hệ và toàn vẹn tham chiếu. Chuẩn hóa giúp tránh lặp dữ liệu và bất nhất cập nhật; index hỗ trợ truy vấn nhanh nhưng tăng chi phí ghi và dung lượng. Transaction bảo đảm các thao tác nằm trong cùng transaction cùng commit hoặc rollback.
+
+**Cách hiểu của nhóm:** `AttendanceRecord` trả lời “trạng thái hiện tại là gì”; `AttendanceAttempt` trả lời “người dùng đã gửi những lần nào”; `AttendanceHistoryEvent` trả lời “điều gì đã xảy ra theo thời gian”; `AuditLog` trả lời “ai đã thực hiện hành động quản trị”. Tách các mục đích này giúp giữ trạng thái đọc nhanh mà vẫn có bằng chứng truy vết.
+
+**Khóa và constraint:** Unique `(sessionId, userId)` ngăn hai hàng attendance hiện hành cho cùng người/phiên; foreign key ngăn quan hệ trỏ tới dữ liệu không tồn tại. Unique queue/source key hỗ trợ nhận diện khi worker retry, nhưng không thay cho transaction hoặc kiểm tra đủ dữ liệu ở tất cả bảng.
+
+**Giới hạn:** Transaction PostgreSQL chỉ bao phủ thao tác trong PostgreSQL, không tự bao trùm Redis hoặc webhook HTTP. Schema/migration cũng phải được đối soát trên đúng môi trường; tên bảng trong mã nguồn không tự chứng minh database production đang có cùng cấu trúc.
+
+### I. Redis buffer và cơ chế chốt phiên
+
+**Lý thuyết:** Buffer gom nhiều thay đổi tạm thời để giảm ghi lặp; batch giúp giảm overhead nhưng làm tăng độ trễ trước khi dữ liệu được ghi cuối. Snapshot tạo một tập dữ liệu ổn định để flush; idempotent upsert giúp chạy lại mà không tạo thêm bản ghi trùng.
+
+**Cách hiểu của nhóm:** Attempt queue và attendance buffer là hai cấu trúc khác nhau. Worker persist các lần thử; scheduler/reconciler chốt trạng thái attendance sau khi phiên và review window kết thúc. `finalizedAt` là dấu mốc nghiệp vụ cho biết phiên đã chốt; không nên suy ra điều đó chỉ từ queue rỗng.
+
+**Quy tắc an toàn:** Giữ buffer cho tới khi PostgreSQL commit thành công; khi gặp lỗi, retry/reconcile thay vì xóa dữ liệu nguồn. Webhook outbox tạo cùng transaction với việc finalize để không mất sự kiện nội bộ nếu service ngoài đang lỗi.
+
+**Giới hạn:** Đây là quy trình flush có snapshot/commit/cleanup, không phải distributed two-phase commit giữa Redis và PostgreSQL. Cần kiểm chứng lỗi ở từng điểm: trước ghi DB, giữa các batch, sau commit nhưng trước cleanup và khi Worker restart.
+
+### J. Mobile, Dashboard và ranh giới tin cậy
+
+**Lý thuyết:** Client-server tách giao diện/thu thập input khỏi quyết định nghiệp vụ và lưu trữ. Client có thể bị sửa đổi hoặc mất kết nối, nên server phải validate input, quyền truy cập và trạng thái hiện hành. API contract dùng chung giảm sai khác kiểu dữ liệu giữa client và backend nhưng không tự xác thực dữ liệu đầu vào.
+
+**Cách hiểu của nhóm:** Mobile thu GPS/BLE/QR/device proof; Dashboard hỗ trợ organizer theo dõi/duyệt; Backend là nơi quyết định verdict cuối. `@gps-attendance/shared` giúp các ứng dụng dùng cùng DTO/error contract, còn backend vẫn kiểm tra quyền và dữ liệu.
+
+**ETag/304:** ETag là mã đại diện phiên bản tài nguyên. Client gửi `If-None-Match`; nếu dữ liệu chưa đổi, server trả `304 Not Modified`, tránh tải lại payload. Nó tối ưu đọc nhưng không phải cơ chế realtime tuyệt đối và không thay thế authorization.
+
+**Giới hạn:** Bản đồ chỉ trực quan hóa tọa độ; Expo Go không tự chứa module native BLE; giao diện thành công không chứng minh request đã được ghi bền vững.
+
+### K. Observability, CI/CD, backup và khôi phục
+
+**Lý thuyết:** Metrics cho biết xu hướng số lượng/độ trễ, logs giữ sự kiện chi tiết; hai loại bổ sung nhau. CI kiểm tra tính đúng đắn của revision trong môi trường tự động; nó không thay thế kiểm thử thiết bị, tải, failover hoặc staging. Backup chỉ có giá trị vận hành khi restore đã được kiểm chứng.
+
+**RPO/RTO:** RPO là lượng dữ liệu tối đa tổ chức chấp nhận mất theo thời gian; RTO là thời gian tối đa để khôi phục dịch vụ. Đây là mục tiêu nghiệp vụ phải thống nhất rồi mới thiết kế backup/replication phù hợp.
+
+**Cách hiểu của nhóm:** Dashboard queue/flush/API latency giúp tìm tầng nghẽn; logs giúp truy nguyên lỗi cụ thể. Workflow restore vào database tạm chứng minh script hoạt động với fixture, không chứng minh backup production đầy đủ hoặc RPO/RTO đã đạt.
+
+### L. Kiểm thử chịu tải và cách giải thích kết quả
+
+**Test pyramid:** Unit test kiểm tra hàm/quy tắc riêng; integration/E2E kiểm tra nhiều thành phần cùng hoạt động; load test đo đáp ứng dưới tải; soak tìm vấn đề tích lũy theo thời gian; burst kiểm tra tải dồn; failover kiểm tra phục hồi. Mỗi loại trả lời một câu hỏi khác nhau.
+
+**Latency percentile:** P95 là giá trị mà 95% mẫu có thời gian nhỏ hơn hoặc bằng; 5% mẫu còn lại có thể chậm hơn. P99 cho thấy đuôi phân phối rõ hơn. P95 thấp không chứng minh không có timeout, dữ liệu sai hoặc flush chưa hoàn tất.
+
+**Throughput và VU:** Arrival rate đo tốc độ request được lên lịch; throughput accepted đo tốc độ request được hệ thống chấp nhận; số request hoàn tất không nhất thiết bằng số dữ liệu đã finalize. VU là mức đồng thời, không phải tốc độ request.
+
+**Repeatability:** Một lần đo không thể xác định độ ổn định giữa các lần chạy. Cùng profile cần chạy lặp, giữ nguyên image, tài nguyên, fixture, pool, replicas và network. Nếu một lần 200 req/s pass nhưng lần khác phát sinh 503, kết luận đúng là chưa ổn định chứ không chọn lượt tốt nhất.
+
+**Cách nhóm diễn giải benchmark:** Kết quả 100 req/s trong 30 phút có HTTP path tốt nhưng gate flush chính thức timeout; late recheck sau đó thành công không đổi verdict gate. Đây là ví dụ vì sao phải đánh giá cả latency, errors, persistence và finalize thay vì chỉ nhìn HTTP P95.
+
+### M. Cách trả lời phản biện: nguyên lý → áp dụng → bằng chứng → giới hạn
+
+Khi được hỏi về một thành phần, có thể trả lời theo khuôn:
+
+> - **Nguyên lý:** Nêu khái niệm kỹ thuật bằng một câu dễ hiểu.
+> - **Áp dụng:** Chỉ ra thành phần nào trong hệ thống đang dùng nguyên lý đó và giải quyết vấn đề gì.
+> - **Bằng chứng:** Nêu test hoặc artifact cụ thể đã chạy.
+> - **Giới hạn:** Nêu điều chưa kiểm chứng, không biến thiết kế hoặc mục tiêu thành kết quả đã đạt.
+
+Ví dụ với Redis: “Queue giúp hấp thụ burst ngắn; trong hệ thống, Redis nhận attempt để API không phải ghi mọi bảng đồng bộ. Benchmark có kiểm tra backlog, attempt và flush. Tuy vậy Redis không thay PostgreSQL và lượt soak chính thức vẫn timeout khi flush, nên nhóm chưa kết luận toàn pipeline đã đạt.”
 
 ---
 

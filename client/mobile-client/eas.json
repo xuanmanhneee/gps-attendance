@@ -2,6 +2,7 @@
   "build": {
     "preview": {
       "node": "22.13.0",
+      "pnpm": "10.34.10",
       "env": {
         "EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID": "722838151459-g0n1l4hhr42u1ck1q7mcmnafibo6tdt7.apps.googleusercontent.com"
       },
