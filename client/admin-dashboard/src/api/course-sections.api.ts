@@ -51,7 +51,20 @@ export interface ImportSectionStudent {
 export interface CourseSectionCreationOptions {
   lecturers: Array<{ id: number; code: string; fullname: string }>;
   rooms: Array<{ id: number; code: string; name: string }>;
-  courses: Array<{ id: number; code: string; name: string; credits: number | null }>;
+  courses: Array<{
+    id: number;
+    code: string;
+    name: string;
+    credits: number | null;
+  }>;
+  terms: Array<{
+    academicYear: string;
+    semester: number;
+    name: string;
+    startDate: string;
+    endDate: string;
+    isDateRangeDefault: boolean;
+  }>;
 }
 
 export interface TimetableSlotInput {
@@ -76,10 +89,21 @@ export interface ImportCourseItem {
   credits?: number;
 }
 
+export interface ImportCoursesInput {
+  courses: ImportCourseItem[];
+}
+
 export interface CourseImportResult {
   createdCodes: string[];
   existingCodes: string[];
   duplicateCodes: string[];
+  createdCourses: Array<{
+    code: string;
+    name: string;
+    credits: number | null;
+    createdByCode: string | null;
+    createdAt: string;
+  }>;
 }
 
 export interface CreateCourseSectionInput {
@@ -136,10 +160,10 @@ export const courseSectionsApi = {
     );
   },
 
-  importCourses(courses: ImportCourseItem[]) {
+  importCourses(input: ImportCoursesInput) {
     return httpClient.post<CourseImportResult>(
       '/v0/attendance-sessions/courses/import',
-      { courses },
+      input,
     );
   },
 

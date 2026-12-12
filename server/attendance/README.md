@@ -257,7 +257,7 @@ Trả `{ accessToken, refreshToken }`. Access: `JWT_SECRET` / `EXPIRES_IN` (mặ
 | GET | `/mine` | student | Sessions được gán |
 | GET | `/teaching-sections` | lecturer/admin | Lớp được phân công; admin thấy toàn bộ |
 | GET | `/sections/creation-options` | admin | Lecturer, room, course cho form |
-| POST | `/courses/import` | admin | Nhập danh mục mã học phần |
+| POST | `/courses/import` | admin | Nhập Course từ mã, tên, tín chỉ; gắn User.id của admin và trả mã tài khoản/thời điểm tạo; bỏ qua mã đã tồn tại |
 | POST | `/sections` | admin | Tạo course/term nếu cần và tạo lớp học phần |
 | GET | `/sections/:sectionId/roster` | admin hoặc giảng viên được phân công | Roster active |
 | POST | `/sections/:sectionId/roster/import` | admin | Import hồ sơ, tạo tài khoản student thiếu nếu đủ dữ liệu và ghi danh |

@@ -32,6 +32,71 @@ import { GeoService } from '../geo/geo.service';
 const REGISTERED_DEVICE_LOOKUP_BATCH_SIZE = 25_000;
 const MAX_COURSE_SECTION_CAPACITY = 10_000;
 
+type CourseImportTermInput = {
+  termCode: string;
+  startDate: string;
+  endDate: string;
+  updateExisting?: boolean;
+};
+
+type CourseImportSectionInput = {
+  code: string;
+  courseCode: string;
+  termCode: string;
+};
+
+const getCourseImportTerm = (termCode: string) => {
+  const match = termCode.match(/^(\d{2})([1-3])$/);
+  if (!match) return undefined;
+  const startYear = 2000 + Number(match[1]);
+  const endYear = startYear + 1;
+  const semester = Number(match[2]);
+  let startDate: string;
+  let endDate: string;
+  let termName: string;
+  if (semester === 1) {
+    startDate = `${startYear}-09-01`;
+    endDate = `${endYear}-01-31`;
+    termName = `Học kỳ 1 - Năm học ${startYear}-${endYear}`;
+  } else if (semester === 2) {
+    startDate = `${endYear}-02-01`;
+    endDate = `${endYear}-06-30`;
+    termName = `Học kỳ 2 - Năm học ${startYear}-${endYear}`;
+  } else {
+    startDate = `${endYear}-07-01`;
+    endDate = `${endYear}-08-31`;
+    termName = `Học kỳ Hè - Năm học ${startYear}-${endYear}`;
+  }
+  return {
+    academicYear: `${startYear}-${endYear}`,
+    semester,
+    termName,
+    defaultStartDate: startDate,
+    defaultEndDate: endDate,
+  };
+};
+
+const toDatabaseDate = (value: string): Date => {
+  const dateOnly = value.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOnly)) {
+    throw new BadRequestException({
+      code: AttendanceSessionErrorCode.COURSE_IMPORT_INVALID_PLAN,
+      message: 'Ngày học kỳ phải có định dạng YYYY-MM-DD.',
+    });
+  }
+  const date = new Date(`${dateOnly}T00:00:00.000Z`);
+  if (
+    Number.isNaN(date.getTime()) ||
+    date.toISOString().slice(0, 10) !== dateOnly
+  ) {
+    throw new BadRequestException({
+      code: AttendanceSessionErrorCode.COURSE_IMPORT_INVALID_PLAN,
+      message: 'Ngày học kỳ không hợp lệ.',
+    });
+  }
+  return date;
+};
+
 type RegisteredDeviceAttemptPair = {
   userId: number;
   deviceId: string;
@@ -178,7 +243,7 @@ export class AttendanceSessionQueryService {
   }
 
   async getCourseSectionCreationOptions() {
-    const [lecturers, rooms, courses] = await Promise.all([
+    const [lecturers, rooms, courses, terms] = await Promise.all([
       this.prisma.user.findMany({
         where: { role: 'organizer' },
         select: { id: true, code: true, fullname: true },
@@ -194,12 +259,26 @@ export class AttendanceSessionQueryService {
         select: { id: true, code: true, name: true, credits: true },
         orderBy: { code: 'asc' },
       }),
+      this.prisma.academicTerm.findMany({
+        select: {
+          academicYear: true,
+          semester: true,
+          name: true,
+          startDate: true,
+          endDate: true,
+          isDateRangeDefault: true,
+        },
+        orderBy: [{ academicYear: 'desc' }, { semester: 'desc' }],
+      }),
     ]);
-    return { lecturers, rooms, courses };
+    return { lecturers, rooms, courses, terms };
   }
 
   async importCourses(
     input: Array<{ code: string; name?: string; credits?: number }>,
+    sectionInput: CourseImportSectionInput[],
+    termInput: CourseImportTermInput[],
+    actorUserId: number,
   ) {
     const seen = new Set<string>();
     const duplicateCodes: string[] = [];
@@ -209,29 +288,94 @@ export class AttendanceSessionQueryService {
       credits?: number;
     }> = [];
     for (const item of input) {
-      const code = item.code.trim();
+      const code = item.code.trim().toUpperCase();
       if (!code) continue;
       if (seen.has(code)) {
         duplicateCodes.push(code);
         continue;
       }
       seen.add(code);
+      const name = item.name?.replace(/\s*\([^)]*\)\s*$/, '').trim();
       uniqueCourses.push({
         code,
-        name: item.name?.trim() || code,
+        name: name || code,
         ...(item.credits !== undefined ? { credits: item.credits } : {}),
       });
     }
     if (uniqueCourses.length === 0) {
-      throw new BadRequestException('Danh sách không có mã học phần hợp lệ.');
+      throw new BadRequestException({
+        code: AttendanceSessionErrorCode.COURSE_IMPORT_INVALID_PLAN,
+        message: 'Danh sách không có mã học phần hợp lệ.',
+      });
+    }
+
+    const termByCode = new Map<string, CourseImportTermInput>();
+    for (const term of termInput) {
+      const termCode = term.termCode.trim();
+      if (!getCourseImportTerm(termCode)) {
+        throw new BadRequestException({
+          code: AttendanceSessionErrorCode.COURSE_IMPORT_INVALID_PLAN,
+          message: `Mã học kỳ ${termCode} không hợp lệ.`,
+        });
+      }
+      if (termByCode.has(termCode)) {
+        throw new BadRequestException({
+          code: AttendanceSessionErrorCode.COURSE_IMPORT_INVALID_PLAN,
+          message: `Mã học kỳ ${termCode} bị lặp trong dữ liệu gửi lên.`,
+        });
+      }
+      termByCode.set(termCode, term);
+    }
+
+    const seenSections = new Set<string>();
+    const duplicateSectionCodes: string[] = [];
+    const uniqueSections: CourseImportSectionInput[] = [];
+    for (const section of sectionInput) {
+      const normalizedSection = {
+        code: section.code.trim().toUpperCase(),
+        courseCode: section.courseCode.trim().toUpperCase(),
+        termCode: section.termCode.trim(),
+      };
+      if (
+        !normalizedSection.code ||
+        !normalizedSection.courseCode ||
+        !termByCode.has(normalizedSection.termCode)
+      ) {
+        throw new BadRequestException({
+          code: AttendanceSessionErrorCode.COURSE_IMPORT_INVALID_PLAN,
+          message: 'Lớp học phần phải có mã môn và học kỳ tương ứng.',
+        });
+      }
+      const sectionKey = `${normalizedSection.termCode}:${normalizedSection.code}`;
+      if (seenSections.has(sectionKey)) {
+        duplicateSectionCodes.push(normalizedSection.code);
+        continue;
+      }
+      seenSections.add(sectionKey);
+      uniqueSections.push(normalizedSection);
     }
 
     return this.prisma.$transaction(async (transaction) => {
       const existing = await transaction.course.findMany({
-        where: { code: { in: uniqueCourses.map((course) => course.code) } },
-        select: { code: true },
+        where: {
+          code: {
+            in: uniqueCourses.map((course) => course.code),
+            mode: 'insensitive',
+          },
+        },
+        select: {
+          code: true,
+          id: true,
+          isActive: true,
+          name: true,
+          credits: true,
+          createdAt: true,
+          createdBy: { select: { code: true } },
+        },
       });
-      const existingCodes = new Set(existing.map((course) => course.code));
+      const existingCodes = new Set(
+        existing.map((course) => course.code.toUpperCase()),
+      );
       const newCourses = uniqueCourses.filter(
         (course) => !existingCodes.has(course.code),
       );
@@ -241,6 +385,192 @@ export class AttendanceSessionQueryService {
           data: newCourses.map((course) => ({
             ...course,
             isActive: true,
+            createdById: actorUserId,
+          })),
+          skipDuplicates: true,
+        });
+      }
+
+      const courseRecords =
+        newCourses.length > 0
+          ? await transaction.course.findMany({
+              where: {
+                code: {
+                  in: uniqueCourses.map((course) => course.code),
+                  mode: 'insensitive',
+                },
+              },
+              select: {
+                code: true,
+                id: true,
+                isActive: true,
+                name: true,
+                credits: true,
+                createdAt: true,
+                createdBy: { select: { code: true } },
+              },
+            })
+          : existing;
+      const newCourseCodes = new Set(
+        newCourses.map((course) => course.code),
+      );
+      const createdCourses = courseRecords.filter((course) =>
+        newCourseCodes.has(course.code.toUpperCase()),
+      );
+      const coursesByCode = new Map(
+        courseRecords.map((course) => [course.code.toUpperCase(), course]),
+      );
+      const inactiveCourseCodes = new Set<string>();
+      const importableSections = uniqueSections.filter((section) => {
+        const course = coursesByCode.get(section.courseCode);
+        if (!course) {
+          throw new BadRequestException({
+            code: AttendanceSessionErrorCode.COURSE_IMPORT_INVALID_PLAN,
+            message: `Không tìm thấy môn gốc ${section.courseCode} cho lớp ${section.code}.`,
+          });
+        }
+        if (!course.isActive) {
+          inactiveCourseCodes.add(section.courseCode);
+          return false;
+        }
+        return true;
+      });
+
+      const termRecords = new Map<
+        string,
+        { id: number; isDateRangeDefault: boolean }
+      >();
+      const preservedTermCodes: string[] = [];
+      for (const [termCode, term] of termByCode) {
+        const decoded = getCourseImportTerm(termCode);
+        if (!decoded) {
+          throw new BadRequestException({
+            code: AttendanceSessionErrorCode.COURSE_IMPORT_INVALID_PLAN,
+            message: `Mã học kỳ ${termCode} không hợp lệ.`,
+          });
+        }
+        const startDate = toDatabaseDate(term.startDate);
+        const endDate = toDatabaseDate(term.endDate);
+        if (endDate < startDate) {
+          throw new BadRequestException({
+            code: AttendanceSessionErrorCode.COURSE_IMPORT_INVALID_PLAN,
+            message: `Ngày kết thúc học kỳ ${termCode} phải sau ngày bắt đầu.`,
+          });
+        }
+        const isDateRangeDefault =
+          term.startDate.slice(0, 10) === decoded.defaultStartDate &&
+          term.endDate.slice(0, 10) === decoded.defaultEndDate;
+        const where = {
+          academicYear_semester: {
+            academicYear: decoded.academicYear,
+            semester: decoded.semester,
+          },
+        };
+        const existingTerm = await transaction.academicTerm.findUnique({
+          where,
+          select: {
+            id: true,
+            isDateRangeDefault: true,
+            startDate: true,
+            endDate: true,
+          },
+        });
+        let savedTerm: { id: number; isDateRangeDefault: boolean };
+        if (!existingTerm) {
+          savedTerm = await transaction.academicTerm.create({
+            data: {
+              name: decoded.termName,
+              academicYear: decoded.academicYear,
+              semester: decoded.semester,
+              startDate,
+              endDate,
+              isDateRangeDefault,
+            },
+            select: { id: true, isDateRangeDefault: true },
+          });
+        } else if (term.updateExisting) {
+          savedTerm = await transaction.academicTerm.update({
+            where: { id: existingTerm.id },
+            data: {
+              name: decoded.termName,
+              startDate,
+              endDate,
+              isDateRangeDefault,
+            },
+            select: { id: true, isDateRangeDefault: true },
+          });
+        } else if (
+          existingTerm.isDateRangeDefault &&
+          startDate < existingTerm.startDate
+        ) {
+          savedTerm = await transaction.academicTerm.update({
+            where: { id: existingTerm.id },
+            data: {
+              startDate,
+              isDateRangeDefault,
+            },
+            select: { id: true, isDateRangeDefault: true },
+          });
+        } else {
+          savedTerm = existingTerm;
+          if (!existingTerm.isDateRangeDefault) {
+            preservedTermCodes.push(termCode);
+          }
+        }
+        termRecords.set(termCode, savedTerm);
+      }
+
+      const sectionsWithTerms = importableSections.map((section) => {
+        const course = coursesByCode.get(section.courseCode);
+        const term = termRecords.get(section.termCode);
+        if (!course || !term) {
+          throw new BadRequestException({
+            code: AttendanceSessionErrorCode.COURSE_IMPORT_INVALID_PLAN,
+            message: `Không thể liên kết lớp ${section.code} với môn học và học kỳ.`,
+          });
+        }
+        return { ...section, courseId: course.id, termId: term.id };
+      });
+      const existingSections =
+        sectionsWithTerms.length > 0
+          ? await transaction.courseSection.findMany({
+              where: {
+                termId: {
+                  in: [
+                    ...new Set(
+                      sectionsWithTerms.map((section) => section.termId),
+                    ),
+                  ],
+                },
+                code: {
+                  in: [
+                    ...new Set(
+                      sectionsWithTerms.map((section) => section.code),
+                    ),
+                  ],
+                  mode: 'insensitive',
+                },
+              },
+              select: { code: true, termId: true },
+            })
+          : [];
+      const existingSectionKeys = new Set(
+        existingSections.map(
+          (section) => `${section.termId}:${section.code.toUpperCase()}`,
+        ),
+      );
+      const newSections = sectionsWithTerms.filter(
+        (section) =>
+          !existingSectionKeys.has(
+            `${section.termId}:${section.code.toUpperCase()}`,
+          ),
+      );
+      if (newSections.length > 0) {
+        await transaction.courseSection.createMany({
+          data: newSections.map(({ code, courseId, termId }) => ({
+            code,
+            courseId,
+            termId,
           })),
           skipDuplicates: true,
         });
@@ -248,28 +578,49 @@ export class AttendanceSessionQueryService {
 
       return {
         createdCodes: newCourses.map((course) => course.code),
+        createdCourses: createdCourses.map((course) => ({
+          code: course.code,
+          name: course.name,
+          credits: course.credits,
+          createdByCode: course.createdBy?.code ?? null,
+          createdAt: course.createdAt.toISOString(),
+        })),
         existingCodes: uniqueCourses
           .filter((course) => existingCodes.has(course.code))
           .map((course) => course.code),
         duplicateCodes,
+        createdSectionCodes: newSections.map((section) => section.code),
+        existingSectionCodes: sectionsWithTerms
+          .filter((section) =>
+            existingSectionKeys.has(
+              `${section.termId}:${section.code.toUpperCase()}`,
+            ),
+          )
+          .map((section) => section.code),
+        duplicateSectionCodes,
+        preservedTermCodes,
+        inactiveCourseCodes: [...inactiveCourseCodes],
       };
     });
   }
 
-  async createCourseSection(input: {
-    courseCode: string;
-    courseName: string;
-    sectionCode: string;
-    credits?: number;
-    academicYear: string;
-    semester: number;
-    termName: string;
-    startDate: string;
-    endDate: string;
-    lecturerId?: number;
-    roomId?: number;
-    capacity?: number;
-  }) {
+  async createCourseSection(
+    input: {
+      courseCode: string;
+      courseName: string;
+      sectionCode: string;
+      credits?: number;
+      academicYear: string;
+      semester: number;
+      termName: string;
+      startDate: string;
+      endDate: string;
+      lecturerId?: number;
+      roomId?: number;
+      capacity?: number;
+    },
+    actorUserId?: number,
+  ) {
     const courseCode = input.courseCode.trim();
     const courseName = input.courseName.trim();
     const sectionCode = input.sectionCode.trim();
@@ -300,6 +651,9 @@ export class AttendanceSessionQueryService {
               code: courseCode,
               name: courseName,
               credits: input.credits,
+              ...(actorUserId !== undefined
+                ? { createdById: actorUserId }
+                : {}),
             },
           }));
 
@@ -646,8 +1000,7 @@ export class AttendanceSessionQueryService {
               data: {
                 ...(fullname ? { fullname } : {}),
                 email:
-                  student.email?.trim() ||
-                  `${student.studentCode}@dlu.edu.vn`,
+                  student.email?.trim() || `${student.studentCode}@dlu.edu.vn`,
                 ...(student.dateOfBirth
                   ? { dateOfBirth: student.dateOfBirth }
                   : {}),
@@ -697,8 +1050,7 @@ export class AttendanceSessionQueryService {
               fullname:
                 fullname || existingUser?.fullname || student.studentCode,
               email:
-                student.email?.trim() ||
-                `${student.studentCode}@dlu.edu.vn`,
+                student.email?.trim() || `${student.studentCode}@dlu.edu.vn`,
               ...(student.dateOfBirth
                 ? { dateOfBirth: student.dateOfBirth }
                 : {}),
@@ -1406,7 +1758,8 @@ export class AttendanceSessionQueryService {
             role: user.role,
             fullname: user.fullname,
           },
-          unitName: user.unitId === null ? null : (unitNames.get(user.unitId) ?? null),
+          unitName:
+            user.unitId === null ? null : (unitNames.get(user.unitId) ?? null),
           status: record.status,
           checkedInAt: record.checkedInAt?.toISOString() ?? null,
           updatedAt: record.updatedAt.toISOString(),

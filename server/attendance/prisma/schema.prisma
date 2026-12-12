@@ -227,6 +227,7 @@ model User {
   lecturerLocationVerifications LecturerLocationVerification[]
   attendanceHistoryEvents       AttendanceHistoryEvent[]       @relation("AttendanceHistorySubject")
   actedAttendanceHistoryEvents  AttendanceHistoryEvent[]       @relation("AttendanceHistoryActor")
+  createdCourses                Course[]                       @relation("CourseCreator")
   tags                          UserTag[]
 
   @@index([role])
@@ -471,14 +472,15 @@ model LecturerLocationVerification {
 }
 
 model AcademicTerm {
-  id           Int      @id @default(autoincrement())
-  name         String   @db.VarChar(100)
-  academicYear String   @map("academic_year") @db.VarChar(20)
-  semester     Int
-  startDate    DateTime @map("start_date") @db.Date
-  endDate      DateTime @map("end_date") @db.Date
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  id                 Int      @id @default(autoincrement())
+  name               String   @db.VarChar(100)
+  academicYear       String   @map("academic_year") @db.VarChar(20)
+  semester           Int
+  startDate          DateTime @map("start_date") @db.Date
+  endDate            DateTime @map("end_date") @db.Date
+  isDateRangeDefault Boolean  @default(false) @map("is_date_range_default")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
 
   sections CourseSection[]
 
@@ -487,19 +489,22 @@ model AcademicTerm {
 }
 
 model Course {
-  id        Int      @id @default(autoincrement())
-  code      String   @unique @db.VarChar(30)
-  name      String   @db.VarChar(180)
-  credits   Int?
-  unitId    Int?     @map("unit_id")
-  isActive  Boolean  @default(true) @map("is_active")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  id          Int      @id @default(autoincrement())
+  code        String   @unique @db.VarChar(30)
+  name        String   @db.VarChar(180)
+  credits     Int?
+  unitId      Int?     @map("unit_id")
+  createdById Int?     @map("created_by_id")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
 
-  unit     Unit?           @relation(fields: [unitId], references: [id], onDelete: SetNull)
-  sections CourseSection[]
+  unit      Unit?           @relation(fields: [unitId], references: [id], onDelete: SetNull)
+  createdBy User?           @relation("CourseCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  sections  CourseSection[]
 
   @@index([unitId])
+  @@index([createdById])
   @@map("courses")
 }
 

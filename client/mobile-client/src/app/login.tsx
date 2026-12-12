@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import * as AuthSession from 'expo-auth-session';
 import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
 
@@ -36,11 +37,17 @@ interface GoogleLoginButtonProps {
 
 function GoogleLoginButton({ disabled, onLogin }: GoogleLoginButtonProps) {
   const webClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
+  const redirectUri = Platform.OS === 'android'
+    ? AuthSession.makeRedirectUri({
+        native: 'com.bee_max_05.mobileclient:/oauthredirect',
+      })
+    : undefined;
   const [googleRequest, , promptGoogleAsync] = Google.useIdTokenAuthRequest({
     clientId: webClientId,
     webClientId,
     androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID,
     iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID,
+    redirectUri,
   });
 
   const handlePress = async () => {

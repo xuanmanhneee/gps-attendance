@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   AppState,
   Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -91,6 +92,12 @@ export default function BleBroadcastScreen() {
   );
 
   const startBroadcast = useCallback(async () => {
+    if (Platform.OS === 'web') {
+      setErrorMessage(
+        'Phát BLE cần ứng dụng native Android/iOS. Trên web, hãy dùng điểm danh GPS/QR.',
+      );
+      return;
+    }
     if (!selectedSessionId) return;
     setErrorMessage(null);
     setIsLoading(true);
@@ -202,7 +209,9 @@ export default function BleBroadcastScreen() {
       <View style={styles.header}>
         <Text style={styles.title}>Phát tín hiệu BLE</Text>
         <Text style={styles.subtitle}>
-          Phát mã phiên xoay vòng 30 giây khi đang ở trong phòng học.
+          {Platform.OS === 'web'
+            ? 'BLE chỉ phát được trong ứng dụng native Android/iOS. Trên web, dùng điểm danh GPS/QR.'
+            : 'Phát mã phiên xoay vòng 30 giây khi đang ở trong phòng học.'}
         </Text>
       </View>
 
@@ -214,7 +223,11 @@ export default function BleBroadcastScreen() {
         />
         <View style={styles.statusText}>
           <Text style={styles.statusLabel}>Bluetooth</Text>
-          <Text style={styles.statusValue}>{stateLabel[bluetoothState]}</Text>
+          <Text style={styles.statusValue}>
+            {Platform.OS === 'web'
+              ? 'Chỉ trên ứng dụng mobile'
+              : stateLabel[bluetoothState]}
+          </Text>
         </View>
         <View
           style={[
@@ -292,11 +305,12 @@ export default function BleBroadcastScreen() {
             </Pressable>
           ) : (
             <Pressable
-              disabled={!selectedSession || isLoading}
+              disabled={Platform.OS === 'web' || !selectedSession || isLoading}
               onPress={() => void startBroadcast()}
               style={[
                 styles.actionButton,
-                (!selectedSession || isLoading) && styles.actionDisabled,
+                (Platform.OS === 'web' || !selectedSession || isLoading) &&
+                  styles.actionDisabled,
               ]}
             >
               {isLoading ? (

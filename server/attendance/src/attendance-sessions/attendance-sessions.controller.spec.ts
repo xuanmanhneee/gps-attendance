@@ -25,16 +25,9 @@ describe('AttendanceSessionsController live attendance conditional responses', (
 
     await controller.getLiveSnapshot(5, user, '"v12"', response as never);
 
-    expect(queryService.getLiveSnapshot).toHaveBeenCalledWith(
-      5,
-      user,
-      '"v12"',
-    );
+    expect(queryService.getLiveSnapshot).toHaveBeenCalledWith(5, user, '"v12"');
     expect(response.header).toHaveBeenCalledWith('ETag', '"v12"');
-    expect(response.header).toHaveBeenCalledWith(
-      'Cache-Control',
-      'no-cache',
-    );
+    expect(response.header).toHaveBeenCalledWith('Cache-Control', 'no-cache');
     expect(response.code).toHaveBeenCalledWith(304);
     expect(response.send).toHaveBeenCalledWith();
   });
@@ -62,6 +55,40 @@ describe('AttendanceSessionsController live attendance conditional responses', (
     expect(response.send).toHaveBeenCalledWith({
       success: true,
       data: snapshot,
+    });
+  });
+
+  describe('AttendanceSessionsController course import', () => {
+    it('passes the authenticated User id and normalized import groups to the service', async () => {
+      const queryService = {
+        importCourses: jest.fn().mockResolvedValue({
+          createdCodes: ['CT1101'],
+          createdSectionCodes: ['23120CT110103'],
+        }),
+      };
+      const controller = new AttendanceSessionsController(
+        {} as never,
+        queryService as never,
+      );
+      const dto = {
+        courses: [{ code: 'CT1101', name: 'Nhập môn CNTT', credits: 0 }],
+        sections: [
+          { code: '23120CT110103', courseCode: 'CT1101', termCode: '231' },
+        ],
+        terms: [
+          { termCode: '231', startDate: '2023-08-15', endDate: '2024-01-31' },
+        ],
+      };
+      const admin = { ...user, role: 'admin' as const };
+
+      await controller.importCourses(dto, admin);
+
+      expect(queryService.importCourses).toHaveBeenCalledWith(
+        dto.courses,
+        dto.sections,
+        dto.terms,
+        admin.userId,
+      );
     });
   });
 });

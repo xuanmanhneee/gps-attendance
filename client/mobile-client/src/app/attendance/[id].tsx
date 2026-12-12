@@ -215,14 +215,19 @@ export default function AttendanceSessionDetailScreen() {
       setLocationPermissionGranted(null);
     }
 
-    try {
-      const network = await Network.getNetworkStateAsync();
-      setWifiConnected(
-        network.type === Network.NetworkStateType.WIFI && network.isConnected === true,
-      );
-    } catch (error) {
-      console.warn('Unable to read Wi-Fi state:', error);
+    if (Platform.OS === 'web') {
       setWifiConnected(null);
+    } else {
+      try {
+        const network = await Network.getNetworkStateAsync();
+        setWifiConnected(
+          network.type === Network.NetworkStateType.WIFI &&
+            network.isConnected === true,
+        );
+      } catch (error) {
+        console.warn('Unable to read Wi-Fi state:', error);
+        setWifiConnected(null);
+      }
     }
 
     if (servicesEnabled && permissionGranted) {
@@ -243,17 +248,20 @@ export default function AttendanceSessionDetailScreen() {
 
   useEffect(() => {
     void refreshDeviceReadiness();
-    const networkSubscription = Network.addNetworkStateListener((network) => {
-      setWifiConnected(
-        network.type === Network.NetworkStateType.WIFI && network.isConnected === true,
-      );
-    });
+    const networkSubscription = Platform.OS === 'web'
+      ? null
+      : Network.addNetworkStateListener((network) => {
+          setWifiConnected(
+            network.type === Network.NetworkStateType.WIFI &&
+              network.isConnected === true,
+          );
+        });
     const appStateSubscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') void refreshDeviceReadiness();
     });
 
     return () => {
-      networkSubscription.remove();
+      networkSubscription?.remove();
       appStateSubscription.remove();
     };
   }, [refreshDeviceReadiness]);
@@ -276,7 +284,12 @@ export default function AttendanceSessionDetailScreen() {
         await Linking.openSettings();
         return;
       }
-      appAlert('Cần bật chức năng', 'Hãy bật chức năng tương ứng trong cài đặt của thiết bị.');
+      appAlert(
+        setting === 'gps' ? 'Cài đặt quyền vị trí trên trình duyệt' : 'Chức năng cần ứng dụng mobile',
+        setting === 'gps'
+          ? 'Trong Microsoft Edge, mở quyền của trang localhost:8081 từ biểu tượng bên trái thanh địa chỉ, đặt Vị trí thành Cho phép rồi tải lại trang.'
+          : 'Wi-Fi và BLE cần ứng dụng mobile để kiểm tra hoặc thay đổi trạng thái.',
+      );
     } catch (error) {
       console.error('Unable to open settings:', error);
       appAlert('Không mở được Cài đặt', 'Vui lòng mở Cài đặt thiết bị và bật chức năng tương ứng.');
@@ -285,7 +298,12 @@ export default function AttendanceSessionDetailScreen() {
 
   const promptToEnable = (setting: DeviceSetting, title: string, message: string) => {
     if (Platform.OS === 'web') {
-      appAlert(title, message);
+      appAlert(
+        title,
+        setting === 'gps' || setting === 'app'
+          ? `${message}\n\nTrong Microsoft Edge, mở quyền của trang localhost:8081 từ biểu tượng bên trái thanh địa chỉ, đặt Vị trí thành Cho phép rồi tải lại trang.`
+          : message,
+      );
       return;
     }
     if (Platform.OS === 'ios' && setting === 'wifi') {
@@ -348,6 +366,14 @@ export default function AttendanceSessionDetailScreen() {
   };
 
   const handleWifiPress = async () => {
+    if (Platform.OS === 'web') {
+      appAlert(
+        'Wi-Fi chỉ kiểm tra trên mobile',
+        'Trang web vẫn dùng kết nối mạng hiện tại nhưng trình duyệt không cung cấp trạng thái Wi-Fi cho ứng dụng. Dùng app mobile để xem trạng thái Wi-Fi.',
+      );
+      return;
+    }
+
     try {
       const network = await Network.getNetworkStateAsync();
       const connected =
@@ -520,7 +546,12 @@ export default function AttendanceSessionDetailScreen() {
     if (!cameraPermission?.granted) {
       const permission = await requestCameraPermission();
       if (!permission.granted) {
-        appAlert('Cần quyền camera', 'Cho phép camera để quét mã QR điểm danh.');
+        appAlert(
+          'Cần quyền camera',
+          Platform.OS === 'web'
+            ? 'Cho phép camera cho trang localhost:8081 trong Microsoft Edge để quét mã QR.'
+            : 'Cho phép camera để quét mã QR điểm danh.',
+        );
         return;
       }
     }
@@ -555,7 +586,9 @@ export default function AttendanceSessionDetailScreen() {
           ? 'Bật'
           : 'Tắt';
   const wifiStatus = wifiConnected === null
-    ? 'Đang kiểm tra'
+    ? Platform.OS === 'web'
+      ? 'Chỉ trên ứng dụng mobile'
+      : 'Đang kiểm tra'
     : wifiConnected
       ? 'Đã kết nối'
       : 'Chưa kết nối';
@@ -700,7 +733,11 @@ export default function AttendanceSessionDetailScreen() {
             label="Thời gian điểm danh"
             value={formatTime(checkInTime ?? session.myAttendance.checkedInAt)}
           />
-          <InfoRow icon="autorenew" label="Hình thức" value="Tự động (GPS + Wi‑Fi)" />
+          <InfoRow
+            icon="autorenew"
+            label="Hình thức"
+            value={Platform.OS === 'web' ? 'GPS + QR trên web' : 'GPS + BLE/QR trên mobile'}
+          />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Mở bản đồ và kiểm tra vị trí điểm danh"

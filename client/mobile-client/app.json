@@ -5,7 +5,10 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "gpsattendance",
+    "scheme": [
+      "gpsattendance",
+      "com.bee_max_05.mobileclient"
+    ],
     "userInterfaceStyle": "light",
     "ios": {
       "bundleIdentifier": "com.beemax05.mobileclient",

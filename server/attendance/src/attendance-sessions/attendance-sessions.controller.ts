@@ -27,9 +27,7 @@ import {
 import { AttendanceSessionsService } from './attendance-sessions.service';
 import { AttendanceSessionQueryService } from './attendance-session-query.service';
 import { DynamicQrService } from './dynamic-qr.service';
-import {
-  DynamicBleBeaconService,
-} from './dynamic-ble-beacon.service';
+import { DynamicBleBeaconService } from './dynamic-ble-beacon.service';
 import { toAttendanceSessionResponse } from './attendance-session.mapper';
 import { CreateAttendanceSessionDto } from './dto/create-attendance-session.dto';
 import { UpdateAttendanceSessionDto } from './dto/update-attendance-session.dto';
@@ -54,8 +52,7 @@ export class AttendanceSessionsController {
     private readonly attendanceSessionsService: AttendanceSessionsService,
     private readonly attendanceSessionQueryService: AttendanceSessionQueryService,
     private readonly dynamicQrService: DynamicQrService = new DynamicQrService(),
-    private readonly dynamicBleBeaconService: DynamicBleBeaconService =
-      new DynamicBleBeaconService(),
+    private readonly dynamicBleBeaconService: DynamicBleBeaconService = new DynamicBleBeaconService(),
   ) {}
 
   @ApiOperation({ summary: 'Tạo session điểm danh mới (lecturer)' })
@@ -147,10 +144,18 @@ export class AttendanceSessionsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
   @Post('courses/import')
-  async importCourses(@Body() dto: ImportCoursesDto) {
+  async importCourses(
+    @Body() dto: ImportCoursesDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
     return {
       success: true,
-      data: await this.attendanceSessionQueryService.importCourses(dto.courses),
+      data: await this.attendanceSessionQueryService.importCourses(
+        dto.courses,
+        dto.sections ?? [],
+        dto.terms ?? [],
+        user.userId,
+      ),
     };
   }
 
@@ -158,10 +163,16 @@ export class AttendanceSessionsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
   @Post('sections')
-  async createCourseSection(@Body() dto: CreateCourseSectionDto) {
+  async createCourseSection(
+    @Body() dto: CreateCourseSectionDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
     return {
       success: true,
-      data: await this.attendanceSessionQueryService.createCourseSection(dto),
+      data: await this.attendanceSessionQueryService.createCourseSection(
+        dto,
+        user.userId,
+      ),
     };
   }
 
@@ -298,11 +309,13 @@ export class AttendanceSessionsController {
     @Param('sessionId', ParseIntPipe) sessionId: number,
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<ApiResponse<BleBeaconToken>> {
-    const session =
-      await this.attendanceSessionsService.findCachedByIdForUser(sessionId, {
+    const session = await this.attendanceSessionsService.findCachedByIdForUser(
+      sessionId,
+      {
         userId: user.userId,
         role: user.role,
-      });
+      },
+    );
     const now = new Date();
     if (
       session.status !== 'open' ||
@@ -434,7 +447,9 @@ export class AttendanceSessionsController {
     return { success: true, data: toAttendanceSessionResponse(session) };
   }
 
-  @ApiOperation({ summary: 'Cập nhật thủ công trạng thái điểm danh của sinh viên' })
+  @ApiOperation({
+    summary: 'Cập nhật thủ công trạng thái điểm danh của sinh viên',
+  })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin', 'organizer')
   @Patch(':sessionId/records/:userId/status')

@@ -343,7 +343,9 @@ describe('AttendanceSessionQueryService', () => {
     const sessions = Array.from({ length: 6 }, (_, index) => ({
       id: index + 1,
       title: `Session ${index + 1}`,
-      openAt: new Date(`2026-09-${String(index + 1).padStart(2, '0')}T08:00:00.000Z`),
+      openAt: new Date(
+        `2026-09-${String(index + 1).padStart(2, '0')}T08:00:00.000Z`,
+      ),
       attendanceRecords: students,
       attempts: [],
     }));
@@ -764,7 +766,20 @@ describe('AttendanceSessionQueryService', () => {
   it('imports new course codes and reports existing and duplicate entries', async () => {
     const tx = {
       course: {
-        findMany: jest.fn().mockResolvedValue([{ code: 'MATH101' }]),
+        findMany: jest
+          .fn()
+          .mockResolvedValueOnce([{ code: 'math101', id: 2, isActive: true }])
+          .mockResolvedValueOnce([
+            {
+              code: 'CNTT101',
+              id: 3,
+              isActive: true,
+              name: 'Nhập môn CNTT',
+              credits: 3,
+              createdAt: new Date('2026-12-12T01:00:00.000Z'),
+              createdBy: { code: 'ADMIN01' },
+            },
+          ]),
         createMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
     };
@@ -775,22 +790,251 @@ describe('AttendanceSessionQueryService', () => {
     };
     const service = makeService(prisma);
 
-    const result = await service.importCourses([
-      { code: 'CNTT101', name: 'Nhập môn CNTT', credits: 3 },
-      { code: 'MATH101', name: 'Toán cao cấp 1' },
-      { code: 'CNTT101', name: 'Bản ghi lặp' },
-    ]);
+    const result = await service.importCourses(
+      [
+        { code: 'CNTT101', name: 'Nhập môn CNTT', credits: 3 },
+        { code: 'MATH101', name: 'Toán cao cấp 1' },
+        { code: 'CNTT101', name: 'Bản ghi lặp' },
+      ],
+      [],
+      [],
+      7,
+    );
 
     expect(result).toEqual({
       createdCodes: ['CNTT101'],
+      createdCourses: [
+        {
+          code: 'CNTT101',
+          name: 'Nhập môn CNTT',
+          credits: 3,
+          createdByCode: 'ADMIN01',
+          createdAt: '2026-12-12T01:00:00.000Z',
+        },
+      ],
       existingCodes: ['MATH101'],
       duplicateCodes: ['CNTT101'],
+      createdSectionCodes: [],
+      existingSectionCodes: [],
+      duplicateSectionCodes: [],
+      preservedTermCodes: [],
+      inactiveCourseCodes: [],
     });
     expect(tx.course.createMany).toHaveBeenCalledWith({
       data: [
-        { code: 'CNTT101', name: 'Nhập môn CNTT', credits: 3, isActive: true },
+        {
+          code: 'CNTT101',
+          name: 'Nhập môn CNTT',
+          credits: 3,
+          isActive: true,
+          createdById: 7,
+        },
       ],
       skipDuplicates: true,
+    });
+  });
+
+  it('imports normalized courses and sections with a generated term and admin provenance', async () => {
+    const tx = {
+      course: {
+        findMany: jest
+          .fn()
+          .mockResolvedValueOnce([])
+          .mockResolvedValueOnce([
+            {
+              code: 'CT1101',
+              id: 11,
+              isActive: true,
+              name: 'Nhập môn CNTT',
+              credits: 0,
+              createdAt: new Date('2026-12-12T01:00:00.000Z'),
+              createdBy: { code: 'ADMIN01' },
+            },
+          ]),
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      academicTerm: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({
+          id: 21,
+          isDateRangeDefault: true,
+        }),
+      },
+      courseSection: {
+        findMany: jest.fn().mockResolvedValue([]),
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn((callback: (transaction: typeof tx) => unknown) =>
+        callback(tx),
+      ),
+    };
+    const service = makeService(prisma);
+
+    const result = await service.importCourses(
+      [{ code: ' ct1101 ', name: 'Nhập môn CNTT (ghi chú)', credits: 0 }],
+      [{ code: '23120CT110103', courseCode: 'ct1101', termCode: '231' }],
+      [
+        {
+          termCode: '231',
+          startDate: '2023-09-01',
+          endDate: '2024-01-31',
+        },
+      ],
+      7,
+    );
+
+    expect(result.createdCodes).toEqual(['CT1101']);
+    expect(result.createdCourses).toEqual([
+      {
+        code: 'CT1101',
+        name: 'Nhập môn CNTT',
+        credits: 0,
+        createdByCode: 'ADMIN01',
+        createdAt: '2026-12-12T01:00:00.000Z',
+      },
+    ]);
+    expect(result.createdSectionCodes).toEqual(['23120CT110103']);
+    expect(tx.course.createMany).toHaveBeenCalledWith({
+      data: [
+        {
+          code: 'CT1101',
+          name: 'Nhập môn CNTT',
+          credits: 0,
+          isActive: true,
+          createdById: 7,
+        },
+      ],
+      skipDuplicates: true,
+    });
+    expect(tx.academicTerm.create).toHaveBeenCalledWith({
+      data: {
+        name: 'Học kỳ 1 - Năm học 2023-2024',
+        academicYear: '2023-2024',
+        semester: 1,
+        startDate: new Date('2023-09-01T00:00:00.000Z'),
+        endDate: new Date('2024-01-31T00:00:00.000Z'),
+        isDateRangeDefault: true,
+      },
+      select: { id: true, isDateRangeDefault: true },
+    });
+    expect(tx.courseSection.createMany).toHaveBeenCalledWith({
+      data: [
+        {
+          code: '23120CT110103',
+          courseId: 11,
+          termId: 21,
+        },
+      ],
+      skipDuplicates: true,
+    });
+  });
+
+  it('preserves an existing manually configured academic term during import', async () => {
+    const tx = {
+      course: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ id: 11, code: 'CT1101', isActive: true }]),
+      },
+      academicTerm: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 21,
+          isDateRangeDefault: false,
+          startDate: new Date('2023-08-20T00:00:00.000Z'),
+          endDate: new Date('2024-02-05T00:00:00.000Z'),
+        }),
+        update: jest.fn(),
+      },
+      courseSection: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ code: '23120ct110103', termId: 21 }]),
+        createMany: jest.fn(),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn((callback: (transaction: typeof tx) => unknown) =>
+        callback(tx),
+      ),
+    };
+    const service = makeService(prisma);
+
+    const result = await service.importCourses(
+      [{ code: 'CT1101', name: 'Nhập môn CNTT' }],
+      [{ code: '23120CT110103', courseCode: 'CT1101', termCode: '231' }],
+      [
+        {
+          termCode: '231',
+          startDate: '2023-09-01',
+          endDate: '2024-01-31',
+        },
+      ],
+      7,
+    );
+
+    expect(result.preservedTermCodes).toEqual(['231']);
+    expect(result.existingSectionCodes).toEqual(['23120CT110103']);
+    expect(tx.academicTerm.update).not.toHaveBeenCalled();
+    expect(tx.courseSection.createMany).not.toHaveBeenCalled();
+  });
+
+  it('updates an existing term only when the admin confirms edited dates', async () => {
+    const tx = {
+      course: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ id: 11, code: 'CT1101', isActive: true }]),
+      },
+      academicTerm: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 21,
+          isDateRangeDefault: false,
+          startDate: new Date('2023-09-01T00:00:00.000Z'),
+          endDate: new Date('2024-01-31T00:00:00.000Z'),
+        }),
+        update: jest.fn().mockResolvedValue({
+          id: 21,
+          isDateRangeDefault: false,
+        }),
+      },
+      courseSection: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ code: '23120CT110103', termId: 21 }]),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn((callback: (transaction: typeof tx) => unknown) =>
+        callback(tx),
+      ),
+    };
+    const service = makeService(prisma);
+
+    await service.importCourses(
+      [{ code: 'CT1101', name: 'Nhập môn CNTT' }],
+      [{ code: '23120CT110103', courseCode: 'CT1101', termCode: '231' }],
+      [
+        {
+          termCode: '231',
+          startDate: '2023-08-15',
+          endDate: '2024-02-10',
+          updateExisting: true,
+        },
+      ],
+      7,
+    );
+
+    expect(tx.academicTerm.update).toHaveBeenCalledWith({
+      where: { id: 21 },
+      data: {
+        name: 'Học kỳ 1 - Năm học 2023-2024',
+        startDate: new Date('2023-08-15T00:00:00.000Z'),
+        endDate: new Date('2024-02-10T00:00:00.000Z'),
+        isDateRangeDefault: false,
+      },
+      select: { id: true, isDateRangeDefault: true },
     });
   });
 

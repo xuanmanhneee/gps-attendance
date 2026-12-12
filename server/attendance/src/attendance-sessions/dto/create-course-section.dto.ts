@@ -34,7 +34,7 @@ export class CreateCourseSectionDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
-  @Min(1)
+  @Min(0)
   @Max(30)
   credits?: number;
 

@@ -105,15 +105,28 @@ export default function ProfileScreen() {
 
   const refreshDeviceStatus = useCallback(async () => {
     try {
-      const [permission, locationEnabled, network, security] = await Promise.all([
+      const [permission, locationEnabled, security] = await Promise.all([
         Location.getForegroundPermissionsAsync(),
         Location.hasServicesEnabledAsync(),
-        Network.getNetworkStateAsync(),
         checkDeviceSecurity(),
       ]);
       setGpsState(!permission.granted ? 'denied' : locationEnabled ? 'granted' : 'disabled');
-      setWifiConnected(network.type === Network.NetworkStateType.WIFI && network.isConnected === true);
       setDeviceSecurity(security);
+
+      if (Platform.OS === 'web') {
+        setWifiConnected(null);
+      } else {
+        try {
+          const network = await Network.getNetworkStateAsync();
+          setWifiConnected(
+            network.type === Network.NetworkStateType.WIFI &&
+              network.isConnected === true,
+          );
+        } catch (error) {
+          console.warn('Unable to read Wi-Fi state:', error);
+          setWifiConnected(null);
+        }
+      }
 
       if (permission.granted && locationEnabled) {
         try {
@@ -171,15 +184,20 @@ export default function ProfileScreen() {
     void loadAttendanceSummary();
     void refreshDeviceStatus();
 
-    const networkSubscription = Network.addNetworkStateListener((network) => {
-      setWifiConnected(network.type === Network.NetworkStateType.WIFI && network.isConnected === true);
-    });
+    const networkSubscription = Platform.OS === 'web'
+      ? null
+      : Network.addNetworkStateListener((network) => {
+          setWifiConnected(
+            network.type === Network.NetworkStateType.WIFI &&
+              network.isConnected === true,
+          );
+        });
     const appStateSubscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') void refreshDeviceStatus();
     });
 
     return () => {
-      networkSubscription.remove();
+      networkSubscription?.remove();
       appStateSubscription.remove();
     };
   }, [loadAttendanceSummary, loadProfile, refreshDeviceStatus]);
@@ -199,7 +217,19 @@ export default function ProfileScreen() {
 
   const openSettings = async (target: SettingsTarget) => {
     try {
-      if (target === 'app' && Platform.OS !== 'web') {
+      if (Platform.OS === 'web') {
+        appAlert(
+          target === 'gps' || target === 'app'
+            ? 'Cài đặt quyền vị trí trên trình duyệt'
+            : 'Cài đặt thiết bị',
+          target === 'gps' || target === 'app'
+            ? 'Trong Microsoft Edge, mở quyền của trang localhost:8081 từ biểu tượng bên trái thanh địa chỉ, đặt Vị trí thành Cho phép rồi tải lại trang.'
+            : 'Wi-Fi và Bluetooth chỉ được quản lý trực tiếp trong cài đặt thiết bị hoặc ứng dụng mobile.',
+        );
+        return;
+      }
+
+      if (target === 'app') {
         await Linking.openSettings();
         return;
       }
@@ -238,6 +268,13 @@ export default function ProfileScreen() {
       if (gpsState === 'denied') {
         const permission = await Location.requestForegroundPermissionsAsync();
         if (!permission.granted) {
+          if (Platform.OS === 'web') {
+            appAlert(
+              'Cần quyền vị trí',
+              'Trong Microsoft Edge, mở quyền của trang localhost:8081 từ biểu tượng bên trái thanh địa chỉ, đặt Vị trí thành Cho phép rồi tải lại trang.',
+            );
+            return;
+          }
           Alert.alert('Cần quyền vị trí', 'Cho phép ứng dụng truy cập vị trí trong khi sử dụng.', [
             { text: 'Để sau', style: 'cancel' },
             { text: 'Mở cài đặt', onPress: () => void openSettings('app') },
@@ -248,6 +285,13 @@ export default function ProfileScreen() {
 
       const enabled = await Location.hasServicesEnabledAsync();
       if (!enabled) {
+        if (Platform.OS === 'web') {
+          appAlert(
+            'Vị trí không khả dụng',
+            'Hãy bật dịch vụ vị trí của thiết bị và cho phép trang localhost:8081 truy cập vị trí trong cài đặt Microsoft Edge.',
+          );
+          return;
+        }
         Alert.alert('GPS đang tắt', 'Bật Dịch vụ vị trí để dùng điểm danh GPS.', [
           { text: 'Để sau', style: 'cancel' },
           { text: 'Mở cài đặt', onPress: () => void openSettings('gps') },
@@ -262,6 +306,14 @@ export default function ProfileScreen() {
   };
 
   const handleWifiPress = async () => {
+    if (Platform.OS === 'web') {
+      appAlert(
+        'Wi-Fi chỉ kiểm tra trên mobile',
+        'Trang web vẫn dùng kết nối mạng hiện tại nhưng trình duyệt không cung cấp trạng thái Wi-Fi cho ứng dụng. Dùng app mobile để xem trạng thái Wi-Fi.',
+      );
+      return;
+    }
+
     if (wifiConnected) {
       appAlert('Wi‑Fi đã kết nối', 'Thiết bị đang sử dụng mạng Wi‑Fi.');
       return;
@@ -277,6 +329,14 @@ export default function ProfileScreen() {
   };
 
   const handleBluetoothPress = async () => {
+    if (Platform.OS === 'web') {
+      appAlert(
+        'BLE cần ứng dụng mobile',
+        'Quét và phát tín hiệu BLE điểm danh cần native module trong bản app Android/iOS. Trên web, hãy dùng GPS/QR; cài app mobile để sử dụng BLE.',
+      );
+      return;
+    }
+
     let currentState: BluetoothState;
     try {
       currentState = await getBluetoothState();
@@ -370,12 +430,16 @@ export default function ProfileScreen() {
         ? 'Chưa cấp'
         : 'Đang kiểm tra';
   const wifiLabel = wifiConnected === null
-    ? 'Đang kiểm tra'
+    ? Platform.OS === 'web'
+      ? 'Chỉ trên ứng dụng mobile'
+      : 'Đang kiểm tra'
     : wifiConnected
       ? 'Đã kết nối'
       : 'Chưa kết nối';
   const bluetoothLabel =
-    bluetoothState === 'PoweredOn'
+    Platform.OS === 'web'
+      ? 'Chỉ trên ứng dụng mobile'
+      : bluetoothState === 'PoweredOn'
       ? 'Đã bật'
       : bluetoothState === 'PoweredOff'
         ? 'Đang tắt'
@@ -497,7 +561,9 @@ export default function ProfileScreen() {
             label="Bluetooth"
             value={bluetoothLabel}
             statusColor={
-              bluetoothState === 'PoweredOn'
+              Platform.OS === 'web'
+                ? amber
+                : bluetoothState === 'PoweredOn'
                 ? green
                 : bluetoothState === 'PoweredOff' ||
                     bluetoothState === 'Unknown' ||

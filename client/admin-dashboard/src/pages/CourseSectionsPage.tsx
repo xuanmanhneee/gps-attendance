@@ -10,17 +10,21 @@ import type {
   CreateCourseSectionInput,
   CourseSectionCreationOptions,
   CourseSectionRoster,
-  ImportCourseItem,
   ImportSectionStudent,
   RosterImportResult,
 } from '../api/course-sections.api';
 import type { TeachingSectionOption } from '../api/attendance-sessions.api';
 import { useAuth } from '../hooks/useAuth';
+import { parseCourseImportRows, type CourseImportDraft } from '../utils/course-import';
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
 const MAX_STUDENTS_PER_IMPORT = 2000;
 const MAX_SECTION_CAPACITY = 10_000;
 const STUDENTS_PER_PAGE = 10;
+const EMPTY_COURSE_IMPORT_DRAFT: CourseImportDraft = {
+  courses: [],
+  duplicateCodes: [],
+};
 
 const createInitialSectionDraft = () => {
   const year = new Date().getFullYear();
@@ -58,11 +62,7 @@ const cellText = (value: unknown): string => {
 
 const toIsoDate = (year: number, month: number, day: number): string | undefined => {
   const date = new Date(Date.UTC(year, month - 1, day));
-  if (
-    date.getUTCFullYear() !== year ||
-    date.getUTCMonth() !== month - 1 ||
-    date.getUTCDate() !== day
-  ) {
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
     return undefined;
   }
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
@@ -112,8 +112,11 @@ const CourseSectionsPage = () => {
     lecturers: [],
     rooms: [],
     courses: [],
+    terms: [],
   });
   const [selectedSectionId, setSelectedSectionId] = useState<number | null>(null);
+  const [sectionPickerQuery, setSectionPickerQuery] = useState('');
+  const [isSectionPickerOpen, setIsSectionPickerOpen] = useState(false);
   const [roster, setRoster] = useState<CourseSectionRoster | null>(null);
   const [studentRows, setStudentRows] = useState<ImportSectionStudent[]>([]);
   const [studentSearch, setStudentSearch] = useState('');
@@ -129,7 +132,7 @@ const CourseSectionsPage = () => {
   const [sectionDraft, setSectionDraft] = useState(createInitialSectionDraft);
   const [isCourseImportOpen, setIsCourseImportOpen] = useState(false);
   const [courseFileName, setCourseFileName] = useState('');
-  const [courseRows, setCourseRows] = useState<ImportCourseItem[]>([]);
+  const [courseImportDraft, setCourseImportDraft] = useState<CourseImportDraft>(EMPTY_COURSE_IMPORT_DRAFT);
   const [courseImportResult, setCourseImportResult] = useState<CourseImportResult | null>(null);
   const [isImportingCourses, setIsImportingCourses] = useState(false);
   const [slotDay, setSlotDay] = useState('1');
@@ -146,12 +149,38 @@ const CourseSectionsPage = () => {
     () => sections.find((section) => section.id === selectedSectionId) ?? null,
     [sections, selectedSectionId],
   );
+  const sectionPickerMatches = useMemo(() => {
+    const query = sectionPickerQuery.trim().toLocaleLowerCase('vi');
+    return sections
+      .filter((section) =>
+        [
+          section.course.code,
+          section.course.name,
+          section.code,
+          section.term.name,
+          section.term.academicYear,
+        ].some((value) => value.toLocaleLowerCase('vi').includes(query)),
+      )
+      .slice(0, 30);
+  }, [sections, sectionPickerQuery]);
+  const unsectionedCourseMatches = useMemo(() => {
+    const linkedCourseCodes = new Set(sections.map((section) => section.course.code.toUpperCase()));
+    const query = sectionPickerQuery.trim().toLocaleLowerCase('vi');
+    return creationOptions.courses
+      .filter(
+        (course) =>
+          !linkedCourseCodes.has(course.code.toUpperCase()) &&
+          [course.code, course.name].some((value) => value.toLocaleLowerCase('vi').includes(query)),
+      )
+      .slice(0, 30);
+  }, [creationOptions.courses, sections, sectionPickerQuery]);
   const filteredStudents = useMemo(() => {
     const query = studentSearch.trim().toLocaleLowerCase('vi');
     if (!query) return roster?.students ?? [];
     return (roster?.students ?? []).filter((student) =>
-      [student.code, student.fullname, student.email, student.cohort]
-        .some((value) => value?.toLocaleLowerCase('vi').includes(query)),
+      [student.code, student.fullname, student.email, student.cohort].some((value) =>
+        value?.toLocaleLowerCase('vi').includes(query),
+      ),
     );
   }, [roster, studentSearch]);
   const totalStudentPages = Math.max(1, Math.ceil(filteredStudents.length / STUDENTS_PER_PAGE));
@@ -197,8 +226,7 @@ const CourseSectionsPage = () => {
     if (isAdmin) {
       void loadSections();
       void loadCreationOptions();
-    }
-    else setIsLoadingSections(false);
+    } else setIsLoadingSections(false);
   }, [isAdmin]);
 
   useEffect(() => {
@@ -217,16 +245,16 @@ const CourseSectionsPage = () => {
   const downloadCourseTemplate = () => {
     const sheet = XLSX.utils.aoa_to_sheet([
       ['ma_hoc_phan', 'ten_hoc_phan', 'tin_chi'],
-      ['CNTT101', 'Nhập môn Công nghệ thông tin', 3],
-      ['MATH101', 'Toán cao cấp 1', 3],
+      ['CT1101', 'Nhập môn ngành CNTT', 3],
+      ['SHCD01', 'Sinh hoạt công dân 1', 0],
     ]);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, sheet, 'Hoc phan');
-    XLSX.writeFile(workbook, 'mau-danh-sach-ma-hoc-phan.xlsx');
+    XLSX.writeFile(workbook, 'mau-danh-sach-hoc-phan.xlsx');
   };
 
   const readCourseFile = async (file?: File) => {
-    setCourseRows([]);
+    setCourseImportDraft(EMPTY_COURSE_IMPORT_DRAFT);
     setCourseFileName('');
     setCourseImportResult(null);
     if (!file) return;
@@ -236,7 +264,10 @@ const CourseSectionsPage = () => {
     }
 
     try {
-      const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array', sheetRows: 1002 });
+      const workbook = XLSX.read(await file.arrayBuffer(), {
+        type: 'array',
+        sheetRows: 1002,
+      });
       const firstSheetName = workbook.SheetNames[0];
       if (!firstSheetName) throw new Error('File không có sheet dữ liệu.');
       const rows = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[firstSheetName], {
@@ -244,37 +275,10 @@ const CourseSectionsPage = () => {
         defval: '',
         blankrows: false,
       });
-      if (rows.length < 2) throw new Error('File cần có tiêu đề và ít nhất một mã học phần.');
-      if (rows.length > 1001) throw new Error('Mỗi file chỉ được nhập tối đa 1.000 học phần.');
-
-      const headers = rows[0].map(normalizeHeader);
-      const codeColumn = headers.findIndex((header) =>
-        ['mahocphan', 'coursecode', 'courseid', 'code'].includes(header),
-      );
-      if (codeColumn < 0) throw new Error('Thiếu cột mã học phần (ma_hoc_phan hoặc course_code).');
-      const nameColumn = headers.findIndex((header) =>
-        ['tenhocphan', 'coursename', 'name'].includes(header),
-      );
-      const creditsColumn = headers.findIndex((header) =>
-        ['tinchi', 'credits'].includes(header),
-      );
-
-      const items = rows.slice(1).flatMap((row) => {
-        const code = String(row[codeColumn] ?? '').trim();
-        if (!code) return [];
-        const rawName = nameColumn >= 0 ? String(row[nameColumn] ?? '').trim() : '';
-        const rawCredits = creditsColumn >= 0 ? Number(row[creditsColumn]) : NaN;
-        return [{
-          code,
-          name: rawName || code,
-          ...(Number.isInteger(rawCredits) && rawCredits > 0 ? { credits: rawCredits } : {}),
-        }];
-      });
-      if (items.length === 0) throw new Error('Không tìm thấy mã học phần hợp lệ trong file.');
-
-      setCourseRows(items);
+      const draft = parseCourseImportRows(rows);
+      setCourseImportDraft(draft);
       setCourseFileName(file.name);
-      toast.success(`Đã đọc ${items.length} học phần từ file.`);
+      toast.success(`Đã đọc ${draft.courses.length} môn học.`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Không đọc được file học phần.');
     } finally {
@@ -283,15 +287,18 @@ const CourseSectionsPage = () => {
   };
 
   const importCourses = async () => {
-    if (courseRows.length === 0) return;
+    if (courseImportDraft.courses.length === 0) return;
     setIsImportingCourses(true);
     try {
-      const result = await courseSectionsApi.importCourses(courseRows);
+      const result = await courseSectionsApi.importCourses({
+        courses: courseImportDraft.courses,
+      });
       setCourseImportResult(result);
-      setCourseRows([]);
+      setCourseImportDraft(EMPTY_COURSE_IMPORT_DRAFT);
       setCourseFileName('');
       await loadCreationOptions();
-      toast.success(`Đã nạp ${result.createdCodes.length} mã học phần mới.`);
+      await loadSections();
+      toast.success(`Đã nạp ${result.createdCodes.length} môn học mới.`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Không nạp được danh sách học phần.');
     } finally {
@@ -336,21 +343,23 @@ const CourseSectionsPage = () => {
         throw new Error('Không tìm thấy cột mã sinh viên. Dùng tiêu đề “Mã sinh viên” hoặc “student_code”.');
       }
 
-      const findColumn = (...names: string[]) =>
-        headers.findIndex((header) => names.includes(header));
+      const findColumn = (...names: string[]) => headers.findIndex((header) => names.includes(header));
       const middleNameColumn = findColumn('holot', 'tenlot', 'middlename');
       const firstNameColumn = findColumn('ten', 'firstname', 'firstandlastname');
       const fullnameColumn = findColumn('hoten', 'fullname', 'studentname');
       const usernameColumn = findColumn('user', 'username', 'tendangnhap');
       const emailColumn = findColumn('email', 'emailaddress', 'mail');
       const dobColumn = headers.findIndex((header) =>
-        ['ngaysinh', 'ngaythangnamsinh', 'dateofbirth', 'birthdate', 'dob']
-          .some((name) => header === name || header.startsWith(name)),
+        ['ngaysinh', 'ngaythangnamsinh', 'dateofbirth', 'birthdate', 'dob'].some(
+          (name) => header === name || header.startsWith(name),
+        ),
       );
       const genderColumn = findColumn('gioitinh', 'gender');
       const cohortColumn = findColumn('lop', 'cohort', 'class', 'program');
       if (dobColumn < 0) {
-        throw new Error('Không tìm thấy cột Ngày sinh. Hãy đặt tiêu đề cột là “Ngày sinh” và nhập theo dạng dd/mm/yyyy.');
+        throw new Error(
+          'Không tìm thấy cột Ngày sinh. Hãy đặt tiêu đề cột là “Ngày sinh” và nhập theo dạng dd/mm/yyyy.',
+        );
       }
 
       const seenStudentCodes = new Set<string>();
@@ -375,23 +384,23 @@ const CourseSectionsPage = () => {
           );
         }
         if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-          throw new Error(
-            `Email của sinh viên ${studentCode} ở dòng ${index + 2} không hợp lệ.`,
-          );
+          throw new Error(`Email của sinh viên ${studentCode} ở dòng ${index + 2} không hợp lệ.`);
         }
         const gender = genderColumn >= 0 ? cellText(row[genderColumn]) : '';
         const cohort = cohortColumn >= 0 ? cellText(row[cohortColumn]) : '';
-        return [{
-          studentCode,
-          ...(username ? { username } : {}),
-          ...(fullname ? { fullname } : {}),
-          ...(middleName ? { middleName } : {}),
-          ...(firstName ? { firstName } : {}),
-          ...(email ? { email } : {}),
-          ...(dateOfBirth ? { dateOfBirth } : {}),
-          ...(gender ? { gender } : {}),
-          ...(cohort ? { cohort } : {}),
-        }];
+        return [
+          {
+            studentCode,
+            ...(username ? { username } : {}),
+            ...(fullname ? { fullname } : {}),
+            ...(middleName ? { middleName } : {}),
+            ...(firstName ? { firstName } : {}),
+            ...(email ? { email } : {}),
+            ...(dateOfBirth ? { dateOfBirth } : {}),
+            ...(gender ? { gender } : {}),
+            ...(cohort ? { cohort } : {}),
+          },
+        ];
       });
       if (students.length === 0) throw new Error('Không tìm thấy mã sinh viên trong file.');
 
@@ -447,7 +456,9 @@ const CourseSectionsPage = () => {
   };
 
   const formatMinutes = (minutes: number) =>
-    `${Math.floor(minutes / 60).toString().padStart(2, '0')}:${(minutes % 60).toString().padStart(2, '0')}`;
+    `${Math.floor(minutes / 60)
+      .toString()
+      .padStart(2, '0')}:${(minutes % 60).toString().padStart(2, '0')}`;
 
   const editTimetableSlot = (slot: TeachingSectionOption['timetable'][number]) => {
     setEditingSlotId(slot.id);
@@ -492,9 +503,8 @@ const CourseSectionsPage = () => {
     try {
       const roomId = slotRoomId ? Number(slotRoomId) : undefined;
       const scheduledDate = slotScheduleMode === 'specific' ? slotDate : null;
-      const dayOfWeek = slotScheduleMode === 'specific'
-        ? new Date(`${slotDate}T00:00:00Z`).getUTCDay() || 7
-        : Number(slotDay);
+      const dayOfWeek =
+        slotScheduleMode === 'specific' ? new Date(`${slotDate}T00:00:00Z`).getUTCDay() || 7 : Number(slotDay);
       if (editingSlotId !== null) {
         await courseSectionsApi.updateTimetableSlot(selectedSectionId, editingSlotId, {
           dayOfWeek,
@@ -538,6 +548,18 @@ const CourseSectionsPage = () => {
     }
   };
 
+  const startCourseSectionCreation = (course: CourseSectionCreationOptions['courses'][number]) => {
+    setSectionDraft({
+      ...createInitialSectionDraft(),
+      courseCode: course.code,
+      courseName: course.name,
+      credits: course.credits === null ? '' : String(course.credits),
+    });
+    setIsSectionPickerOpen(false);
+    setSectionPickerQuery('');
+    setIsCreateFormOpen(true);
+  };
+
   const createSection = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (sectionDraft.endDate < sectionDraft.startDate) {
@@ -553,12 +575,11 @@ const CourseSectionsPage = () => {
       termName: sectionDraft.termName.trim(),
       startDate: sectionDraft.startDate,
       endDate: sectionDraft.endDate,
-      ...(sectionDraft.credits ? { credits: Number(sectionDraft.credits) } : {}),
+      ...(sectionDraft.credits !== '' ? { credits: Number(sectionDraft.credits) } : {}),
       ...(sectionDraft.lecturerId ? { lecturerId: Number(sectionDraft.lecturerId) } : {}),
       ...(sectionDraft.roomId ? { roomId: Number(sectionDraft.roomId) } : {}),
       ...(sectionDraft.capacity ? { capacity: Number(sectionDraft.capacity) } : {}),
     };
-
     setIsCreating(true);
     try {
       const created = await courseSectionsApi.create(input);
@@ -624,47 +645,118 @@ const CourseSectionsPage = () => {
             <section className="my-auto w-full max-w-xl rounded-2xl bg-white p-5 shadow-2xl md:p-7">
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <h2 className="text-lg font-semibold">Nạp danh sách mã học phần</h2>
-                  <p className="mt-1 text-sm text-slate-600">Chọn file Excel hoặc CSV để thêm nhiều môn học cùng lúc.</p>
+                  <h2 className="text-lg font-semibold">Nạp danh mục học phần</h2>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Nạp danh mục môn học từ file Excel/CSV với ba cột thông tin.
+                  </p>
                 </div>
-                <button type="button" onClick={() => setIsCourseImportOpen(false)} aria-label="Đóng" className="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100">✕</button>
+                <button
+                  type="button"
+                  onClick={() => setIsCourseImportOpen(false)}
+                  aria-label="Đóng"
+                  className="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100"
+                >
+                  ✕
+                </button>
               </div>
 
-              <button type="button" onClick={downloadCourseTemplate} className="mt-4 text-sm font-medium text-blue-700 underline underline-offset-2 hover:text-blue-900">
+              <button
+                type="button"
+                onClick={downloadCourseTemplate}
+                className="mt-4 text-sm font-medium text-blue-700 underline underline-offset-2 hover:text-blue-900"
+              >
                 Tải file mẫu danh sách học phần
               </button>
               <p className="mt-2 text-xs text-slate-500">
-                Cột bắt buộc: mã học phần. Tên học phần và tín chỉ là tùy chọn; nếu thiếu tên, mã sẽ được dùng làm tên tạm.
+                File gồm đúng các cột ma_hoc_phan, ten_hoc_phan, tin_chi. Tác giả và thời gian tạo được ghi tự động
+                theo tài khoản đang nạp; không lấy từ file.
               </p>
-              <label htmlFor="course-file" className="mt-4 flex cursor-pointer flex-col items-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center hover:border-blue-400 hover:bg-blue-50">
-                <span className="text-sm font-medium text-slate-800">Chọn file danh sách mã học phần</span>
-                <span className="mt-1 text-xs text-slate-500">.xlsx, .xls hoặc .csv · tối đa 5 MB · tối đa 1.000 dòng</span>
-                <input ref={courseFileInputRef} id="course-file" type="file" accept=".xlsx,.xls,.csv" className="sr-only" onChange={(event) => void readCourseFile(event.target.files?.[0])} />
+              <label
+                htmlFor="course-file"
+                className="mt-4 flex cursor-pointer flex-col items-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center hover:border-blue-400 hover:bg-blue-50"
+              >
+                <span className="text-sm font-medium text-slate-800">Chọn file Excel/CSV danh mục học phần</span>
+                <span className="mt-1 text-xs text-slate-500">
+                  .xlsx, .xls hoặc .csv · tối đa 5 MB · tối đa 1.000 dòng
+                </span>
+                <input
+                  ref={courseFileInputRef}
+                  id="course-file"
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  className="sr-only"
+                  onChange={(event) => void readCourseFile(event.target.files?.[0])}
+                />
               </label>
 
               {courseFileName && (
-                <div className="mt-4 rounded-lg bg-slate-50 p-3">
+                <div className="mt-4 max-h-80 space-y-3 overflow-y-auto rounded-lg bg-slate-50 p-3">
                   <p className="truncate text-sm font-medium">{courseFileName}</p>
-                  <p className="mt-1 text-xs text-slate-600">Xem trước {Math.min(courseRows.length, 8)} / {courseRows.length} mã:</p>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {courseRows.slice(0, 8).map((course, index) => <span key={`${course.code}-${index}`} className="rounded bg-white px-2 py-1 font-mono text-xs text-slate-700">{course.code}</span>)}
-                    {courseRows.length > 8 && <span className="px-1 py-1 text-xs text-slate-500">+{courseRows.length - 8} mã</span>}
+                  <div className="grid grid-cols-2 gap-2 text-xs text-slate-700">
+                    <span>
+                      Học phần: <strong>{courseImportDraft.courses.length}</strong>
+                    </span>
+                    <span>
+                      Mã trùng trong file: <strong>{courseImportDraft.duplicateCodes.length}</strong>
+                    </span>
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold text-slate-700">Xem trước học phần (tối đa 8)</p>
+                    <div className="mt-1 flex flex-wrap gap-1.5">
+                      {courseImportDraft.courses.slice(0, 8).map((course) => (
+                        <span key={course.code} className="rounded bg-white px-2 py-1 text-xs text-slate-700">
+                          <span className="font-mono">{course.code}</span> — {course.name} ·{' '}
+                          {course.credits ?? 'TC chưa rõ'} TC
+                        </span>
+                      ))}
+                      {courseImportDraft.courses.length > 8 && (
+                        <span className="px-1 py-1 text-xs text-slate-500">
+                          +{courseImportDraft.courses.length - 8} môn
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
 
               {courseImportResult && (
                 <div className="mt-4 space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
-                  <p className="font-semibold text-emerald-800">Đã thêm: {courseImportResult.createdCodes.length}</p>
-                  <p className="text-slate-600">Đã tồn tại: {courseImportResult.existingCodes.length}</p>
-                  {courseImportResult.duplicateCodes.length > 0 && <p className="text-amber-800">Mã trùng trong file: {courseImportResult.duplicateCodes.join(', ')}</p>}
+                  <p className="font-semibold text-emerald-800">
+                    Học phần mới: {courseImportResult.createdCodes.length}
+                  </p>
+                  <p className="text-slate-600">Học phần đã có: {courseImportResult.existingCodes.length}</p>
+                  {courseImportResult.duplicateCodes.length > 0 && (
+                    <p className="text-amber-800">
+                      Mã học phần trùng trong file: {courseImportResult.duplicateCodes.join(', ')}
+                    </p>
+                  )}
+                  {courseImportResult.createdCourses.map((course) => (
+                    <p key={course.code} className="text-xs text-slate-600">
+                      <span className="font-mono">{course.code}</span> · Tác giả:{' '}
+                      <span className="font-mono">{course.createdByCode ?? '—'}</span> · Tạo lúc:{' '}
+                      {new Date(course.createdAt).toLocaleString('vi-VN')}
+                    </p>
+                  ))}
                 </div>
               )}
 
               <div className="mt-6 flex justify-end gap-2">
-                <button type="button" onClick={() => setIsCourseImportOpen(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-50">Đóng</button>
-                <button type="button" onClick={() => void importCourses()} disabled={courseRows.length === 0 || isImportingCourses} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
-                  {isImportingCourses ? 'Đang nạp…' : `Nạp ${courseRows.length || ''} học phần`}
+                <button
+                  type="button"
+                  onClick={() => setIsCourseImportOpen(false)}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-50"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void importCourses()}
+                  disabled={courseImportDraft.courses.length === 0 || isImportingCourses}
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  {isImportingCourses
+                    ? 'Đang nạp…'
+                    : `Xác nhận nạp ${courseImportDraft.courses.length} học phần`}
                 </button>
               </div>
             </section>
@@ -680,7 +772,9 @@ const CourseSectionsPage = () => {
               <div className="mb-5 flex items-start justify-between gap-4">
                 <div>
                   <h2 className="text-lg font-semibold">Tạo lớp học phần</h2>
-                  <p className="mt-1 text-sm text-slate-600">Nhập thông tin môn học, lớp và học kỳ để đăng ký lớp mới.</p>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Nhập thông tin môn học, lớp và học kỳ để đăng ký lớp mới.
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -695,48 +789,117 @@ const CourseSectionsPage = () => {
               <div className="grid gap-4 md:grid-cols-2">
                 <label className="text-sm font-medium text-slate-700">
                   Mã môn học *
-                  <input required list="course-code-options" maxLength={30} value={sectionDraft.courseCode} onChange={(event) => {
-                    const courseCode = event.target.value;
-                    const existingCourse = creationOptions.courses.find((course) => course.code === courseCode.trim());
-                    setSectionDraft({
-                      ...sectionDraft,
-                      courseCode,
-                      ...(existingCourse ? {
-                        courseName: existingCourse.name,
-                        credits: existingCourse.credits?.toString() ?? sectionDraft.credits,
-                      } : {}),
-                    });
-                  }} placeholder="VD: CNTT101" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500" />
+                  <input
+                    required
+                    list="course-code-options"
+                    maxLength={30}
+                    value={sectionDraft.courseCode}
+                    onChange={(event) => {
+                      const courseCode = event.target.value;
+                      const existingCourse = creationOptions.courses.find(
+                        (course) => course.code === courseCode.trim(),
+                      );
+                      setSectionDraft({
+                        ...sectionDraft,
+                        courseCode,
+                        ...(existingCourse
+                          ? {
+                              courseName: existingCourse.name,
+                              credits: existingCourse.credits?.toString() ?? sectionDraft.credits,
+                            }
+                          : {}),
+                      });
+                    }}
+                    placeholder="VD: CNTT101"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500"
+                  />
                   <datalist id="course-code-options">
-                    {creationOptions.courses.map((course) => <option key={course.id} value={course.code}>{course.name}</option>)}
+                    {creationOptions.courses.map((course) => (
+                      <option key={course.id} value={course.code}>
+                        {course.name}
+                      </option>
+                    ))}
                   </datalist>
                 </label>
                 <label className="text-sm font-medium text-slate-700">
                   Tên môn học *
-                  <input required maxLength={180} value={sectionDraft.courseName} onChange={(event) => setSectionDraft({ ...sectionDraft, courseName: event.target.value })} placeholder="VD: Nhập môn Công nghệ thông tin" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500" />
+                  <input
+                    required
+                    maxLength={180}
+                    value={sectionDraft.courseName}
+                    onChange={(event) =>
+                      setSectionDraft({
+                        ...sectionDraft,
+                        courseName: event.target.value,
+                      })
+                    }
+                    placeholder="VD: Nhập môn Công nghệ thông tin"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500"
+                  />
                 </label>
                 <label className="text-sm font-medium text-slate-700">
                   Mã lớp học phần *
-                  <input required maxLength={50} value={sectionDraft.sectionCode} onChange={(event) => setSectionDraft({ ...sectionDraft, sectionCode: event.target.value })} placeholder="VD: CNTT101-01" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500" />
+                  <input
+                    required
+                    maxLength={50}
+                    value={sectionDraft.sectionCode}
+                    onChange={(event) =>
+                      setSectionDraft({
+                        ...sectionDraft,
+                        sectionCode: event.target.value,
+                      })
+                    }
+                    placeholder="VD: CNTT101-01"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500"
+                  />
                 </label>
                 <label className="text-sm font-medium text-slate-700">
                   Số tín chỉ
-                  <input type="number" min={1} max={30} value={sectionDraft.credits} onChange={(event) => setSectionDraft({ ...sectionDraft, credits: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500" />
+                  <input
+                    type="number"
+                    min={0}
+                    max={30}
+                    value={sectionDraft.credits}
+                    onChange={(event) =>
+                      setSectionDraft({
+                        ...sectionDraft,
+                        credits: event.target.value,
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500"
+                  />
                 </label>
                 <label className="text-sm font-medium text-slate-700">
                   Năm học *
-                  <input required maxLength={20} value={sectionDraft.academicYear} onChange={(event) => setSectionDraft({ ...sectionDraft, academicYear: event.target.value })} placeholder="2026-2027" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500" />
+                  <input
+                    required
+                    maxLength={20}
+                    value={sectionDraft.academicYear}
+                    onChange={(event) =>
+                      setSectionDraft({
+                        ...sectionDraft,
+                        academicYear: event.target.value,
+                      })
+                    }
+                    placeholder="2026-2027"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500"
+                  />
                 </label>
                 <label className="text-sm font-medium text-slate-700">
                   Học kỳ *
-                  <select required value={sectionDraft.semester} onChange={(event) => {
-                    const semester = event.target.value;
-                    setSectionDraft({
-                      ...sectionDraft,
-                      semester,
-                      termName: `Học kỳ ${semester} năm học ${sectionDraft.academicYear}`,
-                    });
-                  }} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-normal outline-none focus:border-blue-500">
+                  <select
+                    required
+                    value={sectionDraft.semester}
+                    onChange={(event) => {
+                      const semester = event.target.value;
+                      setSectionDraft({
+                        ...sectionDraft,
+                        semester,
+                        termName: `Học kỳ ${semester} năm học ${sectionDraft.academicYear}`,
+                      });
+                    }}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-normal outline-none focus:border-blue-500"
+                  >
                     <option value="1">Học kỳ 1</option>
                     <option value="2">Học kỳ 2</option>
                     <option value="3">Học kỳ hè</option>
@@ -744,42 +907,127 @@ const CourseSectionsPage = () => {
                 </label>
                 <label className="text-sm font-medium text-slate-700">
                   Tên học kỳ *
-                  <input required maxLength={100} value={sectionDraft.termName} onChange={(event) => setSectionDraft({ ...sectionDraft, termName: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500" />
+                  <input
+                    required
+                    maxLength={100}
+                    value={sectionDraft.termName}
+                    onChange={(event) =>
+                      setSectionDraft({
+                        ...sectionDraft,
+                        termName: event.target.value,
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500"
+                  />
                 </label>
                 <label className="text-sm font-medium text-slate-700">
                   Ngày bắt đầu *
-                  <input required type="date" max={sectionDraft.endDate} value={sectionDraft.startDate} onChange={(event) => setSectionDraft({ ...sectionDraft, startDate: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500" />
+                  <input
+                    required
+                    type="date"
+                    max={sectionDraft.endDate}
+                    value={sectionDraft.startDate}
+                    onChange={(event) =>
+                      setSectionDraft({
+                        ...sectionDraft,
+                        startDate: event.target.value,
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500"
+                  />
                 </label>
                 <label className="text-sm font-medium text-slate-700">
                   Ngày kết thúc *
-                  <input required type="date" min={sectionDraft.startDate} value={sectionDraft.endDate} onChange={(event) => setSectionDraft({ ...sectionDraft, endDate: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500" />
+                  <input
+                    required
+                    type="date"
+                    min={sectionDraft.startDate}
+                    value={sectionDraft.endDate}
+                    onChange={(event) =>
+                      setSectionDraft({
+                        ...sectionDraft,
+                        endDate: event.target.value,
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500"
+                  />
                 </label>
                 <label className="text-sm font-medium text-slate-700">
                   Giảng viên
-                  <select value={sectionDraft.lecturerId} onChange={(event) => setSectionDraft({ ...sectionDraft, lecturerId: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-normal outline-none focus:border-blue-500">
+                  <select
+                    value={sectionDraft.lecturerId}
+                    onChange={(event) =>
+                      setSectionDraft({
+                        ...sectionDraft,
+                        lecturerId: event.target.value,
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-normal outline-none focus:border-blue-500"
+                  >
                     <option value="">Chưa phân công</option>
-                    {creationOptions.lecturers.map((lecturer) => <option key={lecturer.id} value={lecturer.id}>{lecturer.fullname} ({lecturer.code})</option>)}
+                    {creationOptions.lecturers.map((lecturer) => (
+                      <option key={lecturer.id} value={lecturer.id}>
+                        {lecturer.fullname} ({lecturer.code})
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label className="text-sm font-medium text-slate-700">
                   Phòng học
-                  <select value={sectionDraft.roomId} onChange={(event) => setSectionDraft({ ...sectionDraft, roomId: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-normal outline-none focus:border-blue-500">
+                  <select
+                    value={sectionDraft.roomId}
+                    onChange={(event) =>
+                      setSectionDraft({
+                        ...sectionDraft,
+                        roomId: event.target.value,
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-normal outline-none focus:border-blue-500"
+                  >
                     <option value="">Chưa chọn phòng</option>
-                    {creationOptions.rooms.map((room) => <option key={room.id} value={room.id}>{room.code === room.name ? room.code : `${room.code} · ${room.name}`}</option>)}
+                    {creationOptions.rooms.map((room) => (
+                      <option key={room.id} value={room.id}>
+                        {room.code === room.name ? room.code : `${room.code} · ${room.name}`}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label className="text-sm font-medium text-slate-700">
                   Sức chứa tối đa
-                  <input type="number" min={1} max={MAX_SECTION_CAPACITY} value={sectionDraft.capacity} onChange={(event) => setSectionDraft({ ...sectionDraft, capacity: event.target.value })} placeholder="Tối đa 10.000" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500" />
+                  <input
+                    type="number"
+                    min={1}
+                    max={MAX_SECTION_CAPACITY}
+                    value={sectionDraft.capacity}
+                    onChange={(event) =>
+                      setSectionDraft({
+                        ...sectionDraft,
+                        capacity: event.target.value,
+                      })
+                    }
+                    placeholder="Tối đa 10.000"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal outline-none focus:border-blue-500"
+                  />
                 </label>
               </div>
 
               <p className="mt-4 rounded-lg bg-blue-50 p-3 text-xs text-blue-800">
-                Môn học được dùng lại theo mã môn; học kỳ được dùng lại theo năm học và số học kỳ. Nếu chưa tồn tại, hệ thống sẽ tạo mới.
+                Môn học được dùng lại theo mã môn; học kỳ được dùng lại theo năm học và số học kỳ. Nếu chưa tồn tại, hệ
+                thống sẽ tạo mới.
               </p>
               <div className="mt-6 flex justify-end gap-2">
-                <button type="button" onClick={() => setIsCreateFormOpen(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-50">Hủy</button>
-                <button type="submit" disabled={isCreating} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
+                <button
+                  type="button"
+                  onClick={() => setIsCreateFormOpen(false)}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-50"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={isCreating}
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                >
                   {isCreating ? 'Đang tạo…' : 'Tạo lớp học phần'}
                 </button>
               </div>
@@ -796,7 +1044,9 @@ const CourseSectionsPage = () => {
             <section className="space-y-4">
               <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="mb-3 flex items-center gap-3">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">01</span>
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">
+                    01
+                  </span>
                   <div>
                     <label htmlFor="course-section" className="block text-base font-semibold text-slate-900">
                       Chọn học phần
@@ -804,29 +1054,101 @@ const CourseSectionsPage = () => {
                     <p className="text-sm text-slate-500">Chọn lớp để xem lịch học và quản lý danh sách sinh viên.</p>
                   </div>
                 </div>
-                <select
-                  id="course-section"
-                  value={selectedSectionId ?? ''}
-                  onChange={(event) => {
-                    setSelectedSectionId(Number(event.target.value) || null);
-                    setStudentSearch('');
-                    setStudentPage(1);
+                <div
+                  className="relative"
+                  onBlur={(event) => {
+                    const nextTarget = event.relatedTarget;
+                    if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
+                      setIsSectionPickerOpen(false);
+                    }
                   }}
-                  disabled={isLoadingSections || sections.length === 0}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                 >
-                  {sections.length === 0 && <option value="">Không có học phần</option>}
-                  {sections.map((section) => (
-                    <option key={section.id} value={section.id}>
-                      {section.course.code} · {section.course.name} — {section.code} ({section.term.name})
-                    </option>
-                  ))}
-                </select>
+                  <input
+                    id="course-section"
+                    role="combobox"
+                    aria-autocomplete="list"
+                    aria-expanded={isSectionPickerOpen}
+                    aria-controls="course-section-options"
+                    value={
+                      isSectionPickerOpen
+                        ? sectionPickerQuery
+                        : selectedSection
+                          ? `${selectedSection.course.code} · ${selectedSection.course.name} — ${selectedSection.code} (${selectedSection.term.name})`
+                          : ''
+                    }
+                    onFocus={() => {
+                      setSectionPickerQuery('');
+                      setIsSectionPickerOpen(true);
+                    }}
+                    onChange={(event) => {
+                      setSectionPickerQuery(event.target.value);
+                      setIsSectionPickerOpen(true);
+                    }}
+                    placeholder={
+                      isLoadingSections
+                        ? 'Đang tải danh sách…'
+                        : 'Nhập mã hoặc tên học phần để tìm kiếm'
+                    }
+                    autoComplete="off"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  />
+                  {isSectionPickerOpen && (
+                    <div
+                      id="course-section-options"
+                      role="listbox"
+                      className="absolute z-20 mt-1 max-h-72 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
+                    >
+                      {sectionPickerMatches.map((section) => (
+                        <button
+                          key={`section-${section.id}`}
+                          type="button"
+                          role="option"
+                          aria-selected={section.id === selectedSectionId}
+                          onClick={() => {
+                            setSelectedSectionId(section.id);
+                            setSectionPickerQuery('');
+                            setIsSectionPickerOpen(false);
+                            setStudentSearch('');
+                            setStudentPage(1);
+                          }}
+                          className="block w-full px-3 py-2 text-left text-sm text-slate-800 hover:bg-blue-50"
+                        >
+                          <span className="font-mono">{section.course.code}</span> · {section.course.name} —{' '}
+                          <span className="font-mono">{section.code}</span> ({section.term.name})
+                        </button>
+                      ))}
+                      {unsectionedCourseMatches.map((course) => (
+                        <button
+                          key={`course-${course.id}`}
+                          type="button"
+                          role="option"
+                          aria-selected="false"
+                          onClick={() => startCourseSectionCreation(course)}
+                          className="block w-full border-t border-slate-100 px-3 py-2 text-left text-sm text-slate-800 hover:bg-amber-50"
+                        >
+                          <span className="font-mono">{course.code}</span> · {course.name}
+                          <span className="mt-0.5 block text-xs text-amber-700">
+                            Chưa có lớp học phần · Chọn để tạo lớp
+                          </span>
+                        </button>
+                      ))}
+                      {sectionPickerMatches.length === 0 && unsectionedCourseMatches.length === 0 && (
+                        <p className="px-3 py-2 text-sm text-slate-500">Không tìm thấy học phần phù hợp.</p>
+                      )}
+                    </div>
+                  )}
+                </div>
                 {selectedSection && (
                   <div className="mt-3 flex flex-wrap gap-2 text-xs text-slate-600">
-                    <span className="rounded-full bg-slate-100 px-2.5 py-1">Năm học {selectedSection.term.academicYear}</span>
-                    <span className="rounded-full bg-slate-100 px-2.5 py-1">Học kỳ {selectedSection.term.semester}</span>
-                    <span className="rounded-full bg-blue-50 px-2.5 py-1 text-blue-700">{selectedSection.activeEnrollmentCount} sinh viên</span>
+                    <span className="rounded-full bg-slate-100 px-2.5 py-1">
+                      Năm học {selectedSection.term.academicYear}
+                    </span>
+                    <span className="rounded-full bg-slate-100 px-2.5 py-1">
+                      Học kỳ {selectedSection.term.semester}
+                    </span>
+                    <span className="rounded-full bg-blue-50 px-2.5 py-1 text-blue-700">
+                      {selectedSection.activeEnrollmentCount} sinh viên
+                    </span>
                   </div>
                 )}
               </div>
@@ -834,18 +1156,25 @@ const CourseSectionsPage = () => {
               {selectedSection && (
                 <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
                   <div className="flex items-start gap-3">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">02</span>
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">
+                      02
+                    </span>
                     <div>
                       <h2 className="text-base font-semibold text-slate-900">Thiết lập buổi học</h2>
                       <p className="text-sm text-slate-500">
-                        Tạo lịch lặp hằng tuần hoặc một buổi theo ngày cụ thể; giờ và phòng được cấu hình riêng cho từng ca.
+                        Tạo lịch lặp hằng tuần hoặc một buổi theo ngày cụ thể; giờ và phòng được cấu hình riêng cho từng
+                        ca.
                       </p>
                     </div>
                   </div>
                   <form onSubmit={(event) => void saveTimetableSlot(event)} className="grid gap-4 md:grid-cols-3">
                     <label className="text-sm font-medium text-slate-700">
                       Kiểu lịch học
-                      <select value={slotScheduleMode} onChange={(event) => setSlotScheduleMode(event.target.value as 'weekly' | 'specific')} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100">
+                      <select
+                        value={slotScheduleMode}
+                        onChange={(event) => setSlotScheduleMode(event.target.value as 'weekly' | 'specific')}
+                        className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                      >
                         <option value="weekly">Lặp hằng tuần theo Thứ</option>
                         <option value="specific">Một buổi theo ngày cụ thể</option>
                       </select>
@@ -853,7 +1182,11 @@ const CourseSectionsPage = () => {
                     {slotScheduleMode === 'weekly' ? (
                       <label className="text-sm font-medium text-slate-700">
                         Thứ
-                        <select value={slotDay} onChange={(event) => setSlotDay(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100">
+                        <select
+                          value={slotDay}
+                          onChange={(event) => setSlotDay(event.target.value)}
+                          className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                        >
                           <option value="1">Thứ 2</option>
                           <option value="2">Thứ 3</option>
                           <option value="3">Thứ 4</option>
@@ -866,32 +1199,66 @@ const CourseSectionsPage = () => {
                     ) : (
                       <label className="text-sm font-medium text-slate-700">
                         Ngày học cụ thể
-                        <input required type="date" min={selectedSection.term.startDate.slice(0, 10)} max={selectedSection.term.endDate.slice(0, 10)} value={slotDate} onChange={(event) => setSlotDate(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+                        <input
+                          required
+                          type="date"
+                          min={selectedSection.term.startDate.slice(0, 10)}
+                          max={selectedSection.term.endDate.slice(0, 10)}
+                          value={slotDate}
+                          onChange={(event) => setSlotDate(event.target.value)}
+                          className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                        />
                       </label>
                     )}
                     <label className="text-sm font-medium text-slate-700">
                       Phòng học
-                      <select value={slotRoomId} onChange={(event) => setSlotRoomId(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100">
+                      <select
+                        value={slotRoomId}
+                        onChange={(event) => setSlotRoomId(event.target.value)}
+                        className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                      >
                         <option value="">Dùng phòng mặc định của lớp</option>
                         {creationOptions.rooms.map((room) => (
-                          <option key={room.id} value={room.id}>{room.code === room.name ? room.code : `${room.code} — ${room.name}`}</option>
+                          <option key={room.id} value={room.id}>
+                            {room.code === room.name ? room.code : `${room.code} — ${room.name}`}
+                          </option>
                         ))}
                       </select>
                     </label>
                     <label className="text-sm font-medium text-slate-700">
                       Bắt đầu
-                      <input required type="time" value={slotStart} onChange={(event) => setSlotStart(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+                      <input
+                        required
+                        type="time"
+                        value={slotStart}
+                        onChange={(event) => setSlotStart(event.target.value)}
+                        className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                      />
                     </label>
                     <label className="text-sm font-medium text-slate-700">
                       Kết thúc
-                      <input required type="time" value={slotEnd} onChange={(event) => setSlotEnd(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+                      <input
+                        required
+                        type="time"
+                        value={slotEnd}
+                        onChange={(event) => setSlotEnd(event.target.value)}
+                        className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                      />
                     </label>
                     <div className="flex gap-2 md:col-span-3">
-                      <button type="submit" disabled={isSavingSlot} className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-50">
+                      <button
+                        type="submit"
+                        disabled={isSavingSlot}
+                        className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-50"
+                      >
                         {isSavingSlot ? 'Đang lưu…' : editingSlotId === null ? 'Thêm ca học' : 'Lưu thay đổi'}
                       </button>
                       {editingSlotId !== null && (
-                        <button type="button" onClick={resetSlotDraft} className="rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50">
+                        <button
+                          type="button"
+                          onClick={resetSlotDraft}
+                          className="rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50"
+                        >
                           Hủy sửa
                         </button>
                       )}
@@ -909,9 +1276,13 @@ const CourseSectionsPage = () => {
                             <span className="font-medium">
                               {slot.scheduledDate
                                 ? `Ngày ${new Date(`${slot.scheduledDate}T00:00:00Z`).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}`
-                                : slot.dayOfWeek === 7 ? 'Chủ nhật (hằng tuần)' : `Thứ ${slot.dayOfWeek + 1} (hằng tuần)`}
+                                : slot.dayOfWeek === 7
+                                  ? 'Chủ nhật (hằng tuần)'
+                                  : `Thứ ${slot.dayOfWeek + 1} (hằng tuần)`}
                             </span>
-                            <span className="ml-2 text-slate-600">{formatMinutes(slot.startMinute)}–{formatMinutes(slot.endMinute)}</span>
+                            <span className="ml-2 text-slate-600">
+                              {formatMinutes(slot.startMinute)}–{formatMinutes(slot.endMinute)}
+                            </span>
                             <span className="ml-2 text-xs text-slate-500">
                               {slot.room
                                 ? slot.room.code === slot.room.name
@@ -921,8 +1292,19 @@ const CourseSectionsPage = () => {
                             </span>
                           </div>
                           <div className="flex gap-2">
-                            <button type="button" onClick={() => editTimetableSlot(slot)} className="rounded border border-slate-300 px-2.5 py-1 text-xs hover:bg-slate-50">Sửa</button>
-                            <button type="button" disabled={savingSlotId === slot.id} onClick={() => void deleteTimetableSlot(slot.id)} className="rounded border border-rose-200 px-2.5 py-1 text-xs text-rose-700 hover:bg-rose-50 disabled:opacity-50">
+                            <button
+                              type="button"
+                              onClick={() => editTimetableSlot(slot)}
+                              className="rounded border border-slate-300 px-2.5 py-1 text-xs hover:bg-slate-50"
+                            >
+                              Sửa
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingSlotId === slot.id}
+                              onClick={() => void deleteTimetableSlot(slot.id)}
+                              className="rounded border border-rose-200 px-2.5 py-1 text-xs text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                            >
                               {savingSlotId === slot.id ? 'Đang xóa…' : 'Xóa'}
                             </button>
                           </div>
@@ -935,11 +1317,16 @@ const CourseSectionsPage = () => {
 
               <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="flex items-start gap-3">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">03</span>
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">
+                    03
+                  </span>
                   <div>
                     <h2 className="text-base font-semibold text-slate-900">Nhập sinh viên</h2>
                     <p className="text-sm text-slate-600">
-                      Tải Excel/CSV có mã sinh viên, họ lót, tên, email, ngày sinh, giới tính và lớp (tối đa 2.000 sinh viên mỗi lần). Nếu cần ghi danh nhiều hơn, hãy chia thành các file nhỏ. Nếu file không có User, tên đăng nhập mặc định là MSSV; mật khẩu tài khoản mới và tài khoản được nhập lại sẽ được đồng bộ thành MSSV. Nếu bỏ trống Email, hệ thống dùng MSSV@dlu.edu.vn.
+                      Tải Excel/CSV có mã sinh viên, họ lót, tên, email, ngày sinh, giới tính và lớp (tối đa 2.000 sinh
+                      viên mỗi lần). Nếu cần ghi danh nhiều hơn, hãy chia thành các file nhỏ. Nếu file không có User,
+                      tên đăng nhập mặc định là MSSV; mật khẩu tài khoản mới và tài khoản được nhập lại sẽ được đồng bộ
+                      thành MSSV. Nếu bỏ trống Email, hệ thống dùng MSSV@dlu.edu.vn.
                     </p>
                   </div>
                 </div>
@@ -970,14 +1357,21 @@ const CourseSectionsPage = () => {
                   {fileName && (
                     <div className="mt-4 rounded-lg bg-slate-50 p-3">
                       <p className="truncate text-sm font-medium">{fileName}</p>
-                      <p className="mt-1 text-sm text-slate-600">Đã đọc {studentRows.length} hồ sơ · xem trước tối đa 8 hồ sơ:</p>
+                      <p className="mt-1 text-sm text-slate-600">
+                        Đã đọc {studentRows.length} hồ sơ · xem trước tối đa 8 hồ sơ:
+                      </p>
                       <div className="mt-2 space-y-1.5">
                         {studentRows.slice(0, 8).map((student, index) => (
-                          <div key={`${student.studentCode}-${index}`} className="rounded bg-white px-2 py-1.5 text-sm text-slate-700">
+                          <div
+                            key={`${student.studentCode}-${index}`}
+                            className="rounded bg-white px-2 py-1.5 text-sm text-slate-700"
+                          >
                             <p>
                               <span className="font-mono">{student.studentCode}</span>
                               {' · '}
-                              {student.fullname || [student.middleName, student.firstName].filter(Boolean).join(' ') || 'Chưa có họ tên'}
+                              {student.fullname ||
+                                [student.middleName, student.firstName].filter(Boolean).join(' ') ||
+                                'Chưa có họ tên'}
                             </p>
                             <p className="mt-0.5 text-slate-500">
                               {formatDateOfBirth(student.dateOfBirth) || 'Chưa có ngày sinh'}
@@ -990,7 +1384,9 @@ const CourseSectionsPage = () => {
                             </p>
                           </div>
                         ))}
-                        {studentRows.length > 8 && <span className="px-1 py-1 text-sm text-slate-500">+{studentRows.length - 8} hồ sơ</span>}
+                        {studentRows.length > 8 && (
+                          <span className="px-1 py-1 text-sm text-slate-500">+{studentRows.length - 8} hồ sơ</span>
+                        )}
                       </div>
                     </div>
                   )}
@@ -1007,14 +1403,37 @@ const CourseSectionsPage = () => {
                   {importResult && (
                     <div className="mt-4 space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
                       <p className="font-semibold text-emerald-800">Đã thêm: {importResult.importedCodes.length}</p>
-                      {importResult.createdAccountCodes.length > 0 && <p className="text-emerald-800">Đã tạo tài khoản mới: {importResult.createdAccountCodes.join(', ')}</p>}
+                      {importResult.createdAccountCodes.length > 0 && (
+                        <p className="text-emerald-800">
+                          Đã tạo tài khoản mới: {importResult.createdAccountCodes.join(', ')}
+                        </p>
+                      )}
                       <p className="text-slate-600">Đã có trong lớp: {importResult.alreadyEnrolledCodes.length}</p>
-                      {importResult.unknownCodes.length > 0 && <p className="text-amber-800">Không tìm thấy mã: {importResult.unknownCodes.join(', ')}</p>}
-                      {importResult.missingAccountDataCodes.length > 0 && <p className="text-amber-800">Thiếu họ tên để tạo tài khoản: {importResult.missingAccountDataCodes.join(', ')}</p>}
-                      {importResult.usernameConflictCodes.length > 0 && <p className="text-rose-800">User đã được tài khoản khác sử dụng hoặc trùng trong file: {importResult.usernameConflictCodes.join(', ')}</p>}
-                      {importResult.conflictingCodes.length > 0 && <p className="text-rose-800">Mã đang thuộc tài khoản không phải sinh viên: {importResult.conflictingCodes.join(', ')}</p>}
-                      {importResult.duplicateCodes.length > 0 && <p className="text-amber-800">Mã trùng trong file: {importResult.duplicateCodes.join(', ')}</p>}
-                      {importResult.capacityExceededCodes.length > 0 && <p className="text-rose-800">Vượt sức chứa: {importResult.capacityExceededCodes.join(', ')}</p>}
+                      {importResult.unknownCodes.length > 0 && (
+                        <p className="text-amber-800">Không tìm thấy mã: {importResult.unknownCodes.join(', ')}</p>
+                      )}
+                      {importResult.missingAccountDataCodes.length > 0 && (
+                        <p className="text-amber-800">
+                          Thiếu họ tên để tạo tài khoản: {importResult.missingAccountDataCodes.join(', ')}
+                        </p>
+                      )}
+                      {importResult.usernameConflictCodes.length > 0 && (
+                        <p className="text-rose-800">
+                          User đã được tài khoản khác sử dụng hoặc trùng trong file:{' '}
+                          {importResult.usernameConflictCodes.join(', ')}
+                        </p>
+                      )}
+                      {importResult.conflictingCodes.length > 0 && (
+                        <p className="text-rose-800">
+                          Mã đang thuộc tài khoản không phải sinh viên: {importResult.conflictingCodes.join(', ')}
+                        </p>
+                      )}
+                      {importResult.duplicateCodes.length > 0 && (
+                        <p className="text-amber-800">Mã trùng trong file: {importResult.duplicateCodes.join(', ')}</p>
+                      )}
+                      {importResult.capacityExceededCodes.length > 0 && (
+                        <p className="text-rose-800">Vượt sức chứa: {importResult.capacityExceededCodes.join(', ')}</p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1023,7 +1442,9 @@ const CourseSectionsPage = () => {
               <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
                   <div className="flex items-start gap-3">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">04</span>
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">
+                      04
+                    </span>
                     <div>
                       <h2 className="text-base font-semibold text-slate-900">Danh sách sinh viên</h2>
                       <p className="text-sm text-slate-500">Sinh viên đã được ghi danh trong lớp học phần.</p>
@@ -1052,7 +1473,9 @@ const CourseSectionsPage = () => {
                     </div>
                     <div className="rounded-lg border border-slate-200 bg-white p-4">
                       <p className="text-sm font-medium text-slate-500">Sức chứa lớp</p>
-                      <p className="mt-1 text-2xl font-semibold text-slate-900">{roster.section.capacity ?? MAX_SECTION_CAPACITY}</p>
+                      <p className="mt-1 text-2xl font-semibold text-slate-900">
+                        {roster.section.capacity ?? MAX_SECTION_CAPACITY}
+                      </p>
                     </div>
                     <div className="rounded-lg border border-slate-200 bg-white p-4">
                       <p className="text-sm font-medium text-slate-500">Còn chỗ</p>
@@ -1088,21 +1511,31 @@ const CourseSectionsPage = () => {
                 {isLoadingRoster ? (
                   <p className="p-6 text-center text-sm text-slate-500">Đang tải danh sách…</p>
                 ) : !roster?.students.length ? (
-                  <p className="p-6 text-center text-sm text-slate-500">Lớp chưa có sinh viên. Nhập danh sách ở khu vực phía trên.</p>
+                  <p className="p-6 text-center text-sm text-slate-500">
+                    Lớp chưa có sinh viên. Nhập danh sách ở khu vực phía trên.
+                  </p>
                 ) : filteredStudents.length === 0 ? (
-                  <p className="p-6 text-center text-sm text-slate-500">Không tìm thấy sinh viên phù hợp với từ khóa.</p>
+                  <p className="p-6 text-center text-sm text-slate-500">
+                    Không tìm thấy sinh viên phù hợp với từ khóa.
+                  </p>
                 ) : (
                   <>
                     <div className="divide-y divide-slate-100 md:hidden">
                       {visibleStudents.map((student) => (
-                        <article key={student.id} className="space-y-1.5 px-5 py-4 text-sm transition hover:bg-blue-50/50">
+                        <article
+                          key={student.id}
+                          className="space-y-1.5 px-5 py-4 text-sm transition hover:bg-blue-50/50"
+                        >
                           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                             <span className="font-mono text-xs text-slate-500">{student.code}</span>
-                            <span className="font-medium text-slate-900">{formatDateOfBirth(student.dateOfBirth) || '—'}</span>
+                            <span className="font-medium text-slate-900">
+                              {formatDateOfBirth(student.dateOfBirth) || '—'}
+                            </span>
                           </div>
                           <p className="font-medium">{student.fullname}</p>
                           <p className="text-xs text-slate-500">
-                            {[student.gender, student.cohort, student.email].filter(Boolean).join(' · ') || 'Chưa có thông tin bổ sung'}
+                            {[student.gender, student.cohort, student.email].filter(Boolean).join(' · ') ||
+                              'Chưa có thông tin bổ sung'}
                           </p>
                         </article>
                       ))}
@@ -1124,7 +1557,9 @@ const CourseSectionsPage = () => {
                             <tr key={student.id} className="transition-colors hover:bg-blue-50/60">
                               <td className="whitespace-nowrap px-5 py-4 font-mono text-sm">{student.code}</td>
                               <td className="px-5 py-4 font-medium">{student.fullname}</td>
-                              <td className="whitespace-nowrap px-5 py-4">{formatDateOfBirth(student.dateOfBirth) || '—'}</td>
+                              <td className="whitespace-nowrap px-5 py-4">
+                                {formatDateOfBirth(student.dateOfBirth) || '—'}
+                              </td>
                               <td className="whitespace-nowrap px-5 py-4">{student.gender || '—'}</td>
                               <td className="px-5 py-4">{student.cohort || '—'}</td>
                               <td className="px-5 py-4 text-slate-500">{student.email || '—'}</td>
@@ -1135,7 +1570,9 @@ const CourseSectionsPage = () => {
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-3">
                       <p className="text-sm text-slate-500">
-                        Hiển thị {(currentStudentPage - 1) * STUDENTS_PER_PAGE + 1}–{Math.min(currentStudentPage * STUDENTS_PER_PAGE, filteredStudents.length)} / {filteredStudents.length}
+                        Hiển thị {(currentStudentPage - 1) * STUDENTS_PER_PAGE + 1}–
+                        {Math.min(currentStudentPage * STUDENTS_PER_PAGE, filteredStudents.length)} /{' '}
+                        {filteredStudents.length}
                       </p>
                       <div className="flex items-center gap-2">
                         <button
@@ -1151,7 +1588,9 @@ const CourseSectionsPage = () => {
                         </span>
                         <button
                           type="button"
-                          onClick={() => setStudentPage((page) => Math.min(Math.min(page, totalStudentPages) + 1, totalStudentPages))}
+                          onClick={() =>
+                            setStudentPage((page) => Math.min(Math.min(page, totalStudentPages) + 1, totalStudentPages))
+                          }
                           disabled={currentStudentPage >= totalStudentPages}
                           className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                         >
