@@ -58,6 +58,35 @@ describe('AttendanceSessionsController live attendance conditional responses', (
     });
   });
 
+  it('returns absence statistics for the requested period', async () => {
+    const statistics = {
+      totalAbsences: 4,
+      affectedStudentCount: 2,
+      affectedSessionCount: 2,
+      byPeriod: [],
+      byEvent: [],
+      faculties: [],
+    };
+    const queryService = {
+      getAbsenceStatistics: jest.fn().mockResolvedValue(statistics),
+    };
+    const controller = new AttendanceSessionsController(
+      {} as never,
+      queryService as never,
+    );
+
+    await expect(
+      controller.getAbsenceStatistics({
+        from: '2026-10-01T00:00:00.000Z',
+        to: '2026-10-31T23:59:59.999Z',
+      }),
+    ).resolves.toEqual({ success: true, data: statistics });
+    expect(queryService.getAbsenceStatistics).toHaveBeenCalledWith(
+      '2026-10-01T00:00:00.000Z',
+      '2026-10-31T23:59:59.999Z',
+    );
+  });
+
   describe('AttendanceSessionsController course import', () => {
     it('passes the authenticated User id and normalized import groups to the service', async () => {
       const queryService = {

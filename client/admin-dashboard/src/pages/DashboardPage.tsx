@@ -10,11 +10,14 @@ import {
   MdPersonOff,
   MdRefresh,
   MdSearch,
+  MdSend,
 } from 'react-icons/md';
 import type { LecturerAttendanceAnalytics } from '@gps-attendance/shared';
 import { toast } from 'react-toastify';
 import { attendanceSessionsApi } from '../api/attendance-sessions.api';
+import { attendanceRecordsApi } from '../api/attendance-records.api';
 import { CreateSessionModal } from '../components/CreateSessionModal';
+import { StudentAbsenceDetailsDialog } from '../components/StudentAbsenceDetailsDialog';
 import DashboardSidebar from '../components/DashboardSidebar';
 import SessionTable from '../components/SessionTable';
 import { useAttendanceSessions } from '../hooks/useAttendanceSessions';
@@ -23,6 +26,7 @@ import { useAuth } from '../hooks/useAuth';
 const RISK_LIST_LIMIT = 5;
 const REVIEW_DETAIL_BATCH_SIZE = 5;
 type DashboardReviewItem = LecturerAttendanceAnalytics['reviewItems'][number];
+type AtRiskStudent = LecturerAttendanceAnalytics['atRiskStudents'][number];
 
 const sessionStatusLabels = {
   open: 'Đang diễn ra',
@@ -41,6 +45,11 @@ const DashboardPage = () => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
   const [riskSearch, setRiskSearch] = useState('');
+  const [selectedAbsenceAlertStudentIds, setSelectedAbsenceAlertStudentIds] =
+    useState<number[]>([]);
+  const [isSendingAbsenceAlerts, setIsSendingAbsenceAlerts] = useState(false);
+  const [selectedAtRiskStudent, setSelectedAtRiskStudent] =
+    useState<AtRiskStudent | null>(null);
   const [openSummaryMetric, setOpenSummaryMetric] = useState<string | null>(null);
   const [legacyReviewItems, setLegacyReviewItems] = useState<DashboardReviewItem[] | null>(null);
   const [isReviewItemsLoading, setIsReviewItemsLoading] = useState(false);
@@ -61,6 +70,10 @@ const DashboardPage = () => {
   );
   const studentsWithMoreThanFiveAbsences = useMemo(
     () => atRiskStudents.filter((student) => student.absentCount > 5),
+    [atRiskStudents],
+  );
+  const studentsEligibleForAbsenceAlerts = useMemo(
+    () => atRiskStudents.filter((student) => student.closedAbsentCount >= 2),
     [atRiskStudents],
   );
   const hasReviewItemsResponse = Array.isArray(analytics?.reviewItems);
@@ -91,13 +104,19 @@ const DashboardPage = () => {
   }, [pendingReviewItems]);
   const filteredAtRiskStudents = useMemo(() => {
     const query = riskSearch.trim().toLocaleLowerCase('vi');
-    if (!query) return studentsWithMoreThanFiveAbsences;
-    return studentsWithMoreThanFiveAbsences.filter((student) =>
+    if (!query) return studentsEligibleForAbsenceAlerts;
+    return studentsEligibleForAbsenceAlerts.filter((student) =>
       [student.fullname, student.userCode].some((value) =>
         value.toLocaleLowerCase('vi').includes(query),
       ),
     );
-  }, [riskSearch, studentsWithMoreThanFiveAbsences]);
+  }, [riskSearch, studentsEligibleForAbsenceAlerts]);
+  const selectedEligibleAbsenceAlertStudentIds =
+    selectedAbsenceAlertStudentIds.filter((userId) =>
+      studentsEligibleForAbsenceAlerts.some(
+        (student) => student.userId === userId,
+      ),
+    );
   const recentSessions = useMemo(
     () =>
       [...sessions]
@@ -242,6 +261,66 @@ const DashboardPage = () => {
     setIsRefreshing(true);
     await Promise.all([reloadSessions(), loadAnalytics()]);
     setIsRefreshing(false);
+  };
+
+  const toggleAbsenceAlertStudent = (userId: number) => {
+    setSelectedAbsenceAlertStudentIds((current) =>
+      current.includes(userId)
+        ? current.filter((selectedId) => selectedId !== userId)
+        : [...current, userId],
+    );
+  };
+
+  const selectAllAbsenceAlertStudents = () => {
+    setSelectedAbsenceAlertStudentIds(
+      studentsEligibleForAbsenceAlerts.map((student) => student.userId),
+    );
+  };
+
+  const sendAbsenceAlerts = async () => {
+    const eligibleUserIds = new Set(
+      studentsEligibleForAbsenceAlerts.map((student) => student.userId),
+    );
+    const userIds = selectedAbsenceAlertStudentIds.filter((userId) =>
+      eligibleUserIds.has(userId),
+    );
+    if (userIds.length === 0) {
+      toast.warning('Chọn ít nhất một sinh viên đủ điều kiện gửi cảnh báo.');
+      return;
+    }
+
+    setIsSendingAbsenceAlerts(true);
+    try {
+      const result = await attendanceRecordsApi.sendAbsenceAlerts(userIds);
+      const summary =
+        `Đã gửi ${result.sentStudentEmailCount} email sinh viên và ` +
+        `${result.sentAdminEmailCount} email admin.`;
+      if (
+        result.failedDeliveryCount > 0 ||
+        result.skippedStudentCount > 0 ||
+        result.skippedStudentEmailCount > 0 ||
+        result.alreadySentCount > 0
+      ) {
+        toast.warning(
+          `${summary} Bỏ qua ${result.skippedStudentCount} sinh viên không còn đủ điều kiện, ` +
+            `${result.skippedStudentEmailCount} email sinh viên chưa xác minh, ` +
+            `${result.alreadySentCount} email đã gửi trước đó; ` +
+            `${result.failedDeliveryCount} email gửi lỗi.`,
+        );
+      } else {
+        toast.success(summary);
+      }
+
+      if (result.failedDeliveryCount === 0) {
+        setSelectedAbsenceAlertStudentIds([]);
+      }
+    } catch {
+      toast.error(
+        'Không gửi được cảnh báo. Kiểm tra cấu hình email và thử lại.',
+      );
+    } finally {
+      setIsSendingAbsenceAlerts(false);
+    }
   };
 
   const scrollToDashboardSection = (sectionId: string) => {
@@ -650,56 +729,103 @@ const DashboardPage = () => {
 
           {analytics && atRiskStudents.length > 0 && (
             <section id="student-monitoring" className="scroll-mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-              <div className="flex flex-col justify-between gap-4 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center">
+              <div className="flex flex-col justify-between gap-4 border-b border-slate-200 px-5 py-4 xl:flex-row xl:items-center">
                 <div className="flex items-start gap-3">
                   <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-amber-50 text-amber-700">
                     <MdOutlineRateReview aria-hidden="true" className="text-xl" />
                   </div>
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-base font-semibold text-slate-900">Sinh viên cần theo dõi</h2>
+                      <h2 className="text-base font-semibold text-slate-900">Sinh viên vắng từ 2 buổi trở lên</h2>
                       <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800">
-                        {studentsWithMoreThanFiveAbsences.length} trường hợp
+                        {studentsEligibleForAbsenceAlerts.length} trường hợp
                       </span>
                     </div>
                     <p className="mt-0.5 text-sm text-slate-500">
-                      Các trường hợp có số buổi vắng đáng chú ý theo thống kê hiện tại
+                      Chỉ tính các phiên đã kết thúc. Email chỉ được gửi khi admin chọn sinh viên và nhấn nút gửi.
                     </p>
                   </div>
                 </div>
-                <label className="relative w-full sm:max-w-xs">
-                  <span className="sr-only">Tìm kiếm sinh viên cần theo dõi</span>
-                  <MdSearch aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-lg text-slate-400" />
-                  <input
-                    type="search"
-                    value={riskSearch}
-                    onChange={(event) => {
-                      setRiskSearch(event.target.value);
-                    }}
-                    placeholder="Tìm tên hoặc mã sinh viên"
-                    className="h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                  />
-                </label>
+                <div className="flex w-full flex-col gap-3 xl:max-w-3xl">
+                  {user?.role === 'admin' && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={selectAllAbsenceAlertStudents}
+                        disabled={
+                          studentsEligibleForAbsenceAlerts.length === 0 ||
+                          isSendingAbsenceAlerts
+                        }
+                        className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Chọn tất cả đủ điều kiện
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedAbsenceAlertStudentIds([])}
+                        disabled={
+                          selectedEligibleAbsenceAlertStudentIds.length === 0 ||
+                          isSendingAbsenceAlerts
+                        }
+                        className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Bỏ chọn
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void sendAbsenceAlerts()}
+                        disabled={
+                          selectedEligibleAbsenceAlertStudentIds.length === 0 ||
+                          isSendingAbsenceAlerts
+                        }
+                        className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <MdSend aria-hidden="true" />
+                        {isSendingAbsenceAlerts
+                          ? 'Đang gửi...'
+                          : `Gửi cảnh báo (${selectedEligibleAbsenceAlertStudentIds.length})`}
+                      </button>
+                    </div>
+                  )}
+                  <label className="relative w-full xl:max-w-sm xl:self-end">
+                    <span className="sr-only">Tìm kiếm sinh viên vắng học</span>
+                    <MdSearch aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-lg text-slate-400" />
+                    <input
+                      type="search"
+                      value={riskSearch}
+                      onChange={(event) => {
+                        setRiskSearch(event.target.value);
+                      }}
+                      placeholder="Tìm tên hoặc mã sinh viên"
+                      className="h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                    />
+                  </label>
+                </div>
               </div>
 
               {filteredAtRiskStudents.length === 0 ? (
                 <p className="px-5 py-8 text-center text-sm text-slate-500">
                   {riskSearch.trim()
                     ? 'Không tìm thấy sinh viên phù hợp.'
-                    : 'Chưa có sinh viên vắng trên 5 buổi.'}
+                    : 'Chưa có sinh viên đủ 2 buổi vắng ở các phiên đã kết thúc.'}
                 </p>
               ) : (
                 <div
                   role="region"
-                  aria-label="Danh sách sinh viên vắng trên 5 buổi, cuộn dọc"
+                  aria-label="Danh sách sinh viên vắng ít nhất 2 buổi đã kết thúc, cuộn dọc"
                   tabIndex={0}
                   className="h-[560px] overflow-x-auto overflow-y-scroll"
                 >
-                  <table className="w-full min-w-[640px] text-left text-sm">
+                  <table className="w-full min-w-[760px] text-left text-sm">
                     <thead className="sticky top-0 z-10 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
                       <tr>
+                        {user?.role === 'admin' && (
+                          <th className="w-12 px-4 py-3">
+                            <span className="sr-only">Chọn sinh viên</span>
+                          </th>
+                        )}
                         <th className="px-5 py-3">Sinh viên</th>
-                        <th className="px-5 py-3">Số buổi vắng</th>
+                        <th className="px-5 py-3">Buổi vắng đã kết thúc</th>
                         <th className="px-5 py-3">Chuyên cần</th>
                         <th className="px-5 py-3 text-right">Mức theo dõi</th>
                       </tr>
@@ -713,12 +839,26 @@ const DashboardPage = () => {
                             : 'bg-blue-50 text-blue-700';
                         return (
                           <tr key={student.userId} className="transition-colors hover:bg-slate-50">
+                            {user?.role === 'admin' && (
+                              <td className="px-4 py-3.5">
+                                <input
+                                  type="checkbox"
+                                  checked={selectedAbsenceAlertStudentIds.includes(student.userId)}
+                                  onChange={() =>
+                                    toggleAbsenceAlertStudent(student.userId)
+                                  }
+                                  disabled={isSendingAbsenceAlerts}
+                                  aria-label={`Chọn gửi cảnh báo cho ${student.fullname}`}
+                                  className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed"
+                                />
+                              </td>
+                            )}
                             <td className="px-5 py-3.5">
                               <p className="font-semibold text-slate-900">{student.fullname}</p>
                               <p className="mt-0.5 font-mono text-xs text-slate-500">{student.userCode}</p>
                             </td>
                             <td className="px-5 py-3.5 font-medium text-slate-700">
-                              {student.absentCount} / {student.totalSessions}
+                              {student.closedAbsentCount}
                             </td>
                             <td className="px-5 py-3.5">
                               <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${attendanceTone}`}>
@@ -726,10 +866,22 @@ const DashboardPage = () => {
                               </span>
                             </td>
                             <td className="px-5 py-3.5 text-right">
-                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800">
-                                Cần chú ý
-                                <span aria-hidden="true">●</span>
-                              </span>
+                              <div className="flex flex-col items-end gap-2">
+                                <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800">
+                                  Cần chú ý
+                                  <span aria-hidden="true">●</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSelectedAtRiskStudent(student)
+                                  }
+                                  className="rounded-md px-2 py-1 text-xs font-semibold text-blue-700 underline decoration-blue-300 underline-offset-2 transition hover:bg-blue-50 hover:text-blue-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                                  aria-label={`Xem các buổi vắng của ${student.fullname}`}
+                                >
+                                  Xem buổi vắng
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -790,6 +942,12 @@ const DashboardPage = () => {
             setIsCreateModalOpen(false);
           }}
         />
+        {selectedAtRiskStudent && (
+          <StudentAbsenceDetailsDialog
+            student={selectedAtRiskStudent}
+            onClose={() => setSelectedAtRiskStudent(null)}
+          />
+        )}
       </main>
     </div>
   );

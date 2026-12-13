@@ -3,9 +3,11 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { DashboardLayout } from '../components/layout/DashboardLayout';
 import { LoadingState } from '../components/ui/DataState';
 import AttendanceRecordsPage from '../pages/AttendanceRecordsPage';
+import AbsenceStatisticsPage from '../pages/AbsenceStatisticsPage';
 import DashboardPage from '../pages/DashboardPage';
 import LoginPage from '../pages/LoginPage';
 import NotFoundPage from '../pages/NotFoundPage';
+import ProfilePage from '../pages/ProfilePage';
 import SessionCreatePage from '../pages/SessionCreatePage';
 import SessionDetailPage from '../pages/SessionDetailPage';
 import SessionEditPage from '../pages/SessionEditPage';
@@ -65,6 +67,14 @@ const AppRoutes = () => (
           <Route path={ROUTE_PATHS.users} element={<UsersPage />} />
           <Route path={ROUTE_PATHS.units} element={<UnitsPage />} />
           <Route path={ROUTE_PATHS.tags} element={<TagsPage />} />
+          <Route
+            path={ROUTE_PATHS.absenceStatistics}
+            element={<AbsenceStatisticsPage />}
+          />
+        </Route>
+
+        <Route element={<RoleGuard allowedRoles={['admin', 'organizer']} />}>
+          <Route path={ROUTE_PATHS.profile} element={<ProfilePage />} />
         </Route>
 
         {/* Danh sách phiên: organizer xem của mình, admin xem toàn bộ + lọc theo organizer

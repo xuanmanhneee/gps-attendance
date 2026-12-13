@@ -1,12 +1,23 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import {
+  BrowserRouter,
+  Navigate,
+  Route,
+  Routes,
+  useNavigate,
+} from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { lazy, Suspense } from 'react';
 import { ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import { useAuth } from './hooks/useAuth';
+import { ROUTE_PATHS } from './routes/paths';
+import DashboardSidebar from './components/DashboardSidebar';
 
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const AbsenceStatisticsPage = lazy(
+  () => import('./pages/AbsenceStatisticsPage'),
+);
 const SessionDetailPage = lazy(() => import('./pages/SessionDetailPage'));
 const LocationRegistryPage = lazy(() => import('./pages/LocationRegistryPage'));
 const CourseSectionsPage = lazy(() => import('./pages/CourseSectionsPage'));
@@ -35,6 +46,35 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
   return children;
 }
 
+function AdminOnlyRoute({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+
+  if (user?.role !== 'admin') {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  return children;
+}
+
+function AbsenceStatisticsRoute() {
+  const navigate = useNavigate();
+  const { user, logout } = useAuth();
+
+  const handleLogout = () => {
+    logout();
+    navigate('/login', { replace: true });
+  };
+
+  return (
+    <div className="flex h-dvh overflow-hidden">
+      <DashboardSidebar user={user} onLogout={handleLogout} />
+      <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
+        <AbsenceStatisticsPage />
+      </main>
+    </div>
+  );
+}
+
 function App() {
   return (
     <BrowserRouter>
@@ -48,6 +88,16 @@ function App() {
           element={
             <ProtectedRoute>
               <DashboardPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path={ROUTE_PATHS.absenceStatistics}
+          element={
+            <ProtectedRoute>
+              <AdminOnlyRoute>
+                <AbsenceStatisticsRoute />
+              </AdminOnlyRoute>
             </ProtectedRoute>
           }
         />

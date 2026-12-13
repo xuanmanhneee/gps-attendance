@@ -363,11 +363,12 @@ EMAIL_SMTP_SECURE=false
 EMAIL_SMTP_USER=<smtp-user>
 EMAIL_SMTP_PASSWORD=<smtp-password>
 EMAIL_FROM=<verified-sender-address>
+ATTENDANCE_ALERT_EMAIL_TO=<admin1@example.edu.vn,admin2@example.edu.vn>
 SEED_ADMIN_PASSWORD / SEED_LECTURER_PASSWORD
 ```
 
 Không commit giá trị thật. `prisma/seed.ts` chỉ cho phép chạy `NODE_ENV=development`; mật khẩu seed lấy từ `SEED_*_PASSWORD`.
-Đổi email hồ sơ cần gửi mã xác minh qua SMTP; khi chưa cấu hình các biến `EMAIL_*`, API trả lỗi dịch vụ không khả dụng thay vì cập nhật email chưa xác minh. Dùng secret riêng tối thiểu 32 ký tự và truyền thông tin SMTP qua secret manager trong môi trường triển khai.
+Đổi email hồ sơ cần gửi mã xác minh qua SMTP; khi chưa cấu hình các biến `EMAIL_*`, API trả lỗi dịch vụ không khả dụng thay vì cập nhật email chưa xác minh. Admin chủ động gửi cảnh báo vắng từ Dashboard: chọn sinh viên có ít nhất 2 buổi vắng đã kết thúc rồi nhấn **Gửi cảnh báo**. Backend kiểm tra lại lịch sử và vai trò, chỉ gửi email cho sinh viên đã xác minh địa chỉ; các địa chỉ admin trong `ATTENDANCE_ALERT_EMAIL_TO` (phân cách bằng dấu phẩy) cũng nhận cảnh báo. Những email đã gửi với cùng số buổi vắng được chống gửi trùng; nếu số buổi vắng tăng, admin có thể gửi cảnh báo cập nhật. Với Gmail, dùng `smtp.gmail.com`, port `587`, `EMAIL_SMTP_SECURE=false` và App Password; không dùng mật khẩu đăng nhập Google. Dùng secret riêng tối thiểu 32 ký tự và truyền thông tin SMTP qua secret manager trong môi trường triển khai.
 
 ---
 

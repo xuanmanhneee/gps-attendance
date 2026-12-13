@@ -9,6 +9,7 @@ export type NavigationItemId =
   | 'tags'
   | 'attendanceSessions'
   | 'attendanceRecords'
+  | 'absenceStatistics'
   | 'statistics';
 
 export type NavigationItem = {
@@ -72,6 +73,13 @@ export const NAVIGATION_ITEMS: readonly NavigationItem[] = [
     descriptionKey: 'pages.attendanceRecords.description',
     path: ROUTE_PATHS.attendanceRecords,
     roles: ['admin', 'organizer'],
+  },
+  {
+    id: 'absenceStatistics',
+    labelKey: 'navigation.absenceStatistics',
+    descriptionKey: 'pages.absenceStatistics.description',
+    path: ROUTE_PATHS.absenceStatistics,
+    roles: ['admin'],
   },
   {
     id: 'statistics',

@@ -227,7 +227,6 @@ export class AttendanceSessionsService implements OnModuleInit {
       { sessionId: session.id },
       sessionFlushJobId(session.id),
     );
-
     const result = this.withComputedStatus(session);
     await this.cacheSession(result, userIds);
     return result;

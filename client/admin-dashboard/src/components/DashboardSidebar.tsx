@@ -4,6 +4,7 @@ import { NavLink } from 'react-router-dom';
 import {
   MdDevices,
   MdEventNote,
+  MdInsights,
   MdLocationOn,
   MdLogout,
   MdSchool,
@@ -100,6 +101,14 @@ const DashboardSidebar = ({
 
       <nav className="flex flex-col gap-1.5" aria-label="Điều hướng chính">
         <NavItem label="Phiên điểm danh" to="/dashboard" isCollapsed={isCollapsed} Icon={MdEventNote} />
+        {user?.role === 'admin' && (
+          <NavItem
+            label="Thống kê vắng học"
+            to="/absence-statistics"
+            isCollapsed={isCollapsed}
+            Icon={MdInsights}
+          />
+        )}
         {user?.role === 'admin' && (
           <NavItem label="Lớp học phần" to="/course-sections" isCollapsed={isCollapsed} Icon={MdSchool} />
         )}

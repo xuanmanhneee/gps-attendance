@@ -24,6 +24,7 @@ export const vi = {
   'navigation.tags': 'Thẻ tag',
   'navigation.attendanceSessions': 'Phiên điểm danh',
   'navigation.attendanceRecords': 'Bản ghi điểm danh',
+  'navigation.absenceStatistics': 'Thống kê vắng học',
   'navigation.statistics': 'Thống kê',
 
   // ---- Vai trò tài khoản (read-only) ----
@@ -122,6 +123,8 @@ export const vi = {
   'pages.tags.description': 'Gán thẻ tag để lọc và gom nhóm người dùng.',
   'pages.attendanceRecords.description':
     'Tra cứu chi tiết từng lượt điểm danh của người tham gia.',
+  'pages.absenceStatistics.description':
+    'Thống kê lượt vắng theo tiết, sự kiện, khoa và lớp.',
   'pages.statistics.description':
     'Báo cáo tỷ lệ có mặt và xu hướng điểm danh theo thời gian.',
   // ---- Bản ghi điểm danh ----

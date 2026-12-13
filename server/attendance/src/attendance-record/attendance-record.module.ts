@@ -9,12 +9,15 @@ import { PrismaAttendanceRecordRepository } from './repositories/prisma-attendan
 import { AttendanceRecordController } from './attendance-record.controller';
 import { RedisAttendanceRecordBuffer } from './infra/redis/redis-attendance-record-buffer';
 import { RedisModule } from '../redis/redis.module';
+import { UsersModule } from '../users/users.module';
+import { AbsenceAlertService } from './absence-alert.service';
 
 @Module({
-  imports: [RedisModule],
+  imports: [RedisModule, UsersModule],
   controllers: [AttendanceRecordController],
   providers: [
     AttendanceRecordsService,
+    AbsenceAlertService,
     {
       provide: ATTENDANCE_RECORD_BUFFER,
       useClass: RedisAttendanceRecordBuffer,

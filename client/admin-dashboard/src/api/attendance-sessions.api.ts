@@ -6,6 +6,7 @@ import type {
   LecturerAttendanceAnalytics,
   AttendanceReviewDecision,
   AttendanceReviewReason,
+  AttendanceAbsenceStatisticsResponse,
   AttendanceStatus,
   UpdateAttendanceSessionRequest,
 } from '@gps-attendance/shared';
@@ -153,6 +154,16 @@ export const attendanceSessionsApi = {
   getAnalytics() {
     return httpClient.get<LecturerAttendanceAnalytics>(
       '/v0/attendance-sessions/analytics',
+    );
+  },
+
+  getAbsenceStatistics(filters?: { from?: string; to?: string }) {
+    const params = new URLSearchParams();
+    if (filters?.from) params.set('from', filters.from);
+    if (filters?.to) params.set('to', filters.to);
+    const query = params.toString();
+    return httpClient.get<AttendanceAbsenceStatisticsResponse>(
+      `/v0/attendance-sessions/absence-statistics${query ? `?${query}` : ''}`,
     );
   },
 

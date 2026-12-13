@@ -38,6 +38,7 @@ import { ImportCoursesDto } from './dto/import-courses.dto';
 import { OverrideAttendanceStatusDto } from './dto/override-attendance-status.dto';
 import { CreateTimetableSlotDto } from './dto/create-timetable-slot.dto';
 import { UpdateTimetableSlotDto } from './dto/update-timetable-slot.dto';
+import { AbsenceStatisticsQueryDto } from './dto/absence-statistics-query.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -356,6 +357,30 @@ export class AttendanceSessionsController {
       data: await this.attendanceSessionQueryService.getLecturerAnalytics(
         user.userId,
         user.role === 'admin',
+      ),
+    };
+  }
+
+  @ApiOperation({
+    summary: 'Thống kê vắng học theo tiết, sự kiện, khoa và lớp (admin)',
+  })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Get('absence-statistics')
+  async getAbsenceStatistics(
+    @Query() query: AbsenceStatisticsQueryDto,
+  ): Promise<
+    ApiResponse<
+      Awaited<
+        ReturnType<AttendanceSessionQueryService['getAbsenceStatistics']>
+      >
+    >
+  > {
+    return {
+      success: true,
+      data: await this.attendanceSessionQueryService.getAbsenceStatistics(
+        query.from,
+        query.to,
       ),
     };
   }

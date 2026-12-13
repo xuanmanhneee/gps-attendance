@@ -3,19 +3,26 @@ import {
   ForbiddenException,
   Get,
   NotFoundException,
+  Body,
   Param,
   ParseIntPipe,
+  Post,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   ApiResponse,
   AttendanceHistoryEventDto,
+  SendAbsenceAlertsResult,
   StudentAttendanceHistoryItemDto,
   StudentAttendanceSummary,
 } from '@gps-attendance/shared';
 import { AttendanceRecordsService } from './attendance-records.service';
+import { AbsenceAlertService } from './absence-alert.service';
+import { SendAbsenceAlertsDto } from './dto/send-absence-alerts.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 
@@ -25,6 +32,7 @@ import { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 export class AttendanceRecordController {
   constructor(
     private readonly attendanceRecordsService: AttendanceRecordsService,
+    private readonly absenceAlertService: AbsenceAlertService,
   ) {}
 
   @ApiOperation({
@@ -70,6 +78,43 @@ export class AttendanceRecordController {
       user.userId,
     );
     return { success: true, data: events };
+  }
+
+  @ApiOperation({
+    summary: 'Lấy lịch sử điểm danh của một sinh viên (admin)',
+  })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Get('students/:userId/history')
+  async findStudentHistory(
+    @Param('userId', ParseIntPipe) userId: number,
+  ): Promise<ApiResponse<StudentAttendanceHistoryItemDto[]>> {
+    const records =
+      await this.attendanceRecordsService.findDetailedHistoryByUser(userId);
+
+    return {
+      success: true,
+      data: records,
+    };
+  }
+
+  @ApiOperation({
+    summary: 'Gửi thủ công cảnh báo vắng học cho các sinh viên được chọn',
+  })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Post('absence-alerts/send')
+  async sendAbsenceAlerts(
+    @Body() dto: SendAbsenceAlertsDto,
+  ): Promise<ApiResponse<SendAbsenceAlertsResult>> {
+    const result = await this.absenceAlertService.sendManualWarnings(
+      dto.userIds,
+    );
+
+    return {
+      success: true,
+      data: result,
+    };
   }
 
   @ApiOperation({

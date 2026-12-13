@@ -76,3 +76,18 @@ export interface StudentAttendanceSummary {
   upcomingSessions: number;
   needsAttentionCount: number;
 }
+
+export interface SendAbsenceAlertsRequest {
+  userIds: number[];
+}
+
+export interface SendAbsenceAlertsResult {
+  selectedStudentCount: number;
+  eligibleStudentCount: number;
+  sentStudentEmailCount: number;
+  sentAdminEmailCount: number;
+  skippedStudentEmailCount: number;
+  skippedStudentCount: number;
+  alreadySentCount: number;
+  failedDeliveryCount: number;
+}

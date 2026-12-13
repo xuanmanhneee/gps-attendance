@@ -6,6 +6,7 @@
 export const ROUTE_PATHS = {
   login: '/login',
   overview: '/dashboard',
+  profile: '/profile',
   users: '/users',
   units: '/units',
   tags: '/tags',
@@ -14,6 +15,7 @@ export const ROUTE_PATHS = {
   attendanceSessionDetail: '/sessions/:id',
   attendanceSessionEdit: '/sessions/:id/edit',
   attendanceRecords: '/attendance-records',
+  absenceStatistics: '/absence-statistics',
   statistics: '/statistics',
 } as const;
 

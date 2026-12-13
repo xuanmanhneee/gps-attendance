@@ -16,7 +16,10 @@ import { DynamicBleBeaconService } from './dynamic-ble-beacon.service';
 
 @Module({
   imports: [UsersModule, AttendanceRecordModule, GeoModule, RedisModule],
-  controllers: [AttendanceSessionsController, LecturerLocationVerificationController],
+  controllers: [
+    AttendanceSessionsController,
+    LecturerLocationVerificationController,
+  ],
   providers: [
     AttendanceSessionsService,
     {

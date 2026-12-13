@@ -21,6 +21,7 @@ import {
   AttendanceHistoryEventDto,
   AttendanceReviewDecision,
   LecturerAttendanceAnalytics,
+  AttendanceAbsenceStatisticsResponse,
   MyAttendanceSessionResponse,
   AttendanceSessionErrorCode,
 } from '@gps-attendance/shared';
@@ -31,6 +32,25 @@ import { GeoService } from '../geo/geo.service';
 // Mỗi batch tối đa 50.000 bind parameters, thấp hơn giới hạn 65.535 của PostgreSQL.
 const REGISTERED_DEVICE_LOOKUP_BATCH_SIZE = 25_000;
 const MAX_COURSE_SECTION_CAPACITY = 10_000;
+
+const FACULTY_BY_COHORT_PREFIX: Record<
+  string,
+  { code: string; name: string }
+> = {
+  CTK: { code: 'CNTT', name: 'Khoa Công nghệ Thông tin' },
+  CNTT: { code: 'CNTT', name: 'Khoa Công nghệ Thông tin' },
+  SPK: { code: 'SPK', name: 'Khoa Sư phạm' },
+};
+
+const resolveFacultyFromCohort = (cohort: string | null) => {
+  const prefix = cohort?.trim().match(/^[a-z]+/i)?.[0].toUpperCase();
+  return (
+    (prefix ? FACULTY_BY_COHORT_PREFIX[prefix] : undefined) ?? {
+      code: null,
+      name: 'Chưa phân khoa',
+    }
+  );
+};
 
 type CourseImportTermInput = {
   termCode: string;
@@ -1519,6 +1539,8 @@ export class AttendanceSessionQueryService {
         id: true,
         title: true,
         openAt: true,
+        closeAt: true,
+        status: true,
         attendanceRecords: {
           select: {
             userId: true,
@@ -1559,28 +1581,39 @@ export class AttendanceSessionQueryService {
         userCode: string;
         fullname: string;
         absentCount: number;
+        closedAbsentCount: number;
         total: number;
         attended: number;
       }
     >();
-    for (const record of records) {
-      const student = byStudent.get(record.userId) ?? {
-        userCode: record.user.code,
-        fullname: record.user.fullname,
-        absentCount: 0,
-        total: 0,
-        attended: 0,
-      };
-      student.total += 1;
-      if (record.status === 'absent') student.absentCount += 1;
-      if (
-        record.status === 'present' ||
-        record.status === 'late' ||
-        record.status === 'excused'
-      ) {
-        student.attended += 1;
+    const now = new Date();
+    for (const session of sessions) {
+      const sessionIsClosed =
+        session.status !== 'cancelled' &&
+        (session.status === 'closed' || now > session.closeAt);
+      for (const record of session.attendanceRecords) {
+        const student = byStudent.get(record.userId) ?? {
+          userCode: record.user.code,
+          fullname: record.user.fullname,
+          absentCount: 0,
+          closedAbsentCount: 0,
+          total: 0,
+          attended: 0,
+        };
+        student.total += 1;
+        if (record.status === 'absent') {
+          student.absentCount += 1;
+          if (sessionIsClosed) student.closedAbsentCount += 1;
+        }
+        if (
+          record.status === 'present' ||
+          record.status === 'late' ||
+          record.status === 'excused'
+        ) {
+          student.attended += 1;
+        }
+        byStudent.set(record.userId, student);
       }
-      byStudent.set(record.userId, student);
     }
 
     const atRiskStudents = [...byStudent.entries()]
@@ -1589,6 +1622,7 @@ export class AttendanceSessionQueryService {
         userCode: student.userCode,
         fullname: student.fullname,
         absentCount: student.absentCount,
+        closedAbsentCount: student.closedAbsentCount,
         totalSessions: student.total,
         attendanceRate: Math.round((student.attended / student.total) * 100),
       }))
@@ -1632,6 +1666,213 @@ export class AttendanceSessionQueryService {
       ),
       reviewItems,
       atRiskStudents,
+    };
+  }
+
+  async getAbsenceStatistics(
+    from?: string,
+    to?: string,
+  ): Promise<AttendanceAbsenceStatisticsResponse> {
+    const fromDate = from ? new Date(from) : undefined;
+    const toDate = to ? new Date(to) : undefined;
+    if (
+      (fromDate && Number.isNaN(fromDate.getTime())) ||
+      (toDate && Number.isNaN(toDate.getTime())) ||
+      (fromDate && toDate && fromDate > toDate)
+    ) {
+      throw new BadRequestException({
+        code: AttendanceSessionErrorCode.INVALID_TIME_RANGE,
+        message: 'Khoảng thời gian thống kê không hợp lệ.',
+      });
+    }
+
+    const now = new Date();
+    const openAt: Prisma.DateTimeFilter = {};
+    if (fromDate) openAt.gte = fromDate;
+    if (toDate) openAt.lte = toDate;
+    const sessionFilter: Prisma.AttendanceSessionWhereInput = {
+      status: { not: 'cancelled' },
+      OR: [{ status: 'closed' }, { closeAt: { lte: now } }],
+      ...(fromDate || toDate ? { openAt } : {}),
+    };
+
+    const records = await this.prisma.attendanceRecord.findMany({
+      where: {
+        status: 'absent',
+        session: { is: sessionFilter },
+      },
+      select: {
+        sessionId: true,
+        userId: true,
+        user: {
+          select: { code: true, fullname: true, cohort: true },
+        },
+        session: {
+          select: {
+            id: true,
+            title: true,
+            openAt: true,
+            timetableSlot: {
+              select: { startMinute: true, endMinute: true },
+            },
+          },
+        },
+      },
+    });
+    const formatPeriod = (startMinute: number, endMinute: number) => {
+      const formatTime = (minute: number) =>
+        `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(
+          minute % 60,
+        ).padStart(2, '0')}`;
+      return `${formatTime(startMinute)}–${formatTime(endMinute)}`;
+    };
+
+    type EventGroup = AttendanceAbsenceStatisticsResponse['byEvent'][number];
+    type ClassGroup = AttendanceAbsenceStatisticsResponse['faculties'][number]['classes'][number];
+    type FacultyGroup = AttendanceAbsenceStatisticsResponse['faculties'][number];
+    const eventsById = new Map<number, EventGroup>();
+    const periodsByKey = new Map<
+      string,
+      AttendanceAbsenceStatisticsResponse['byPeriod'][number]
+    >();
+    const facultiesByCode = new Map<string, FacultyGroup & {
+      classesByCohort: Map<string, ClassGroup & {
+        studentsById: Map<number, ClassGroup['students'][number]>;
+      }>;
+    }>();
+    const affectedStudents = new Set<number>();
+
+    for (const record of records) {
+      const slot = record.session.timetableSlot;
+      const periodLabel = slot
+        ? formatPeriod(slot.startMinute, slot.endMinute)
+        : null;
+      const event =
+        eventsById.get(record.sessionId) ??
+        {
+          sessionId: record.sessionId,
+          title: record.session.title,
+          openAt: record.session.openAt.toISOString(),
+          periodLabel,
+          absenceCount: 0,
+        };
+      event.absenceCount += 1;
+      eventsById.set(record.sessionId, event);
+
+      const periodKey = slot
+        ? `${slot.startMinute}:${slot.endMinute}`
+        : 'unassigned';
+      const period =
+        periodsByKey.get(periodKey) ??
+        {
+          label: periodLabel ?? 'Không gắn tiết học',
+          startMinute: slot?.startMinute ?? null,
+          endMinute: slot?.endMinute ?? null,
+          absenceCount: 0,
+        };
+      period.absenceCount += 1;
+      periodsByKey.set(periodKey, period);
+
+      const cohort = record.user.cohort?.trim() || null;
+      const facultyInfo = resolveFacultyFromCohort(cohort);
+      const facultyKey = facultyInfo.code ?? 'unassigned';
+      let faculty = facultiesByCode.get(facultyKey);
+      if (!faculty) {
+        faculty = {
+          facultyCode: facultyInfo.code,
+          name: facultyInfo.name,
+          absenceCount: 0,
+          classes: [],
+          classesByCohort: new Map(),
+        };
+        facultiesByCode.set(facultyKey, faculty);
+      }
+      faculty.absenceCount += 1;
+
+      const classKey = JSON.stringify(cohort?.toLocaleUpperCase('vi') ?? null);
+      let classGroup = faculty.classesByCohort.get(classKey);
+      if (!classGroup) {
+        classGroup = {
+          cohort,
+          name: cohort ?? 'Chưa phân lớp',
+          absenceCount: 0,
+          students: [],
+          studentsById: new Map(),
+        };
+        faculty.classesByCohort.set(classKey, classGroup);
+      }
+      classGroup.absenceCount += 1;
+
+      let student = classGroup.studentsById.get(record.userId);
+      if (!student) {
+        student = {
+          userId: record.userId,
+          userCode: record.user.code,
+          fullname: record.user.fullname,
+          absenceCount: 0,
+          events: [],
+        };
+        classGroup.studentsById.set(record.userId, student);
+      }
+      student.absenceCount += 1;
+      student.events.push({
+        sessionId: record.sessionId,
+        title: record.session.title,
+        openAt: record.session.openAt.toISOString(),
+        periodLabel,
+        absenceCount: 1,
+      });
+      affectedStudents.add(record.userId);
+    }
+
+    const byEvent = [...eventsById.values()].sort(
+      (left, right) =>
+        right.absenceCount - left.absenceCount ||
+        Date.parse(right.openAt) - Date.parse(left.openAt),
+    );
+    const byPeriod = [...periodsByKey.values()].sort(
+      (left, right) =>
+        (left.startMinute ?? Number.MAX_SAFE_INTEGER) -
+        (right.startMinute ?? Number.MAX_SAFE_INTEGER),
+    );
+    const faculties = [...facultiesByCode.values()]
+      .map((faculty) => {
+        const classes = [...faculty.classesByCohort.values()]
+          .map((classGroup) => ({
+            cohort: classGroup.cohort,
+            name: classGroup.name,
+            absenceCount: classGroup.absenceCount,
+            students: [...classGroup.studentsById.values()]
+              .map((student) => ({
+                ...student,
+                events: student.events.sort(
+                  (left, right) =>
+                    Date.parse(right.openAt) - Date.parse(left.openAt),
+                ),
+              }))
+              .sort(
+                (left, right) =>
+                  right.absenceCount - left.absenceCount ||
+                  left.fullname.localeCompare(right.fullname, 'vi'),
+              ),
+          }))
+          .sort((left, right) => left.name.localeCompare(right.name, 'vi'));
+        return {
+          facultyCode: faculty.facultyCode,
+          name: faculty.name,
+          absenceCount: faculty.absenceCount,
+          classes,
+        };
+      })
+      .sort((left, right) => left.name.localeCompare(right.name, 'vi'));
+
+    return {
+      totalAbsences: records.length,
+      affectedStudentCount: affectedStudents.size,
+      affectedSessionCount: eventsById.size,
+      byPeriod,
+      byEvent,
+      faculties,
     };
   }
 

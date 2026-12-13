@@ -261,6 +261,8 @@ describe('AttendanceSessionQueryService', () => {
             id: 12,
             title: 'Session Twelve',
             openAt: new Date('2026-09-01T08:00:00.000Z'),
+            closeAt: new Date('2026-09-01T09:00:00.000Z'),
+            status: 'closed',
             attendanceRecords: [
               {
                 userId: 4,
@@ -324,6 +326,7 @@ describe('AttendanceSessionQueryService', () => {
         {
           userId: 4,
           absentCount: 1,
+          closedAbsentCount: 1,
           totalSessions: 2,
           attendanceRate: 50,
         },
@@ -346,6 +349,10 @@ describe('AttendanceSessionQueryService', () => {
       openAt: new Date(
         `2026-09-${String(index + 1).padStart(2, '0')}T08:00:00.000Z`,
       ),
+      closeAt: new Date(
+        `2026-09-${String(index + 1).padStart(2, '0')}T09:00:00.000Z`,
+      ),
+      status: 'closed',
       attendanceRecords: students,
       attempts: [],
     }));
@@ -361,6 +368,43 @@ describe('AttendanceSessionQueryService', () => {
     expect(
       analytics.atRiskStudents.every((student) => student.absentCount === 6),
     ).toBe(true);
+    expect(
+      analytics.atRiskStudents.every(
+        (student) => student.closedAbsentCount === 6,
+      ),
+    ).toBe(true);
+  });
+
+  it('counts only closed non-cancelled sessions for manual absence alerts', async () => {
+    const user = {
+      userId: 7,
+      status: 'absent',
+      user: { code: 'S007', fullname: 'Student Seven' },
+    };
+    const sessions = [
+      { id: 1, status: 'closed', closeAt: new Date(Date.now() - 60_000) },
+      { id: 2, status: 'open', closeAt: new Date(Date.now() + 60_000) },
+      { id: 3, status: 'cancelled', closeAt: new Date(Date.now() - 60_000) },
+    ].map((session) => ({
+      ...session,
+      title: `Session ${session.id}`,
+      openAt: new Date(Date.now() - 120_000),
+      attendanceRecords: [user],
+      attempts: [],
+    }));
+    const service = makeService({
+      attendanceSession: {
+        findMany: jest.fn().mockResolvedValue(sessions),
+      },
+    });
+
+    const analytics = await service.getLecturerAnalytics(2);
+
+    expect(analytics.atRiskStudents[0]).toMatchObject({
+      userId: 7,
+      absentCount: 3,
+      closedAbsentCount: 1,
+    });
   });
 
   it('imports existing student codes and reports unknown codes', async () => {

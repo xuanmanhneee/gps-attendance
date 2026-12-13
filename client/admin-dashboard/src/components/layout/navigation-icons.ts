@@ -19,5 +19,6 @@ export const NAVIGATION_ICONS: Record<NavigationItemId, IconType> = {
   tags: MdSell,
   attendanceSessions: MdEventNote,
   attendanceRecords: MdFactCheck,
+  absenceStatistics: MdInsights,
   statistics: MdInsights,
 };

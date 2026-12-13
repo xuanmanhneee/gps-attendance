@@ -6,7 +6,18 @@ import {
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import type { Transporter } from 'nodemailer';
-import { AuthErrorCode, UserErrorCode } from '@gps-attendance/shared';
+import {
+  AttendanceSessionErrorCode,
+  AuthErrorCode,
+  UserErrorCode,
+} from '@gps-attendance/shared';
+
+export interface AbsenceWarningEmail {
+  recipientType: 'student' | 'admin';
+  studentName: string;
+  studentCode: string;
+  absenceCount: number;
+}
 
 @Injectable()
 export class EmailSenderService {
@@ -60,6 +71,35 @@ export class EmailSenderService {
       throw new ServiceUnavailableException({
         code: AuthErrorCode.PASSWORD_RESET_UNAVAILABLE,
         message: 'Không thể gửi mã đặt lại mật khẩu lúc này.',
+      });
+    }
+  }
+
+  async sendAbsenceWarning(
+    email: string,
+    warning: AbsenceWarningEmail,
+  ): Promise<void> {
+    const transporter = this.getTransporter();
+    const subject = `Cảnh báo vắng học: ${warning.studentCode}`;
+    const text =
+      warning.recipientType === 'student'
+        ? `Chào ${warning.studentName},\n\nHệ thống ghi nhận bạn đã vắng ${warning.absenceCount} buổi học.\n\nNếu thông tin chưa chính xác, vui lòng liên hệ quản trị viên.`
+        : `Cảnh báo vắng học\n\nSinh viên: ${warning.studentName} (${warning.studentCode})\nTổng số buổi vắng đã ghi nhận: ${warning.absenceCount}.`;
+
+    try {
+      await transporter.sendMail({
+        from: this.fromAddress,
+        to: email,
+        subject,
+        text,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Failed to send an attendance absence alert (${error instanceof Error ? error.name : 'Unknown SMTP error'})`,
+      );
+      throw new ServiceUnavailableException({
+        code: AttendanceSessionErrorCode.ABSENCE_ALERT_EMAIL_UNAVAILABLE,
+        message: 'Không thể gửi cảnh báo vắng học lúc này.',
       });
     }
   }

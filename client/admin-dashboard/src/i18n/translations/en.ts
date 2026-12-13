@@ -26,6 +26,7 @@ export const en: Record<TranslationKey, string> = {
   'navigation.tags': 'Tags',
   'navigation.attendanceSessions': 'Attendance sessions',
   'navigation.attendanceRecords': 'Attendance records',
+  'navigation.absenceStatistics': 'Absence statistics',
   'navigation.statistics': 'Statistics',
 
   // ---- Authenticated role (read-only) ----
@@ -124,6 +125,8 @@ export const en: Record<TranslationKey, string> = {
   'pages.tags.description': 'Assign tags to filter and group users.',
   'pages.attendanceRecords.description':
     'Look up individual participant attendance records.',
+  'pages.absenceStatistics.description':
+    'Break down absences by class period, event, faculty, and class.',
   'pages.statistics.description':
     'Attendance rate reports and trends over time.',
 

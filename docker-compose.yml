@@ -94,6 +94,7 @@ services:
       EMAIL_SMTP_USER: ${EMAIL_SMTP_USER:-}
       EMAIL_SMTP_PASSWORD: ${EMAIL_SMTP_PASSWORD:-}
       EMAIL_FROM: ${EMAIL_FROM:-}
+      ATTENDANCE_ALERT_EMAIL_TO: ${ATTENDANCE_ALERT_EMAIL_TO:-}
       ATTENDANCE_POLICY_PATH: ${ATTENDANCE_POLICY_PATH:-/run/config/attendance-policy.jsonc}
       ATTEMPT_QUEUE_BACKPRESSURE_THRESHOLD: ${ATTEMPT_QUEUE_BACKPRESSURE_THRESHOLD:-2000}
       GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME: ${GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME:-}
@@ -129,6 +130,7 @@ services:
       EMAIL_SMTP_USER: ''
       EMAIL_SMTP_PASSWORD: ''
       EMAIL_FROM: ''
+      ATTENDANCE_ALERT_EMAIL_TO: ''
     volumes:
       - ${ATTENDANCE_POLICY_FILE:-./server/attendance/config/attendance-policy.example.jsonc}:/run/config/attendance-policy.jsonc:ro
     depends_on:

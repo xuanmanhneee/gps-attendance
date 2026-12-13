@@ -88,9 +88,56 @@ export interface LecturerAttendanceAnalytics {
     userCode: string;
     fullname: string;
     absentCount: number;
+    closedAbsentCount: number;
     totalSessions: number;
     attendanceRate: number;
   }>;
+}
+
+export interface AttendanceAbsenceEventStatistics {
+  sessionId: number;
+  title: string;
+  openAt: string;
+  periodLabel: string | null;
+  absenceCount: number;
+}
+
+export interface AttendanceAbsencePeriodStatistics {
+  label: string;
+  startMinute: number | null;
+  endMinute: number | null;
+  absenceCount: number;
+}
+
+export interface AttendanceAbsenceStudentStatistics {
+  userId: number;
+  userCode: string;
+  fullname: string;
+  absenceCount: number;
+  events: AttendanceAbsenceEventStatistics[];
+}
+
+export interface AttendanceAbsenceClassStatistics {
+  cohort: string | null;
+  name: string;
+  absenceCount: number;
+  students: AttendanceAbsenceStudentStatistics[];
+}
+
+export interface AttendanceAbsenceFacultyStatistics {
+  facultyCode: string | null;
+  name: string;
+  absenceCount: number;
+  classes: AttendanceAbsenceClassStatistics[];
+}
+
+export interface AttendanceAbsenceStatisticsResponse {
+  totalAbsences: number;
+  affectedStudentCount: number;
+  affectedSessionCount: number;
+  byPeriod: AttendanceAbsencePeriodStatistics[];
+  byEvent: AttendanceAbsenceEventStatistics[];
+  faculties: AttendanceAbsenceFacultyStatistics[];
 }
 
 export type AttendanceReviewDecision = 'APPROVED' | 'REJECTED';

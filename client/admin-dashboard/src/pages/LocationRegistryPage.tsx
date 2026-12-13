@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
-import { MdSearch } from 'react-icons/md';
+import { MdMap, MdSearch } from 'react-icons/md';
 import DashboardSidebar from '../components/DashboardSidebar';
+import { BuildingCoordinatePickerModal } from '../components/BuildingCoordinatePickerModal';
 import { locationRegistryApi } from '../api/location-registry.api';
 import type {
   LocationRegistryCampus,
@@ -28,6 +29,8 @@ const normalizeSearchText = (value: string) =>
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/g, 'd');
+
+const DEFAULT_CAMPUS_MAP_CENTER: [number, number] = [11.956, 108.445];
 
 const matchesSearch = (
   query: string,
@@ -64,6 +67,11 @@ const LocationRegistryPage = () => {
   const [newBuildingName, setNewBuildingName] = useState('');
   const [newBuildingLatitude, setNewBuildingLatitude] = useState('');
   const [newBuildingLongitude, setNewBuildingLongitude] = useState('');
+  const [isCoordinatePickerOpen, setIsCoordinatePickerOpen] = useState(false);
+  const [coordinatePickerPosition, setCoordinatePickerPosition] =
+    useState<[number, number]>(DEFAULT_CAMPUS_MAP_CENTER);
+  const [coordinatePickerInitiallySelected, setCoordinatePickerInitiallySelected] =
+    useState(false);
   const [isCreatingBuilding, setIsCreatingBuilding] = useState(false);
   const [roomCode, setRoomCode] = useState('');
   const [roomName, setRoomName] = useState('');
@@ -127,6 +135,45 @@ const LocationRegistryPage = () => {
   useEffect(() => {
     void loadBuildings();
   }, []);
+
+  const openCoordinatePicker = () => {
+    const latitude = Number(newBuildingLatitude);
+    const longitude = Number(newBuildingLongitude);
+    const hasCoordinates =
+      newBuildingLatitude.trim() !== '' &&
+      newBuildingLongitude.trim() !== '' &&
+      Number.isFinite(latitude) &&
+      latitude >= -90 &&
+      latitude <= 90 &&
+      Number.isFinite(longitude) &&
+      longitude >= -180 &&
+      longitude <= 180;
+
+    if (hasCoordinates) {
+      setCoordinatePickerPosition([latitude, longitude]);
+      setCoordinatePickerInitiallySelected(true);
+    } else {
+      const selectedCampus = campuses.find(
+        (campus) => String(campus.id) === newBuildingCampusId,
+      );
+      const campusBuildings = buildings.filter(
+        (building) => building.campus.code === selectedCampus?.code,
+      );
+      if (campusBuildings.length > 0) {
+        setCoordinatePickerPosition([
+          campusBuildings.reduce((sum, building) => sum + building.latitude, 0) /
+            campusBuildings.length,
+          campusBuildings.reduce((sum, building) => sum + building.longitude, 0) /
+            campusBuildings.length,
+        ]);
+      } else {
+        setCoordinatePickerPosition(DEFAULT_CAMPUS_MAP_CENTER);
+      }
+      setCoordinatePickerInitiallySelected(false);
+    }
+
+    setIsCoordinatePickerOpen(true);
+  };
 
   const createBuilding = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -377,6 +424,19 @@ const LocationRegistryPage = () => {
                   className="mt-1 w-full rounded border px-3 py-2 text-sm text-slate-900"
                 />
               </label>
+              <div className="flex flex-wrap items-center gap-3 md:col-span-3">
+                <button
+                  type="button"
+                  onClick={openCoordinatePicker}
+                  className="inline-flex items-center gap-2 rounded border border-blue-600 bg-white px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50"
+                >
+                  <MdMap aria-hidden="true" />
+                  Chọn vị trí trên bản đồ
+                </button>
+                <span className="text-xs text-slate-500">
+                  Chọn hoặc kéo ghim đến vị trí tòa nhà, rồi xác nhận để điền tọa độ.
+                </span>
+              </div>
               <button
                 type="submit"
                 disabled={isCreatingBuilding || campuses.length === 0}
@@ -391,6 +451,19 @@ const LocationRegistryPage = () => {
               )}
             </form>
           </section>
+        )}
+
+        {isCoordinatePickerOpen && (
+          <BuildingCoordinatePickerModal
+            initialPosition={coordinatePickerPosition}
+            initiallySelected={coordinatePickerInitiallySelected}
+            onCancel={() => setIsCoordinatePickerOpen(false)}
+            onConfirm={({ latitude, longitude }) => {
+              setNewBuildingLatitude(latitude.toFixed(6));
+              setNewBuildingLongitude(longitude.toFixed(6));
+              setIsCoordinatePickerOpen(false);
+            }}
+          />
         )}
 
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
