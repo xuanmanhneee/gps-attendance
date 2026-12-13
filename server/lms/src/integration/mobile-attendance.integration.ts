@@ -1,6 +1,7 @@
 const MOBILE_ROUTES = new Map([
   ["GET /v0/users/me", "/mobile/users/me"],
   ["GET /v0/attendance-sessions/me", "/mobile/attendance-sessions/me"],
+  ["POST /v0/attendance/challenge", "/mobile/attendance/challenge"],
   ["POST /v0/attendance/check-in", "/mobile/attendance/check-in"],
 ]);
 

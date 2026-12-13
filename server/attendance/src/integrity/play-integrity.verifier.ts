@@ -1,10 +1,10 @@
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { ServiceUnavailableException } from '@nestjs/common';
 import { GoogleAuth } from 'google-auth-library';
 
 import type {
-  IIntegrityVerifier,
-  IntegrityVerificationInput,
+  IntegrityVerdict,
+  IntegrityVerifier,
+  IntegrityVerifyInput,
 } from './integrity-verifier';
 
 const MAX_TOKEN_AGE_MS = 2 * 60_000;
@@ -50,26 +50,26 @@ export function isTrustedPlayIntegrityVerdict(
   );
 }
 
-@Injectable()
-export class PlayIntegrityVerifier implements IIntegrityVerifier {
+/**
+ * Play Integrity (Android). Token phải mang requestHash khớp dữ liệu điểm danh
+ * và nonce server cấp, nên không sao chép hay dùng lại được.
+ */
+export class PlayIntegrityVerifier implements IntegrityVerifier {
   private readonly auth = new GoogleAuth({
     scopes: ['https://www.googleapis.com/auth/playintegrity'],
   });
 
-  constructor(private readonly config: ConfigService) {}
+  readonly requiresChallenge = true;
 
-  isEnabled(): boolean {
-    return Boolean(this.config.get<string>('PLAY_INTEGRITY_PACKAGE_NAME'));
-  }
+  constructor(private readonly packageName: string) {}
 
-  async verify(input: IntegrityVerificationInput): Promise<boolean> {
-    const packageName = this.config.getOrThrow<string>(
-      'PLAY_INTEGRITY_PACKAGE_NAME',
-    );
+  async verify(input: IntegrityVerifyInput): Promise<IntegrityVerdict> {
+    // Thiết bị không cấp được token (iOS, Expo Go, máy không có Play Services).
+    if (!input.token) return 'unavailable';
 
     try {
       const response = await this.auth.request<unknown>({
-        url: `https://playintegrity.googleapis.com/v1/${encodeURIComponent(packageName)}:decodeIntegrityToken`,
+        url: `https://playintegrity.googleapis.com/v1/${encodeURIComponent(this.packageName)}:decodeIntegrityToken`,
         method: 'POST',
         data: { integrity_token: input.token },
         timeout: 10_000,
@@ -77,11 +77,13 @@ export class PlayIntegrityVerifier implements IIntegrityVerifier {
 
       return isTrustedPlayIntegrityVerdict(
         response.data,
-        packageName,
-        input.expectedRequestHash,
-      );
+        this.packageName,
+        input.requestHash,
+      )
+        ? 'valid'
+        : 'invalid';
     } catch (error) {
-      if (statusOf(error) === 400) return false;
+      if (statusOf(error) === 400) return 'invalid';
       throw new ServiceUnavailableException(
         'Không thể xác minh tính toàn vẹn thiết bị lúc này',
       );

@@ -32,6 +32,11 @@ export class RedisService implements OnModuleDestroy {
     return this.redis.set(key, value);
   }
 
+  /** Đọc và xoá nguyên tử: dùng cho khoá dùng một lần (challenge). */
+  getdel(key: string): Promise<string | null> {
+    return this.redis.getdel(key);
+  }
+
   del(key: string): Promise<number> {
     return this.redis.del(key);
   }

@@ -1,4 +1,4 @@
-import { isTrustedPlayIntegrityVerdict } from '../../../src/attendance-validation/integrity/play-integrity.verifier';
+import { isTrustedPlayIntegrityVerdict } from '../../src/integrity/play-integrity.verifier';
 
 const now = 1_700_000_000_000;
 

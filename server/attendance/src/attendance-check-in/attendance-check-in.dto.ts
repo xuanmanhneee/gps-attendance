@@ -8,6 +8,7 @@ import {
   IsString,
   IsNotEmpty,
   Max,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -15,6 +16,7 @@ import { Transform, Type } from 'class-transformer';
 
 import {
   CheckInRequest,
+  CheckInChallengeRequest,
   Location,
   Device,
   DeviceIntegrity,
@@ -124,6 +126,23 @@ export class DeviceIntegrityDto implements DeviceIntegrity {
   @IsString()
   @IsOptional()
   integrityToken!: string | null;
+
+  @ApiProperty({
+    description:
+      'Challenge từ POST /v0/attendance/challenge; bắt buộc khi server bật xác minh integrity',
+    nullable: true,
+    required: false,
+  })
+  @IsString()
+  @IsOptional()
+  @MaxLength(128)
+  nonce?: string | null;
+}
+
+export class CheckInChallengeRequestDto implements CheckInChallengeRequest {
+  @ApiProperty({ example: 1 })
+  @IsInt()
+  sessionId!: number;
 }
 
 // -----------------------------------------------------------------------------

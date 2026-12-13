@@ -24,7 +24,13 @@ export interface AttendanceSessionDetailResponse extends AttendanceSessionRespon
   plannedParticipants: UserResponse[] | null;
 }
 
-export interface MyAttendanceSessionResponse extends AttendanceSessionResponse {
+/**
+ * Phiên nhìn từ phía participant. Cố ý KHÔNG có tọa độ và bán kính: server tự
+ * quyết định hợp lệ, còn trả vị trí phiên cho client thì ai cũng gửi được
+ * check-in giả đúng tọa độ mà không cần giả GPS.
+ */
+export interface MyAttendanceSessionResponse
+  extends Omit<AttendanceSessionResponse, 'latitude' | 'longitude' | 'radius'> {
   myAttendance: {
     status: AttendanceStatus;
     checkedInAt: string | null; // null nếu absent

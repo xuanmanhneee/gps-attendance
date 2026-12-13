@@ -12,6 +12,10 @@ const REVIEW_REASONS: readonly AttendanceValidationReason[] = [
   'MOCK_LOCATION',
   'OUT_OF_RANGE',
   'INVALID_LOCATION_TIMESTAMP',
+  'LOW_ACCURACY',
+  'DEVICE_SHARED',
+  'INTEGRITY_UNAVAILABLE',
+  'INTEGRITY_FAILED',
 ];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

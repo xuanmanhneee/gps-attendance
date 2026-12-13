@@ -8,6 +8,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type {
+  CheckInChallengeResponse,
   CheckInResponse,
   MyAttendanceSessionResponse,
   UserProfileResponse,
@@ -15,7 +16,10 @@ import type {
 import { IntegrationErrorCode } from '@gps-attendance/shared';
 
 import { AttendanceCheckInService } from '#attendance-check-in/attendance-check-in.service';
-import { CheckInRequestDto } from '#attendance-check-in/attendance-check-in.dto';
+import {
+  CheckInChallengeRequestDto,
+  CheckInRequestDto,
+} from '#attendance-check-in/attendance-check-in.dto';
 import { AttendanceSessionQueryService } from '#attendance-sessions/attendance-session-query.service';
 import { UsersService } from '#user/users.service';
 
@@ -44,6 +48,15 @@ export class IntegrationMobileController {
   ): Promise<MyAttendanceSessionResponse[]> {
     const user = await this.getParticipant(code);
     return this.sessions.getMySessions(user.id);
+  }
+
+  @Post('attendance/challenge')
+  async challenge(
+    @Headers('x-user-code') code: string | undefined,
+    @Body() dto: CheckInChallengeRequestDto,
+  ): Promise<CheckInChallengeResponse> {
+    const user = await this.getParticipant(code);
+    return this.checkIns.issueChallenge(dto.sessionId, user.id);
   }
 
   @Post('attendance/check-in')

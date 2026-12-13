@@ -54,6 +54,11 @@ Các endpoint trả `void` hiện chỉ có field `success` sau khi serialize.
 | `GET`   | `/v0/attendance-sessions/:id`                   | JWT, `admin` hoặc `organizer` | Không có                         | `AttendanceSessionDetailResponse`          |
 | `GET`   | `/v0/attendance-sessions/:id/criteria`          | JWT, organizer tạo phiên      | Không có                         | `{ criteria: UserFilterCriteria \| null }` |
 
+`MyAttendanceSessionResponse` cố ý **không có** `latitude`, `longitude`,
+`radius`: server tự quyết định hợp lệ, nên participant không cần biết vị trí
+phiên, và nếu biết thì có thể gửi check-in giả đúng tọa độ mà không cần giả GPS.
+Organizer và admin vẫn thấy đầy đủ.
+
 `participantCriteria` phải chứa ít nhất một điều kiện trong `unitFilter`,
 `tagFilter` hoặc `codeFilter`. Include của các filter được hợp, sau đó áp dụng
 exclude. Khi phiên đang mở chỉ được sửa `closeAt`; sau khi roster được khởi tạo
@@ -91,10 +96,14 @@ Body:
     "model": "Pixel 8"
   },
   "integrity": {
-    "integrityToken": null
+    "integrityToken": null,
+    "nonce": null
   }
 }
 ```
+
+`integrity.nonce` lấy từ `POST /v0/attendance/challenge`; chỉ bắt buộc khi server
+bật xác minh integrity (`INTEGRITY_MODE`, xem bên dưới).
 
 Data trả về là discriminated union:
 
@@ -105,7 +114,7 @@ Data trả về là discriminated union:
 ```json
 {
   "status": "REVIEW",
-  "reasons": ["LOW_CONFIDENCE_SCORE"]
+  "reasons": ["LOW_ACCURACY"]
 }
 ```
 
@@ -119,11 +128,41 @@ Data trả về là discriminated union:
 `VALID` ghi `present` và giữ thiết bị. `REVIEW` vẫn là `absent`, chỉ lưu reasons
 trong Redis và không giữ thiết bị. `REJECTED` không ghi record mới vào buffer.
 
-Reason có thể trả về:
+Kết quả được quyết định bằng luật, không còn chấm điểm:
 
-- Validation: `LOW_CONFIDENCE_SCORE`, `MOCK_LOCATION`, `OUT_OF_RANGE`,
-  `INVALID_LOCATION_TIMESTAMP`.
-- Check-in: `TOO_MANY_ATTEMPTS`, `DUPLICATE_DEVICE`.
+| Kết quả | Điều kiện (lý do) |
+| --- | --- |
+| `REJECTED` | `MOCK_LOCATION` (cờ vị trí giả), `INVALID_LOCATION_TIMESTAMP` (dữ liệu vị trí cũ quá 2 phút hoặc ở tương lai), `OUT_OF_RANGE` (`khoảng cách + accuracy` vượt bán kính), `INTEGRITY_FAILED` (bằng chứng sai hoặc sai nonce). Trả đủ mọi lý do. |
+| `REVIEW` | `LOW_ACCURACY` (accuracy lớn hơn `ATTENDANCE_MAX_ACCURACY_M`, mặc định 50 m, hoặc `<= 0`), `DEVICE_SHARED` (thiết bị từng dùng cho tài khoản khác trong 14 ngày), `INTEGRITY_UNAVAILABLE` (thiết bị không cung cấp được bằng chứng). |
+| `VALID` | Không có tín hiệu nào ở trên. |
+
+Reason còn lại ở mức check-in: `TOO_MANY_ATTEMPTS`, `DUPLICATE_DEVICE` (thiết bị
+đã được người khác dùng trong chính phiên này; từ chối cứng) và
+`INVALID_CHALLENGE` (nonce thiếu, hết hạn, đã dùng hoặc không thuộc user/phiên
+này). `LOW_CONFIDENCE_SCORE` không còn được sinh ra nhưng vẫn hợp lệ trong dữ
+liệu review cũ.
+
+`deviceId` do app tự sinh nên `DEVICE_SHARED` chỉ nâng chi phí gian lận (cần đổi
+cài đặt hoặc dùng máy khác cho mỗi tài khoản), không phải bằng chứng danh tính.
+
+### Challenge và xác minh integrity
+
+`POST /v0/attendance/challenge` — JWT, body `{ sessionId }`, trả
+`{ nonce, expiresInSec }`. Nonce dùng một lần, hết hạn sau 120 giây và gắn với
+(user, phiên); bằng chứng integrity phải mang nonce này nên một gói hợp lệ bị
+sao chép sang người khác, phiên khác hoặc dùng lại đều bị từ chối.
+
+`INTEGRITY_MODE`:
+
+- `off` (mặc định): không xác minh; endpoint challenge trả nonce rỗng.
+- `mock`: verifier giả để dev/test. Token có dạng `mock:valid:<nonce>` hoặc
+  `mock:invalid:<nonce>`. Server **từ chối khởi động** với `mock` ở production.
+- `play`: Play Integrity thật (Android), cần `PLAY_INTEGRITY_PACKAGE_NAME` và
+  credential Google. Token phải mang `requestHash` = SHA-256 của
+  `serializeCheckInIntegrityInput({ sessionId, location, device, nonce })`, nên
+  không gắn được sang vị trí, thiết bị hay lần điểm danh khác. Thiết bị không
+  cấp được token (iOS, Expo Go) cho verdict `unavailable` → REVIEW.
+- Giá trị khác bị từ chối khi khởi động thay vì lặng lẽ tắt xác minh.
 
 ## Attendance review
 
@@ -148,7 +187,7 @@ Client không được gửi `reasons`.
       "role": "participant",
       "fullname": "Nguyễn Văn A"
     },
-    "reasons": ["LOW_CONFIDENCE_SCORE"]
+    "reasons": ["DEVICE_SHARED"]
   }
 ]
 ```

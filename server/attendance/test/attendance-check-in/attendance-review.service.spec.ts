@@ -45,6 +45,7 @@ describe('AttendanceCheckInService review resolution history', () => {
       {} as never,
       {} as never,
       { create: () => logger } as never,
+      {} as never,
     );
 
     await expect(

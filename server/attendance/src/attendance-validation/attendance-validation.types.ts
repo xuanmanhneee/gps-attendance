@@ -1,10 +1,10 @@
 import {
   Location,
   Device,
-  DeviceIntegrity,
-  AttendanceValidationStatus,
   AttendanceValidationReason,
 } from '@gps-attendance/shared';
+
+import type { IntegrityVerdict } from '../integrity/integrity-verifier';
 
 import { AttendanceSession } from '../attendance-sessions/attendance-session.model';
 
@@ -27,15 +27,23 @@ export interface AttendanceValidationInput {
   // Client payload
   location: Location;
   device: Device;
-  integrity: DeviceIntegrity;
+
+  // Tín hiệu server đã thu thập trước (cần I/O nên không tính trong validate)
+  signals: AttendanceValidationSignals;
+}
+
+export interface AttendanceValidationSignals {
+  integrity: IntegrityVerdict;
+  /** Thiết bị từng được tài khoản khác dùng để điểm danh. */
+  deviceShared: boolean;
 }
 
 // -----------------------------------------------------------------------------
 // Check results
 // -----------------------------------------------------------------------------
 
-export interface IntegrityCheckResult {
-  coefficient: Coefficient;
+export interface AccuracyCheckResult {
+  isSuspicious: boolean;
 }
 
 export interface MockLocationCheckResult {

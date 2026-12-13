@@ -146,6 +146,28 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/MobileArrayEnvelope' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /mobile/attendance/challenge:
+    post:
+      operationId: mobileCheckInChallenge
+      summary: Cấp nonce integrity dùng một lần cho participant đã được adapter xác thực
+      parameters:
+        - $ref: '#/components/parameters/UserCode'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sessionId]
+              properties:
+                sessionId: { type: integer }
+      responses:
+        '200':
+          description: '`{ nonce, expiresInSec }`; nonce rỗng khi server tắt xác minh integrity'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MobileObjectEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /mobile/attendance/check-in:
     post:
       operationId: mobileCheckIn

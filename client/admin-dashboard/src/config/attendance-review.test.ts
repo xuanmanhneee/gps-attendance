@@ -11,7 +11,11 @@ import {
 describe('ATTENDANCE_REVIEW_REASON_LABEL_KEYS', () => {
   it('mọi reason backend đều có nhãn ở cả vi và en', () => {
     assert.deepEqual(Object.keys(ATTENDANCE_REVIEW_REASON_LABEL_KEYS).sort(), [
+      'DEVICE_SHARED',
+      'INTEGRITY_FAILED',
+      'INTEGRITY_UNAVAILABLE',
       'INVALID_LOCATION_TIMESTAMP',
+      'LOW_ACCURACY',
       'LOW_CONFIDENCE_SCORE',
       'MOCK_LOCATION',
       'OUT_OF_RANGE',

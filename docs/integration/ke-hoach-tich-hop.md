@@ -56,9 +56,10 @@ Base URL: `/v1/integration`. Mọi request dùng `X-Api-Key` qua HTTPS.
 | `POST /sessions/{externalId}/cancel` | Hủy session                                |
 | `GET /mobile/users/me`               | Đọc hồ sơ participant đã xác thực ở LMS    |
 | `GET /mobile/attendance-sessions/me` | Đọc phiên của participant                  |
+| `POST /mobile/attendance/challenge`  | Xin nonce integrity trước khi điểm danh    |
 | `POST /mobile/attendance/check-in`   | Điểm danh thay participant                 |
 
-Ba API mobile nhận thêm `X-User-Code`. LMS chỉ gắn header này sau khi xác thực
+Các API mobile nhận thêm `X-User-Code`. LMS chỉ gắn header này sau khi xác thực
 access token của chính LMS; mobile không biết API key và Attendance không nhận
 token hoặc mật khẩu LMS.
 

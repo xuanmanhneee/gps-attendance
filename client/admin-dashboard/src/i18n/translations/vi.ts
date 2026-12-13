@@ -181,6 +181,13 @@ export const vi = {
   'attendanceReview.reason.outOfRange': 'Ngoài phạm vi cho phép',
   'attendanceReview.reason.invalidTimestamp':
     'Thời điểm lấy vị trí không hợp lệ',
+  'attendanceReview.reason.lowAccuracy': 'Độ chính xác GPS thấp hoặc bất thường',
+  'attendanceReview.reason.deviceShared':
+    'Thiết bị từng được tài khoản khác dùng để điểm danh',
+  'attendanceReview.reason.integrityUnavailable':
+    'Thiết bị không cung cấp được bằng chứng toàn vẹn',
+  'attendanceReview.reason.integrityFailed':
+    'Kiểm tra toàn vẹn thiết bị không đạt',
   'attendanceReview.dialog.approveTitle': 'Xác nhận duyệt có mặt',
   'attendanceReview.dialog.rejectTitle': 'Xác nhận từ chối yêu cầu',
   'attendanceReview.dialog.approveDescription':

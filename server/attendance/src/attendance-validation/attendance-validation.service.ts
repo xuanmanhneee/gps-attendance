@@ -1,91 +1,82 @@
 import { Injectable } from '@nestjs/common';
-import { AttendanceValidationReason } from '@gps-attendance/shared';
+import type { AttendanceValidationReason } from '@gps-attendance/shared';
 
 import {
   AttendanceValidationInput,
   AttendanceValidationResult,
 } from './attendance-validation.types';
-
-import { IntegrityCheck } from './checks/integrity.check';
+import { AccuracyCheck } from './checks/accuracy.check';
 import { LocationCheck } from './checks/location.check';
-import { MockLocationCheck } from './checks/mock-location.check';
 import { LocationTimestampCheck } from './checks/location-timestamp.check';
+import { MockLocationCheck } from './checks/mock-location.check';
 
+type Reasons = [AttendanceValidationReason, ...AttendanceValidationReason[]];
+
+/**
+ * Quyết định kết quả điểm danh bằng luật rõ ràng thay cho điểm số:
+ *
+ * - REJECTED: bằng chứng sai rõ ràng (vị trí giả, dữ liệu vị trí cũ, ngoài bán
+ *   kính, integrity sai). Trả đủ mọi lý do để người dùng biết cần sửa gì.
+ * - REVIEW: không chứng minh được nhưng cũng chưa chắc gian lận (GPS kém,
+ *   thiết bị dùng chung, thiết bị không có integrity). Organizer quyết định.
+ * - VALID: không có tín hiệu nào ở trên.
+ *
+ * Bản cũ cộng điểm có trọng số; vì mọi hệ số đều nhị phân nên nhánh REVIEW
+ * không bao giờ đạt được và một chuỗi integrity bất kỳ được tính là hợp lệ.
+ */
 @Injectable()
 export class AttendanceValidationService {
-  private readonly INTEGRITY_WEIGHT = 35;
-  private readonly MOCK_LOCATION_WEIGHT = 25;
-  private readonly LOCATION_WEIGHT = 40;
-
   constructor(
-    private readonly integrityCheck: IntegrityCheck,
     private readonly mockLocationCheck: MockLocationCheck,
     private readonly locationCheck: LocationCheck,
     private readonly locationTimestampCheck: LocationTimestampCheck,
+    private readonly accuracyCheck: AccuracyCheck,
   ) {}
 
-  async validate(
-    input: AttendanceValidationInput,
-  ): Promise<AttendanceValidationResult> {
-    const mockLocationResult = this.mockLocationCheck.evaluate(input.location);
+  validate(input: AttendanceValidationInput): AttendanceValidationResult {
+    const rejected: AttendanceValidationReason[] = [];
+    const review: AttendanceValidationReason[] = [];
 
-    if (mockLocationResult.coefficient === 0) {
-      return { status: 'REJECTED', reasons: ['MOCK_LOCATION'] };
+    if (this.mockLocationCheck.evaluate(input.location).coefficient === 0) {
+      rejected.push('MOCK_LOCATION');
     }
 
-    const locationTimestampResult = this.locationTimestampCheck.evaluate(
+    const timestamp = this.locationTimestampCheck.evaluate(
       input.location,
       input.checkedInAt,
     );
-
-    if (!locationTimestampResult.isValid) {
-      return {
-        status: 'REJECTED',
-        reasons: ['INVALID_LOCATION_TIMESTAMP'],
-      };
+    if (!timestamp.isValid) {
+      rejected.push('INVALID_LOCATION_TIMESTAMP');
     }
 
-    let score = 0;
-    const reasons: AttendanceValidationReason[] = [];
-
-    score +=
-      (await this.integrityCheck.evaluate(input)).coefficient *
-      this.INTEGRITY_WEIGHT;
-
-    const locationResult = this.locationCheck.evaluate(
-      input.location,
-      input.session,
-    );
-    score += mockLocationResult.coefficient * this.MOCK_LOCATION_WEIGHT;
-    score += locationResult.coefficient * this.LOCATION_WEIGHT;
-
-    if (locationResult.coefficient === 0) {
-      reasons.push('OUT_OF_RANGE');
+    // Dữ liệu vị trí đã bị từ chối thì khoảng cách không còn ý nghĩa.
+    if (rejected.length === 0) {
+      const location = this.locationCheck.evaluate(
+        input.location,
+        input.session,
+      );
+      if (location.coefficient === 0) rejected.push('OUT_OF_RANGE');
     }
 
-    if (score >= 80) {
-      return { status: 'VALID' };
-      // ↑ không thể kèm reasons — compiler chặn nếu bạn lỡ tay thêm vào
+    if (input.signals.integrity === 'invalid') {
+      rejected.push('INTEGRITY_FAILED');
     }
 
-    if (score >= 60) {
-      reasons.push('LOW_CONFIDENCE_SCORE');
-      return {
-        status: 'REVIEW',
-        reasons: reasons as [
-          AttendanceValidationReason,
-          ...AttendanceValidationReason[],
-        ],
-      };
+    if (rejected.length > 0) {
+      return { status: 'REJECTED', reasons: rejected as Reasons };
     }
 
-    if (reasons.length === 0) reasons.push('LOW_CONFIDENCE_SCORE'); // fallback nếu REJECTED mà chưa có reason cụ thể nào
-    return {
-      status: 'REJECTED',
-      reasons: reasons as [
-        AttendanceValidationReason,
-        ...AttendanceValidationReason[],
-      ],
-    };
+    if (this.accuracyCheck.evaluate(input.location).isSuspicious) {
+      review.push('LOW_ACCURACY');
+    }
+    if (input.signals.deviceShared) review.push('DEVICE_SHARED');
+    if (input.signals.integrity === 'unavailable') {
+      review.push('INTEGRITY_UNAVAILABLE');
+    }
+
+    if (review.length > 0) {
+      return { status: 'REVIEW', reasons: review as Reasons };
+    }
+    return { status: 'VALID' };
   }
 }

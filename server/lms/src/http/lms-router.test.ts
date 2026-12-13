@@ -518,6 +518,20 @@ Deno.test("mobile integration forwards only supported Attendance routes", async 
   );
   expect(response?.status === 200, "proxy must preserve the response status");
 
+  await integration.proxy(
+    new Request("http://lms.test/v0/attendance/challenge", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sessionId: 7 }),
+    }),
+    "SV001",
+  );
+  expect(
+    receivedUrl ===
+      "http://attendance.test/v1/integration/mobile/attendance/challenge",
+    "proxy must forward the integrity challenge needed before check-in",
+  );
+
   const blocked = await integration.proxy(
     new Request("http://lms.test/v0/users"),
     "SV001",

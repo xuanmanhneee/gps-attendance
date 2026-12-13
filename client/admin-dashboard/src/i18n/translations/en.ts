@@ -184,6 +184,12 @@ export const en: Record<TranslationKey, string> = {
   'attendanceReview.reason.mockLocation': 'Suspected mock location',
   'attendanceReview.reason.outOfRange': 'Outside the allowed radius',
   'attendanceReview.reason.invalidTimestamp': 'Invalid location timestamp',
+  'attendanceReview.reason.lowAccuracy': 'Low or implausible GPS accuracy',
+  'attendanceReview.reason.deviceShared':
+    'Device previously used by another account',
+  'attendanceReview.reason.integrityUnavailable':
+    'Device could not provide integrity evidence',
+  'attendanceReview.reason.integrityFailed': 'Integrity check failed',
   'attendanceReview.dialog.approveTitle': 'Confirm attendance approval',
   'attendanceReview.dialog.rejectTitle': 'Confirm request rejection',
   'attendanceReview.dialog.approveDescription':

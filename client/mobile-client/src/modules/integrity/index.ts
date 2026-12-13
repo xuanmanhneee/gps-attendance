@@ -29,9 +29,23 @@ function getProvider(): Promise<IntegrityProvider> {
   ));
 }
 
+/**
+ * Tạo bằng chứng integrity gắn với dữ liệu điểm danh và nonce server cấp.
+ * Không có nonce nghĩa là server đang tắt xác minh (INTEGRITY_MODE=off), nên
+ * không gọi Play Integrity.
+ *
+ * `EXPO_PUBLIC_MOCK_INTEGRITY=true` trả token giả `mock:valid:<nonce>` để chạy
+ * thử luồng challenge với server `INTEGRITY_MODE=mock`. Chỉ dùng dev; server
+ * production từ chối chế độ mock.
+ */
 export async function getIntegrity(
   input: CheckInIntegrityInput,
 ): Promise<DeviceIntegrity> {
+  if (!input.nonce) return { integrityToken: null };
+  if (process.env.EXPO_PUBLIC_MOCK_INTEGRITY === 'true') {
+    return { integrityToken: `mock:valid:${input.nonce}` };
+  }
+
   const requestHash = await Crypto.digestStringAsync(
     Crypto.CryptoDigestAlgorithm.SHA256,
     serializeCheckInIntegrityInput(input),
