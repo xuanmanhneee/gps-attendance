@@ -13,7 +13,7 @@ type Props = {
 
 const SELECTED_POSITION_ICON = L.divIcon({
   className: '',
-  html: '<div style="width:20px;height:20px;border-radius:9999px;background:#2563eb;border:3px solid #ffffff;box-shadow:0 1px 5px rgba(0,0,0,0.45)"></div>',
+  html: '<div style="width:20px;height:20px;border-radius:9999px;background:#176b45;border:3px solid #ffffff;box-shadow:0 1px 5px rgba(0,0,0,0.45)"></div>',
   iconSize: [20, 20],
   iconAnchor: [10, 10],
 });

@@ -43,7 +43,7 @@ function InfoLine({ icon, label, value }: { icon: string; label: string; value: 
   return (
     <View style={styles.infoLine}>
       <View style={styles.infoLabel}>
-        <MaterialCommunityIcons name={icon as never} size={16} color="#718078" />
+        <MaterialCommunityIcons name={icon as never} size={16} color="#5D7063" />
         <Text style={styles.infoLabelText}>{label}</Text>
       </View>
       <Text style={styles.infoValue} numberOfLines={2}>{value}</Text>
@@ -150,7 +150,7 @@ export default function AttendanceLocationScreen() {
 
   const assessment = assessGeofence(distanceMeters, session?.radius ?? 0, location?.coords.accuracy ?? null);
   const statusColor = assessment.status === 'inside'
-    ? '#16834B'
+    ? '#176B45'
     : assessment.status === 'outside'
       ? '#C2413A'
       : '#A56A00';
@@ -195,7 +195,7 @@ export default function AttendanceLocationScreen() {
       >
         <View style={styles.navHeader}>
           <Pressable accessibilityRole="button" accessibilityLabel="Quay lại" onPress={() => router.back()} style={styles.backButton}>
-            <MaterialCommunityIcons name="arrow-left" size={22} color="#26352D" />
+            <MaterialCommunityIcons name="arrow-left" size={22} color="#18382A" />
           </Pressable>
           <View style={styles.navTitleGroup}>
             <DluLogo size={28} />
@@ -276,18 +276,18 @@ export default function AttendanceLocationScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F5F7F6' },
-  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, backgroundColor: '#F5F7F6' },
-  loadingText: { marginTop: 12, color: '#68736D', fontSize: 13 },
-  errorTitle: { marginTop: 12, color: '#26352D', fontSize: 16, fontWeight: '700' },
-  errorText: { marginTop: 6, color: '#68736D', fontSize: 13, textAlign: 'center' },
-  backFallback: { marginTop: 18, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: '#EAF7F0', borderRadius: 10 },
+  screen: { flex: 1, backgroundColor: '#F6FAF7' },
+  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, backgroundColor: '#F6FAF7' },
+  loadingText: { marginTop: 12, color: '#5D7063', fontSize: 13 },
+  errorTitle: { marginTop: 12, color: '#18382A', fontSize: 16, fontWeight: '700' },
+  errorText: { marginTop: 6, color: '#5D7063', fontSize: 13, textAlign: 'center' },
+  backFallback: { marginTop: 18, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: '#E9F4ED', borderRadius: 10 },
   backFallbackText: { color: COLORS.primary, fontWeight: '700' },
   content: { paddingHorizontal: 14, gap: 12 },
   navHeader: { height: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   backButton: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   backPlaceholder: { width: 36, height: 36 },
-  navTitle: { color: '#24352C', fontSize: 15, fontWeight: '800' },
+  navTitle: { color: '#18382A', fontSize: 15, fontWeight: '800' },
   navTitleGroup: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   locationWarning: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 14, backgroundColor: '#FFF7E6', borderWidth: 1, borderColor: '#F4D99D' },
   warningCopy: { flex: 1 },
@@ -295,17 +295,17 @@ const styles = StyleSheet.create({
   warningText: { marginTop: 3, color: '#80662D', fontSize: 11, lineHeight: 15 },
   retryText: { marginTop: 5, color: '#946200', fontSize: 11, fontWeight: '700' },
   sessionCard: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 15, backgroundColor: '#FFFFFF' },
-  sessionTitle: { marginBottom: 3, color: '#25352D', fontSize: 14, fontWeight: '800' },
-  sessionSubtitle: { marginBottom: 2, color: '#748078', fontSize: 11 },
-  infoLine: { minHeight: 35, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E9EEEB' },
+  sessionTitle: { marginBottom: 3, color: '#18382A', fontSize: 14, fontWeight: '800' },
+  sessionSubtitle: { marginBottom: 2, color: '#5D7063', fontSize: 11 },
+  infoLine: { minHeight: 35, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#DDE9E0' },
   infoLabel: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  infoLabelText: { color: '#6B756F', fontSize: 11 },
-  infoValue: { flex: 1, color: '#26352D', fontSize: 11, fontWeight: '600', textAlign: 'right' },
+  infoLabelText: { color: '#5D7063', fontSize: 11 },
+  infoValue: { flex: 1, color: '#18382A', fontSize: 11, fontWeight: '600', textAlign: 'right' },
   resultCard: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 14, borderWidth: 1, backgroundColor: '#FFFFFF' },
   resultIcon: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
   resultCopy: { flex: 1 },
   resultTitle: { fontSize: 12, fontWeight: '800' },
-  resultDescription: { marginTop: 3, color: '#6B756F', fontSize: 10, lineHeight: 14 },
-  refreshButton: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EAF7F0' },
+  resultDescription: { marginTop: 3, color: '#5D7063', fontSize: 10, lineHeight: 14 },
+  refreshButton: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E9F4ED' },
   boundaryWarning: { paddingHorizontal: 6, color: '#946200', fontSize: 11, lineHeight: 16 },
 });

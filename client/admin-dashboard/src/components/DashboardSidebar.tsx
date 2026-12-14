@@ -84,7 +84,7 @@ const DashboardSidebar = ({
   return (
     <aside
       id="dashboard-sidebar"
-      className={`relative z-20 flex shrink-0 flex-col bg-[#172554] p-3 text-blue-100 transition-[width] ${
+      className={`relative z-20 flex shrink-0 flex-col bg-[#123b2a] p-3 text-green-100 transition-[width] ${
         isCollapsed ? 'w-16' : 'w-16 md:w-60'
       }`}
     >

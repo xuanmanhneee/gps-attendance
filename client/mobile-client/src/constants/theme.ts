@@ -1,28 +1,28 @@
 import { Platform, useColorScheme } from 'react-native';
 
 /**
- * Dark mode color scheme (default)
+ * Dark mode color scheme.
  */
 export const COLORS = {
   // Primary
-  primary: '#006837',
-  primaryLight: '#E8F5E9',
-  primaryDark: '#004D25',
+  primary: '#176B45',
+  primaryLight: '#E9F4ED',
+  primaryDark: '#105236',
 
   // Status Colors
-  success: '#10B981',
+  success: '#25804F',
   warning: '#F59E0B',
   error: '#EF4444',
 
   // Neutral
-  background: '#0F172A',
-  card: '#1E293B',
-  border: '#334155',
+  background: '#0D2418',
+  card: '#143B27',
+  border: '#2B5239',
 
   // Text
   text: {
-    primary: '#F1F5F9',
-    secondary: '#94A3B8',
+    primary: '#F3FAF5',
+    secondary: '#B3C8B8',
   },
 };
 
@@ -31,47 +31,48 @@ export const COLORS = {
  */
 export const COLORS_LIGHT = {
   // Primary
-  primary: '#006837',
-  primaryLight: '#E8F5E9',
-  primaryDark: '#004D25',
+  primary: '#176B45',
+  primaryLight: '#E9F4ED',
+  primaryDark: '#105236',
 
   // Status Colors
-  success: '#10B981',
+  success: '#25804F',
   warning: '#F59E0B',
   error: '#EF4444',
 
   // Neutral
   background: '#FFFFFF',
-  card: '#F8FAFC',
-  border: '#E2E8F0',
+  card: '#F6FAF7',
+  border: '#DDE9E0',
 
   // Text
   text: {
-    primary: '#1E293B',
-    secondary: '#64748B',
+    primary: '#18382A',
+    secondary: '#5D7063',
   },
 };
 
 export const colors = {
-  primary: COLORS.primary,
-  primaryLight: COLORS.primaryLight,
-  primaryDark: COLORS.primaryDark,
-  success: COLORS.success,
-  successLight: '#064E3B',
-  warning: COLORS.warning,
-  warningLight: '#78350F',
-  danger: COLORS.error,
-  background: COLORS.background,
-  surface: COLORS.card,
-  border: COLORS.border,
-  text: COLORS.text.primary,
-  textSecondary: COLORS.text.secondary,
-  textMuted: COLORS.text.secondary,
-  disabled: '#475569',
+  primary: COLORS_LIGHT.primary,
+  primaryLight: COLORS_LIGHT.primaryLight,
+  primaryDark: COLORS_LIGHT.primaryDark,
+  success: COLORS_LIGHT.success,
+  successLight: '#E9F4ED',
+  warning: COLORS_LIGHT.warning,
+  warningLight: '#FFF4DB',
+  danger: COLORS_LIGHT.error,
+  background: COLORS_LIGHT.background,
+  surface: COLORS_LIGHT.card,
+  border: COLORS_LIGHT.border,
+  text: COLORS_LIGHT.text.primary,
+  textSecondary: COLORS_LIGHT.text.secondary,
+  textMuted: COLORS_LIGHT.text.secondary,
+  disabled: '#A6B4AA',
 };
 
 export const Colors = {
   light: {
+    primary: COLORS_LIGHT.primary,
     text: COLORS_LIGHT.text.primary,
     background: COLORS_LIGHT.background,
     backgroundElement: COLORS_LIGHT.card,
@@ -79,6 +80,7 @@ export const Colors = {
     textSecondary: COLORS_LIGHT.text.secondary,
   },
   dark: {
+    primary: '#67AD81',
     text: COLORS.text.primary,
     background: COLORS.background,
     backgroundElement: COLORS.card,

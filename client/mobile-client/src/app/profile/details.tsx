@@ -116,7 +116,7 @@ function DetailRow({
         onChangeText={onChangeText}
         editable={Boolean(onChangeText)}
         placeholder={placeholder ?? NOT_UPDATED}
-        placeholderTextColor="#A1AAA4"
+        placeholderTextColor="#7C8D81"
         keyboardType={keyboardType}
         style={styles.detailInput}
         numberOfLines={1}
@@ -156,7 +156,7 @@ function SelectRow({
           >
             {value || 'Chọn'}
           </Text>
-          <MaterialCommunityIcons name="chevron-down" size={17} color="#738078" />
+          <MaterialCommunityIcons name="chevron-down" size={17} color="#5D7063" />
         </View>
       </Pressable>
       <Modal
@@ -459,7 +459,7 @@ export default function PersonalInformationScreen() {
             onPress={() => router.back()}
             style={styles.backButton}
           >
-            <MaterialCommunityIcons name="arrow-left" size={21} color="#26352D" />
+            <MaterialCommunityIcons name="arrow-left" size={21} color="#18382A" />
           </Pressable>
           <View style={styles.headerTitleGroup}>
             <DluLogo size={28} />
@@ -510,7 +510,7 @@ export default function PersonalInformationScreen() {
                   >
                     {profile?.email || NOT_UPDATED}
                   </Text>
-                  <MaterialCommunityIcons name="chevron-right" size={17} color="#738078" />
+                  <MaterialCommunityIcons name="chevron-right" size={17} color="#5D7063" />
                 </View>
               </Pressable>
               <DetailRow label="Số điện thoại" value={form.phone} onChangeText={(value) => updateField('phone', value)} keyboardType="phone-pad" />
@@ -601,7 +601,7 @@ export default function PersonalInformationScreen() {
                         }}
                         style={styles.emailModalClose}
                       >
-                        <MaterialCommunityIcons name="close" size={20} color="#68736D" />
+                        <MaterialCommunityIcons name="close" size={20} color="#5D7063" />
                       </Pressable>
                     </View>
 
@@ -670,7 +670,7 @@ export default function PersonalInformationScreen() {
                           keyboardType="email-address"
                           maxLength={254}
                           placeholder="tenban@example.com"
-                          placeholderTextColor="#A1AAA4"
+                          placeholderTextColor="#7C8D81"
                           style={[
                             styles.emailTextInput,
                             hasRequestedEmailCode &&
@@ -737,7 +737,7 @@ export default function PersonalInformationScreen() {
                               maxLength={6}
                               autoComplete="one-time-code"
                               placeholder="000000"
-                              placeholderTextColor="#A1AAA4"
+                              placeholderTextColor="#7C8D81"
                               style={styles.emailTextInput}
                             />
                             <Pressable
@@ -779,77 +779,77 @@ export default function PersonalInformationScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F7F9F8' },
+  screen: { flex: 1, backgroundColor: '#F6FAF7' },
   content: { paddingHorizontal: 14, gap: 7 },
   header: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 3 },
   backButton: { width: 36, height: 36, alignItems: 'flex-start', justifyContent: 'center' },
-  headerTitle: { color: '#26352D', fontSize: 15, fontWeight: '800' },
+  headerTitle: { color: '#18382A', fontSize: 15, fontWeight: '800' },
   headerTitleGroup: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   headerSpacer: { width: 36 },
   loadingBox: { minHeight: 180, alignItems: 'center', justifyContent: 'center', gap: 9 },
-  loadingText: { color: '#738078', fontSize: 12 },
+  loadingText: { color: '#5D7063', fontSize: 12 },
   loadErrorText: { color: '#A43D35', fontSize: 12, textAlign: 'center', lineHeight: 19 },
   retryText: { color: COLORS.primary, fontSize: 12, fontWeight: '800' },
-  identityCard: { minHeight: 92, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 11, borderRadius: 14, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E8EEEA', marginBottom: 4 },
-  avatar: { width: 66, height: 66, borderRadius: 33, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DFF1E6', borderWidth: 2, borderColor: '#EAF7F0' },
+  identityCard: { minHeight: 92, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 11, borderRadius: 14, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#DDE9E0', marginBottom: 4 },
+  avatar: { width: 66, height: 66, borderRadius: 33, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E9F4ED', borderWidth: 2, borderColor: '#E9F4ED' },
   avatarText: { color: COLORS.primary, fontSize: 26, fontWeight: '800' },
   identityText: { flex: 1, gap: 4 },
-  fullName: { color: '#26352D', fontSize: 13, fontWeight: '800' },
-  identityLine: { color: '#647068', fontSize: 9 },
-  sectionTitle: { marginTop: 5, marginBottom: 1, color: '#26352D', fontSize: 11, fontWeight: '800' },
-  helpText: { marginBottom: 4, color: '#738078', fontSize: 9, lineHeight: 14 },
-  infoCard: { paddingHorizontal: 11, borderRadius: 12, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E8EEEA' },
-  detailRow: { minHeight: 33, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E8ECE9' },
-  detailLabel: { color: '#68736D', fontSize: 9 },
+  fullName: { color: '#18382A', fontSize: 13, fontWeight: '800' },
+  identityLine: { color: '#5D7063', fontSize: 9 },
+  sectionTitle: { marginTop: 5, marginBottom: 1, color: '#18382A', fontSize: 11, fontWeight: '800' },
+  helpText: { marginBottom: 4, color: '#5D7063', fontSize: 9, lineHeight: 14 },
+  infoCard: { paddingHorizontal: 11, borderRadius: 12, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#DDE9E0' },
+  detailRow: { minHeight: 33, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#DDE9E0' },
+  detailLabel: { color: '#5D7063', fontSize: 9 },
   detailValue: { flex: 1, color: '#34443A', fontSize: 9, fontWeight: '600', textAlign: 'right' },
   selectValue: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4 },
   emailValue: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4 },
-  emailRowPressed: { backgroundColor: '#F3F8F5' },
-  placeholderValue: { color: '#A1AAA4', fontWeight: '400' },
+  emailRowPressed: { backgroundColor: '#F6FAF7' },
+  placeholderValue: { color: '#7C8D81', fontWeight: '400' },
   detailInput: { flex: 1, minHeight: 32, color: '#34443A', fontSize: 9, fontWeight: '600', textAlign: 'right', paddingVertical: 4, paddingHorizontal: 0 },
   modalBackdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 18, backgroundColor: 'rgba(0, 0, 0, 0.35)' },
   modalSheet: { width: '100%', maxWidth: 420, paddingHorizontal: 15, paddingTop: 16, borderRadius: 16, backgroundColor: '#FFFFFF' },
   emailModalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0, 0, 0, 0.4)' },
   emailModalSheet: { width: '100%', maxHeight: '90%', paddingHorizontal: 18, paddingTop: 18, borderTopLeftRadius: 20, borderTopRightRadius: 20, backgroundColor: '#FFFFFF' },
   emailModalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
-  emailModalTitle: { color: '#26352D', fontSize: 17, fontWeight: '800' },
-  emailModalClose: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: '#F3F6F4' },
+  emailModalTitle: { color: '#18382A', fontSize: 17, fontWeight: '800' },
+  emailModalClose: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: '#F6FAF7' },
   emailStatusBadge: { alignSelf: 'flex-start', marginTop: 3, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999 },
   emailStatusFailed: { backgroundColor: '#FEF2F2' },
   emailStatusPending: { backgroundColor: '#FFF7E6' },
-  emailStatusVerified: { backgroundColor: '#E8F5E9' },
+  emailStatusVerified: { backgroundColor: '#E9F4ED' },
   emailStatusUnverified: { backgroundColor: '#F1F4F2' },
   emailStatusText: { fontSize: 11, fontWeight: '800' },
   emailStatusFailedText: { color: '#B42318' },
   emailStatusPendingText: { color: '#9A6700' },
-  emailStatusVerifiedText: { color: '#006837' },
-  emailStatusUnverifiedText: { color: '#68736D' },
+  emailStatusVerifiedText: { color: '#176B45' },
+  emailStatusUnverifiedText: { color: '#5D7063' },
   emailModalDetails: { marginTop: 15, gap: 5 },
-  emailModalLabel: { marginTop: 5, color: '#68736D', fontSize: 10, fontWeight: '700' },
-  emailModalValue: { color: '#26352D', fontSize: 13, fontWeight: '700', marginBottom: 3 },
-  emailStatusDescription: { color: '#647068', fontSize: 12, lineHeight: 18 },
+  emailModalLabel: { marginTop: 5, color: '#5D7063', fontSize: 10, fontWeight: '700' },
+  emailModalValue: { color: '#18382A', fontSize: 13, fontWeight: '700', marginBottom: 3 },
+  emailStatusDescription: { color: '#5D7063', fontSize: 12, lineHeight: 18 },
   emailManageButton: { minHeight: 44, marginTop: 16, borderRadius: 10, borderWidth: 1, borderColor: COLORS.primary, alignItems: 'center', justifyContent: 'center' },
-  emailManageButtonPressed: { backgroundColor: '#E8F5E9' },
+  emailManageButtonPressed: { backgroundColor: '#E9F4ED' },
   emailManageButtonText: { color: COLORS.primary, fontSize: 13, fontWeight: '800' },
-  emailManagerForm: { marginTop: 15, paddingTop: 15, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E8ECE9', gap: 8 },
+  emailManagerForm: { marginTop: 15, paddingTop: 15, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#DDE9E0', gap: 8 },
   emailInputLabel: { color: '#34443A', fontSize: 12, fontWeight: '700' },
-  emailTextInput: { minHeight: 46, paddingHorizontal: 12, borderWidth: 1, borderColor: '#D8E0DA', borderRadius: 9, color: '#26352D', fontSize: 14 },
-  emailTextInputDisabled: { backgroundColor: '#F3F6F4', color: '#68736D' },
+  emailTextInput: { minHeight: 46, paddingHorizontal: 12, borderWidth: 1, borderColor: '#DDE9E0', borderRadius: 9, color: '#18382A', fontSize: 14 },
+  emailTextInputDisabled: { backgroundColor: '#F6FAF7', color: '#5D7063' },
   emailActions: { flexDirection: 'row', gap: 8, marginTop: 3 },
   emailPrimaryButton: { flex: 1, minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: COLORS.primary, paddingHorizontal: 12 },
   emailPrimaryButtonPressed: { opacity: 0.82 },
   emailPrimaryButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
-  emailChangeButton: { minHeight: 46, justifyContent: 'center', paddingHorizontal: 12, borderWidth: 1, borderColor: '#D8E0DA', borderRadius: 9 },
+  emailChangeButton: { minHeight: 46, justifyContent: 'center', paddingHorizontal: 12, borderWidth: 1, borderColor: '#DDE9E0', borderRadius: 9 },
   emailChangeButtonText: { color: '#34443A', fontSize: 12, fontWeight: '700' },
-  emailCodeForm: { marginTop: 12, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E8ECE9', gap: 8 },
-  emailConfirmButton: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: '#26352D', paddingHorizontal: 12 },
+  emailCodeForm: { marginTop: 12, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#DDE9E0', gap: 8 },
+  emailConfirmButton: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: '#18382A', paddingHorizontal: 12 },
   emailButtonDisabled: { opacity: 0.5 },
-  modalTitle: { marginBottom: 8, color: '#26352D', fontSize: 14, fontWeight: '800' },
-  modalOption: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E8ECE9' },
+  modalTitle: { marginBottom: 8, color: '#18382A', fontSize: 14, fontWeight: '800' },
+  modalOption: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#DDE9E0' },
   modalOptionText: { color: '#34443A', fontSize: 13 },
   modalOptionSelected: { color: COLORS.primary, fontWeight: '800' },
   clearOption: { minHeight: 42, justifyContent: 'center', alignItems: 'center' },
-  clearOptionText: { color: '#68736D', fontSize: 12, fontWeight: '700' },
+  clearOptionText: { color: '#5D7063', fontSize: 12, fontWeight: '700' },
   updateButton: { minHeight: 42, marginTop: 7, borderRadius: 9, backgroundColor: COLORS.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   updateButtonPressed: { opacity: 0.8 },
   updateButtonDisabled: { opacity: 0.65 },

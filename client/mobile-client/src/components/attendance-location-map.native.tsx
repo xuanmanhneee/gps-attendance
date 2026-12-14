@@ -29,15 +29,15 @@ const MAP_HTML = `<!doctype html>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     * { box-sizing: border-box; }
-    html, body, #map { width: 100%; height: 100%; margin: 0; background: #eef3f0; }
-    .leaflet-container { background: #eef3f0; font-family: sans-serif; }
-    .pin { width: 18px; height: 18px; border: 3px solid white; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); box-shadow: 0 2px 8px #0f172a88; }
-    .pin-user { background: #2563eb; }
-    .pin-inside { background: #059669; }
+    html, body, #map { width: 100%; height: 100%; margin: 0; background: #F6FAF7; }
+    .leaflet-container { background: #F6FAF7; font-family: sans-serif; }
+    .pin { width: 18px; height: 18px; border: 3px solid white; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); box-shadow: 0 2px 8px #0D241888; }
+    .pin-user { background: #176B45; }
+    .pin-inside { background: #24784B; }
     .pin-outside { background: #dc2626; }
-    .pin-class { background: #059669; }
+    .pin-class { background: #24784B; }
     .leaflet-control-attribution { font-size: 9px !important; }
-    .leaflet-control-attribution a { color: #2563eb !important; }
+    .leaflet-control-attribution a { color: #176B45 !important; }
   </style>
 </head>
 <body>
@@ -57,7 +57,7 @@ const MAP_HTML = `<!doctype html>
         }).addTo(map);
       }
       if (!geofenceCircle) {
-        geofenceCircle = L.circle(target, { radius: data.radius, color: '#16a34a', weight: 3, fillColor: '#22c55e', fillOpacity: 0.18 }).addTo(map).bindTooltip('Bán kính cho phép');
+        geofenceCircle = L.circle(target, { radius: data.radius, color: '#24784B', weight: 3, fillColor: '#3D9160', fillOpacity: 0.18 }).addTo(map).bindTooltip('Bán kính cho phép');
         targetMarker = L.marker(target, { icon: L.divIcon({ className: '', html: '<div class="pin pin-class"></div>', iconSize: [18, 18], iconAnchor: [9, 18] }) }).addTo(map).bindPopup('Địa điểm phiên học');
       } else {
         geofenceCircle.setLatLng(target).setRadius(data.radius).setTooltipContent('Bán kính cho phép ' + data.radius + ' m');
@@ -72,10 +72,10 @@ const MAP_HTML = `<!doctype html>
         }
         const pinClass = data.inRange === null ? 'pin-user' : data.inRange ? 'pin-inside' : 'pin-outside';
         studentMarker.setIcon(L.divIcon({ className: '', html: '<div class="pin ' + pinClass + '"></div>', iconSize: [18, 18], iconAnchor: [9, 18] }));
-        if (!distanceLine) distanceLine = L.polyline([student, target], { color: '#2563eb', weight: 3, dashArray: '7 7' }).addTo(map);
+        if (!distanceLine) distanceLine = L.polyline([student, target], { color: '#176B45', weight: 3, dashArray: '7 7' }).addTo(map);
         else distanceLine.setLatLngs([student, target]);
         if (data.accuracy !== null && data.accuracy > 0) {
-          if (!accuracyCircle) accuracyCircle = L.circle(student, { radius: data.accuracy, color: '#2563eb', weight: 1, fillColor: '#3b82f6', fillOpacity: 0.12 }).addTo(map);
+          if (!accuracyCircle) accuracyCircle = L.circle(student, { radius: data.accuracy, color: '#176B45', weight: 1, fillColor: '#3D9160', fillOpacity: 0.12 }).addTo(map);
           else accuracyCircle.setLatLng(student).setRadius(data.accuracy);
         } else if (accuracyCircle) {
           accuracyCircle.remove();
@@ -204,8 +204,8 @@ export function AttendanceLocationMap({
       )}
 
       <View style={styles.legend}>
-        <LegendItem color="#2563EB" label="Vị trí của bạn" />
-        <LegendItem color="#16A34A" label={`Vùng cho phép · bán kính ${radius} m`} />
+        <LegendItem color="#176B45" label="Vị trí của bạn" />
+        <LegendItem color="#24784B" label={`Vùng cho phép · bán kính ${radius} m`} />
       </View>
       <View style={styles.footer}>
         <Text style={styles.accuracyText}>
@@ -234,7 +234,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E5ECE7',
+    borderColor: '#DDE9E0',
     backgroundColor: '#FFFFFF',
   },
   heading: {
@@ -247,10 +247,10 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   headingCopy: { flex: 1, gap: 4 },
-  eyebrow: { color: '#738078', fontSize: 10, fontWeight: '700', letterSpacing: 1.1 },
-  title: { color: '#26352D', fontSize: 15, fontWeight: '700' },
+  eyebrow: { color: '#5D7063', fontSize: 10, fontWeight: '700', letterSpacing: 1.1 },
+  title: { color: '#18382A', fontSize: 15, fontWeight: '700' },
   zoneStatus: { marginTop: 5, fontSize: 10, fontWeight: '800' },
-  insideStatus: { color: '#16834B' },
+  insideStatus: { color: '#176B45' },
   outsideStatus: { color: '#C2413A' },
   unknownStatus: { color: '#A56A00' },
   boundaryWarning: {
@@ -263,22 +263,22 @@ const styles = StyleSheet.create({
   distancePill: {
     alignItems: 'flex-end',
     borderRadius: 12,
-    backgroundColor: '#EAF7F0',
+    backgroundColor: '#E9F4ED',
     paddingHorizontal: 12,
     paddingVertical: 7,
   },
-  distanceValue: { color: '#16834B', fontSize: 17, fontWeight: '800' },
-  distanceCaption: { color: '#738078', fontSize: 10 },
-  map: { height: 260, width: '100%', backgroundColor: '#EEF3F0' },
+  distanceValue: { color: '#176B45', fontSize: 17, fontWeight: '800' },
+  distanceCaption: { color: '#5D7063', fontSize: 10 },
+  map: { height: 260, width: '100%', backgroundColor: '#F6FAF7' },
   errorPanel: {
     height: 180,
     justifyContent: 'center',
     paddingHorizontal: 24,
-    backgroundColor: '#F1F5F2',
+    backgroundColor: '#F6FAF7',
     gap: 8,
   },
-  errorTitle: { color: '#26352D', fontSize: 16, fontWeight: '700' },
-  errorMessage: { color: '#738078', fontSize: 13, lineHeight: 19 },
+  errorTitle: { color: '#18382A', fontSize: 16, fontWeight: '700' },
+  errorMessage: { color: '#5D7063', fontSize: 13, lineHeight: 19 },
   legend: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -288,7 +288,7 @@ const styles = StyleSheet.create({
   },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   legendDot: { width: 9, height: 9, borderRadius: 5 },
-  legendText: { color: '#536158', fontSize: 11 },
+  legendText: { color: '#5D7063', fontSize: 11 },
   footer: {
     paddingHorizontal: 16,
     paddingTop: 11,
@@ -298,6 +298,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  accuracyText: { color: '#738078', fontSize: 11, flex: 1 },
-  directions: { color: '#16834B', fontSize: 12, fontWeight: '700' },
+  accuracyText: { color: '#5D7063', fontSize: 11, flex: 1 },
+  directions: { color: '#176B45', fontSize: 12, fontWeight: '700' },
 });

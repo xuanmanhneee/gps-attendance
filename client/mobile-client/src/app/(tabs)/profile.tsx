@@ -71,7 +71,7 @@ function DeviceRow({ icon, label, value }: { icon: React.ComponentProps<typeof M
   return (
     <View style={styles.deviceRow}>
       <View style={styles.deviceRowLabel}>
-        <MaterialCommunityIcons name={icon} size={15} color="#7A8580" />
+        <MaterialCommunityIcons name={icon} size={15} color="#5D7063" />
         <Text style={styles.deviceLabel}>{label}</Text>
       </View>
       <Text style={styles.deviceValue} numberOfLines={1}>{value}</Text>
@@ -450,7 +450,7 @@ export default function ProfileScreen() {
             : bluetoothState === 'NativeModuleUnavailable'
               ? 'Cần cài bản hỗ trợ BLE'
             : 'Đang kiểm tra';
-  const green = '#16834B';
+  const green = '#176B45';
   const amber = '#A56A00';
   const red = '#C2413A';
   const isDeviceSafe = deviceSecurity ? deviceSecurity.isSafe && !hasMockLocation : false;
@@ -493,7 +493,7 @@ export default function ProfileScreen() {
             <Text style={styles.headerTitle}>Cài đặt</Text>
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Mở thông báo" onPress={() => router.push('/notifications')} style={styles.notificationButton}>
-            <MaterialCommunityIcons name="bell-outline" size={20} color="#26352D" />
+            <MaterialCommunityIcons name="bell-outline" size={20} color="#18382A" />
             <View style={styles.notificationDot} />
           </Pressable>
         </View>
@@ -512,19 +512,19 @@ export default function ProfileScreen() {
             <Text style={styles.profileMeta}>MSSV: {profileCode}</Text>
             <Text style={styles.profileMeta}>Vai trò: {roleLabel}</Text>
           </View>
-          <MaterialCommunityIcons name="chevron-right" size={20} color="#87918B" />
+          <MaterialCommunityIcons name="chevron-right" size={20} color="#7C8D81" />
         </Pressable>
 
         <View style={styles.statisticsRow}>
           <StatisticCard
             label="Tỷ lệ tham gia"
             value={attendanceSummary ? `${attendanceSummary.attendanceRate}%` : '—'}
-            color="#16834B"
+            color="#176B45"
           />
           <StatisticCard
             label="Đã điểm danh"
             value={attendanceSummary ? attendanceSummary.presentCount + attendanceSummary.lateCount : '—'}
-            color="#16834B"
+            color="#176B45"
           />
           <StatisticCard
             label="Vắng"
@@ -534,7 +534,7 @@ export default function ProfileScreen() {
           <StatisticCard
             label="Nghỉ phép"
             value={attendanceSummary?.excusedCount ?? '—'}
-            color="#7255B8"
+            color="#24784B"
           />
         </View>
 
@@ -583,7 +583,7 @@ export default function ProfileScreen() {
           <View style={styles.divider} />
           <Pressable accessibilityRole="button" onPress={handleSafetyPress} style={({ pressed }) => [styles.deviceRow, pressed && styles.rowPressed]}>
             <View style={styles.deviceRowLabel}>
-              <MaterialCommunityIcons name="shield-check-outline" size={15} color="#7A8580" />
+              <MaterialCommunityIcons name="shield-check-outline" size={15} color="#5D7063" />
               <Text style={styles.deviceLabel}>Trạng thái thiết bị</Text>
             </View>
             <Text style={[styles.deviceValue, { color: deviceSafetyColor }]}>
@@ -618,34 +618,34 @@ export default function ProfileScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F7F9F8' },
-  loadingScreen: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F7F9F8' },
+  screen: { flex: 1, backgroundColor: '#F6FAF7' },
+  loadingScreen: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F6FAF7' },
   content: { paddingHorizontal: 14, gap: 8 },
   header: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
-  headerTitle: { color: '#26352D', fontSize: 18, fontWeight: '800' },
+  headerTitle: { color: '#18382A', fontSize: 18, fontWeight: '800' },
   headerTitleGroup: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   notificationButton: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', position: 'relative' },
   notificationDot: { position: 'absolute', top: 5, right: 5, width: 8, height: 8, borderRadius: 4, backgroundColor: '#E5484D', borderWidth: 1, borderColor: '#FFFFFF' },
-  profileCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 15, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E8EEEA', marginBottom: 6 },
-  avatar: { width: 62, height: 62, borderRadius: 31, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DFF1E6', borderWidth: 2, borderColor: '#EAF7F0' },
+  profileCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 15, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#DDE9E0', marginBottom: 6 },
+  avatar: { width: 62, height: 62, borderRadius: 31, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E9F4ED', borderWidth: 2, borderColor: '#E9F4ED' },
   avatarText: { color: COLORS.primary, fontSize: 25, fontWeight: '800' },
   profileCopy: { flex: 1, gap: 3 },
-  profileName: { color: '#26352D', fontSize: 14, fontWeight: '800' },
+  profileName: { color: '#18382A', fontSize: 14, fontWeight: '800' },
   profileMeta: { color: '#657169', fontSize: 10 },
   statisticsRow: { flexDirection: 'row', gap: 6, marginBottom: 2 },
-  statisticCard: { flex: 1, minHeight: 58, paddingHorizontal: 4, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: '#E8EEEA', backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  statisticCard: { flex: 1, minHeight: 58, paddingHorizontal: 4, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: '#DDE9E0', backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
   statisticLabel: { minHeight: 20, fontSize: 7, lineHeight: 9, fontWeight: '700', textAlign: 'center' },
   statisticValue: { marginTop: 2, fontSize: 15, lineHeight: 18, fontWeight: '800' },
-  sectionTitle: { marginTop: 7, marginBottom: 2, color: '#26352D', fontSize: 12, fontWeight: '800' },
-  sectionCard: { paddingHorizontal: 11, borderRadius: 13, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E8EEEA' },
+  sectionTitle: { marginTop: 7, marginBottom: 2, color: '#18382A', fontSize: 12, fontWeight: '800' },
+  sectionCard: { paddingHorizontal: 11, borderRadius: 13, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#DDE9E0' },
   statusRow: { minHeight: 39, flexDirection: 'row', alignItems: 'center', gap: 9 },
   rowPressed: { opacity: 0.65 },
   statusLabel: { flex: 1, color: '#34443A', fontSize: 10, fontWeight: '600' },
   statusValue: { fontSize: 9, fontWeight: '700' },
-  divider: { height: StyleSheet.hairlineWidth, backgroundColor: '#E8ECE9' },
+  divider: { height: StyleSheet.hairlineWidth, backgroundColor: '#DDE9E0' },
   deviceRow: { minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   deviceRowLabel: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  deviceLabel: { color: '#69736D', fontSize: 10 },
+  deviceLabel: { color: '#5D7063', fontSize: 10 },
   deviceValue: { maxWidth: '54%', color: '#34443A', fontSize: 9, fontWeight: '600', textAlign: 'right' },
   logoutButton: { minHeight: 40, marginTop: 8, borderRadius: 9, borderWidth: 1, borderColor: '#F3B6B2', backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   logoutPressed: { backgroundColor: '#FFF5F4' },

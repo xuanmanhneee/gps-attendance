@@ -128,7 +128,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: '#fff',
     borderWidth: 1,
-    borderColor: '#e5e7eb',
+    borderColor: '#DDE9E0',
     gap: 16,
   },
 
@@ -142,7 +142,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 17,
     fontWeight: '600',
-    color: '#111827',
+    color: '#18382A',
   },
 
   badge: {
@@ -152,7 +152,7 @@ const styles = StyleSheet.create({
   },
 
   badge_pending: {
-    backgroundColor: '#f3f4f6',
+    backgroundColor: '#EDF4EF',
   },
 
   badge_absent: {
@@ -160,7 +160,7 @@ const styles = StyleSheet.create({
   },
 
   badge_present: {
-    backgroundColor: '#f0fdf4',
+    backgroundColor: '#E9F4ED',
   },
 
   badge_late: {
@@ -168,11 +168,11 @@ const styles = StyleSheet.create({
   },
 
   badge_excused: {
-    backgroundColor: '#eff6ff',
+    backgroundColor: '#E9F4ED',
   },
 
   badge_closed: {
-    backgroundColor: '#f3f4f6',
+    backgroundColor: '#EDF4EF',
   },
 
   badge_cancelled: {
@@ -185,7 +185,7 @@ const styles = StyleSheet.create({
   },
 
   badgeText_pending: {
-    color: '#6b7280',
+    color: '#5D7063',
   },
 
   badgeText_absent: {
@@ -193,7 +193,7 @@ const styles = StyleSheet.create({
   },
 
   badgeText_present: {
-    color: '#15803d',
+    color: '#176B45',
   },
 
   badgeText_late: {
@@ -201,11 +201,11 @@ const styles = StyleSheet.create({
   },
 
   badgeText_excused: {
-    color: '#2563eb',
+    color: '#176B45',
   },
 
   badgeText_closed: {
-    color: '#6b7280',
+    color: '#5D7063',
   },
 
   badgeText_cancelled: {
@@ -218,12 +218,12 @@ const styles = StyleSheet.create({
 
   scheduleLabel: {
     fontSize: 12,
-    color: '#9ca3af',
+    color: '#7C8D81',
   },
 
   scheduleValue: {
     fontSize: 14,
-    color: '#374151',
+    color: '#405B49',
   },
 
   button: {
@@ -231,11 +231,11 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#111827',
+    backgroundColor: '#18382A',
   },
 
   buttonDisabled: {
-    backgroundColor: '#e5e7eb',
+    backgroundColor: '#DDE9E0',
   },
 
   buttonPressed: {
@@ -249,6 +249,6 @@ const styles = StyleSheet.create({
   },
 
   buttonTextDisabled: {
-    color: '#9ca3af',
+    color: '#7C8D81',
   },
 });

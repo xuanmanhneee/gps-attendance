@@ -70,7 +70,7 @@ export function CampusFooter() {
             {/* Lớp sóng chính */}
             <Path
               d={`M0 34 Q ${width * 0.22} 5, ${width * 0.5} 27 T ${width} 17 L${width} 112 L0 112 Z`}
-              fill="#EBF5EE"
+              fill="#E9F4ED"
             />
           </Svg>
 
@@ -134,7 +134,7 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   slogan: {
-    color: '#0F613C',
+    color: '#105236',
     fontSize: 22,
     fontStyle: 'italic',
     fontWeight: '700',
@@ -146,7 +146,7 @@ const styles = StyleSheet.create({
   underline: {
     width: 82,
     height: 2,
-    backgroundColor: '#0F613C',
+    backgroundColor: '#105236',
     borderRadius: 2,
     marginTop: 4,
     transform: [{ rotate: '-3deg' }],

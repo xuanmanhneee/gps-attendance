@@ -161,17 +161,17 @@ export default function DevicesPage() {
   };
 
   return (
-    <div className="flex h-screen bg-[#0e1017] text-gray-100 font-sans">
+    <div className="flex h-screen bg-[#f6faf7] text-slate-900 font-sans">
       <DashboardSidebar user={user} onLogout={logout} />
 
-      <main className="flex-1 overflow-y-auto bg-[#141721] p-6 lg:p-8">
+      <main className="flex-1 overflow-y-auto bg-[#f6faf7] p-6 lg:p-8">
         {/* Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-gray-800">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-3">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-3">
               📱 Quản lý thiết bị & Đăng ký chính chủ
             </h1>
-            <p className="text-sm text-gray-400 mt-1">
+            <p className="text-sm text-slate-600 mt-1">
               Kiểm soát thiết bị sinh viên theo cơ chế <strong>Device Trust</strong>. Duyệt tin cậy máy đầu kỳ và hỗ trợ cập nhật khi sinh viên đổi điện thoại.
             </p>
           </div>
@@ -187,26 +187,26 @@ export default function DevicesPage() {
 
         {/* Stats Row */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 my-6">
-          <div className="bg-[#1b1f2e] border border-gray-800 rounded-xl p-4">
-            <span className="text-xs font-medium text-gray-400 uppercase tracking-wider">Tổng thiết bị ghi nhận</span>
-            <div className="mt-2 text-2xl font-bold text-white">{total}</div>
+          <div className="bg-white border border-gray-800 rounded-xl p-4">
+            <span className="text-xs font-medium text-slate-600 uppercase tracking-wider">Tổng thiết bị ghi nhận</span>
+            <div className="mt-2 text-2xl font-bold text-slate-900">{total}</div>
           </div>
-          <div className="bg-[#1b1f2e] border border-gray-800 rounded-xl p-4">
-            <span className="text-xs font-medium text-emerald-400 uppercase tracking-wider">Đã xác minh (TRUSTED)</span>
-            <div className="mt-2 text-2xl font-bold text-emerald-400">{stats.trusted}</div>
+          <div className="bg-white border border-gray-800 rounded-xl p-4">
+            <span className="text-xs font-medium text-emerald-700 uppercase tracking-wider">Đã xác minh (TRUSTED)</span>
+            <div className="mt-2 text-2xl font-bold text-emerald-700">{stats.trusted}</div>
           </div>
-          <div className="bg-[#1b1f2e] border border-gray-800 rounded-xl p-4">
-            <span className="text-xs font-medium text-amber-400 uppercase tracking-wider">Chờ phê duyệt (UNVERIFIED)</span>
-            <div className="mt-2 text-2xl font-bold text-amber-400">{stats.unverified}</div>
+          <div className="bg-white border border-gray-800 rounded-xl p-4">
+            <span className="text-xs font-medium text-amber-700 uppercase tracking-wider">Chờ phê duyệt (UNVERIFIED)</span>
+            <div className="mt-2 text-2xl font-bold text-amber-700">{stats.unverified}</div>
           </div>
-          <div className="bg-[#1b1f2e] border border-gray-800 rounded-xl p-4">
-            <span className="text-xs font-medium text-rose-400 uppercase tracking-wider">Bị chặn (BLOCKED)</span>
-            <div className="mt-2 text-2xl font-bold text-rose-400">{stats.blocked}</div>
+          <div className="bg-white border border-gray-800 rounded-xl p-4">
+            <span className="text-xs font-medium text-rose-700 uppercase tracking-wider">Bị chặn (BLOCKED)</span>
+            <div className="mt-2 text-2xl font-bold text-rose-700">{stats.blocked}</div>
           </div>
         </div>
 
         {/* Filter and Search Bar */}
-        <div className="bg-[#1a1d29] border border-gray-800 rounded-xl p-4 mb-6 flex flex-col md:flex-row gap-4 justify-between items-center">
+        <div className="bg-white border border-gray-800 rounded-xl p-4 mb-6 flex flex-col md:flex-row gap-4 justify-between items-center">
           <div className="relative w-full md:w-96">
             <input
               type="text"
@@ -216,7 +216,7 @@ export default function DevicesPage() {
                 setSearch(e.target.value);
                 setPage(1);
               }}
-              className="w-full rounded-lg bg-[#12141d] border border-gray-700 px-3.5 py-2 text-sm text-gray-100 placeholder-gray-500 focus:outline-none focus:border-blue-500"
+              className="w-full rounded-lg bg-[#f6faf7] border border-gray-700 px-3.5 py-2 text-sm text-slate-900 placeholder-gray-500 focus:outline-none focus:border-blue-500"
             />
           </div>
 
@@ -240,7 +240,7 @@ export default function DevicesPage() {
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                   statusFilter === item.key
                     ? 'bg-blue-600 text-white shadow-sm'
-                    : 'bg-[#12141d] text-gray-400 hover:text-gray-200 border border-gray-800'
+                    : 'bg-[#f6faf7] text-slate-600 hover:text-slate-800 border border-gray-800'
                 }`}
               >
                 {item.label}
@@ -250,11 +250,11 @@ export default function DevicesPage() {
         </div>
 
         {/* Device Table */}
-        <div className="bg-[#1a1d29] border border-gray-800 rounded-xl overflow-hidden shadow-lg">
+        <div className="bg-white border border-gray-800 rounded-xl overflow-hidden shadow-lg">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs md:text-sm">
               <thead>
-                <tr className="border-b border-gray-800 bg-[#161822] text-gray-400 font-semibold uppercase text-[11px] tracking-wider">
+                <tr className="border-b border-gray-800 bg-[#edf4ef] text-gray-600 font-semibold uppercase text-[11px] tracking-wider">
                   <th className="py-3 px-4">Sinh viên</th>
                   <th className="py-3 px-4">Thiết bị & Nền tảng</th>
                   <th className="py-3 px-4">Mã thiết bị (Device ID)</th>
@@ -285,26 +285,26 @@ export default function DevicesPage() {
                     return (
                       <tr
                         key={device.id}
-                        className="hover:bg-[#1f2333]/50 transition-colors"
+                        className="hover:bg-[#edf4ef]/70 transition-colors"
                       >
                         {/* Sinh viên */}
                         <td className="py-3 px-4">
-                          <div className="font-semibold text-gray-100">{device.userFullname}</div>
-                          <div className="text-xs text-blue-400 font-mono mt-0.5">MSSV: {device.userCode}</div>
-                          <div className="text-[11px] text-gray-500">{device.userEmail}</div>
+                          <div className="font-semibold text-slate-900">{device.userFullname}</div>
+                          <div className="text-xs text-green-800 font-mono mt-0.5">MSSV: {device.userCode}</div>
+                          <div className="text-[11px] text-slate-600">{device.userEmail}</div>
                         </td>
 
                         {/* Model & Platform */}
                         <td className="py-3 px-4">
-                          <div className="font-medium text-gray-200">
+                          <div className="font-medium text-slate-700">
                             {device.model || 'Thiết bị không rõ model'}
                           </div>
                           <div className="mt-1 flex items-center gap-1.5">
                             <span
                               className={`inline-block rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
                                 device.platform?.toLowerCase() === 'ios'
-                                  ? 'bg-purple-950 text-purple-300 border border-purple-800'
-                                  : 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                                  ? 'bg-green-50 text-green-800 border border-green-200'
+                                  : 'bg-green-50 text-green-800 border border-green-200'
                               }`}
                             >
                               {device.platform?.toUpperCase() || 'UNKNOWN'}
@@ -316,7 +316,7 @@ export default function DevicesPage() {
                         <td className="py-3 px-4">
                           <div className="flex items-center gap-2">
                             <span
-                              className="font-mono text-xs text-gray-400 bg-[#12141d] px-2 py-1 rounded border border-gray-800 truncate max-w-[150px] inline-block"
+                              className="font-mono text-xs text-gray-600 bg-[#f6faf7] px-2 py-1 rounded border border-gray-800 truncate max-w-[150px] inline-block"
                               title={device.deviceId}
                             >
                               {device.deviceId}
@@ -325,7 +325,7 @@ export default function DevicesPage() {
                               type="button"
                               onClick={() => copyToClipboard(device.deviceId)}
                               title="Sao chép Device ID"
-                              className="text-gray-500 hover:text-gray-300 text-xs"
+                              className="text-slate-600 hover:text-slate-800 text-xs"
                             >
                               📋
                             </button>
@@ -335,17 +335,17 @@ export default function DevicesPage() {
                         {/* Status Badge */}
                         <td className="py-3 px-4 text-center">
                           {isTrusted && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-900/40 border border-emerald-700/50 px-2.5 py-1 text-xs font-semibold text-emerald-300">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-xs font-semibold text-emerald-800">
                               ✓ Tin cậy (TRUSTED)
                             </span>
                           )}
                           {isUnverified && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-900/40 border border-amber-700/50 px-2.5 py-1 text-xs font-semibold text-amber-300">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-semibold text-amber-800">
                               ⏳ Chờ duyệt (UNVERIFIED)
                             </span>
                           )}
                           {isBlocked && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-900/40 border border-rose-700/50 px-2.5 py-1 text-xs font-semibold text-rose-300">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-800">
                               ✕ Đã chặn (BLOCKED)
                             </span>
                           )}
@@ -368,7 +368,7 @@ export default function DevicesPage() {
                                 type="button"
                                 disabled={updatingId === device.id}
                                 onClick={() => void handleTrustChange(device.id, 'TRUSTED')}
-                                className="rounded bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-600/40 px-2.5 py-1 text-xs font-semibold text-emerald-300 transition-colors disabled:opacity-50"
+                                className="rounded bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 text-xs font-semibold text-emerald-800 transition-colors disabled:opacity-50"
                               >
                                 Duyệt Trust
                               </button>
@@ -380,7 +380,7 @@ export default function DevicesPage() {
                                 type="button"
                                 disabled={updatingId === device.id}
                                 onClick={() => void handleTrustChange(device.id, 'BLOCKED')}
-                                className="rounded bg-rose-600/20 hover:bg-rose-600/30 border border-rose-600/40 px-2.5 py-1 text-xs font-semibold text-rose-300 transition-colors disabled:opacity-50"
+                                className="rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-800 transition-colors disabled:opacity-50"
                               >
                                 Chặn
                               </button>
@@ -390,7 +390,7 @@ export default function DevicesPage() {
                             <button
                               type="button"
                               onClick={() => handleOpenChangeDeviceModal(device)}
-                              className="rounded bg-blue-600/20 hover:bg-blue-600/30 border border-blue-600/40 px-2.5 py-1 text-xs font-semibold text-blue-300 transition-colors"
+                              className="rounded bg-green-50 hover:bg-green-100 border border-green-200 px-2.5 py-1 text-xs font-semibold text-green-800 transition-colors"
                             >
                               🔄 Đổi máy
                             </button>
@@ -406,7 +406,7 @@ export default function DevicesPage() {
 
           {/* Pagination */}
           {totalPages > 1 && (
-            <div className="p-4 border-t border-gray-800 bg-[#161822]">
+            <div className="p-4 border-t border-gray-800 bg-[#edf4ef]">
               <Pagination
                 currentPage={page}
                 totalPages={totalPages}
@@ -420,35 +420,35 @@ export default function DevicesPage() {
       {/* Modal Đổi điện thoại cho sinh viên */}
       {selectedDevice && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-[#1b1e2c] border border-gray-700 p-6 shadow-2xl">
+          <div className="w-full max-w-lg rounded-2xl bg-white border border-gray-700 p-6 shadow-2xl">
             <div className="flex items-center justify-between pb-4 border-b border-gray-700">
-              <h3 className="text-lg font-bold text-white flex items-center gap-2">
+              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
                 🔄 Cập nhật / Đổi điện thoại cho sinh viên
               </h3>
               <button
                 type="button"
                 onClick={handleCloseModal}
-                className="text-gray-400 hover:text-white text-lg font-bold"
+                className="text-slate-600 hover:text-slate-900 text-lg font-bold"
               >
                 ✕
               </button>
             </div>
 
             {/* Thông tin sinh viên */}
-            <div className="my-4 rounded-xl bg-[#12141f] border border-gray-800 p-3.5 text-xs text-gray-300 space-y-1">
+            <div className="my-4 rounded-xl bg-[#f6faf7] border border-gray-800 p-3.5 text-xs text-gray-700 space-y-1">
               <div>
                 <span className="text-gray-500">Sinh viên:</span>{' '}
-                <strong className="text-white">{selectedDevice.userFullname}</strong> (MSSV: {selectedDevice.userCode})
+                <strong className="text-slate-900">{selectedDevice.userFullname}</strong> (MSSV: {selectedDevice.userCode})
               </div>
               <div>
-                <span className="text-gray-500">Thiết bị hiện tại:</span>{' '}
-                <span className="text-amber-300 font-medium">
+                <span className="text-slate-600">Thiết bị hiện tại:</span>{' '}
+                <span className="text-amber-800 font-medium">
                   {selectedDevice.model || 'Không rõ'} ({selectedDevice.platform})
                 </span>
               </div>
               <div className="truncate">
-                <span className="text-gray-500">Device ID:</span>{' '}
-                <code className="text-gray-400">{selectedDevice.deviceId}</code>
+                <span className="text-slate-600">Device ID:</span>{' '}
+                <code className="text-slate-700">{selectedDevice.deviceId}</code>
               </div>
             </div>
 
@@ -460,7 +460,7 @@ export default function DevicesPage() {
                 className={`py-2 px-3 rounded-lg text-xs font-semibold text-center border transition-all ${
                   modalMode === 'reset'
                     ? 'bg-blue-600 border-blue-500 text-white shadow-md'
-                    : 'bg-[#141622] border-gray-700 text-gray-400 hover:text-gray-200'
+                    : 'bg-[#f6faf7] border-gray-700 text-slate-600 hover:text-slate-800'
                 }`}
               >
                 Cách 1: Cho phép tự liên kết máy mới (Reset)
@@ -471,7 +471,7 @@ export default function DevicesPage() {
                 className={`py-2 px-3 rounded-lg text-xs font-semibold text-center border transition-all ${
                   modalMode === 'replace'
                     ? 'bg-blue-600 border-blue-500 text-white shadow-md'
-                    : 'bg-[#141622] border-gray-700 text-gray-400 hover:text-gray-200'
+                    : 'bg-[#f6faf7] border-gray-700 text-slate-600 hover:text-slate-800'
                 }`}
               >
                 Cách 2: Nhập thông tin máy mới thủ công
@@ -480,26 +480,26 @@ export default function DevicesPage() {
 
             <form onSubmit={handleSubmitChangeDevice}>
               {modalMode === 'reset' ? (
-                <div className="rounded-xl bg-blue-950/20 border border-blue-800/40 p-4 mb-4 text-xs text-blue-200 space-y-2">
-                  <p className="font-semibold text-blue-300">💡 Hướng dẫn quy trình:</p>
+                <div className="rounded-xl bg-green-50 border border-green-200 p-4 mb-4 text-xs text-slate-700 space-y-2">
+                  <p className="font-semibold text-green-800">💡 Hướng dẫn quy trình:</p>
                   <p>
                     Hệ thống sẽ <strong>gỡ bỏ đăng ký của điện thoại cũ</strong>. Khi sinh viên đăng nhập và điểm danh bằng điện thoại mới, hệ thống sẽ tự động ghi nhận máy mới để giảng viên phê duyệt tin cậy.
                   </p>
                   <div className="mt-2">
-                    <label className="block text-gray-300 font-medium mb-1">Ghi chú xác nhận đổi máy:</label>
+                    <label className="block text-slate-700 font-medium mb-1">Ghi chú xác nhận đổi máy:</label>
                     <input
                       type="text"
                       value={note}
                       onChange={(e) => setNote(e.target.value)}
                       placeholder="VD: Sinh viên đổi điện thoại mới do máy cũ bị mất/hỏng..."
-                      className="w-full rounded-lg bg-[#12141f] border border-gray-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
+                      className="w-full rounded-lg bg-[#f6faf7] border border-gray-700 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
                     />
                   </div>
                 </div>
               ) : (
                 <div className="space-y-3 mb-4">
                   <div>
-                    <label className="block text-xs font-medium text-gray-300 mb-1">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
                       Tên Model máy mới (VD: iPhone 15, Samsung Galaxy S24):
                     </label>
                     <input
@@ -508,16 +508,16 @@ export default function DevicesPage() {
                       onChange={(e) => setNewModel(e.target.value)}
                       placeholder="Nhập tên điện thoại mới..."
                       required
-                      className="w-full rounded-lg bg-[#12141f] border border-gray-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
+                      className="w-full rounded-lg bg-[#f6faf7] border border-gray-700 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-gray-300 mb-1">Hệ điều hành:</label>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Hệ điều hành:</label>
                     <select
                       value={newPlatform}
                       onChange={(e) => setNewPlatform(e.target.value)}
-                      className="w-full rounded-lg bg-[#12141f] border border-gray-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
+                      className="w-full rounded-lg bg-[#f6faf7] border border-gray-700 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
                     >
                       <option value="android">Android</option>
                       <option value="ios">iOS (iPhone/iPad)</option>
@@ -525,7 +525,7 @@ export default function DevicesPage() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-gray-300 mb-1">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
                       Mã định danh thiết bị mới (Device ID - tùy chọn):
                     </label>
                     <input
@@ -533,18 +533,18 @@ export default function DevicesPage() {
                       value={newDeviceId}
                       onChange={(e) => setNewDeviceId(e.target.value)}
                       placeholder="Để trống nếu sinh viên chưa biết mã thiết bị..."
-                      className="w-full rounded-lg bg-[#12141f] border border-gray-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
+                      className="w-full rounded-lg bg-[#f6faf7] border border-gray-700 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-gray-300 mb-1">Ghi chú xác nhận:</label>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Ghi chú xác nhận:</label>
                     <input
                       type="text"
                       value={note}
                       onChange={(e) => setNote(e.target.value)}
                       placeholder="Ghi chú xác thực..."
-                      className="w-full rounded-lg bg-[#12141f] border border-gray-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
+                      className="w-full rounded-lg bg-[#f6faf7] border border-gray-700 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
                     />
                   </div>
                 </div>

@@ -25,14 +25,14 @@ const MIN_RADIUS = 1;
 // `divIcon` để không phải import asset và không phụ thuộc đường dẫn ảnh.
 const CENTER_ICON = L.divIcon({
   className: '',
-  html: '<div style="width:18px;height:18px;border-radius:9999px;background:#0284c7;border:3px solid #ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.4)"></div>',
+  html: '<div style="width:18px;height:18px;border-radius:9999px;background:#176b45;border:3px solid #ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.4)"></div>',
   iconSize: [18, 18],
   iconAnchor: [9, 9],
 });
 
 const RADIUS_HANDLE_ICON = L.divIcon({
   className: '',
-  html: '<div style="width:14px;height:14px;border-radius:9999px;background:#ffffff;border:3px solid #0284c7;box-shadow:0 1px 4px rgba(0,0,0,0.35)"></div>',
+  html: '<div style="width:14px;height:14px;border-radius:9999px;background:#ffffff;border:3px solid #176b45;box-shadow:0 1px 4px rgba(0,0,0,0.35)"></div>',
   iconSize: [14, 14],
   iconAnchor: [7, 7],
 });
@@ -224,8 +224,8 @@ export const SessionLocationMap = ({
           center={circleCenter}
           radius={circleRadius}
           pathOptions={{
-            color: '#0284c7',
-            fillColor: '#0284c7',
+            color: '#176b45',
+            fillColor: '#176b45',
             fillOpacity: 0.15,
           }}
         />

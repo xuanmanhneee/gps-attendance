@@ -57,19 +57,19 @@ function getAttendanceStatus(session: MyAttendanceSessionResponse): {
   background: string;
 } {
   if (session.status === 'cancelled') {
-    return { label: 'Đã hủy', color: '#69736D', background: '#EEF1EF' };
+    return { label: 'Đã hủy', color: '#5D7063', background: '#EDF4EF' };
   }
 
   switch (session.myAttendance.status) {
     case 'present':
-      return { label: 'Đã điểm danh', color: '#16834B', background: '#E3F7EB' };
+      return { label: 'Đã điểm danh', color: '#176B45', background: '#E9F4ED' };
     case 'late':
       return { label: 'Đi muộn', color: '#A56A00', background: '#FFF4DB' };
     case 'excused':
-      return { label: 'Có phép', color: '#6D55B5', background: '#F0EBFF' };
+      return { label: 'Có phép', color: '#24784B', background: '#E9F4ED' };
     case 'absent':
       if (session.status === 'open') {
-        return { label: 'Đang mở', color: '#16834B', background: '#E3F7EB' };
+        return { label: 'Đang mở', color: '#176B45', background: '#E9F4ED' };
       }
       if (session.status === 'pending') {
         return { label: 'Chưa mở', color: '#A56A00', background: '#FFF4DB' };
@@ -244,7 +244,7 @@ export default function AttendanceOverviewScreen() {
                 </View>
                 <Text style={styles.sessionDate}>{formatDate(item.openAt)}</Text>
                 <View style={styles.sessionMetaRow}>
-                  <MaterialCommunityIcons name="clock-outline" size={14} color="#737B85" />
+                  <MaterialCommunityIcons name="clock-outline" size={14} color="#5D7063" />
                   <Text style={styles.sessionMetaText}>
                     {formatTime(item.openAt)} – {formatTime(item.closeAt)}
                   </Text>
@@ -252,7 +252,7 @@ export default function AttendanceOverviewScreen() {
                   <Text style={styles.sessionMetaText}>Bán kính {item.radius} m</Text>
                 </View>
               </View>
-              <MaterialCommunityIcons name="chevron-right" size={22} color="#8A929B" />
+              <MaterialCommunityIcons name="chevron-right" size={22} color="#7C8D81" />
             </Pressable>
           );
         }}
@@ -276,9 +276,9 @@ export default function AttendanceOverviewScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F5F7F6' },
-  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F5F7F6' },
-  loadingText: { marginTop: 12, color: '#626B73', fontSize: 14 },
+  screen: { flex: 1, backgroundColor: '#F6FAF7' },
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F6FAF7' },
+  loadingText: { marginTop: 12, color: '#5D7063', fontSize: 14 },
   listContent: { flexGrow: 1, paddingHorizontal: 16, gap: 12 },
   emptyListContent: { justifyContent: 'flex-start' },
   header: {
@@ -289,10 +289,10 @@ const styles = StyleSheet.create({
   },
   headerText: { flex: 1 },
   upcomingHeading: { marginBottom: 4, gap: 3 },
-  upcomingTitle: { color: '#173529', fontSize: 17, fontWeight: '700' },
-  upcomingDescription: { color: '#68736D', fontSize: 13, lineHeight: 18 },
-  title: { fontSize: 24, fontWeight: '800', color: '#173529' },
-  subtitle: { marginTop: 3, fontSize: 13, color: '#68736D' },
+  upcomingTitle: { color: '#18382A', fontSize: 17, fontWeight: '700' },
+  upcomingDescription: { color: '#5D7063', fontSize: 13, lineHeight: 18 },
+  title: { fontSize: 24, fontWeight: '800', color: '#18382A' },
+  subtitle: { marginTop: 3, fontSize: 13, color: '#5D7063' },
   countBadge: {
     minWidth: 32,
     height: 32,
@@ -300,7 +300,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#E2F4EA',
+    backgroundColor: '#E9F4ED',
   },
   countText: { color: COLORS.primary, fontSize: 14, fontWeight: '800' },
   sessionCard: {
@@ -310,7 +310,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#E9EFEB',
+    borderColor: '#DDE9E0',
     shadowColor: '#183B2A',
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.06,
@@ -324,30 +324,30 @@ const styles = StyleSheet.create({
     borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#EAF7F0',
+    backgroundColor: '#E9F4ED',
     marginRight: 12,
   },
   sessionInfo: { flex: 1, gap: 6 },
   sessionTitleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  sessionTitle: { flex: 1, color: '#1F2924', fontSize: 15, fontWeight: '700' },
+  sessionTitle: { flex: 1, color: '#18382A', fontSize: 15, fontWeight: '700' },
   statusBadge: { borderRadius: 20, paddingHorizontal: 8, paddingVertical: 4 },
   statusText: { fontSize: 9, fontWeight: '700' },
-  sessionDate: { color: '#626B73', fontSize: 12, fontWeight: '600' },
+  sessionDate: { color: '#5D7063', fontSize: 12, fontWeight: '600' },
   sessionMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  sessionMetaText: { color: '#737B85', fontSize: 11 },
-  metaSeparator: { color: '#A0A6AD', fontSize: 12 },
+  sessionMetaText: { color: '#5D7063', fontSize: 11 },
+  metaSeparator: { color: '#7C8D81', fontSize: 12 },
   emptyCard: { marginTop: 20, alignItems: 'center', paddingVertical: 28, paddingHorizontal: 22 },
   emptyIcon: {
     width: 58,
     height: 58,
     borderRadius: 29,
-    backgroundColor: '#EAF7F0',
+    backgroundColor: '#E9F4ED',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 14,
   },
-  emptyTitle: { color: '#1F2924', fontSize: 16, fontWeight: '700', textAlign: 'center' },
+  emptyTitle: { color: '#18382A', fontSize: 16, fontWeight: '700', textAlign: 'center' },
   emptyText: { marginTop: 7, color: '#717A74', fontSize: 13, lineHeight: 19, textAlign: 'center' },
-  retryButton: { marginTop: 18, paddingHorizontal: 22, paddingVertical: 10, borderRadius: 10, backgroundColor: '#EAF7F0' },
+  retryButton: { marginTop: 18, paddingHorizontal: 22, paddingVertical: 10, borderRadius: 10, backgroundColor: '#E9F4ED' },
   retryText: { color: COLORS.primary, fontSize: 13, fontWeight: '700' },
 });

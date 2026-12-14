@@ -81,13 +81,13 @@ function getDayLabel(date: Date): string {
 }
 
 function getStatus(session: MyAttendanceSessionResponse): { label: string; color: string; background: string } {
-  if (session.status === 'cancelled') return { label: 'Đã hủy', color: '#6B756F', background: '#EEF1EF' };
-  if (session.myAttendance.status === 'present') return { label: 'Đã điểm danh', color: '#16834B', background: '#E4F5EA' };
-  if (session.myAttendance.status === 'late') return { label: 'Đi muộn', color: '#A56A00', background: '#FFF3D8' };
-  if (session.myAttendance.status === 'excused') return { label: 'Có phép', color: '#6D55B5', background: '#F0EBFF' };
-  if (session.status === 'open') return { label: 'Đang mở', color: '#16834B', background: '#E4F5EA' };
-  if (session.status === 'pending') return { label: 'Chưa mở', color: '#A56A00', background: '#FFF3D8' };
-  return { label: 'Đã kết thúc', color: '#6B756F', background: '#EEF1EF' };
+  if (session.status === 'cancelled') return { label: 'Đã hủy', color: '#5D7063', background: '#EDF4EF' };
+  if (session.myAttendance.status === 'present') return { label: 'Đã điểm danh', color: '#176B45', background: '#E9F4ED' };
+  if (session.myAttendance.status === 'late') return { label: 'Đi muộn', color: '#A56A00', background: '#FFF4DB' };
+  if (session.myAttendance.status === 'excused') return { label: 'Có phép', color: '#24784B', background: '#E9F4ED' };
+  if (session.status === 'open') return { label: 'Đang mở', color: '#176B45', background: '#E9F4ED' };
+  if (session.status === 'pending') return { label: 'Chưa mở', color: '#A56A00', background: '#FFF4DB' };
+  return { label: 'Đã kết thúc', color: '#5D7063', background: '#EDF4EF' };
 }
 
 export default function ScheduleScreen() {
@@ -196,14 +196,14 @@ export default function ScheduleScreen() {
           <Text style={styles.title}>Lịch học</Text>
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel="Thông báo" onPress={bellPress} style={styles.bellButton}>
-          <MaterialCommunityIcons name="bell-outline" size={20} color="#26352D" />
+          <MaterialCommunityIcons name="bell-outline" size={20} color="#18382A" />
           <View style={styles.bellDot} />
         </Pressable>
       </View>
 
       <Pressable accessibilityRole="button" onPress={() => setWeekMenuVisible(true)} style={styles.weekButton}>
         <Text style={styles.weekButtonText}>{weekLabel(weekStart)}</Text>
-        <MaterialCommunityIcons name="chevron-down" size={17} color="#758078" />
+        <MaterialCommunityIcons name="chevron-down" size={17} color="#7C8D81" />
       </Pressable>
 
       <View style={styles.dayStrip}>
@@ -279,7 +279,7 @@ export default function ScheduleScreen() {
         ItemSeparatorComponent={() => <View style={styles.separator} />}
         ListEmptyComponent={
           <View style={styles.emptyState}>
-            <MaterialCommunityIcons name="calendar-blank-outline" size={36} color="#A8B1AB" />
+            <MaterialCommunityIcons name="calendar-blank-outline" size={36} color="#7C8D81" />
             <Text style={styles.emptyTitle}>Không có lịch học</Text>
             <Text style={styles.emptyText}>Không có phiên học nào trong ngày {formatDayLabel(selectedDay)}.</Text>
           </View>
@@ -320,19 +320,19 @@ function formatDayLabel(value: string): string {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#FFFFFF' },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
-  loadingText: { marginTop: 10, color: '#738078', fontSize: 12 },
+  loadingText: { marginTop: 10, color: '#5D7063', fontSize: 12 },
   header: { minHeight: 44, paddingHorizontal: 14, paddingBottom: 5, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerTitleGroup: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  title: { color: '#26352D', fontSize: 17, fontWeight: '800' },
+  title: { color: '#18382A', fontSize: 17, fontWeight: '800' },
   bellButton: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', position: 'relative' },
   bellDot: { position: 'absolute', top: 4, right: 3, width: 8, height: 8, borderRadius: 4, backgroundColor: '#E5484D', borderWidth: 1, borderColor: '#FFFFFF' },
-  weekButton: { height: 34, marginHorizontal: 13, paddingHorizontal: 10, borderWidth: 1, borderColor: '#E5EAE7', borderRadius: 9, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  weekButton: { height: 34, marginHorizontal: 13, paddingHorizontal: 10, borderWidth: 1, borderColor: '#DDE9E0', borderRadius: 9, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   weekButtonText: { color: '#34443A', fontSize: 10, fontWeight: '600' },
   dayStrip: { paddingHorizontal: 12, paddingVertical: 9, flexDirection: 'row', justifyContent: 'space-between', gap: 5 },
-  dayButton: { flex: 1, minHeight: 42, borderRadius: 9, borderWidth: 1, borderColor: '#E6EBE8', alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', gap: 2 },
+  dayButton: { flex: 1, minHeight: 42, borderRadius: 9, borderWidth: 1, borderColor: '#DDE9E0', alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', gap: 2 },
   dayButtonSelected: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
-  dayName: { color: '#647068', fontSize: 8, fontWeight: '700' },
-  dayNumber: { color: '#26352D', fontSize: 10, fontWeight: '800' },
+  dayName: { color: '#5D7063', fontSize: 8, fontWeight: '700' },
+  dayNumber: { color: '#18382A', fontSize: 10, fontWeight: '800' },
   dayTextSelected: { color: '#FFFFFF' },
   dayDot: { position: 'absolute', bottom: 3, width: 3, height: 3, borderRadius: 2, backgroundColor: COLORS.primary },
   dayDotSelected: { backgroundColor: '#FFFFFF' },
@@ -341,25 +341,25 @@ const styles = StyleSheet.create({
   classCard: { minHeight: 69, paddingVertical: 10, paddingHorizontal: 5, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, backgroundColor: '#FFFFFF' },
   classCardPressed: { opacity: 0.65 },
   timeColumn: { width: 43, alignSelf: 'stretch', justifyContent: 'center', gap: 4 },
-  startTime: { color: '#26352D', fontSize: 9, fontWeight: '800' },
-  endTime: { color: '#77827A', fontSize: 8 },
+  startTime: { color: '#18382A', fontSize: 9, fontWeight: '800' },
+  endTime: { color: '#7C8D81', fontSize: 8 },
   classInfo: { flex: 1, gap: 3 },
-  classTitle: { color: '#26352D', fontSize: 9, fontWeight: '800' },
-  classMeta: { color: '#748078', fontSize: 8 },
+  classTitle: { color: '#18382A', fontSize: 9, fontWeight: '800' },
+  classMeta: { color: '#5D7063', fontSize: 8 },
   statusBadge: { maxWidth: 70, paddingHorizontal: 6, paddingVertical: 4, borderRadius: 6 },
   statusText: { fontSize: 8, fontWeight: '700', textAlign: 'center' },
-  separator: { height: 1, backgroundColor: '#EDF0EE' },
+  separator: { height: 1, backgroundColor: '#DDE9E0' },
   emptyState: { alignItems: 'center', paddingHorizontal: 24, paddingVertical: 50 },
   emptyTitle: { marginTop: 10, color: '#34443A', fontSize: 13, fontWeight: '700' },
-  emptyText: { marginTop: 5, color: '#7B8580', fontSize: 10, lineHeight: 15, textAlign: 'center' },
+  emptyText: { marginTop: 5, color: '#5D7063', fontSize: 10, lineHeight: 15, textAlign: 'center' },
   errorBanner: { marginHorizontal: 12, marginBottom: 6, padding: 9, borderRadius: 8, backgroundColor: '#FFF1EF', flexDirection: 'row', justifyContent: 'space-between' },
   errorText: { flex: 1, color: '#A43A34', fontSize: 10 },
   retryText: { color: COLORS.primary, fontSize: 10, fontWeight: '700' },
   modalRoot: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(20, 31, 24, 0.28)' },
   weekSheet: { paddingHorizontal: 18, paddingTop: 10, borderTopLeftRadius: 20, borderTopRightRadius: 20, backgroundColor: '#FFFFFF' },
-  sheetHandle: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', backgroundColor: '#D6DDD8', marginBottom: 14 },
-  sheetTitle: { marginBottom: 8, color: '#26352D', fontSize: 15, fontWeight: '800' },
-  weekOption: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E8ECE9' },
-  weekOptionText: { color: '#4E5B53', fontSize: 11 },
+  sheetHandle: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', backgroundColor: '#DDE9E0', marginBottom: 14 },
+  sheetTitle: { marginBottom: 8, color: '#18382A', fontSize: 15, fontWeight: '800' },
+  weekOption: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#DDE9E0' },
+  weekOptionText: { color: '#5D7063', fontSize: 11 },
   weekOptionSelected: { color: COLORS.primary, fontWeight: '700' },
 });

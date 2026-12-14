@@ -322,7 +322,7 @@ export default function ForgotPasswordScreen() {
                                 : 'eye-outline'
                             }
                             size={20}
-                            color="#666666"
+                            color="#5D7063"
                           />
                         </Pressable>
                       }
@@ -367,7 +367,7 @@ export default function ForgotPasswordScreen() {
                                 : 'eye-outline'
                             }
                             size={20}
-                            color="#666666"
+                            color="#5D7063"
                           />
                         </Pressable>
                       }
@@ -400,7 +400,7 @@ export default function ForgotPasswordScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1, zIndex: 2, elevation: 2 },
-  background: { flex: 1, backgroundColor: '#F7FBF8' },
+  background: { flex: 1, backgroundColor: '#F6FAF7' },
   content: { flexGrow: 1, paddingHorizontal: 22, paddingTop: 56, paddingBottom: 170 },
   header: { alignItems: 'center', marginBottom: 24 },
   university: {
@@ -445,7 +445,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   cardSubtitle: {
-    color: '#777777',
+    color: '#5D7063',
     fontSize: 13,
     lineHeight: 19,
     marginTop: 5,
@@ -453,7 +453,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   label: {
-    color: '#333333',
+    color: '#18382A',
     fontSize: 13,
     fontWeight: '700',
     marginBottom: 7,
@@ -477,7 +477,7 @@ const styles = StyleSheet.create({
   changeEmail: { alignSelf: 'flex-end', marginTop: 9, paddingVertical: 3 },
   resendButton: { alignSelf: 'flex-end', marginTop: 8, paddingVertical: 3 },
   linkText: { color: COLORS.primaryDark, fontSize: 12, fontWeight: '700' },
-  disabledLink: { color: '#929A94' },
+  disabledLink: { color: '#7C8D81' },
   successBox: {
     alignItems: 'center',
     backgroundColor: COLORS.primaryLight,

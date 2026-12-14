@@ -199,7 +199,7 @@ export default function LoginScreen() {
               leftIcon={<MaterialCommunityIcons name="lock-outline" size={20} color={COLORS.primary} />}
               rightIcon={
                 <Pressable onPress={() => setShowPassword((visible) => !visible)} hitSlop={8}>
-                  <MaterialCommunityIcons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color="#666666" />
+                  <MaterialCommunityIcons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color="#5D7063" />
                 </Pressable>
               }
             />
@@ -307,7 +307,7 @@ export default function LoginScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  background: { flex: 1, backgroundColor: '#F7FBF8' },
+  background: { flex: 1, backgroundColor: '#F6FAF7' },
   contentLayer: { zIndex: 2, elevation: 2 },
   content: { flexGrow: 1, paddingHorizontal: 22, paddingTop: 42, paddingBottom: 155 },
   scrollbar: { position: 'absolute', right: 5, top: 42, bottom: 112, width: 5 },
@@ -329,15 +329,15 @@ const styles = StyleSheet.create({
     elevation: 5,
   },
   cardTitle: { color: COLORS.primaryDark, fontSize: 25, fontWeight: '800', textAlign: 'center' },
-  cardSubtitle: { color: '#777777', fontSize: 13, marginTop: 5, marginBottom: 22, textAlign: 'center' },
+  cardSubtitle: { color: '#5D7063', fontSize: 13, marginTop: 5, marginBottom: 22, textAlign: 'center' },
   cardSliderTrack: { alignSelf: 'center', width: 116, height: 3, borderRadius: 3, backgroundColor: '#D8EBDD', marginTop: -10, marginBottom: 9, overflow: 'hidden' },
   cardSliderThumb: { alignSelf: 'center', width: 48, height: 3, borderRadius: 3, backgroundColor: COLORS.primary },
-  label: { color: '#333333', fontSize: 13, fontWeight: '700', marginBottom: 7, marginTop: 12 },
+  label: { color: '#18382A', fontSize: 13, fontWeight: '700', marginBottom: 7, marginTop: 12 },
   optionsGroup: { width: '100%', alignItems: 'flex-start', gap: 12, marginTop: 18 },
   optionRow: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', gap: 7 },
   rememberRow: { width: 'auto' },
   utilityRow: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', gap: 20 },
-  checkText: { color: '#4A4A4A', fontSize: 12, flex: 0 },
+  checkText: { color: '#405B49', fontSize: 12, flex: 0 },
   forgotPasswordButton: { alignSelf: 'flex-end', marginTop: 12, paddingVertical: 4 },
   forgotPasswordText: { color: COLORS.primaryDark, fontSize: 13, fontWeight: '700' },
   infoBox: { flexDirection: 'row', gap: 10, alignItems: 'center', backgroundColor: COLORS.primaryLight, borderRadius: 12, padding: 12, marginTop: 12 },
@@ -345,7 +345,7 @@ const styles = StyleSheet.create({
   loginButton: { backgroundColor: COLORS.primaryDark, borderRadius: 30, marginTop: 24, minHeight: 55, flexDirection: 'row', gap: 9 },
   googleDivider: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 20 },
   googleDividerLine: { flex: 1, height: 1, backgroundColor: '#DDE7E0' },
-  googleDividerText: { color: '#777777', fontSize: 11, fontWeight: '700' },
+  googleDividerText: { color: '#5D7063', fontSize: 11, fontWeight: '700' },
   googleButton: {
     minHeight: 50,
     marginTop: 14,
@@ -361,5 +361,5 @@ const styles = StyleSheet.create({
   },
   googleButtonDisabled: { opacity: 0.55 },
   googleButtonText: { color: COLORS.primaryDark, fontSize: 13, fontWeight: '700' },
-  googleUnavailable: { color: '#777777', fontSize: 11, marginTop: 8, textAlign: 'center' },
+  googleUnavailable: { color: '#5D7063', fontSize: 11, marginTop: 8, textAlign: 'center' },
 });

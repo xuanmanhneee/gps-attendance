@@ -254,6 +254,22 @@ Giữ nguyên cấu hình vàng đã tối ưu cho máy đơn:
 
 Runner `--laptop-soak` cố định warm-up `40 req/s × 20s`, sau đó một lượt soak liên tục `100 req/s × 1800s`; sau k6, runner kiểm tra trước-flush, flush queue, kiểm tra sau-flush rồi cooldown `20s`. Mặc định fixture phân bố trên 10 session. Dry-run không khởi động hoặc dừng container:
 
+Cold-path attendance được upsert theo batch 500 hàng, sắp xếp theo
+`(session_id, user_id)` trước khi ghi. Không áp dụng PostgreSQL tuning hoặc
+PgBouncer cho perf stack mặc định nếu chưa có benchmark chứng minh chúng cải
+thiện thông lượng và không làm tăng lỗi/backpressure.
+
+Các named volume của perf stack được giữ lại sau mỗi lượt chạy. Khi cần một
+lượt nghiệm thu sạch, đặt tên volume PostgreSQL, Redis và fixture mới thay vì
+xóa volume cũ:
+
+```powershell
+$env:PERF_POSTGRES_VOLUME_NAME = 'gps-attendance-perf-soak-r02-postgres'
+$env:PERF_REDIS_VOLUME_NAME = 'gps-attendance-perf-soak-r02-redis'
+$env:PERF_DATA_VOLUME_NAME = 'gps-attendance-perf-soak-r02-data'
+node scripts/run-perf-baseline.mjs --laptop-soak
+```
+
 ```powershell
 node scripts/run-perf-baseline.mjs --laptop-soak --dry-run
 ```

@@ -121,7 +121,7 @@ function InfoRow({
   return (
     <View style={styles.infoRow}>
       <View style={styles.infoLabelGroup}>
-        <MaterialCommunityIcons name={icon} size={16} color="#7B8580" />
+        <MaterialCommunityIcons name={icon} size={16} color="#5D7063" />
         <Text style={styles.infoLabel}>{label}</Text>
       </View>
       <Text style={[styles.infoValue, valueColor ? { color: valueColor } : null]} numberOfLines={2}>
@@ -663,9 +663,9 @@ export default function AttendanceSessionDetailScreen() {
     : checkInState === 'review'
       ? '#A56A00'
       : alreadyAttended || checkInState === 'completed'
-        ? '#16834B'
+        ? '#176B45'
         : windowStatus === 'open'
-          ? '#16834B'
+          ? '#176B45'
           : '#A56A00';
 
   return (
@@ -679,7 +679,7 @@ export default function AttendanceSessionDetailScreen() {
       >
         <View style={styles.navigationHeader}>
           <Pressable accessibilityRole="button" accessibilityLabel="Quay lại" onPress={() => router.back()} style={styles.backButton}>
-            <MaterialCommunityIcons name="arrow-left" size={22} color="#25352C" />
+            <MaterialCommunityIcons name="arrow-left" size={22} color="#18382A" />
           </Pressable>
           <View style={styles.navigationTitleGroup}>
             <DluLogo size={28} />
@@ -748,7 +748,7 @@ export default function AttendanceSessionDetailScreen() {
               icon="map-marker-outline"
               label="Vị trí"
               value={location ? isWithinRange ? 'Trong phạm vi cho phép' : 'Ngoài phạm vi cho phép' : 'Chưa xác định'}
-              valueColor={location ? isWithinRange ? '#16834B' : '#C2413A' : undefined}
+              valueColor={location ? isWithinRange ? '#176B45' : '#C2413A' : undefined}
             />
           </Pressable>
           <InfoRow
@@ -767,21 +767,21 @@ export default function AttendanceSessionDetailScreen() {
           />
           <Pressable accessibilityRole="button" onPress={() => void handleGpsPress()} style={styles.infoRow}>
             <View style={styles.infoLabelGroup}>
-              <MaterialCommunityIcons name="crosshairs-gps" size={16} color="#7B8580" />
+              <MaterialCommunityIcons name="crosshairs-gps" size={16} color="#5D7063" />
               <Text style={styles.infoLabel}>GPS</Text>
             </View>
             <Text style={[styles.infoValue, gpsEnabled && locationPermissionGranted ? styles.goodValue : styles.warningValue]}>{gpsStatus}</Text>
           </Pressable>
           <Pressable accessibilityRole="button" onPress={() => void handleWifiPress()} style={styles.infoRow}>
             <View style={styles.infoLabelGroup}>
-              <MaterialCommunityIcons name="wifi" size={16} color="#7B8580" />
+              <MaterialCommunityIcons name="wifi" size={16} color="#5D7063" />
               <Text style={styles.infoLabel}>Wi‑Fi</Text>
             </View>
             <Text style={[styles.infoValue, wifiConnected ? styles.goodValue : styles.warningValue]}>{wifiStatus}</Text>
           </Pressable>
           <Pressable accessibilityRole="button" onPress={handleDeviceSafetyPress} style={styles.infoRow}>
             <View style={styles.infoLabelGroup}>
-              <MaterialCommunityIcons name="shield-check-outline" size={16} color="#7B8580" />
+              <MaterialCommunityIcons name="shield-check-outline" size={16} color="#5D7063" />
               <Text style={styles.infoLabel}>Thiết bị</Text>
             </View>
             <Text style={[styles.infoValue, safetyStatusColor]} numberOfLines={1}>
@@ -872,43 +872,43 @@ export default function AttendanceSessionDetailScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F5F7F6' },
-  centered: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24, backgroundColor: '#F5F7F6' },
-  loadingText: { marginTop: 12, color: '#68736D', fontSize: 14 },
-  errorTitle: { marginTop: 12, color: '#24352C', fontSize: 17, fontWeight: '700', textAlign: 'center' },
+  screen: { flex: 1, backgroundColor: '#F6FAF7' },
+  centered: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24, backgroundColor: '#F6FAF7' },
+  loadingText: { marginTop: 12, color: '#5D7063', fontSize: 14 },
+  errorTitle: { marginTop: 12, color: '#18382A', fontSize: 17, fontWeight: '700', textAlign: 'center' },
   errorMessage: { marginTop: 6, color: '#707A73', fontSize: 13, lineHeight: 19, textAlign: 'center' },
   errorBackButton: { marginTop: 18, minWidth: 140 },
   content: { paddingHorizontal: 16, gap: 14 },
   navigationHeader: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   backButton: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
   backButtonPlaceholder: { width: 38, height: 38 },
-  navigationTitle: { color: '#26352D', fontSize: 16, fontWeight: '700' },
+  navigationTitle: { color: '#18382A', fontSize: 16, fontWeight: '700' },
   navigationTitleGroup: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   sessionCard: { padding: 14, borderRadius: 17, backgroundColor: '#FFFFFF' },
   sessionCardTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  sessionIcon: { width: 40, height: 40, borderRadius: 14, backgroundColor: '#EAF7F0', alignItems: 'center', justifyContent: 'center' },
+  sessionIcon: { width: 40, height: 40, borderRadius: 14, backgroundColor: '#E9F4ED', alignItems: 'center', justifyContent: 'center' },
   sessionHeading: { flex: 1 },
-  sessionTitle: { color: '#24352C', fontSize: 15, fontWeight: '800' },
-  sessionSubtitle: { marginTop: 4, color: '#758079', fontSize: 11 },
+  sessionTitle: { color: '#18382A', fontSize: 15, fontWeight: '800' },
+  sessionSubtitle: { marginTop: 4, color: '#7C8D81', fontSize: 11 },
   statusBadge: { borderRadius: 16, paddingHorizontal: 9, paddingVertical: 5 },
-  openBadge: { backgroundColor: '#E2F5E9' },
+  openBadge: { backgroundColor: '#E9F4ED' },
   pendingBadge: { backgroundColor: '#FFF2D9' },
   statusBadgeText: { fontSize: 10, fontWeight: '700' },
-  openText: { color: '#16834B' },
+  openText: { color: '#176B45' },
   pendingText: { color: '#9A6800' },
   scheduleRow: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 13 },
   scheduleText: { color: '#626C66', fontSize: 11, fontWeight: '600' },
-  sectionTitle: { marginTop: 2, marginBottom: -6, color: '#26352D', fontSize: 14, fontWeight: '800' },
+  sectionTitle: { marginTop: 2, marginBottom: -6, color: '#18382A', fontSize: 14, fontWeight: '800' },
   detailsCard: { paddingVertical: 4, paddingHorizontal: 12, borderRadius: 16, backgroundColor: '#FFFFFF' },
-  infoRow: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E8ECE9' },
+  infoRow: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#DDE9E0' },
   infoLabelGroup: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 },
-  infoLabel: { color: '#69736D', fontSize: 11 },
-  infoValue: { flex: 1, color: '#2A342E', fontSize: 11, fontWeight: '600', textAlign: 'right' },
-  goodValue: { color: '#16834B' },
+  infoLabel: { color: '#5D7063', fontSize: 11 },
+  infoValue: { flex: 1, color: '#18382A', fontSize: 11, fontWeight: '600', textAlign: 'right' },
+  goodValue: { color: '#176B45' },
   warningValue: { color: '#A56A00' },
   badValue: { color: '#C2413A' },
-  hintText: { marginHorizontal: 5, color: '#7B8580', fontSize: 11, lineHeight: 16, textAlign: 'center' },
-  bottomActions: { gap: 9, paddingHorizontal: 16, paddingTop: 10, backgroundColor: '#F5F7F6', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E3E9E5' },
+  hintText: { marginHorizontal: 5, color: '#5D7063', fontSize: 11, lineHeight: 16, textAlign: 'center' },
+  bottomActions: { gap: 9, paddingHorizontal: 16, paddingTop: 10, backgroundColor: '#F6FAF7', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#DDE9E0' },
   mapButton: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: '#A9D6BE', borderRadius: 10, backgroundColor: '#FFFFFF' },
   mapButtonText: { color: COLORS.primary, fontSize: 13, fontWeight: '700' },
   qrButton: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: '#A9D6BE', borderRadius: 10, backgroundColor: '#FFFFFF' },

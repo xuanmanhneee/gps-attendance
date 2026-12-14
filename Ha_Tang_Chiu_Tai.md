@@ -69,11 +69,11 @@ Attempt queue và attendance result buffer là hai cấu trúc riêng: queue gi�
 | ----------------------------------------- | -------------------------: | ------------------------------------------------------------------------------------------- |
 | Attempt queue                             | Tối đa 250 attempt/batch | Kích thước lô Worker lấy để ghi các dữ liệu liên quan.                           |
 | Roster / attendance-buffer initialization |    Tối đa 500 user/batch | Nạp roster và trạng thái mặc định; không ghi đè trạng thái đã cập nhật.     |
-| Final attendance flush                    |  Tối đa 100 record/batch | Upsert attendance theo từng lô trong transaction.                                         |
+| Final attendance flush                    |  Tối đa 500 record/batch | Multi-row upsert theo từng session, sắp xếp khóa `(session_id, user_id)`.                   |
 | Worker polling                            |             Khoảng 250 ms | Khoảng poll queue trong cấu hình đã chọn.                                             |
 | Worker replicas / shards                  |        1 Worker / 2 shards | Tách công việc theo session/shard; shard không thay thế idempotency hoặc đối soát. |
 
-Ba batch `250 / 500 / 100` thuộc ba công đoạn khác nhau, không phải một tham số batch chung. Thay đổi `WORKER_SHARDS` cần drain queue và cập nhật đồng bộ API/Worker theo runbook.
+Ba batch `250 / 500 / 500` thuộc ba công đoạn khác nhau, không phải một tham số batch chung. Lượt flush attendance truyền một session mỗi lần, sắp xếp record theo `(session_id, user_id)` và ghi nhiều hàng bằng một câu `INSERT ... ON CONFLICT` cho mỗi batch. Các batch và bước finalize vẫn chạy trong transaction riêng; buffer chỉ được dọn sau khi finalize thành công. Thay đổi `WORKER_SHARDS` cần drain queue và cập nhật đồng bộ API/Worker theo runbook.
 
 ### 3.3. Finalization, tính lặp an toàn và phục hồi
 
@@ -108,13 +108,13 @@ Backpressure là cơ chế bảo vệ để tránh tiếp tục nhận tải khi
 | Hạng mục           | Giá trị                                                                                           |
 | -------------------- | --------------------------------------------------------------------------------------------------- |
 | Môi trường        | Docker Desktop trên laptop; perf stack có PostgreSQL/Redis volumes riêng với ứng dụng chính. |
-| Host lúc chạy soak | Docker Desktop báo 12 CPU và khoảng 8.15 GiB RAM.                                                |
+| Host lúc chạy soak | Docker Desktop manifest: 12 CPU, 8,154,976,256 bytes (khoảng 8.15 GB / 7.60 GiB RAM).           |
 | Topology             | 3 API replicas, 1 Worker, Nginx.                                                                    |
 | API / Worker pool    | 2 / 3; tool pool 1; dự phòng quản trị 15.                                                       |
-| Worker               | 2 shards; polling khoảng 250 ms.                                                                   |
+| Worker               | 2 shards; polling attempt queue khoảng 250 ms.                                                                   |
 | Backpressure         | Ngưỡng backlog 2.000.                                                                             |
 | Redis                | Standalone, AOF `everysec`, RDB snapshot, maxmemory 384 MiB, policy `noeviction`.               |
-| PostgreSQL           | PostgreSQL 16; `pg_stat_statements` được bật trong perf stack.                                |
+| PostgreSQL           | PostgreSQL 16; `pg_stat_statements` được bật; lượt nghiệm thu dùng cấu hình mặc định của perf Compose. |
 | Metrics              | Prometheus scrape riêng từng API replica và Worker; Grafana dashboard được provision.         |
 | Soak đã đo        | Warm-up 40 req/s × 20 giây; tiếp theo 100 req/s × 1.800 giây; một repetition.                 |
 
@@ -130,21 +130,24 @@ Giá trị mặc định trong file Linux Compose là giới hạn tài nguyên 
 
 ### 7.1. Soak liên tục trên laptop
 
-Run `20261208T052016398Z-20732` được ghi nhận với 3 API / 1 Worker, pool 2/3, 2 shards, backpressure 2.000 và 10 session fixture. Các artifact gốc nằm trong thư mục `runs/` trên worktree hiện tại và bị Git ignore; chúng có thể được xem tại máy này nhưng không được bảo đảm đi cùng bản clone/repository ở nơi khác.
+Run mới nhất `20261213T032905808Z-15524` dùng 3 API / 1 Worker, pool 2/3, 2 shards, backpressure 2.000, 10 session fixture và volume PostgreSQL/Redis/fixture riêng, sạch. Host Docker Desktop ghi nhận 12 CPU và 8,154,976,256 bytes RAM; load generator chạy trên cùng host. PostgreSQL dùng cấu hình mặc định của perf Compose, không dùng thử nghiệm tuning riêng. Artifact gốc ở `.perf-results/20261213T032905808Z-15524/` (Git ignored).
 
-| Chỉ số / gate                                     |                                                                                                Kết quả |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------: |
-| Warm-up                                             |                                            40 req/s × 20 giây; 800 request gửi/hoàn tất/chấp nhận |
-| Soak                                                |                                    100 req/s × 1.800 giây; 180.001 request gửi/hoàn tất/chấp nhận |
-| HTTP/application failures / 503 / 502 / transport   |                                                                                            0 / 0 / 0 / 0 |
-| Dropped iterations / duplicate / `tooManyClients` |                                                                                                0 / 0 / 0 |
-| k6 P95 / P99                                        |                                                                                    10.592 ms / 25.753 ms |
-| Kiểm tra flush chính thức                        |     Hết timeout 180 giây khi mới finalize 4/10 session; PostgreSQL có 88.540/180.100 attendance rows |
-| Buffer khi timeout chính thức                     |                                                                                                  108.060 |
-| Gate chính thức                                   | **FAIL** — `integrityReconciled=false`, `performancePassed=false`, `laptopSoakPassed=false` |
-| Recheck sau khi Worker drain                        |    10/10 session, 180.100 rows, buffer/queue/pending/duplicate bằng 0; không thay đổi FAIL ban đầu |
+| Chỉ số / gate                                     | Kết quả |
+| --------------------------------------------------- | ---: |
+| Warm-up                                             | 40 req/s × 20 giây; 801 request gửi/hoàn tất/chấp nhận; P95 6.183 ms |
+| Soak                                                | 100 req/s × 1.800 giây; 180.001 request gửi/hoàn tất/chấp nhận; 100.009 req/s |
+| k6 P50 / P90 / P95 / P99                            | 3.871 / 12.021 / 18.217 / 75.594 ms |
+| HTTP/application failures / 503 / transport errors | 0 / 0 / 0 |
+| Dropped iterations / duplicate / `tooManyClients` | 0 / 0 / 0 |
+| Attempt persisted                                   | 180.001 |
+| History / audit / integrity checks                  | 360.002 / 360.002 / 180.001 |
+| Attendance sau flush                                | 180.100 rows: 180.001 present, 99 absent |
+| Session / webhook                                   | 10/10 finalized; 10/10 webhook deliveries |
+| Redis sau flush                                     | Attendance buffer, attempt queue, pending và duplicate đều 0 |
+| Gate lượt soak                                      | **PASS** — `laptopSoakPassed`, `performancePassed`, `integrityReconciled` đều true |
+| Repeatability / tổng hợp Phase 1                    | Chưa đánh giá (1 repetition); `readyForPhase1=false` |
 
-Kết luận chính xác là request path hoàn thành tải với latency và lỗi HTTP như bảng, nhưng lượt soak **không đạt nghiệm thu end-to-end** vì verifier chính thức không thấy flush hoàn tất trong timeout. Recheck muộn cho thấy dữ liệu cuối cùng được đối soát đầy đủ, nhưng không hồi tố kết quả gate. Do chỉ có một repetition, tính ổn định P95 cũng chưa được đánh giá.
+Gate chính thức của lượt này hoàn tất sau flush và đối soát đủ dữ liệu. Đây là kết quả khác với run lịch sử `20261208T052016398Z-20732`, vốn timeout trong flush; kết quả mới không sửa ngược verdict của run cũ. Một lượt thành công chưa chứng minh repeatability, ổn định P95 qua nhiều lần, Linux-native hay mức tải production.
 
 ### 7.2. Tài nguyên trong lượt soak
 
@@ -152,12 +155,12 @@ Các đỉnh dưới đây là số đo container trên laptop, không phải si
 
 | Service                    | Peak CPU |     Peak RAM |
 | -------------------------- | -------: | -----------: |
-| 3 API replicas, tổng hợp |  277.86% |    843.2 MiB |
-| Worker                     |  126.08% |    426.5 MiB |
-| PostgreSQL                 |   79.61% | 1,161.22 MiB |
-| Redis                      |  101.18% |    363.2 MiB |
+| 3 API replicas, tổng hợp | 565.98% | 887.6 MiB |
+| Worker                     | 123.93% | 486.7 MiB |
+| PostgreSQL                 | 138.00% | 619.5 MiB |
+| Redis                      | 129.61% | 175.2 MiB |
 
-Redis sử dụng tối đa 363.2 MiB trên ngưỡng cấu hình 384 MiB, tức headroom trong phép đo này thấp. CPU phần trăm Docker có thể vượt 100% do sử dụng nhiều lõi. Cần theo dõi lại trên Linux-native với giới hạn tài nguyên rõ ràng.
+CPU container được tính theo tổng core và có thể vượt 100%. Các peak lấy từ artifact của run mới, lấy mẫu xấp xỉ 10 giây trong 188 mốc; đây là số đo Docker Desktop khi load generator cùng host, không phải dự báo năng lực máy chủ production hay giới hạn tài nguyên.
 
 ### 7.3. Các mức tải khác đã ghi nhận
 
@@ -196,14 +199,13 @@ Redis Cluster chưa được bật. Một số Lua script thao tác nhiều key 
 
 ## 10. Khoảng trống và điều kiện nghiệm thu tiếp theo
 
-Trước khi kết luận hạ tầng đạt yêu cầu production, cần:
+Lượt soak laptop mới đã đạt các gate của chính profile 100 req/s × 30 phút. Để kết luận về repeatability hoặc production, vẫn cần:
 
-1. Chạy benchmark Linux-native với load generator vật lý riêng và giới hạn CPU/RAM cố định.
-2. Chạy lại continuous soak với verifier timeout phù hợp tốc độ drain; yêu cầu gate chính thức đối soát đủ attendance, attempt/history/audit/integrity và trạng thái Redis sau flush.
-3. Lặp lại các profile để đo repeatability; báo cáo riêng latency API, latency đầu-cuối, throughput chấp nhận, tỷ lệ 503, queue peak và thời gian drain.
-4. Đo headroom Redis ở tải mục tiêu, đặt cảnh báo trước maxmemory và kiểm tra hành vi khi Redis không thể ghi.
-5. Diễn tập Worker restart/backlog recovery, Redis failover nếu dùng Sentinel, PostgreSQL backup/restore và quy trình rollback.
-6. Hoàn tất kiểm chứng staging/thiết bị thật và quản lý secrets, TLS, firewall, giám sát và vận hành trước khi đưa ra kết luận production.
+1. Lặp lại cùng soak tối thiểu ba lần trên cùng cấu hình và cùng loại volume sạch; báo cáo từng repetition, P95 spread, throughput, lỗi, queue peak và thời gian drain. Không chọn riêng lượt tốt nhất.
+2. Chạy benchmark Linux-native với load generator vật lý riêng, giới hạn CPU/RAM cố định và lưu image digest/commit tương ứng.
+3. Đo headroom Redis ở tải mục tiêu, đặt cảnh báo trước maxmemory và kiểm tra hành vi khi Redis không thể ghi.
+4. Diễn tập Worker restart/backlog recovery, Redis failover nếu dùng Sentinel, PostgreSQL backup/restore và quy trình rollback.
+5. Hoàn tất kiểm chứng staging/thiết bị thật và quản lý secrets, TLS, firewall, giám sát và vận hành trước khi đưa ra kết luận production.
 
 ## 11. Mô hình công suất và nguyên tắc mở rộng
 
@@ -308,8 +310,9 @@ Một lượt benchmark chỉ được gọi là **đạt toàn pipeline** khi b
 | Cấu trúc API/Worker/Redis/PostgreSQL và batch | Đã triển khai trong repository; hiệu năng phụ thuộc môi trường và chưa được đảm bảo chỉ từ cấu hình |
 | Backpressure queue `> 2.000`                   | Đã có guard trả 503 và `Retry-After: 5`; cần đo tỷ lệ/độ ổn định khi tải liên tục                      |
 | Pool PostgreSQL 2/3                              | Được chọn theo ma trận sizing local được mô tả; cần tính lại khi scale hoặc đổi DB                        |
-| Laptop soak 100 req/s × 30 phút                | HTTP path không lỗi trong lượt được ghi nhận; gate flush chính thức FAIL do timeout                             |
-| Recheck sau khi drain                            | Đã ghi nhận dữ liệu đầy đủ ở thời điểm kiểm tra sau; không hồi tố gate fail                              |
+| Laptop soak 100 req/s × 30 phút                | Run `20261213T032905808Z-15524`: gate soak PASS; 180.001 attempt, 180.100 attendance, 0 lỗi và 0 backlog sau flush |
+| Repeatability / tổng hợp Phase 1                  | Chưa đánh giá do chỉ một repetition; `readyForPhase1=false`                                                     |
+| Run lịch sử `20261208T052016398Z-20732`          | Gate flush run đó FAIL vì timeout; late recheck sau đó đủ dữ liệu, không hồi tố verdict cũ              |
 | Linux-native với load generator độc lập      | Compose và runbook đã có; chưa có bằng chứng đo/nghiệm thu được dẫn trong tài liệu này                   |
 | Redis Sentinel                                   | Có Compose và hỗ trợ cấu hình; chưa có bằng chứng diễn tập failover/RPO/RTO                                   |
 | SLA hoặc throughput production                  | Chưa xác lập/chưa được chứng nhận                                                                                |
@@ -318,6 +321,6 @@ Một lượt benchmark chỉ được gọi là **đạt toàn pipeline** khi b
 
 ## 13. Kết luận
 
-Hệ thống hiện có mô hình chịu tải theo hướng tách API khỏi xử lý ghi bền vững: Nginx phân phối request đến ba API replicas; API xác minh và cập nhật trạng thái nóng trong Redis; Worker chia attempt theo hai shard, xử lý batch và PostgreSQL lưu dữ liệu bền vững. Attendance buffer được flush riêng theo lịch/reconciler. Pool nhỏ 2/3, batching, backpressure, idempotency, flush sau snapshot và reconciliation là các cơ chế chính để kiểm soát tải và phục hồi.
+Hệ thống hiện có mô hình chịu tải tách API khỏi ghi bền vững: Nginx phân phối request đến ba API replicas; API xác minh và cập nhật trạng thái nóng trong Redis; Worker chia attempt theo hai shard, xử lý batch; PostgreSQL lưu dữ liệu bền vững. Attendance buffer được bulk upsert theo session, tối đa 500 record mỗi câu lệnh, rồi finalize qua transaction. Pool 2/3, batching, backpressure, idempotency và reconciliation là các cơ chế đang được dùng.
 
-Trong lượt laptop soak 100 req/s × 30 phút được ghi nhận, request path có 0 lỗi HTTP và P95 k6 khoảng 10.592 ms, nhưng verifier chính thức timeout trước khi flush xong nên gate tổng thể **FAIL**. Recheck muộn thành công không thay đổi kết quả đó. Kết quả hiện có giúp xác định hướng tối ưu, nhưng chưa đủ cơ sở để tuyên bố đạt SLA, công suất production cố định hoặc nghiệm thu production.
+Run laptop soak mới nhất `20261213T032905808Z-15524` đạt gate 100 req/s × 30 phút: P95 18.217 ms, 0 HTTP/503/transport errors, đủ 180.001 attempt và 180.100 attendance record sau flush, không còn queue/buffer/pending. Tuy nhiên chỉ có một repetition; vì vậy repeatability chưa đánh giá và `readyForPhase1=false`. Chưa có cơ sở để tuyên bố SLA, công suất production cố định, Linux-native readiness hoặc nghiệm thu production.

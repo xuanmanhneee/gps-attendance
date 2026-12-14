@@ -71,20 +71,20 @@ function statusForRecord(record: AttendanceHistoryItem): {
   background: string;
 } {
   if (record.sessionStatus === 'cancelled') {
-    return { label: 'Đã hủy', color: '#69736D', background: '#EEF1EF' };
+    return { label: 'Đã hủy', color: '#5D7063', background: '#EDF4EF' };
   }
   if (record.status === 'absent' && record.sessionStatus !== 'closed') {
-    return { label: 'Chờ điểm danh', color: '#A56A00', background: '#FFF3D8' };
+    return { label: 'Chờ điểm danh', color: '#A56A00', background: '#FFF4DB' };
   }
   switch (record.status) {
     case 'present':
-      return { label: 'Đã điểm danh', color: '#16834B', background: '#E4F5EA' };
+      return { label: 'Đã điểm danh', color: '#176B45', background: '#E9F4ED' };
     case 'late':
-      return { label: 'Đi muộn', color: '#A56A00', background: '#FFF3D8' };
+      return { label: 'Đi muộn', color: '#A56A00', background: '#FFF4DB' };
     case 'absent':
       return { label: 'Vắng', color: '#C2413A', background: '#FDEAE8' };
     case 'excused':
-      return { label: 'Nghỉ phép', color: '#A56A00', background: '#FFF3D8' };
+      return { label: 'Nghỉ phép', color: '#A56A00', background: '#FFF4DB' };
   }
 }
 
@@ -215,7 +215,7 @@ export default function HistoryScreen() {
           onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')}
           style={styles.backButton}
         >
-          <MaterialCommunityIcons name="arrow-left" size={21} color="#26352D" />
+          <MaterialCommunityIcons name="arrow-left" size={21} color="#18382A" />
         </Pressable>
         <View style={styles.headerTitleGroup}>
           <DluLogo size={28} />
@@ -232,7 +232,7 @@ export default function HistoryScreen() {
           style={styles.semesterButton}
         >
           <Text style={styles.semesterButtonText}>{selectedSemesterLabel}</Text>
-          <MaterialCommunityIcons name="chevron-down" size={17} color="#738078" />
+          <MaterialCommunityIcons name="chevron-down" size={17} color="#5D7063" />
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -240,7 +240,7 @@ export default function HistoryScreen() {
           onPress={() => setFilterMenuVisible(true)}
           style={[styles.filterButton, statusFilter !== 'all' && styles.filterButtonActive]}
         >
-          <MaterialCommunityIcons name="filter-outline" size={19} color={statusFilter === 'all' ? '#536158' : COLORS.primary} />
+          <MaterialCommunityIcons name="filter-outline" size={19} color={statusFilter === 'all' ? '#5D7063' : COLORS.primary} />
         </Pressable>
       </View>
 
@@ -294,7 +294,7 @@ export default function HistoryScreen() {
         }
         ListEmptyComponent={
           <View style={styles.emptyState}>
-            <MaterialCommunityIcons name="calendar-blank-outline" size={34} color="#A8B1AB" />
+            <MaterialCommunityIcons name="calendar-blank-outline" size={34} color="#7C8D81" />
             <Text style={styles.emptyTitle}>Chưa có lịch sử điểm danh</Text>
             <Text style={styles.emptyDescription}>
               Không tìm thấy buổi học phù hợp với học kỳ và bộ lọc đã chọn.
@@ -345,7 +345,7 @@ export default function HistoryScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#FFFFFF' },
   loadingScreen: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#FFFFFF' },
-  loadingText: { marginTop: 10, color: '#738078', fontSize: 13 },
+  loadingText: { marginTop: 10, color: '#5D7063', fontSize: 13 },
   header: {
     minHeight: 52,
     paddingHorizontal: 12,
@@ -354,10 +354,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#E8ECE9',
+    borderBottomColor: '#DDE9E0',
   },
   backButton: { width: 36, height: 36, alignItems: 'flex-start', justifyContent: 'center' },
-  headerTitle: { color: '#26352D', fontSize: 16, fontWeight: '800' },
+  headerTitle: { color: '#18382A', fontSize: 16, fontWeight: '800' },
   headerTitleGroup: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   headerSpacer: { width: 36 },
   controlsRow: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 14, paddingVertical: 10 },
@@ -367,7 +367,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     borderRadius: 9,
     borderWidth: 1,
-    borderColor: '#E5EAE7',
+    borderColor: '#DDE9E0',
     backgroundColor: '#FFFFFF',
     flexDirection: 'row',
     alignItems: 'center',
@@ -379,12 +379,12 @@ const styles = StyleSheet.create({
     height: 37,
     borderRadius: 9,
     borderWidth: 1,
-    borderColor: '#E5EAE7',
+    borderColor: '#DDE9E0',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#FFFFFF',
   },
-  filterButtonActive: { borderColor: '#A8D5BA', backgroundColor: '#EFF8F2' },
+  filterButtonActive: { borderColor: '#A8D5BA', backgroundColor: '#E9F4ED' },
   semesterMenu: {
     marginHorizontal: 14,
     marginBottom: 6,
@@ -392,15 +392,15 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E7ECE9',
+    borderColor: '#DDE9E0',
     shadowColor: '#183B2A',
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.08,
     shadowRadius: 8,
     elevation: 3,
   },
-  semesterOption: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E8ECE9' },
-  semesterOptionText: { color: '#4E5B53', fontSize: 12 },
+  semesterOption: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#DDE9E0' },
+  semesterOptionText: { color: '#5D7063', fontSize: 12 },
   semesterOptionSelected: { color: COLORS.primary, fontWeight: '700' },
   errorBanner: { marginHorizontal: 14, marginBottom: 8, padding: 10, borderRadius: 8, backgroundColor: '#FFF1EF', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   errorText: { flex: 1, color: '#A43A34', fontSize: 11 },
@@ -411,18 +411,18 @@ const styles = StyleSheet.create({
   recordRowPressed: { opacity: 0.62 },
   recordDateTime: { width: 76 },
   recordDate: { color: '#34443A', fontSize: 9, fontWeight: '600' },
-  recordTime: { marginTop: 2, color: '#68736D', fontSize: 9 },
-  recordSubject: { flex: 1, color: '#29372F', fontSize: 10, fontWeight: '600' },
+  recordTime: { marginTop: 2, color: '#5D7063', fontSize: 9 },
+  recordSubject: { flex: 1, color: '#18382A', fontSize: 10, fontWeight: '600' },
   statusBadge: { maxWidth: 83, borderRadius: 5, paddingHorizontal: 6, paddingVertical: 4 },
   statusText: { fontSize: 8, fontWeight: '700', textAlign: 'center' },
-  separator: { height: StyleSheet.hairlineWidth, backgroundColor: '#E8ECE9' },
+  separator: { height: StyleSheet.hairlineWidth, backgroundColor: '#DDE9E0' },
   emptyState: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 70 },
   emptyTitle: { marginTop: 12, color: '#34443A', fontSize: 14, fontWeight: '700' },
-  emptyDescription: { marginTop: 6, color: '#7B8580', fontSize: 11, lineHeight: 16, textAlign: 'center' },
+  emptyDescription: { marginTop: 6, color: '#5D7063', fontSize: 11, lineHeight: 16, textAlign: 'center' },
   modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(20, 31, 24, 0.28)' },
   filterSheet: { paddingHorizontal: 18, paddingTop: 10, borderTopLeftRadius: 20, borderTopRightRadius: 20, backgroundColor: '#FFFFFF' },
-  sheetHandle: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', backgroundColor: '#D6DDD8', marginBottom: 14 },
-  sheetTitle: { marginBottom: 8, color: '#26352D', fontSize: 15, fontWeight: '800' },
-  filterOption: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E8ECE9' },
-  filterOptionText: { color: '#4E5B53', fontSize: 12 },
+  sheetHandle: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', backgroundColor: '#DDE9E0', marginBottom: 14 },
+  sheetTitle: { marginBottom: 8, color: '#18382A', fontSize: 15, fontWeight: '800' },
+  filterOption: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#DDE9E0' },
+  filterOptionText: { color: '#5D7063', fontSize: 12 },
 });

@@ -1,8 +1,8 @@
 # BÁO CÁO KIỂM THỬ CHỊU TẢI HỆ THỐNG ĐIỂM DANH GPS
 
-> **Ngày tổng hợp:** 12/12/2026
+> **Ngày tổng hợp:** 13/12/2026
 > **Phạm vi:** Kiểm thử hiệu năng và tính toàn vẹn sau tải của backend check-in, Worker, Redis và PostgreSQL.
-> **Kết luận ngắn:** Có các profile local đạt ở một số mức tải, nhưng benchmark nghiệm thu tổng thể chưa đạt do lượt laptop soak không hoàn tất flush trong timeout; một số profile tải cao không ổn định giữa các lần lặp. Kết quả chưa chứng minh SLA hoặc công suất production.
+> **Kết luận ngắn:** Lượt laptop soak mới nhất đạt gate 100 req/s × 30 phút và đối soát đủ dữ liệu sau flush. Đây mới là một repetition; repeatability chưa đánh giá, `readyForPhase1=false`, và kết quả không chứng nhận SLA hay công suất production.
 
 ## 1. Mục tiêu
 
@@ -12,10 +12,11 @@ Các nguồn chính:
 
 - [Perf README](./server/attendance/perf/README.md) — hướng dẫn stack, kịch bản k6 và tiêu chí baseline.
 - [Báo cáo hạ tầng chịu tải](./Ha_Tang_Chiu_Tai.md) — mô hình kiến trúc, sizing và các kết quả được tổng hợp.
-- Run `20261208T052016398Z-20732` — baseline soak có đầy đủ k6, verifier, Prometheus, PostgreSQL và resource artifacts.
+- Run `20261213T032905808Z-15524` — lượt laptop soak mới nhất; gate soak và kiểm tra integrity sau flush đều PASS.
+- Run `20261208T052016398Z-20732` — run lịch sử có timeout flush; late recheck sau đó đủ dữ liệu nhưng không hồi tố gate cũ.
 - Các run `phase6-*` và `pgpool-*` — profile pilot/target/stress, network, burst và ma trận pool.
 
-Các thư mục `runs/` chứa artifact local bị Git ignore; hiện có thể đọc trong worktree này nhưng không được bảo đảm đi cùng một bản clone khác. Nội dung báo cáo trích số liệu cần thiết và giữ run ID để truy vết.
+Artifact của run mới nằm trong `.perf-results/20261213T032905808Z-15524/`; artifact cũ nằm trong các thư mục `runs/`. Các thư mục này bị Git ignore, có thể đọc trong worktree hiện tại nhưng không được bảo đảm đi cùng một bản clone khác. Nội dung báo cáo trích số liệu cần thiết và giữ run ID để truy vết.
 
 ## 2. Kiến trúc và phương pháp đo
 
@@ -189,26 +190,29 @@ Nếu threshold không được ghi trong run manifest hoặc k6 summary, chỉ 
 
 ### 5.1. Soak laptop: 100 req/s trong 30 phút
 
-Run: `20261208T052016398Z-20732`
-Môi trường: Docker Desktop, host được ghi nhận 12 CPU và khoảng 8.15 GiB RAM. 3 API, 1 Worker, 2 shards; API/Worker pool lần lượt 2/3 trên mỗi Prisma client; 10 session fixture; 100 req/s trong 1.800 giây; một repetition. k6 và stack cùng host.
+Run mới nhất: `20261213T032905808Z-15524`
+
+Môi trường: Docker Desktop, 12 CPU và 8,154,976,256 bytes RAM theo manifest. 3 API, 1 Worker, 2 shards; API/Worker pool lần lượt 2/3; 10 session fixture; 100 req/s trong 1.800 giây; một repetition. k6 và stack cùng host. PostgreSQL dùng cấu hình mặc định của perf Compose; PostgreSQL, Redis và fixture dùng volume riêng, sạch. Manifest ghi revision `a26069685bb576263d094763c30b0964accb08be` và `worktreeDirty=true`; cần giữ lưu ý này khi tái lập hoặc đối chiếu image.
 
 | Chỉ số | Kết quả |
 |---|---:|
-| Warm-up | 40 req/s × 20 giây; 800 sent/completed/accepted |
+| Warm-up | 40 req/s × 20 giây; 801 sent/completed/accepted; P95 6.183 ms |
 | Soak | 180.001 sent, 180.001 completed, 180.001 accepted; khoảng 100.009 req/s |
-| k6 P50 / P95 / P99 | 5.422 / 10.592 / 25.753 ms |
+| k6 P50 / P90 / P95 / P99 | 3.871 / 12.021 / 18.217 / 75.594 ms |
 | HTTP/application errors, 503, 502/transport | 0 |
-| Dropped iterations / duplicates | 0 / 0 |
+| Dropped iterations / duplicates / `tooManyClients` | 0 / 0 / 0 |
 | Attempt persisted | 180.001 |
 | History / audit / integrity | 360.002 / 360.002 / 180.001 |
 | DB fallback reads từ check-in | 0 |
-| Verifier sau timeout chính thức | 4/10 session finalized; 88.540/180.100 attendance rows |
-| Buffer tại verifier chính thức | 108.060 |
-| Verdict chính thức | **FAIL end-to-end** |
+| Attendance sau flush | 180.100 rows: 180.001 present, 99 absent |
+| Session finalized / webhook delivered | 10/10 / 10/10 |
+| Redis sau flush | Buffer, attempt queue, pending và duplicate đều 0 |
+| Gate lượt soak | **PASS** — `laptopSoakPassed=true`, `performancePassed=true`, `integrityReconciled=true` |
+| Repeatability / tổng hợp Phase 1 | Chưa đánh giá (1 repetition); `readyForPhase1=false` |
 
-k6 kết thúc thành công và HTTP path không lỗi. Tuy nhiên verifier sau-flush chính thức hết timeout 180 giây khi chỉ 4/10 session finalized, nên còn thiếu attendance persistence ở thời điểm gate. Đây là lỗi hoàn tất pipeline/flush trong giới hạn timeout, không phải lỗi HTTP hoặc lỗi hạ tầng load generator.
+Đây là lượt hoàn tất end-to-end: verifier sau flush đối soát đủ 180.100 attendance rows cùng attempt/history/audit/integrity, không còn queue/buffer/pending và cả 10 session đã finalize. Không có lỗi HTTP, 503, lỗi transport hay dropped iteration.
 
-Sau đó có một **late recheck**: 10/10 session finalized, đủ 180.100 attendance rows (180.001 present, 99 absent), buffer/queue/pending/duplicate bằng 0, đủ attempts/history/audit/integrity, 10 webhook delivery và 180.100 dòng trong payload. Late recheck chứng minh dữ liệu đã drain đủ tại thời điểm kiểm tra sau; **không thay đổi verdict FAIL** của gate chính thức.
+Run lịch sử `20261208T052016398Z-20732` vẫn giữ verdict FAIL của chính run đó: verifier timeout ở 4/10 session, còn 88.540/180.100 attendance rows; late recheck sau đó cho thấy dữ liệu đã drain đủ nhưng không hồi tố gate. Một lượt exploratory `20261213T024501688Z-14224` khác chạy trên volume đã tích lũy với PostgreSQL tuning thử nghiệm, gặp 1.595 lỗi 503 và verifier kết nối DB lỗi. Vì cấu hình và volume cùng khác, không quy nguyên nhân cho một yếu tố; lượt exploratory này không được dùng làm baseline chính thức. Lượt mới dùng volume sạch và cấu hình PostgreSQL mặc định.
 
 ### 5.2. Profile pilot: 150 req/s × 60 giây
 
@@ -220,7 +224,7 @@ Run: `phase6-pilot-20261207T212235Z`; topology 3 API / 1 Worker. Warm-up 40 req/
 | 2 | 9.001 / 9.001 | 7.21 ms | 0 / 0 | PASS |
 | 3 | 9.000 / 9.000 | 7.59 ms | 0 / 0 | PASS |
 
-Profile internal đạt gate: P95 spread 2.08 ms, dưới ngưỡng tuyệt đối 5 ms; không lỗi, duplicate, backlog hay gián đoạn hạ tầng. Tuy vậy `Ready for Phase 1` của run tổng hợp vẫn là **NO**; không dùng riêng profile pilot làm chứng nhận release.
+Profile internal của run `phase6-pilot-20261207T212235Z` đạt gate: P95 spread 2.08 ms, dưới ngưỡng tuyệt đối 5 ms; không lỗi, duplicate, backlog hay gián đoạn hạ tầng. Tuy vậy, `Ready for Phase 1` của run tổng hợp tháng 12/7 vẫn là **NO**; đây là kết quả lịch sử, không phải verdict của soak mới nhất.
 
 ### 5.3. Profile target: 200 req/s × 300 giây
 
@@ -256,7 +260,7 @@ Run: `phase6-network-soak-20261207T222700Z`; shaping khoảng RTT 100 ms (50 ms 
 | Network RTT ~100 ms | 3 | 200 req/s × 60 giây | 123.78 / 123.18 / 118.45 ms | 0 | PASS: drift 4.50% |
 | Soak | 3 | 200 req/s × 300 giây | 7.31 / 20.77 / 11.79 ms | 0 | FAIL: spread 13.46 ms |
 
-Các repetition của network profile đều đối soát đủ và không có HTTP error; profile network đạt tiêu chí repeatability được cấu hình. Internal và soak không ổn định theo P95, nên run tổng hợp vẫn `Ready for Phase 1 = NO`. Network shaping chỉ áp dụng lên load generator; không thay thế thử nghiệm điện thoại trên Wi-Fi/4G thực tế.
+Các repetition của network profile đều đối soát đủ và không có HTTP error; profile network đạt tiêu chí repeatability được cấu hình. Trong run tổng hợp lịch sử này, internal và soak không ổn định theo P95, nên verdict khi đó vẫn `Ready for Phase 1 = NO`. Network shaping chỉ áp dụng lên load generator; không thay thế thử nghiệm điện thoại trên Wi-Fi/4G thực tế.
 
 ### 5.6. Burst 300 req/s × 30 giây
 
@@ -335,7 +339,14 @@ Quy trình high-level:
 6. Chỉ kết luận PASS khi profile gate, post-flush integrity và repeatability đều đạt; ghi riêng profile không lặp hoặc run bị hạ tầng gián đoạn.
 7. Với nghiệm thu Linux, phát tải từ máy vật lý riêng và lưu metrics từng API replica/Worker; không dùng runner cùng host làm bằng chứng thay thế.
 
-Các artifact run 30 phút chính:
+Artifact của lượt soak mới nhất:
+
+- `.perf-results/20261213T032905808Z-15524/baseline-summary.md`
+- `.perf-results/20261213T032905808Z-15524/gate-check.json`
+- `.perf-results/20261213T032905808Z-15524/laptop-soak-r01/verify-after-flush.json`
+- `.perf-results/20261213T032905808Z-15524/laptop-soak-r01/resource-peaks.json`
+
+Artifact run lịch sử 30 phút `20261208T052016398Z-20732`:
 
 - `runs/20261208T052016398Z-20732/baseline-summary.md`
 - `runs/20261208T052016398Z-20732/baseline-result.json`
@@ -351,7 +362,7 @@ Các đường dẫn trên trỏ đến artifact bị Git ignore, không phải 
 
 ### Hạn chế hiện tại
 
-- Soak 100 req/s × 30 phút chỉ có một repetition và gate post-flush chính thức FAIL.
+- Soak 100 req/s × 30 phút mới có một repetition; lượt đó đạt gate, nhưng chưa đủ để đánh giá repeatability. Gate tổng hợp `readyForPhase1` vẫn false.
 - Một số profile 150/200/250 req/s có lần pass, lần fail hoặc P95 spread vượt giới hạn; không thể đưa ra một throughput production cố định.
 - Bursts 300 req/s bị Backpressure; 1.000+ VU có thể không lỗi HTTP nhưng vẫn có latency client rất cao.
 - Các kết quả chủ yếu là Docker Desktop/local; load generator chia sẻ host với stack.
@@ -360,17 +371,16 @@ Các đường dẫn trên trỏ đến artifact bị Git ignore, không phải 
 
 ### Kế hoạch đề xuất
 
-1. Chọn Linux target có CPU/RAM/SSD và PostgreSQL limits được ghi rõ; đặt k6 trên máy riêng.
-2. Chạy warm-up, sau đó 150 req/s × 60 giây ba lần; 200 req/s × 300 giây ba lần; chỉ tăng tải sau khi 100% integrity đạt.
-3. Chạy soak tối thiểu 30 phút ở mức đã qua target test; tăng timeout verifier theo tốc độ drain nhưng giữ timeout như một gate đo được, không vô hạn.
+1. Lặp lại soak 100 req/s × 30 phút tối thiểu ba lần cùng topology, image, volume policy và giới hạn tài nguyên; lưu P95 từng lượt, throughput, lỗi, queue peak, thời gian drain và kết quả integrity.
+2. Chọn Linux target có CPU/RAM/SSD và PostgreSQL limits được ghi rõ; đặt k6 trên máy riêng.
+3. Chạy warm-up, sau đó 150 req/s × 60 giây ba lần; 200 req/s × 300 giây ba lần; chỉ tăng tải sau khi 100% integrity đạt.
 4. Thực hiện burst 1.000/1.200 VU, mixed outcomes, shared-device race, đọc roster/detail và worker restart; lưu kết quả từng scenario riêng.
 5. Chạy profile network RTT 100 ms và điều kiện packet loss phù hợp; thêm thử nghiệm trên điện thoại thật để kiểm tra Wi-Fi/4G.
 6. Đo Redis maxmemory/headroom, Worker drain rate, PostgreSQL pool wait/locks, query statistics, HTTP P95/P99, server P95/P99 và tài nguyên từng replica.
 7. Diễn tập Redis failover và PostgreSQL backup/restore; đối chiếu dữ liệu trước/sau, ghi RPO/RTO đo được.
-8. Lưu ít nhất ba repetition cho mọi profile cần tuyên bố ổn định; không chọn riêng lượt tốt nhất.
 
 ## 10. Kết luận
 
-Kiểm thử đã chứng minh hệ thống có thể xử lý thành công một số profile local: ví dụ 150 req/s × 60 giây qua ba repetition, pool Small/Medium ở profile 150 req/s, và profile network RTT khoảng 100 ms ở 200 req/s × 60 giây. Các lượt burst lớn cho thấy backpressure hoạt động và trả 503 khi Worker/queue không theo kịp.
+Lượt laptop soak mới nhất `20261213T032905808Z-15524` đã đạt gate của profile 100 req/s × 30 phút: P95 18.217 ms, 0 lỗi HTTP/503/transport, 180.001 attempt được persist, đủ 180.100 attendance rows sau flush và không còn queue/buffer/pending. Các profile local khác vẫn có kết quả không đồng nhất: 200 req/s × 300 giây có một repetition với 1.902 lỗi 503; 250 req/s có P95 repeatability fail; burst 300 req/s không đạt.
 
-Tuy vậy, các kết quả không đồng nhất: 200 req/s × 300 giây có một repetition với 1.902 lỗi 503; 250 req/s có P95 repeatability fail; soak 100 req/s × 30 phút không qua verifier trong timeout 180 giây dù late recheck sau đó đạt đủ dữ liệu; burst 300 req/s không đạt. Do đó verdict hiện tại là **chưa nghiệm thu toàn pipeline, chưa có SLA/công suất production được chứng nhận**. Cần hoàn thành benchmark Linux-native độc lập, kiểm tra integrity sau flush và lặp lại các profile trên cấu hình triển khai mục tiêu trước khi công bố năng lực chịu tải.
+Vì soak mới chỉ có một repetition và chạy trên Docker Desktop với generator cùng host, kết luận phù hợp là **profile soak đã PASS một lượt; repeatability và nghiệm thu production chưa được xác nhận**. `readyForPhase1=false`; chưa có SLA/công suất production được chứng nhận. Cần lặp soak trên cấu hình tương đương, sau đó benchmark Linux-native độc lập và hoàn thành các thử nghiệm failover/thiết bị thật trước khi công bố năng lực chịu tải.

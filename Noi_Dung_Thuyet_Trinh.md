@@ -152,7 +152,7 @@ Nhờ phân tách như vậy, hệ thống vừa biết trạng thái hiện t�
 
 “Trước khi session được chốt, Redis giữ attendance buffer. Khi hết giờ đóng và cửa sổ review, Scheduler đặt cờ flushing và lấy snapshot của buffer.
 
-Worker hoặc job flush ghi từng lô 100 record xuống PostgreSQL. Khi batch cuối thành công, hệ thống ghi finalizedAt và tạo webhook outbox nếu cần. Chỉ sau đó Redis mới dọn buffer và cờ flushing.
+Worker hoặc job flush ghi tối đa 500 record mỗi câu multi-row upsert xuống PostgreSQL, sắp xếp theo khóa session/user. Khi batch cuối thành công, hệ thống ghi finalizedAt và tạo webhook outbox nếu cần. Chỉ sau đó Redis mới dọn buffer và cờ flushing.
 
 Nếu PostgreSQL lỗi, dữ liệu không bị xóa khỏi Redis. Reconciler quét mỗi 60 giây để tìm phiên quá hạn chưa finalize và thử lại.
 
@@ -194,9 +194,9 @@ Các con số này là snapshot của revision đã chạy. Khi release revision
 
 “Các benchmark gồm 150, 175, 200 và 250 request mỗi giây là lượt local Docker Desktop. Một số lượt HTTP có P95 dưới ngưỡng 250 ms, nhưng không phải mọi benchmark đều ổn định.
 
-Laptop soak đã chạy 100 request mỗi giây trong 30 phút. Lượt này có HTTP 0 lỗi và queue drain tốt, nhưng gate chính thức vẫn FAIL vì verifier timeout trước khi flush hoàn tất.
+Laptop soak mới nhất chạy 100 request mỗi giây trong 30 phút. Run `20261213T032905808Z-15524` chấp nhận đủ 180.001 lượt, P95 18,217 ms, không có lỗi HTTP/503/transport hay dropped iteration. Sau flush có đủ 180.100 attendance record, 10/10 session finalized, không còn buffer, queue, pending hay duplicate; gate soak của lượt này PASS.
 
-Recheck sau đó cho thấy đủ 180.100 attendance record và không duplicate. Tuy nhiên recheck muộn không thay gate FAIL ban đầu. Kết luận đúng là phần HTTP/local path hoạt động, còn bài soak end-to-end chưa đạt nghiệm thu.”
+Đây mới là một repetition, vì vậy repeatability chưa được đánh giá và `readyForPhase1=false`. Run lịch sử `20261208T052016398Z-20732` vẫn giữ verdict FAIL do timeout flush tại thời điểm đó. Không được dùng kết quả một lượt mới để khẳng định SLA hoặc production readiness.”
 
 ## Slide 23 — Burst, mạng mô phỏng và phục hồi
 
@@ -387,7 +387,7 @@ stateDiagram-v2
 
 - Có hai đường dữ liệu cần phân biệt. Đường thứ nhất là **attempt**: mỗi lượt gửi được lưu tạm trong Redis, hoàn tất verdict rồi vào hàng đợi để worker ghi lịch sử, bằng chứng và thiết bị xuống PostgreSQL. Đường thứ hai là **trạng thái điểm danh live**: roster và trạng thái `present/absent` được giữ trong attendance buffer để Dashboard đọc nhanh; sau khi hết phiên và cửa sổ xử lý REVIEW, scheduler mới chốt buffer xuống bảng `attendance_records`.
 - Vì vậy, API không đợi các bảng audit/history hoàn tất từng thao tác mới trả verdict. Tuy nhiên Redis chỉ là lớp đệm và điều phối, không phải nguồn dữ liệu cuối; dữ liệu vẫn phải được ghi và đối soát với PostgreSQL.
-- Pipeline attempt chạy theo shard, mỗi batch tối đa `250`; worker quét khoảng mỗi `250 ms`. Roster được đưa vào buffer theo batch `500`; final attendance flush ghi theo batch DB `100`. Đây là ba giai đoạn khác nhau, không phải một batch chung.
+- Pipeline attempt chạy theo shard, mỗi batch tối đa `250`; worker quét khoảng mỗi `250 ms`. Roster được đưa vào buffer theo batch `500`; final attendance flush ghi tối đa `500` record mỗi multi-row SQL upsert. Đây là ba giai đoạn khác nhau, không phải một batch chung.
 - Backpressure chặn sớm khi queue attempt vượt ngưỡng `2.000`: trả HTTP `503` cùng `Retry-After: 5`. Đây là cơ chế bảo vệ khi tốc độ nhận lớn hơn tốc độ xử lý, không phải cam kết worker luôn theo kịp.
 - Khi flush attendance, hệ thống khóa buffer của phiên, lấy snapshot, upsert vào PostgreSQL và chỉ xóa buffer sau khi quá trình lưu/chốt thành công. Job đối soát chạy mỗi `60 giây` để tìm phiên quá hạn chưa finalize và thử lại.
 - Perf stack đang dùng Redis Standalone. Sentinel mới ở mức hỗ trợ/mô phỏng lab, chưa nghiệm thu failover production. Kết quả soak và giới hạn flush được trình bày ở Slide 22.
@@ -403,13 +403,13 @@ stateDiagram-v2
 
 - Worker nền xử lý attempt queue theo shard, tối đa `250` attempt mỗi batch; ghi `attendance_attempts`, lịch sử, integrity và thông tin thiết bị vào PostgreSQL rồi mới xác nhận/xóa item khỏi queue.
 - Scheduler chạy các job đến hạn; reconciler mỗi `60 giây` tìm phiên cần chốt bị bỏ sót hoặc chưa hoàn tất.
-- Khi session chốt: attendance buffer được ghi sang PostgreSQL theo batch `100`; webhook outbox, nếu có, được tạo trong transaction cuối; buffer chỉ được dọn sau khi việc chốt thành công.
+- Khi session chốt: attendance buffer được sắp xếp theo `(session_id, user_id)` và ghi sang PostgreSQL bằng multi-row upsert tối đa `500` record mỗi câu lệnh; webhook outbox, nếu có, được tạo trong transaction cuối; buffer chỉ được dọn sau khi việc chốt thành công.
 
 ### Cấu hình và bảo vệ tải
 
 - Topology: `Nginx → 3 API → Redis → 1 Worker → PostgreSQL`
 - `WORKER_SHARDS=2`; pool API/Worker `2/3` là cấu hình benchmark/pilot, không phải mặc định cho mọi môi trường.
-- Batch: attempt `250` / roster `500` / final flush `100`
+- Batch: attempt `250` / roster `500` / final flush `500`
 - Backpressure: ngưỡng `2000`, cache backlog `500 ms`; vượt ngưỡng trả `503`, `Retry-After: 5`
 - Redis perf: Standalone, AOF `everysec`, `noeviction`
 
@@ -423,7 +423,7 @@ flowchart LR
     API -. "DB reads" .-> DB["PostgreSQL"]
     W -->|Attempt / history / integrity / device| DB
     SCH["Scheduler + reconciler"] -->|Sau close + review window| BUF["Attendance buffer"]
-    BUF -->|Final flush batch 100| DB
+    BUF -->|Final flush multi-row upsert, max 500| DB
     DB -->|Thành công mới xóa buffer| BUF
     W -. metrics .-> P
     R -. "backlog > 2.000" .-> BP["HTTP 503<br/>Retry-After: 5"]
@@ -774,7 +774,7 @@ erDiagram
 
 - Có hai cơ chế nền quanh thời điểm chốt. Attempt worker lưu từng lần gửi theo batch; session flush chốt attendance buffer tổng hợp sau review window. Không nên hiểu attempt queue là nơi duy nhất lưu kết quả điểm danh.
 - Job flush được lập khi tạo phiên vào thời điểm `closeAt + review-resolution window`. Scheduler Redis kiểm tra job đến hạn mỗi `10 giây`, claim bằng lease; chỉ xóa job sau khi handler chạy thành công, lỗi thì retry có backoff. Ngoài ra, reconciler mỗi `60 giây` tìm phiên open/closed quá hạn nhưng chưa finalize, lấy lease để tránh nhiều process chốt cùng lúc.
-- Khi bắt đầu flush, Redis đặt cờ `flushing` và chụp buffer; các thao tác thay đổi attendance trong lúc đó bị chặn để tránh mất cập nhật. PostgreSQL upsert record theo batch `100`; batch cuối đánh dấu session `finalizedAt` và, với phiên tích hợp, tạo webhook outbox trong transaction.
+- Khi bắt đầu flush, Redis đặt cờ `flushing` và chụp buffer; các thao tác thay đổi attendance trong lúc đó bị chặn để tránh mất cập nhật. PostgreSQL upsert nhiều record trong một câu lệnh theo batch tối đa `500`; batch cuối đánh dấu session `finalizedAt` và, với phiên tích hợp, tạo webhook outbox trong transaction.
 - Chỉ sau khi hàm ghi/chốt PostgreSQL thành công, Redis mới xóa attendance buffer và cờ flush. Nếu ghi DB lỗi, buffer còn để job/reconciler thử lại. Upsert theo unique `(sessionId,userId)` và nguồn sự kiện idempotent giúp xử lý lại an toàn.
 - Không gian key Redis gồm:
 
@@ -787,7 +787,7 @@ erDiagram
   - rate-limit
   - OTP/cooldown
 - Device claim mặc định giữ đến effectiveCloseAt cộng retention; cấu hình policy hiện là `60 phút` và nonce TTL `120 giây`.
-- `BEGIN_SESSION_FLUSH_SCRIPT` đặt cờ khóa và snapshot; DB flush batch `100`.
+- `BEGIN_SESSION_FLUSH_SCRIPT` đặt cờ khóa và snapshot; DB flush multi-row upsert tối đa `500` record mỗi batch.
 - `finalizedAt` và webhook outbox (nếu tích hợp) được ghi ở transaction cuối.
 - Chỉ xóa Redis **sau khi PostgreSQL ghi thành công**.
 - Scheduler tick `10 giây`; reconciler quét mỗi `60 giây`, tối đa `50` session/lượt.
@@ -802,7 +802,7 @@ sequenceDiagram
     J->>R: claim job bằng lease
     J->>R: đặt cờ flushing + snapshot
     R-->>J: attendance buffer
-    J->>P: upsert theo batch 100
+    J->>P: multi-row upsert, batch tối đa 500
     J->>P: finalize + webhook outbox trong transaction cuối
     P-->>J: commit thành công
     J->>R: complete flush, xóa buffer/cờ
@@ -916,11 +916,12 @@ xychart-beta
 ### Nội dung cần nói
 
 - Các mốc 150–250 req/s là benchmark lịch sử local, có cấu hình và thời lượng khác nhau.
-- Laptop soak 100 req/s là lần đo continuous 30 phút: phần request đạt P95/P99 rất thấp.
-- Gate chính thức vẫn FAIL vì worker chưa hoàn tất flush trong timeout 180 giây.
-- Recheck sau khi worker drain thấy dữ liệu đầy đủ và không trùng, nhưng không làm thay kết luận gate ban đầu.
-- Vì vậy, báo cáo không được khẳng định PASS toàn hệ thống hay đạt SLA production.
-- Cần chạy lại toàn chuỗi với timeout phù hợp, lưu commit SHA/image digest và kiểm tra 0 lỗi, 0 duplicate, backlog=0, tooManyClients=0.
+- Run mới nhất `20261213T032905808Z-15524` chạy 100 req/s × 30 phút và đạt gate soak sau khi flush/đối soát hoàn tất.
+- Có 180.001 lượt được chấp nhận; P95 18,217 ms; không có lỗi HTTP/503/transport, dropped iteration hay duplicate.
+- Sau flush có 180.100 attendance rows (180.001 present, 99 absent), 10/10 session finalized, đủ attempt/history/audit/integrity và không còn queue/buffer/pending.
+- Đây là một repetition duy nhất: repeatability chưa đánh giá và `readyForPhase1=false`; không khẳng định SLA hay production readiness.
+- Run lịch sử `20261208T052016398Z-20732` đã FAIL gate flush do timeout tại thời điểm đó. Run mới không hồi tố kết quả của run cũ.
+- Bước tiếp theo là lặp lại profile trên môi trường cố định, lưu commit SHA/image digest và so sánh P95, throughput, lỗi, queue drain và integrity.
 - Benchmark Linux-native cần load generator độc lập và máy đích riêng để loại bỏ tranh chấp Docker Desktop/WSL2.
 
 ### Tải cố định lịch sử
@@ -933,12 +934,13 @@ xychart-beta
 ### Laptop soak
 
 - `100 req/s × 1800 giây`
-- P95/P99: `10,592/25,753 ms`
-- 0 503/502/transport/dropped/duplicate
-- Peak tài nguyên: API CPU tổng `277,86%`; Redis `363,2/384 MiB`
-- Gate chính thức: **FAIL** do timeout flush
-- Recheck muộn: 180.100 records, 0 duplicate
-- Recheck không thay gate FAIL
+- Run mới nhất: `20261213T032905808Z-15524`
+- P50/P90/P95/P99: `3,871/12,021/18,217/75,594 ms`
+- 0 HTTP errors/503/transport/dropped/duplicate
+- Peak tài nguyên: API CPU tổng `565,98%`; Redis `175,2 MiB`
+- Gate soak: **PASS**, gồm flush và integrity
+- 180.100 attendance rows; 10/10 session finalized
+- Repeatability: **chưa đánh giá** (một lượt); `readyForPhase1=false`
 - Đây là số đo Docker Desktop; Linux-native với load generator riêng chưa được nghiệm thu
 
 ```mermaid
@@ -1001,14 +1003,14 @@ xychart-beta
 
 - Cấu hình: `3 API / 1 Worker`
 - Pool `2/3`, shards `2`, backpressure `2000`
-- Khuyến nghị laptop: `80–100 req/s`
+- Lượt soak laptop gần nhất: `100 req/s × 30 phút` PASS một lần; chưa đánh giá repeatability
 
 ### Hạn chế
 
 - Chưa có benchmark Linux-native độc lập
 - Chưa nghiệm thu thiết bị thật
 - Chưa nghiệm thu Sentinel failover
-- Soak 30 phút: gate chính thức **FAIL**
+- Soak 30 phút: gate của run mới nhất **PASS một lượt**; repeatability chưa đánh giá
 - Chưa có SMTP staging bằng email/account thật
 - Chưa nghiệm thu BLE phân tầng trên Android/iOS thật
 - Chưa có bằng chứng production-ready về TLS/secret/firewall/RPO/RTO
@@ -1019,7 +1021,7 @@ xychart-beta
 - WebSocket/SSE
 - Cảnh báo sớm chuyên cần
 - Hoàn thiện staging và benchmark hệ thống riêng
-- Hoàn thiện native build BLE, attestation staging và chạy lại soak gate đến PASS
+- Hoàn thiện native build BLE, attestation staging và lặp lại soak để đánh giá repeatability
 - Diễn tập Redis Sentinel, backup/restore và runbook vận hành production
 
 ---
@@ -1169,7 +1171,7 @@ Khi trình bày mỗi chủ đề, nên đi theo bốn bước:
 
 **Repeatability:** Một lần đo không thể xác định độ ổn định giữa các lần chạy. Cùng profile cần chạy lặp, giữ nguyên image, tài nguyên, fixture, pool, replicas và network. Nếu một lần 200 req/s pass nhưng lần khác phát sinh 503, kết luận đúng là chưa ổn định chứ không chọn lượt tốt nhất.
 
-**Cách nhóm diễn giải benchmark:** Kết quả 100 req/s trong 30 phút có HTTP path tốt nhưng gate flush chính thức timeout; late recheck sau đó thành công không đổi verdict gate. Đây là ví dụ vì sao phải đánh giá cả latency, errors, persistence và finalize thay vì chỉ nhìn HTTP P95.
+**Cách nhóm diễn giải benchmark:** Run mới nhất 100 req/s trong 30 phút đã qua gate flush và integrity; một run lịch sử trước đó timeout khi flush. Hai verdict thuộc hai lần chạy khác nhau. Lượt mới chỉ có một repetition nên chưa chứng minh repeatability; cần đánh giá cả latency, errors, persistence và finalize thay vì chỉ nhìn HTTP P95.
 
 ### M. Cách trả lời phản biện: nguyên lý → áp dụng → bằng chứng → giới hạn
 
@@ -1180,7 +1182,7 @@ Khi được hỏi về một thành phần, có thể trả lời theo khuôn:
 > - **Bằng chứng:** Nêu test hoặc artifact cụ thể đã chạy.
 > - **Giới hạn:** Nêu điều chưa kiểm chứng, không biến thiết kế hoặc mục tiêu thành kết quả đã đạt.
 
-Ví dụ với Redis: “Queue giúp hấp thụ burst ngắn; trong hệ thống, Redis nhận attempt để API không phải ghi mọi bảng đồng bộ. Benchmark có kiểm tra backlog, attempt và flush. Tuy vậy Redis không thay PostgreSQL và lượt soak chính thức vẫn timeout khi flush, nên nhóm chưa kết luận toàn pipeline đã đạt.”
+Ví dụ với Redis: “Queue giúp hấp thụ burst ngắn; trong hệ thống, Redis nhận attempt để API không phải ghi mọi bảng đồng bộ. Run laptop soak mới nhất đã đối soát đủ attempt và attendance sau flush, nhưng mới có một repetition. Redis không thay PostgreSQL; kết quả này chưa chứng minh repeatability, HA hay production readiness.”
 
 ---
 

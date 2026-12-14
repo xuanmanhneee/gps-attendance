@@ -16,14 +16,14 @@ type BarItem = {
 };
 
 const CHART_COLORS = [
-  '#2563eb',
-  '#7c3aed',
-  '#e11d48',
-  '#0d9488',
-  '#d97706',
-  '#4f46e5',
-  '#0891b2',
-  '#64748b',
+  '#176b45',
+  '#2f8056',
+  '#4b9468',
+  '#68a77f',
+  '#86b795',
+  '#a2c8ab',
+  '#347553',
+  '#5f8768',
 ] as const;
 
 const formatEventDate = (value: string) =>
@@ -86,14 +86,14 @@ const VerticalBarChart = ({
                 x2={width - right}
                 y1={y}
                 y2={y}
-                stroke="#e2e8f0"
+                stroke="#dce9df"
                 strokeDasharray={fraction === 0 ? undefined : '3 4'}
               />
               <text
                 x={left - 8}
                 y={y + 4}
                 textAnchor="end"
-                fill="#64748b"
+                fill="#586f60"
                 fontSize="10"
               >
                 {value}
@@ -120,13 +120,13 @@ const VerticalBarChart = ({
                 width={barWidth}
                 height={Math.max(barHeight, 1)}
                 rx="5"
-                fill="#2563eb"
+                fill="#24784b"
               />
               <text
                 x={center}
                 y={Math.max(y - 7, 12)}
                 textAnchor="middle"
-                fill="#334155"
+                fill="#2a4635"
                 fontSize="11"
                 fontWeight="600"
               >
@@ -136,7 +136,7 @@ const VerticalBarChart = ({
                 x={center}
                 y={height - bottom + 20}
                 textAnchor="middle"
-                fill="#475569"
+                fill="#405b49"
                 fontSize="10"
               >
                 {label}

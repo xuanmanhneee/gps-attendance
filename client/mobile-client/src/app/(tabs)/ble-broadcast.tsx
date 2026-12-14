@@ -219,7 +219,7 @@ export default function BleBroadcastScreen() {
         <MaterialCommunityIcons
           name="bluetooth"
           size={22}
-          color={bluetoothState === 'PoweredOn' ? '#15803D' : '#B45309'}
+          color={bluetoothState === 'PoweredOn' ? '#176B45' : '#B45309'}
         />
         <View style={styles.statusText}>
           <Text style={styles.statusLabel}>Bluetooth</Text>
@@ -276,7 +276,7 @@ export default function BleBroadcastScreen() {
                 <MaterialCommunityIcons
                   name={selected ? 'radiobox-marked' : 'radiobox-blank'}
                   size={21}
-                  color={selected ? COLORS.primary : '#8A948E'}
+                  color={selected ? COLORS.primary : '#7C8D81'}
                 />
               </Pressable>
             );
@@ -333,7 +333,7 @@ const styles = StyleSheet.create({
     gap: 12,
     padding: 18,
     paddingTop: 32,
-    backgroundColor: '#F6F8F6',
+    backgroundColor: '#F6FAF7',
   },
   header: { gap: 5, marginBottom: 4 },
   title: { color: COLORS.text.primary, fontSize: 22, fontWeight: '800' },
@@ -346,13 +346,13 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E1E7E2',
+    borderColor: '#DDE9E0',
   },
   statusText: { flex: 1, gap: 2 },
-  statusLabel: { color: '#66726B', fontSize: 12 },
+  statusLabel: { color: '#5D7063', fontSize: 12 },
   statusValue: { color: COLORS.text.primary, fontSize: 14, fontWeight: '700' },
   statusDot: { width: 10, height: 10, borderRadius: 5 },
-  statusOn: { backgroundColor: '#16A34A' },
+  statusOn: { backgroundColor: '#24784B' },
   statusOff: { backgroundColor: '#D97706' },
   sectionTitle: { marginTop: 8, color: COLORS.text.primary, fontSize: 15, fontWeight: '800' },
   sessionCard: {
@@ -363,9 +363,9 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E1E7E2',
+    borderColor: '#DDE9E0',
   },
-  sessionSelected: { borderColor: COLORS.primary, backgroundColor: '#F0F7F1' },
+  sessionSelected: { borderColor: COLORS.primary, backgroundColor: '#E9F4ED' },
   sessionInfo: { flex: 1, gap: 4 },
   sessionTitle: { color: COLORS.text.primary, fontSize: 14, fontWeight: '700' },
   sessionRoom: { color: COLORS.text.secondary, fontSize: 12 },

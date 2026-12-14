@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Modal, StyleSheet, Text } from 'react-native';
+import { View, Modal, ScrollView, StyleSheet, Text } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Card } from './ui/card';
 import { Button } from './ui/button';
 import { COLORS } from '../constants/theme';
@@ -42,9 +43,9 @@ export const AttendanceModal = ({
   };
 
   const getStatusIcon = () => {
-    if (isApproved) return '✅';
-    if (isFlagged) return '⚠️';
-    return '❌';
+    if (isApproved) return 'check-decagram-outline';
+    if (isFlagged) return 'alert-decagram-outline';
+    return 'close-octagon-outline';
   };
 
   const getStatusColor = () => {
@@ -60,46 +61,119 @@ export const AttendanceModal = ({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade">
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      onRequestClose={onClose}
+    >
       <View style={styles.overlay}>
         <Card style={styles.modal}>
-          <View style={styles.header}>
-            <Text style={styles.icon}>{getStatusIcon()}</Text>
-            <Text style={[styles.title, { color: getStatusColor() }]}>
-              {getStatusText()}
-            </Text>
-          </View>
-
-          <View style={styles.content}>
-            <View style={styles.scoreContainer}>
-              <Text style={styles.scoreLabel}>Kết quả:</Text>
-              <Text style={[styles.scoreValue, { color: getStatusColor() }]}>
-                {reasons.length === 0
-                  ? 'Hợp lệ'
-                  : reasons.map(getReasonMessage).join(' ')}
+          <ScrollView
+            style={styles.scrollContent}
+            contentContainerStyle={styles.scrollContentContainer}
+            showsVerticalScrollIndicator={false}
+          >
+            <View
+              style={[
+                styles.statusBanner,
+                isFlagged
+                  ? styles.statusBannerReview
+                  : isRejected
+                    ? styles.statusBannerRejected
+                    : styles.statusBannerApproved,
+              ]}
+            >
+              <View style={styles.statusIcon}>
+                <MaterialCommunityIcons
+                  name={getStatusIcon()}
+                  size={32}
+                  color={isFlagged ? '#FFE08A' : '#FFFFFF'}
+                />
+              </View>
+              <Text style={styles.statusEyebrow}>KẾT QUẢ ĐIỂM DANH</Text>
+              <Text style={styles.title}>{getStatusText()}</Text>
+              <Text style={styles.statusCaption}>
+                {isFlagged
+                  ? 'Đã ghi nhận · chờ giảng viên xem xét'
+                  : isApproved
+                    ? 'Lượt điểm danh đã được xác nhận'
+                    : 'Lượt điểm danh chưa được chấp nhận'}
               </Text>
             </View>
 
+            <View style={styles.detailsCard}>
+              <View style={styles.sectionHeading}>
+                <MaterialCommunityIcons
+                  name={isFlagged ? 'alert-circle-outline' : 'text-box-check-outline'}
+                  size={19}
+                  color={isFlagged ? '#FFE08A' : getStatusColor()}
+                />
+                <Text style={styles.sectionTitle}>
+                  {isFlagged ? 'Nội dung cần xem xét' : 'Chi tiết kết quả'}
+                </Text>
+              </View>
+
+              {reasons.length > 0 ? (
+                <View style={styles.reasonList}>
+                  {reasons.map((reason, index) => (
+                    <View key={`${reason}-${index}`} style={styles.reasonRow}>
+                      <MaterialCommunityIcons
+                        name={isFlagged ? 'alert-circle' : 'information-outline'}
+                        size={17}
+                        color={isFlagged ? '#FFE08A' : getStatusColor()}
+                      />
+                      <Text style={styles.reasonText}>
+                        {getReasonMessage(reason)}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ) : (
+                <Text style={styles.reasonText}>
+                  {isApproved
+                    ? 'Không phát hiện vấn đề trong thông tin điểm danh của bạn.'
+                    : isFlagged
+                      ? 'Hệ thống chưa cung cấp thêm chi tiết cho lượt điểm danh này.'
+                      : 'Vui lòng kiểm tra lại điều kiện điểm danh trước khi thử lại.'}
+                </Text>
+              )}
+            </View>
+
             {isFlagged && (
-              <View style={styles.warningBox}>
-                <Text style={styles.warningText}>
-                  ⚠️ Điểm danh của bạn đã được ghi nhận nhưng có những dấu hiệu
-                  bất thường. Vui lòng liên hệ quản trị viên nếu bạn cho rằng
-                  có lỗi.
+              <View style={styles.reviewNote}>
+                <View style={styles.reviewNoteHeading}>
+                  <MaterialCommunityIcons
+                    name="information-outline"
+                    size={18}
+                    color="#FFE08A"
+                  />
+                  <Text style={styles.reviewNoteTitle}>
+                    Lượt điểm danh đã được lưu
+                  </Text>
+                </View>
+                <Text style={styles.reviewNoteText}>
+                  Giảng viên sẽ kiểm tra thông tin và xác nhận kết quả. Bạn không
+                  cần điểm danh lại.
                 </Text>
               </View>
             )}
 
             {isRejected && (
               <View style={styles.errorBox}>
+                <MaterialCommunityIcons
+                  name="alert-circle-outline"
+                  size={18}
+                  color="#FF9B91"
+                />
                 <Text style={styles.errorText}>
                   {reasons.includes('TOO_MANY_ATTEMPTS')
-                    ? '❌ Bạn đã vượt quá số lần thử cho phép. Vui lòng liên hệ giảng viên nếu cần mở lại phiên.'
-                    : '❌ Vui lòng kiểm tra nguyên nhân ở trên, điều chỉnh điều kiện điểm danh và thử lại.'}
+                    ? 'Bạn đã vượt quá số lần thử cho phép. Vui lòng liên hệ giảng viên nếu cần mở lại phiên.'
+                    : 'Vui lòng kiểm tra nguyên nhân ở trên, điều chỉnh điều kiện điểm danh và thử lại.'}
                 </Text>
               </View>
             )}
-          </View>
+          </ScrollView>
 
           <Button
             title="Đóng"
@@ -122,97 +196,133 @@ const styles = StyleSheet.create({
   },
   modal: {
     width: '100%',
-    paddingVertical: 24,
-    gap: 16,
+    maxWidth: 420,
+    maxHeight: '90%',
+    padding: 18,
+    gap: 14,
+    borderRadius: 22,
   },
-  header: {
+  scrollContent: {
+    flexShrink: 1,
+  },
+  scrollContentContainer: {
+    gap: 14,
+  },
+  statusBanner: {
     alignItems: 'center',
-    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 20,
+    borderRadius: 17,
   },
-  icon: {
-    fontSize: 48,
+  statusBannerReview: {
+    backgroundColor: '#105236',
+  },
+  statusBannerApproved: {
+    backgroundColor: '#176B45',
+  },
+  statusBannerRejected: {
+    backgroundColor: '#8E3028',
+  },
+  statusIcon: {
+    width: 58,
+    height: 58,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 29,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    marginBottom: 12,
+  },
+  statusEyebrow: {
+    marginBottom: 5,
+    color: 'rgba(255,255,255,0.78)',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.2,
   },
   title: {
-    fontSize: 18,
-    fontWeight: 'bold',
+    color: '#FFFFFF',
+    fontSize: 19,
+    fontWeight: '800',
+    textAlign: 'center',
   },
-  content: {
-    gap: 12,
-  },
-  scoreContainer: {
-    gap: 8,
-  },
-  scoreLabel: {
-    fontSize: 13,
-    color: COLORS.text.secondary,
+  statusCaption: {
+    marginTop: 6,
+    color: '#FFFFFF',
+    fontSize: 12,
     fontWeight: '500',
+    textAlign: 'center',
   },
-  scoreBar: {
-    height: 8,
-    backgroundColor: COLORS.border,
-    borderRadius: 4,
-    overflow: 'hidden',
-  },
-  scoreProgress: {
-    height: '100%',
-    borderRadius: 4,
-  },
-  scoreValue: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: COLORS.text.primary,
-  },
-  detailsContainer: {
-    gap: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+  detailsCard: {
+    gap: 12,
+    padding: 14,
+    borderRadius: 15,
     backgroundColor: COLORS.background,
-    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
-  detailsTitle: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.text.primary,
-    marginBottom: 4,
-  },
-  detailRow: {
+  sectionHeading: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
-  detailLabel: {
-    fontSize: 12,
-    color: COLORS.text.secondary,
-  },
-  detailValue: {
-    fontSize: 12,
-    fontWeight: '600',
+  sectionTitle: {
     color: COLORS.text.primary,
+    fontSize: 14,
+    fontWeight: '700',
   },
-  warningBox: {
-    backgroundColor: COLORS.warning + '15',
-    borderLeftWidth: 4,
-    borderLeftColor: COLORS.warning,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 6,
+  reasonList: {
+    gap: 10,
   },
-  warningText: {
+  reasonRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 9,
+  },
+  reasonText: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '500',
+    lineHeight: 19,
+  },
+  reviewNote: {
+    gap: 7,
+    padding: 13,
+    borderRadius: 14,
+    backgroundColor: '#1A4931',
+    borderWidth: 1,
+    borderColor: '#2B6544',
+  },
+  reviewNoteHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  reviewNoteTitle: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  reviewNoteText: {
+    color: '#FFFFFF',
     fontSize: 12,
-    color: COLORS.text.primary,
     lineHeight: 18,
   },
   errorBox: {
-    backgroundColor: COLORS.error + '15',
-    borderLeftWidth: 4,
-    borderLeftColor: COLORS.error,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 9,
     paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 6,
+    paddingVertical: 11,
+    borderRadius: 12,
+    backgroundColor: '#4A2523',
+    borderWidth: 1,
+    borderColor: '#7E3933',
   },
   errorText: {
+    flex: 1,
+    color: '#FFFFFF',
     fontSize: 12,
-    color: COLORS.text.primary,
     lineHeight: 18,
   },
 });

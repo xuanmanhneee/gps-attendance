@@ -11,6 +11,8 @@ import {
   IAttendanceRecordRepository,
 } from '../attendance-record.repository';
 
+const ATTENDANCE_RECORD_BATCH_SIZE = 500;
+
 @Injectable()
 export class PrismaAttendanceRecordRepository
   implements IAttendanceRecordRepository
@@ -75,42 +77,18 @@ export class PrismaAttendanceRecordRepository
   async upsertRecords(
     records: Omit<AttendanceRecord, 'updatedAt'>[],
   ): Promise<void> {
-    const batchSize = 100;
-    for (let start = 0; start < records.length; start += batchSize) {
-      const batch = records.slice(start, start + batchSize);
-      await this.prisma.$transaction(
-        batch.map((record) =>
-          this.prisma.attendanceRecord.upsert({
-            where: {
-              sessionId_userId: {
-                sessionId: record.sessionId,
-                userId: record.userId,
-              },
-            },
-            update: {
-              status: record.status,
-              deviceId: record.deviceId,
-              checkedInAt: record.checkedInAt,
-              latitude: record.latitude,
-              longitude: record.longitude,
-              accuracy: record.accuracy,
-              distanceMeters: record.distanceMeters,
-              updatedBy: record.updateBy,
-            },
-            create: {
-              sessionId: record.sessionId,
-              userId: record.userId,
-              status: record.status,
-              deviceId: record.deviceId,
-              checkedInAt: record.checkedInAt,
-              latitude: record.latitude,
-              longitude: record.longitude,
-              accuracy: record.accuracy,
-              distanceMeters: record.distanceMeters,
-              updatedBy: record.updateBy,
-            },
-          }),
-        ),
+    const sortedRecords = this.sortAndDeduplicateRecords(records);
+    for (
+      let start = 0;
+      start < sortedRecords.length;
+      start += ATTENDANCE_RECORD_BATCH_SIZE
+    ) {
+      const batch = sortedRecords.slice(
+        start,
+        start + ATTENDANCE_RECORD_BATCH_SIZE,
+      );
+      await this.prisma.$transaction((transaction) =>
+        this.upsertRecordBatch(transaction, batch),
       );
     }
   }
@@ -119,47 +97,19 @@ export class PrismaAttendanceRecordRepository
     sessionId: number,
     records: Omit<AttendanceRecord, 'updatedAt'>[],
   ): Promise<void> {
-    const batchSize = 100;
-    const batchCount = Math.max(1, Math.ceil(records.length / batchSize));
+    const sortedRecords = this.sortAndDeduplicateRecords(records);
+    const batchCount = Math.max(
+      1,
+      Math.ceil(sortedRecords.length / ATTENDANCE_RECORD_BATCH_SIZE),
+    );
 
     for (let batchIndex = 0; batchIndex < batchCount; batchIndex += 1) {
-      const batch = records.slice(
-        batchIndex * batchSize,
-        (batchIndex + 1) * batchSize,
+      const batch = sortedRecords.slice(
+        batchIndex * ATTENDANCE_RECORD_BATCH_SIZE,
+        (batchIndex + 1) * ATTENDANCE_RECORD_BATCH_SIZE,
       );
       await this.prisma.$transaction(async (transaction) => {
-        for (const record of batch) {
-          await transaction.attendanceRecord.upsert({
-            where: {
-              sessionId_userId: {
-                sessionId: record.sessionId,
-                userId: record.userId,
-              },
-            },
-            update: {
-              status: record.status,
-              deviceId: record.deviceId,
-              checkedInAt: record.checkedInAt,
-              latitude: record.latitude,
-              longitude: record.longitude,
-              accuracy: record.accuracy,
-              distanceMeters: record.distanceMeters,
-              updatedBy: record.updateBy,
-            },
-            create: {
-              sessionId: record.sessionId,
-              userId: record.userId,
-              status: record.status,
-              deviceId: record.deviceId,
-              checkedInAt: record.checkedInAt,
-              latitude: record.latitude,
-              longitude: record.longitude,
-              accuracy: record.accuracy,
-              distanceMeters: record.distanceMeters,
-              updatedBy: record.updateBy,
-            },
-          });
-        }
+        await this.upsertRecordBatch(transaction, batch);
 
         if (batchIndex !== batchCount - 1) return;
 
@@ -224,6 +174,72 @@ export class PrismaAttendanceRecordRepository
         });
       });
     }
+  }
+
+  private async upsertRecordBatch(
+    transaction: Prisma.TransactionClient,
+    records: Omit<AttendanceRecord, 'updatedAt'>[],
+  ): Promise<void> {
+    if (records.length === 0) return;
+
+    const values = records.map(
+      (record) => Prisma.sql`(
+        ${record.sessionId},
+        ${record.userId},
+        ${record.status}::"AttendanceStatus",
+        ${record.deviceId},
+        ${record.checkedInAt},
+        ${record.latitude},
+        ${record.longitude},
+        ${record.accuracy},
+        ${record.distanceMeters},
+        ${record.updateBy},
+        CURRENT_TIMESTAMP,
+        CURRENT_TIMESTAMP
+      )`,
+    );
+
+    await transaction.$executeRaw(Prisma.sql`
+      INSERT INTO "attendance_records" (
+        "session_id",
+        "user_id",
+        "status",
+        "device_id",
+        "checked_in_at",
+        "latitude",
+        "longitude",
+        "accuracy",
+        "distance_meters",
+        "updated_by",
+        "created_at",
+        "updated_at"
+      )
+      VALUES ${Prisma.join(values)}
+      ON CONFLICT ("session_id", "user_id") DO UPDATE SET
+        "status" = EXCLUDED."status",
+        "device_id" = EXCLUDED."device_id",
+        "checked_in_at" = EXCLUDED."checked_in_at",
+        "latitude" = EXCLUDED."latitude",
+        "longitude" = EXCLUDED."longitude",
+        "accuracy" = EXCLUDED."accuracy",
+        "distance_meters" = EXCLUDED."distance_meters",
+        "updated_by" = EXCLUDED."updated_by",
+        "updated_at" = CURRENT_TIMESTAMP
+    `);
+  }
+
+  private sortAndDeduplicateRecords(
+    records: Omit<AttendanceRecord, 'updatedAt'>[],
+  ): Omit<AttendanceRecord, 'updatedAt'>[] {
+    const uniqueRecords = new Map<string, Omit<AttendanceRecord, 'updatedAt'>>();
+    for (const record of records) {
+      uniqueRecords.set(`${record.sessionId}:${record.userId}`, record);
+    }
+
+    return [...uniqueRecords.values()].sort(
+      (left, right) =>
+        left.sessionId - right.sessionId || left.userId - right.userId,
+    );
   }
 
   async overridePersistedStatus(

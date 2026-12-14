@@ -83,8 +83,8 @@ describe('PrismaAttendanceRecordRepository.findDetailedHistoryByUser', () => {
         },
       ];
       const transaction = {
+        $executeRaw: jest.fn().mockResolvedValue(1),
         attendanceRecord: {
-          upsert: jest.fn().mockResolvedValue(undefined),
           findMany: jest.fn().mockResolvedValue(finalizedRecords),
         },
         attendanceSession: {
@@ -123,6 +123,7 @@ describe('PrismaAttendanceRecordRepository.findDetailedHistoryByUser', () => {
         },
       ]);
 
+      expect(transaction.$executeRaw).toHaveBeenCalledTimes(1);
       expect(transaction.webhookDelivery.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
@@ -141,6 +142,58 @@ describe('PrismaAttendanceRecordRepository.findDetailedHistoryByUser', () => {
           }),
         }),
       );
+    });
+
+    it('writes sorted rows in bounded multi-row upsert batches', async () => {
+      const transaction = {
+        $executeRaw: jest.fn().mockResolvedValue(500),
+        attendanceRecord: {
+          findMany: jest.fn(),
+        },
+        attendanceSession: {
+          findUnique: jest.fn().mockResolvedValue({
+            status: 'closed',
+            finalizedAt: null,
+            externalId: null,
+            integrationClientId: null,
+          }),
+          update: jest.fn().mockResolvedValue(undefined),
+        },
+        webhookDelivery: {
+          create: jest.fn(),
+        },
+      };
+      const prisma = {
+        $transaction: jest.fn(
+          async (callback: (tx: typeof transaction) => Promise<void>) =>
+            callback(transaction),
+        ),
+      };
+      const repository = new PrismaAttendanceRecordRepository(prisma as any);
+      const records = Array.from({ length: 501 }, (_, index) => ({
+        sessionId: 3,
+        userId: 501 - index,
+        status: 'absent' as const,
+        deviceId: null,
+        checkedInAt: null,
+        latitude: null,
+        longitude: null,
+        accuracy: null,
+        distanceMeters: null,
+        updateBy: null,
+      }));
+
+      await repository.upsertRecordsAndFinalize(3, records);
+
+      expect(transaction.$executeRaw).toHaveBeenCalledTimes(2);
+      const firstBatch = transaction.$executeRaw.mock.calls[0][0];
+      const secondBatch = transaction.$executeRaw.mock.calls[1][0];
+      expect(firstBatch.values).toHaveLength(500 * 10);
+      expect(firstBatch.values.slice(0, 2)).toEqual([3, 1]);
+      expect(firstBatch.values.slice(-10, -8)).toEqual([3, 500]);
+      expect(secondBatch.values).toHaveLength(10);
+      expect(secondBatch.values.slice(0, 2)).toEqual([3, 501]);
+      expect(transaction.attendanceSession.update).toHaveBeenCalledTimes(1);
     });
   });
 

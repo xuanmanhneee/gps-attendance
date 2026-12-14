@@ -64,8 +64,8 @@ function mapHistoryEvent(event: AttendanceHistoryEventDto): AppNotification {
       message: `Bạn đã được phân vào lớp ${event.sessionTitle}.`,
       createdAt: event.createdAt,
       icon: 'lock-outline',
-      color: '#2778D4',
-      backgroundColor: '#EAF3FF',
+      color: '#24784B',
+      backgroundColor: '#E9F4ED',
     };
   }
 
@@ -81,8 +81,8 @@ function mapHistoryEvent(event: AttendanceHistoryEventDto): AppNotification {
         : `Lượt điểm danh môn ${event.sessionTitle} không được chấp thuận.${event.note ? ` ${event.note}` : ''}`,
       createdAt: event.createdAt,
       icon: approved ? 'check-decagram' : 'close-circle',
-      color: approved ? '#16834B' : '#C2413A',
-      backgroundColor: approved ? '#E7F6EC' : '#FDEAE8',
+      color: approved ? '#176B45' : '#C2413A',
+      backgroundColor: approved ? '#E9F4ED' : '#FDEAE8',
     };
   }
 
@@ -101,8 +101,8 @@ function mapHistoryEvent(event: AttendanceHistoryEventDto): AppNotification {
           : `Vui lòng kiểm tra lại lượt điểm danh môn ${event.sessionTitle}.`,
       createdAt: event.createdAt,
       icon: approved ? 'check-decagram' : review ? 'clipboard-clock-outline' : 'alert-circle-outline',
-      color: approved ? '#16834B' : review ? '#A56A00' : '#C2413A',
-      backgroundColor: approved ? '#E7F6EC' : review ? '#FFF3D8' : '#FDEAE8',
+      color: approved ? '#176B45' : review ? '#A56A00' : '#C2413A',
+      backgroundColor: approved ? '#E9F4ED' : review ? '#FFF4DB' : '#FDEAE8',
     };
   }
 
@@ -116,8 +116,8 @@ function mapHistoryEvent(event: AttendanceHistoryEventDto): AppNotification {
       : `Thông tin điểm danh môn ${event.sessionTitle} đã được cập nhật.`,
     createdAt: event.createdAt,
     icon: 'bell-check-outline',
-    color: '#16834B',
-    backgroundColor: '#E7F6EC',
+    color: '#176B45',
+    backgroundColor: '#E9F4ED',
   };
 }
 
@@ -133,8 +133,8 @@ function mapSessionReminder(session: MyAttendanceSessionResponse): AppNotificati
       : `Đừng quên điểm danh môn ${session.title} lúc ${new Date(session.openAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false })}.`,
     createdAt: isOpen ? new Date().toISOString() : session.openAt,
     icon: isOpen ? 'door-open' : 'alarm',
-    color: isOpen ? '#16834B' : '#D97706',
-    backgroundColor: isOpen ? '#E7F6EC' : '#FFF3E2',
+    color: isOpen ? '#176B45' : '#D97706',
+    backgroundColor: isOpen ? '#E9F4ED' : '#FFF3E2',
   };
 }
 
@@ -260,14 +260,14 @@ export default function NotificationsScreen() {
     <View style={styles.screen}>
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 10) }]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Quay lại" onPress={() => router.back()} style={styles.backButton}>
-          <MaterialCommunityIcons name="arrow-left" size={21} color="#26352D" />
+          <MaterialCommunityIcons name="arrow-left" size={21} color="#18382A" />
         </Pressable>
         <View style={styles.headerTitleGroup}>
           <DluLogo size={28} />
           <Text style={styles.headerTitle}>Thông báo</Text>
         </View>
         <View style={styles.bellBadge}>
-          <MaterialCommunityIcons name="bell-outline" size={20} color="#26352D" />
+          <MaterialCommunityIcons name="bell-outline" size={20} color="#18382A" />
           {unreadCount > 0 && (
             <View style={styles.badge}>
               <Text style={styles.badgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
@@ -339,7 +339,7 @@ export default function NotificationsScreen() {
         ItemSeparatorComponent={() => <View style={styles.separator} />}
         ListEmptyComponent={
           <View style={styles.emptyState}>
-            <MaterialCommunityIcons name="bell-check-outline" size={36} color="#A8B1AB" />
+            <MaterialCommunityIcons name="bell-check-outline" size={36} color="#7C8D81" />
             <Text style={styles.emptyTitle}>{filter === 'unread' ? 'Bạn đã đọc hết thông báo' : 'Chưa có thông báo'}</Text>
             <Text style={styles.emptyMessage}>Thông báo mới về các phiên và kết quả điểm danh sẽ hiển thị tại đây.</Text>
           </View>
@@ -352,7 +352,7 @@ export default function NotificationsScreen() {
         disabled={unreadCount === 0}
         style={({ pressed }) => [styles.markAllButton, unreadCount === 0 && styles.markAllDisabled, pressed && unreadCount > 0 && styles.rowPressed, { marginBottom: Math.max(insets.bottom, 8) }]}
       >
-        <MaterialCommunityIcons name="check-all" size={17} color={unreadCount === 0 ? '#9AA39D' : COLORS.primary} />
+        <MaterialCommunityIcons name="check-all" size={17} color={unreadCount === 0 ? '#7C8D81' : COLORS.primary} />
         <Text style={[styles.markAllText, unreadCount === 0 && styles.markAllTextDisabled]}>Đánh dấu tất cả đã đọc</Text>
       </Pressable>
     </View>
@@ -362,40 +362,40 @@ export default function NotificationsScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#FFFFFF' },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
-  loadingText: { marginTop: 10, color: '#738078', fontSize: 12 },
-  header: { minHeight: 48, paddingHorizontal: 13, paddingBottom: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E8ECE9' },
+  loadingText: { marginTop: 10, color: '#5D7063', fontSize: 12 },
+  header: { minHeight: 48, paddingHorizontal: 13, paddingBottom: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#DDE9E0' },
   backButton: { width: 34, height: 34, justifyContent: 'center' },
-  headerTitle: { color: '#26352D', fontSize: 16, fontWeight: '800' },
+  headerTitle: { color: '#18382A', fontSize: 16, fontWeight: '800' },
   headerTitleGroup: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   bellBadge: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', position: 'relative' },
   badge: { position: 'absolute', top: 0, right: 0, minWidth: 15, height: 15, paddingHorizontal: 3, borderRadius: 8, backgroundColor: '#E5484D', alignItems: 'center', justifyContent: 'center' },
   badgeText: { color: '#FFFFFF', fontSize: 8, fontWeight: '800' },
   filterTabs: { paddingHorizontal: 12, paddingVertical: 9, flexDirection: 'row', gap: 7 },
-  filterTab: { flex: 1, height: 32, borderRadius: 8, borderWidth: 1, borderColor: '#E6EBE8', alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
+  filterTab: { flex: 1, height: 32, borderRadius: 8, borderWidth: 1, borderColor: '#DDE9E0', alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
   filterTabActive: { borderColor: COLORS.primary, backgroundColor: COLORS.primary },
   filterTabText: { color: '#59665E', fontSize: 9, fontWeight: '700' },
   filterTabTextActive: { color: '#FFFFFF' },
   listContent: { flexGrow: 1, paddingHorizontal: 12 },
   emptyList: { justifyContent: 'center' },
   notificationRow: { minHeight: 66, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 9 },
-  notificationUnread: { backgroundColor: '#FCFDFC' },
+  notificationUnread: { backgroundColor: '#F6FAF7' },
   rowPressed: { opacity: 0.64 },
   notificationIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   notificationCopy: { flex: 1, gap: 3 },
-  notificationTitle: { color: '#29372F', fontSize: 10, fontWeight: '800' },
-  notificationMessage: { color: '#69736D', fontSize: 9, lineHeight: 13 },
+  notificationTitle: { color: '#18382A', fontSize: 10, fontWeight: '800' },
+  notificationMessage: { color: '#5D7063', fontSize: 9, lineHeight: 13 },
   notificationMeta: { width: 48, alignSelf: 'stretch', alignItems: 'flex-end', justifyContent: 'space-between', paddingVertical: 3 },
-  notificationTime: { color: '#738078', fontSize: 8 },
+  notificationTime: { color: '#5D7063', fontSize: 8 },
   unreadDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.primary },
-  separator: { height: StyleSheet.hairlineWidth, backgroundColor: '#E9EEEB' },
+  separator: { height: StyleSheet.hairlineWidth, backgroundColor: '#DDE9E0' },
   errorBanner: { marginHorizontal: 12, marginBottom: 7, padding: 9, borderRadius: 8, backgroundColor: '#FFF1EF', flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
   errorText: { flex: 1, color: '#A43A34', fontSize: 10 },
   retryText: { color: COLORS.primary, fontSize: 10, fontWeight: '700' },
   emptyState: { alignItems: 'center', paddingHorizontal: 24, paddingVertical: 48 },
   emptyTitle: { marginTop: 12, color: '#34443A', fontSize: 13, fontWeight: '700' },
-  emptyMessage: { marginTop: 5, color: '#7B8580', fontSize: 10, lineHeight: 15, textAlign: 'center' },
+  emptyMessage: { marginTop: 5, color: '#5D7063', fontSize: 10, lineHeight: 15, textAlign: 'center' },
   markAllButton: { minHeight: 42, marginHorizontal: 12, marginTop: 5, borderRadius: 9, borderWidth: 1, borderColor: '#A8D5BA', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: '#FFFFFF' },
-  markAllDisabled: { borderColor: '#E5EAE7', backgroundColor: '#F8FAF9' },
+  markAllDisabled: { borderColor: '#DDE9E0', backgroundColor: '#F6FAF7' },
   markAllText: { color: COLORS.primary, fontSize: 10, fontWeight: '800' },
-  markAllTextDisabled: { color: '#9AA39D' },
+  markAllTextDisabled: { color: '#7C8D81' },
 });

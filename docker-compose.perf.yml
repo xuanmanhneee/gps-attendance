@@ -333,7 +333,10 @@ services:
 
 volumes:
   perf_postgres:
+    name: '${PERF_POSTGRES_VOLUME_NAME:-gps-attendance-perf_perf_postgres}'
   perf_redis:
+    name: '${PERF_REDIS_VOLUME_NAME:-gps-attendance-perf_perf_redis}'
   perf_data:
+    name: '${PERF_DATA_VOLUME_NAME:-gps-attendance-perf_perf_data}'
   perf_prometheus:
   perf_grafana:
