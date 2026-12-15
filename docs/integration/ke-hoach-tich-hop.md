@@ -19,7 +19,7 @@
 Hai ứng dụng nằm cùng monorepo nhưng chỉ giao tiếp qua HTTP:
 
 ```text
-demo/lms hoặc connector      server/attendance
+demo/lms hoặc connector      server
 adapter + REST client   -----> /v1/integration (port trung tính)
 ```
 
@@ -79,7 +79,7 @@ Quy tắc tạo session:
 ## 5. Tổ chức code
 
 ```text
-server/attendance/src/integration/
+server/src/integration/
   dto/
   infra/prisma/
   integration-api-key.guard.ts

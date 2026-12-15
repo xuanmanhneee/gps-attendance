@@ -375,6 +375,6 @@ AttendanceSession.courseSectionId     không gửi sang Attendance
 
 - LMS vẫn chạy khi Attendance server tắt.
 - Mock gateway vẫn là dependency được inject trong `main.ts`.
-- Không xuất hiện import từ `server/attendance` trong `demo/lms`.
+- Không xuất hiện import từ `server` trong `demo/lms`.
 - Payload integration không chứa ID SQLite nội bộ.
 - `deno task check`, `deno task test` và LMS web production build đều đạt.

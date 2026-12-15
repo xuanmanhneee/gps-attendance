@@ -11,7 +11,7 @@
 
 ### P00-02 — Kiểm kê API và phân quyền (P0, 1–2 ngày)
 
-- **Làm:** liệt kê method/path/DTO/response/guard/role/kiểm tra owner cho mọi controller trong `server/attendance/src`; đối chiếu các call ở dashboard/mobile. Ghi các route không có guard và route có JWT nhưng phạm vi đọc quá rộng. Chỉ ra route cũ/không dùng và việc `/v0` không nhất quán với `/units`, `/tags`.
+- **Làm:** liệt kê method/path/DTO/response/guard/role/kiểm tra owner cho mọi controller trong `server/src`; đối chiếu các call ở dashboard/mobile. Ghi các route không có guard và route có JWT nhưng phạm vi đọc quá rộng. Chỉ ra route cũ/không dùng và việc `/v0` không nhất quán với `/units`, `/tags`.
 - **Nghiệm thu:** ma trận được review, mỗi route có quyết định public hay role/owner cụ thể; có danh sách lỗi cần sửa ở P01-01/P01-02.
 
 ### P00-03 — Chốt trạng thái và quy tắc điểm danh (P0, 1–2 ngày)

@@ -47,7 +47,7 @@ services:
   attendance:
     build:
       context: .
-      dockerfile: server/attendance/Dockerfile
+      dockerfile: server/Dockerfile
     image: gps-attendance-api:local
     ports:
       - "${ATTENDANCE_PORT:-38000}:3000"

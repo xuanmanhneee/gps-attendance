@@ -22,7 +22,7 @@
     "noFallthroughCasesInSwitch": false,
     "types": ["node", "jest"],
     "paths": {
-      "@gps-attendance/shared": ["../../packages/shared/dist"],
+      "@gps-attendance/shared": ["../packages/shared/dist"],
       "#account/*": ["./src/account/*"],
       "#check-in/*": ["./src/check-in/*"],
       "#records/*": ["./src/records/*"],
@@ -41,5 +41,5 @@
     }
   },
   "include": ["src/**/*.ts"],
-  "references": [{ "path": "../../packages/shared" }]
+  "references": [{ "path": "../packages/shared" }]
 }

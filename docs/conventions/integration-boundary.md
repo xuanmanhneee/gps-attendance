@@ -13,7 +13,7 @@ Adapter chịu trách nhiệm:
 - Giữ API key phía server; không chuyển token nguồn vào Attendance.
 
 Không thêm `Course`, `Class`, `Lecturer`, `Student`, tên nhà cung cấp hoặc DTO
-của hệ thống nguồn vào `server/attendance`. Nếu không kiểm soát mã nguồn hệ
+của hệ thống nguồn vào `server`. Nếu không kiểm soát mã nguồn hệ
 thống ngoài, adapter phải là service độc lập; không chuyển phép ánh xạ vào
 Attendance.
 

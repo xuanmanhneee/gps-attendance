@@ -17,7 +17,7 @@ pnpm workspace monorepo:
 
 | Package | Đường dẫn | Công nghệ |
 |---|---|---|
-| Backend | `server/attendance` | NestJS 11, Prisma 7 (PostgreSQL, adapter-pg, moduleFormat cjs), Redis (ioredis), Swagger tại `/api-docs` |
+| Backend | `server` | NestJS 11, Prisma 7 (PostgreSQL, adapter-pg, moduleFormat cjs), Redis (ioredis), Swagger tại `/api-docs` |
 | Admin | `client/admin-dashboard` | React 19, Vite, Tailwind 4, react-router 7, react-hook-form, Leaflet, i18n tự viết (vi/en) |
 | Mobile | `client/mobile-client` | Expo SDK 54, expo-router, React Native 0.81 |
 | Shared | `packages/shared` | TS thuần: type, error code, `FetchHttpClient`. Server dùng bản build `dist/`, admin/mobile đọc thẳng `.ts` |
@@ -26,7 +26,7 @@ Role (đúng 3): `admin`, `organizer`, `participant`. (Docs cũ còn ghi `studen
 
 Seed account (username = password): `admin01`, `organizer01-03`, `participant01-10`.
 
-## 2. Backend — `server/attendance/src`
+## 2. Backend — `server/src`
 
 ### Quy ước kiến trúc
 - Mỗi domain: `module / controller / service / model / repository (interface) / repository.token / infra/{prisma,in-memory,redis}`.
@@ -148,10 +148,10 @@ Migration tới `20261024010000_add_refresh_sessions`.
 ```bash
 pnpm install && pnpm build:shared
 docker compose up -d                  # Postgres + Redis
-cd server/attendance && cp .env.example .env
+cp server/.env.example server/.env
 pnpm --filter @gps-attendance/attendance prisma migrate dev
 pnpm --filter @gps-attendance/attendance prisma db seed
-pnpm dev:server    # :3000
+pnpm dev:attendance    # :3000
 pnpm dev:admin     # :5173
 pnpm dev:mobile    # Expo Go, cần thiết bị thật cho GPS
 ```
