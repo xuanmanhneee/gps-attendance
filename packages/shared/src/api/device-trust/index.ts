@@ -31,6 +31,7 @@ export type MyDevice = Pick<
 >;
 
 export interface DeviceRegistrationResponse {
+  sharedWarning?: boolean;
   id: number;
   fingerprint: string;
   trustStatus: DeviceTrustStatus;

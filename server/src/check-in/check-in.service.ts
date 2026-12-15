@@ -23,6 +23,7 @@ import { RecordsService } from '../records/records.service';
 import { UsersService } from '../users/users.service';
 import { LOGGER_FACTORY } from '../common/logging/logger.token';
 import { track } from '../audit-log/request-activity';
+import { RiskService } from '../risk/risk.service';
 import type { ILoggerFactory } from '../common/logging/logger.factory';
 import type { ILogger } from '../common/logging/logger.interface';
 import { CheckInRequestDto } from './attendance-check-in.dto';
@@ -46,6 +47,7 @@ export class CheckInService {
     @Inject(LOGGER_FACTORY) loggerFactory: ILoggerFactory,
     private readonly signals: CheckInSignalsService,
     private readonly devices: DeviceTrustService,
+    private readonly risk: RiskService,
   ) {
     this.logger = loggerFactory.create(CheckInService.name);
   }
@@ -137,7 +139,7 @@ export class CheckInService {
       return { status: 'REJECTED', reasons: [collected.reason] };
     }
 
-    const validation = this.checkInValidationService.validate({
+    let validation = this.checkInValidationService.validate({
       session,
       userId,
       checkedInAt,
@@ -147,6 +149,13 @@ export class CheckInService {
     });
     if (validation.status === 'REJECTED') {
       return { status: 'REJECTED', reasons: validation.reasons };
+    }
+
+    if ((await this.risk.score(userId)) >= 40) {
+      validation = {
+        status: 'REVIEW',
+        reasons: ['RISK_REVIEW', ...(validation.status === 'REVIEW' ? validation.reasons : [])],
+      };
     }
 
     // Ghi nhận thiết bị cho cả VALID lẫn REVIEW. Lỗi Redis ở đây không được làm

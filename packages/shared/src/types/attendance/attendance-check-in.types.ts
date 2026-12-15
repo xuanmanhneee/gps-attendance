@@ -77,6 +77,7 @@ export type AttendanceValidationReason =
   // Độ chính xác GPS quá thấp hoặc vô lý (<= 0): chuyển organizer duyệt.
   | 'LOW_ACCURACY'
   // Thiết bị từng được tài khoản khác dùng để điểm danh: chuyển duyệt.
+  | 'RISK_REVIEW'
   | 'DEVICE_SHARED'
   | 'DEVICE_UNVERIFIED'
   // Thiết bị không cung cấp được bằng chứng integrity: chuyển duyệt.

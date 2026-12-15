@@ -6,6 +6,10 @@ export interface RequestActivity {
   userId?: number;
   sessionId?: number;
   member?: boolean;
+  badSignature?: boolean;
+  badCertificate?: boolean;
+  badDevice?: boolean;
+  recorded?: boolean;
   result?: 'VALID' | 'REVIEW' | 'REJECTED';
   reasons?: readonly string[];
   device?: string;

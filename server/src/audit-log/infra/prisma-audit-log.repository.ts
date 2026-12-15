@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { RiskPoints } from '@gps-attendance/shared';
 import { Prisma } from '#prisma/generated/client';
 import { PrismaService } from '#prisma/prisma.service';
 import type {
@@ -66,6 +67,17 @@ export class PrismaAuditLogRepository implements IAuditLogRepository {
   async create(entry: AuditEntry): Promise<void> {
     await this.prisma.auditLog.create({
       data: {
+        riskFlags: entry.flags?.length
+          ? {
+              createMany: {
+                skipDuplicates: true,
+                data: entry.flags.map((f) => ({
+                  ...f,
+                  points: RiskPoints[f.kind],
+                })),
+              },
+            }
+          : undefined,
         entityType: entry.entityType,
         entityId: entry.entityId,
         action: entry.action,

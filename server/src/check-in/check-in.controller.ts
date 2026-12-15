@@ -9,7 +9,9 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { CheckInService } from './check-in.service';
-import { track } from '../audit-log/request-activity';
+import { activity, track } from '../audit-log/request-activity';
+import { requestEntries } from '../audit-log/request-audit';
+import { AuditLogService } from '../audit-log/audit-log.service';
 import {
   CheckInChallengeRequestDto,
   CheckInRequestDto,
@@ -31,6 +33,7 @@ import type {
 export class CheckInController {
   constructor(
     private readonly checkInService: CheckInService,
+    private readonly audit:AuditLogService,
   ) {}
 
   @ApiBearerAuth()
@@ -71,6 +74,15 @@ export class CheckInController {
       result: result.status,
       reasons: 'reasons' in result ? result.reasons : undefined,
     });
+    const ctx = activity.getStore();
+    if (ctx) {
+      const [entry] = requestEntries('/v0/attendance/check-in', 201, ctx);
+      // Ghi cờ trước khi trả kết quả để lần thử tiếp theo thấy điểm mới.
+      if (entry?.flags?.length) {
+        await this.audit.record(entry);
+        ctx.recorded = true;
+      }
+    }
     return result;
   }
 

@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { RiskController } from '../../src/risk/risk.controller';
 import { GUARDS_METADATA, METHOD_METADATA } from '@nestjs/common/constants';
 
 import { AccountController } from '../../src/account/account.controller';
@@ -32,6 +33,7 @@ const CONTROLLERS: Ctor[] = [
   AccountController,
   AppController,
   CheckInController,
+  RiskController,
   DeviceTrustController,
   DeviceRegistrationController,
   SessionsController,

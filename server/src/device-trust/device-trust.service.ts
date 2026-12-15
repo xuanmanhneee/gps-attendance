@@ -10,6 +10,7 @@ import {
   type Device,
 } from '@gps-attendance/shared';
 import { DEVICE_TRUST_REPOSITORY } from './device-trust.repository.token';
+import { RecordsService } from '../records/records.service';
 import type {
   DeviceChange,
   VerifiedKey,
@@ -27,10 +28,31 @@ export class DeviceTrustService {
   constructor(
     @Inject(DEVICE_TRUST_REPOSITORY)
     private readonly repository: IDeviceTrustRepository,
+    private readonly records: RecordsService,
   ) {}
 
   register(userId: number, device: Device, key: VerifiedKey) {
     return this.repository.register(userId, device, key);
+  }
+
+  async warnSharedLogin(userId: number, fingerprint: string) {
+    const sessions = await this.records.bufferedSessionIds(userId);
+    if (!sessions.length) return false;
+    const linked = new Map<number, number[]>();
+    for (const ownerId of await this.repository.linkedUsers(
+      userId,
+      fingerprint,
+    )) {
+      const roster = new Set(await this.records.bufferedSessionIds(ownerId));
+      const common = sessions.filter((id) => roster.has(id));
+      if (common.length) linked.set(ownerId, common);
+    }
+    return this.repository.warnSharedLogin(
+      userId,
+      fingerprint,
+      sessions,
+      linked,
+    );
   }
 
   mine(userId: number) {

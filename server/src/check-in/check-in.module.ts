@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { RiskModule } from '../risk/risk.module';
+import { AuditLogModule } from '../audit-log/audit-log.module';
 
 import { DeviceTrustModule } from '../device-trust/device-trust.module';
 import { SessionsModule } from '../sessions/sessions.module';
@@ -26,6 +28,8 @@ import { DeviceHistoryService } from './signals/device-history.service';
 @Module({
   imports: [
     DeviceTrustModule,
+    RiskModule,
+    AuditLogModule,
     SessionsModule,
     CheckInValidationModule,
     RecordsModule,

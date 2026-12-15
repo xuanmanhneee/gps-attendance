@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
+  RiskPoints,
   AuditEntityType,
   AuditAction,
   type Device,
@@ -130,6 +131,110 @@ export class PrismaDeviceTrustRepository implements IDeviceTrustRepository {
           },
         });
       return created;
+    });
+  }
+
+  async linkedUsers(userId: number, fingerprint: string) {
+    const links = await this.prisma.registeredDevice.findMany({
+      where: {
+        fingerprint,
+        trustStatus: 'TRUSTED',
+        resetAt: null,
+        userId: { not: userId },
+      },
+      select: { userId: true },
+      distinct: ['userId'],
+    });
+    return links.map((link) => link.userId);
+  }
+
+  warnSharedLogin(
+    userId: number,
+    fingerprint: string,
+    sessionIds: number[],
+    linked: Map<number, number[]>,
+  ) {
+    return this.serialize(async (tx) => {
+      const now = new Date();
+      // Trạng thái mở được suy ra theo thời gian. Redis có cả phiên chuẩn bị mở và phiên chờ chốt.
+      const open = await tx.attendanceSession.findMany({
+        where: {
+          id: { in: sessionIds },
+          status: { notIn: ['cancelled', 'closed'] },
+          openAt: { lte: now },
+          closeAt: { gt: now },
+        },
+        select: { id: true },
+      });
+      if (!open.length) return false;
+      const device = fingerprint.slice(0, 16);
+      const kind = 'DEVICE_SHARED';
+      for (const [linkedUserId, common] of linked) {
+        const trusted = await tx.registeredDevice.findFirst({
+          where: {
+            userId: linkedUserId,
+            fingerprint,
+            trustStatus: 'TRUSTED',
+            resetAt: null,
+          },
+          select: { id: true },
+        });
+        if (!trusted || linkedUserId === userId) continue;
+        for (const { id: sessionId } of open) {
+          if (!common.includes(sessionId)) continue;
+          const entityId = String(sessionId);
+          const previous = await tx.auditLog.findFirst({
+            where: {
+              entityType: AuditEntityType.ATTENDANCE_SESSION,
+              entityId,
+              actorId: userId,
+              action: AuditAction.DEVICE_SHARED,
+              AND: [
+                { metadata: { path: ['linkedUserId'], equals: linkedUserId } },
+                { metadata: { path: ['device'], equals: device } },
+              ],
+            },
+            select: { id: true },
+          });
+          if (previous) continue;
+          await tx.auditLog.create({
+            data: {
+              entityType: AuditEntityType.ATTENDANCE_SESSION,
+              entityId,
+              actorId: userId,
+              action: AuditAction.DEVICE_SHARED,
+              metadata: {
+                member: true,
+                device,
+                linkedUserId,
+                loginUserId: userId,
+              },
+              riskFlags: {
+                createMany: {
+                  skipDuplicates: true,
+                  data: [linkedUserId, userId].map((id) => ({
+                    userId: id,
+                    sessionId,
+                    kind,
+                    device,
+                    points: RiskPoints.DEVICE_SHARED,
+                  })),
+                },
+              },
+            },
+          });
+        }
+      }
+      return !!(await tx.riskFlag.findFirst({
+        where: {
+          userId,
+          device,
+          kind,
+          sessionId: { in: open.map((s) => s.id) },
+          status: { in: ['OPEN', 'CONFIRMED'] },
+        },
+        select: { id: true },
+      }));
     });
   }
 

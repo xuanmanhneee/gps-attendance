@@ -32,6 +32,7 @@ const requestFor = (deviceId: string): CheckInRequestDto => ({
 
 describe('CheckInService concurrent requests', () => {
   let service: CheckInService;
+  const risk = { score: jest.fn() };
   let records: InMemoryAttendanceRecordStore;
   let reviews: ReviewsService;
   const signals = {
@@ -43,6 +44,7 @@ describe('CheckInService concurrent requests', () => {
 
   beforeEach(async () => {
     jest.resetAllMocks();
+    risk.score.mockResolvedValue(0);
     signals.collect.mockImplementation(async ({device}) => ({
       registeredDeviceId: 1, fingerprint:device.deviceId,
       ok: true,
@@ -113,7 +115,16 @@ describe('CheckInService concurrent requests', () => {
       } as never,
       signals as never,
       {} as never,
+      risk as never,
     );
+  });
+
+  it('chuyển sang duyệt từ 40 điểm, không tự đánh dấu có mặt', async () => {
+    risk.score.mockResolvedValueOnce(40);
+    expect(await service.checkIn(requestFor('risk'),1)).toEqual({status:'REVIEW',reasons:['RISK_REVIEW']});
+    expect((await records.getRecord(1,1))?.status).toBe('absent');
+    risk.score.mockResolvedValueOnce(39);
+    expect(await service.checkIn(requestFor('clean'),2)).toEqual({status:'VALID'});
   });
 
   it('accepts only one student when two students use the same device', async () => {

@@ -145,6 +145,11 @@ export class RecordsService {
     );
   }
 
+  async bufferedSessionIds(userId: number): Promise<number[]> {
+    const records = await this.attendanceRecordBuffer.findByUser(userId);
+    return records.map((r) => r.sessionId);
+  }
+
   async findBySessionId(sessionId: number): Promise<AttendanceRecord[]> {
     const buffered = await this.attendanceRecordBuffer.findBySession(sessionId);
     return buffered.length > 0

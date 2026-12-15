@@ -130,6 +130,7 @@ model User {
 
   @@index([role])
   @@index([unitId])
+  riskFlags RiskFlag[]
   @@map("users")
 }
 
@@ -151,6 +152,7 @@ model AttendanceSession {
 
   @@index([createdBy])
   @@index([openAt, closeAt])
+  riskFlags RiskFlag[]
   @@map("attendance_sessions")
 }
 
@@ -223,5 +225,30 @@ model AuditLog {
 
   @@index([entityType, entityId, createdAt])
   @@index([actorId, createdAt])
+  riskFlags RiskFlag[]
   @@map("audit_logs")
+}
+
+model RiskFlag {
+  id Int @id @default(autoincrement())
+  userId Int @map("user_id")
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  sessionId Int @map("session_id")
+  session AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  auditId BigInt @map("audit_id")
+  audit AuditLog @relation(fields: [auditId], references: [id], onDelete: Restrict)
+  device String? @db.VarChar(16)
+  kind String @db.VarChar(48)
+  points Int
+  status String @default("OPEN") @db.VarChar(16)
+  explanation String? @db.VarChar(500)
+  referral String? @db.VarChar(500)
+  decision String? @db.VarChar(500)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([userId,sessionId,kind])
+  @@index([userId,createdAt])
+  @@index([device,createdAt])
+  @@index([sessionId])
+  @@map("risk_flags")
 }

@@ -55,7 +55,13 @@ export class DeviceRegistrationController {
       const key = verifyDeviceProof(userId, device, integrity);
       if (key) {
         const registered = await this.devices.register(userId, device, key);
-        if (registered) return { ...registered, fingerprint: key.fingerprint };
+        if (registered) {
+          const sharedWarning = await this.devices.warnSharedLogin(
+            userId,
+            key.fingerprint,
+          );
+          return { ...registered, fingerprint: key.fingerprint, sharedWarning };
+        }
       }
     }
     throw new BadRequestException({

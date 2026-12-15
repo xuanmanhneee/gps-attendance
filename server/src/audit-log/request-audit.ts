@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import { AuditEntityType, AuditAction } from '@gps-attendance/shared';
 import { writeRequest } from '../common/logging/request-file';
+import { riskKinds } from '../risk/risk-policy';
 import { activity, type RequestActivity } from './request-activity';
 import type { AuditLogService } from './audit-log.service';
 import type { AuditEntry } from './audit-log.model';
@@ -39,6 +40,7 @@ export function requestEntries(
     entityType: AuditEntityType.ATTENDANCE_SESSION,
     entityId: String(sessionId),
     actorId: userId,
+    flags: riskKinds(ctx).map((kind) => ({ kind, device, userId, sessionId })),
     action: 'CHECK_IN_' + (result ?? 'REJECTED'),
     reason:
       reasons?.join(', ') || code || (failed ? 'HTTP_' + status : undefined),
@@ -47,7 +49,12 @@ export function requestEntries(
   return shared
     ? [
         entry,
-        { ...entry, action: AuditAction.DEVICE_SHARED, reason: undefined },
+        {
+          ...entry,
+          flags: undefined,
+          action: AuditAction.DEVICE_SHARED,
+          reason: undefined,
+        },
       ]
     : [entry];
 }
@@ -73,7 +80,7 @@ export function requestAudit(audit: AuditLogService) {
       void writeRequest(line).catch(() =>
         console.error('Request log write failed'),
       );
-      for (const event of events) {
+      for (const event of ctx.recorded ? events.slice(1) : events) {
         void audit
           .record(event)
           .catch(() => console.error('Audit write failed', event.action));

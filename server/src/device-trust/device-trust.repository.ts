@@ -35,6 +35,13 @@ export interface IDeviceTrustRepository {
     device: Device,
     key: VerifiedKey,
   ): Promise<{ id: number; trustStatus: DeviceTrustStatus } | null>;
+  linkedUsers(userId: number, fingerprint: string): Promise<number[]>;
+  warnSharedLogin(
+    userId: number,
+    fingerprint: string,
+    sessionIds: number[],
+    linked: Map<number, number[]>,
+  ): Promise<boolean>;
   mine(userId: number): Promise<MyDevice[]>;
   list(query: ListDevicesDto): Promise<DeviceListResponse>;
   change(

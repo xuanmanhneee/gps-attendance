@@ -8,6 +8,7 @@ import request from 'supertest';
 import { JwtAuthGuard } from '../../src/auth/guards/jwt-auth.guard';
 import { ResponseInterceptor } from '../../src/common/interceptors/response.interceptor';
 import { DeviceTrustModule } from '../../src/device-trust/device-trust.module';
+import { LoggingModule } from '../../src/common/logging/logging.module';
 import { DeviceTrustService } from '../../src/device-trust/device-trust.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
 
@@ -47,10 +48,10 @@ describe('DeviceTrustModule', () => {
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({
-      imports: [DeviceTrustModule],
+      imports: [DeviceTrustModule,LoggingModule],
     })
       .overrideProvider('REDIS')
-      .useValue({ quit: async () => {} })
+      .useValue({ quit: async () => {},scan:async()=>['0',[]] })
       .overrideProvider(PrismaService)
       .useValue({
         ...tx,

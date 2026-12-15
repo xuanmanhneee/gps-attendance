@@ -337,6 +337,58 @@ request đã hoàn thành, thời gian xử lý, mã lỗi và các dòng stack 
 Ngày theo UTC. Lần ghi đầu ngày dọn file cùng mẫu, giữ ngày hiện tại và 13 ngày
 trước. Quy tắc này không xóa dữ liệu PostgreSQL. Giữ thư mục logs ngoài web root.
 
+### Cảnh báo vi phạm
+
+Chạy migration `20261216010000_risk_flags` trước khi cập nhật API. Mỗi cờ
+liên kết với bản ghi audit gốc. Khi có cờ, server chờ ghi audit và cờ cùng
+giao dịch trước khi trả kết quả. Ràng buộc duy nhất theo người tham gia,
+phiên và loại cờ ngăn cộng lặp, kể cả sau khi bác bỏ. Không tính hồi tố.
+
+| Tín hiệu | Điểm |
+|---|---:|
+| Đăng ký cùng máy với tài khoản đã liên kết trong phiên đang mở | 0 |
+| Thiết bị đã điểm danh trong cùng phiên | 30 |
+| Vị trí giả lập | 40 |
+| Không đạt kiểm tra thiết bị từ Google | 20 |
+| Chứng chỉ APK không khớp cấu hình sideload | 50 |
+| Xác minh chữ ký thiết bị thất bại | 50 |
+
+Chỉ tính cờ OPEN và CONFIRMED trong 30 ngày gần nhất. Không tính điểm
+cho lỗi mạng, thiếu token, thiết bị mới, GPS ngoài phạm vi hay nonce hết hạn.
+Sau khi xác minh chữ ký tại `POST /v0/devices/register`, nếu khóa đang
+được tin cậy bởi tài khoản khác chưa gỡ liên kết, server đối chiếu danh sách
+Redis của hai người. Mỗi phiên còn mở mà cả hai cùng tham gia sẽ ghi một
+sự kiện chung và hai cờ `DEVICE_SHARED` không cộng điểm. Không tạo lại cờ
+khi đăng ký lặp. Mỗi người chỉ xem cảnh báo của mình. Dashboard hiển thị
+các cờ này ngay cả khi dưới ngưỡng 20 điểm. Phản hồi `sharedWarning` cho
+biết tài khoản hiện tại có cảnh báo còn hiệu lực trên máy trong phiên mở.
+Lượt bị chặn vì `DUPLICATE_DEVICE` chỉ cộng 30 điểm cho tài khoản thử.
+Mã thiết
+bị là 16 ký tự đầu SHA-256 của khóa đã xác minh. Điểm thiết bị độc lập,
+không dùng để phạt các tài khoản khác.
+
+- Từ 20 điểm, hiển thị số cờ mở trên thanh điều hướng dashboard, cập nhật
+  mỗi phút khi trang đang hiển thị. Organizer chỉ tính trong các phiên mình tạo.
+- Từ 40 điểm, lượt sau nếu không bị từ chối sẽ cần duyệt với lý do
+  `RISK_REVIEW`. Các điều kiện từ chối hiện có vẫn được ưu tiên.
+- Từ 70 điểm, Admin lọc theo mục cần xử lý. Từ 100 điểm đã xác nhận còn
+  hiệu lực, Admin có thể khóa thủ công kèm lý do. Khóa thu hồi refresh
+  token, từ chối JWT của tài khoản bị khóa. Hết điểm không tự mở khóa.
+
+| API | Phạm vi |
+|---|---|
+| `GET /v0/risk-flags` | Admin toàn hệ thống, organizer theo chủ phiên, participant chỉ bản thân |
+| `GET /v0/risk-flags/alerts` | Số cờ mở cần lưu ý trên dashboard |
+| `PATCH /v0/risk-flags/:id` | Body gồm `action` và `note` bắt buộc từ 1 đến 500 ký tự |
+
+Danh sách trả về `items` và `hasMore`, 20 dòng/trang. Lọc theo `page`,
+`userId` (dashboard) và `view` gồm `all`, `active`, `referred` (dashboard),
+`high` (Admin). Participant gửi `EXPLAIN` và organizer gửi `REFER` mỗi bên
+một lần trên cờ đang hiệu lực. Admin dùng `CONFIRM`, `DISMISS`, `CLEAR`,
+`LOCK`, `UNLOCK`. Các thay đổi ghi vào nhật ký, không xóa bằng chứng.
+Admin xem giải trình, đề nghị và lịch sử xử lý. Organizer không thấy giải
+trình, mã thiết bị hay tổng điểm toàn hệ thống.
+
 ## Accounts
 
 | Method | Path               | Quyền hiện tại | Body                                                   | Data trả về                                  |

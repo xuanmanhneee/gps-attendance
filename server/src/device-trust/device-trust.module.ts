@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { RecordsModule } from '../records/records.module';
 import { DeviceRegistrationController } from './device-registration.controller';
 import { ChallengeService } from '../check-in/signals/challenge.service';
 import { RedisModule } from '../redis/redis.module';
@@ -9,7 +10,7 @@ import { DEVICE_TRUST_REPOSITORY } from './device-trust.repository.token';
 import { PrismaDeviceTrustRepository } from './repositories/prisma-device-trust.repository';
 
 @Module({
-  imports: [PrismaModule, RedisModule],
+  imports: [PrismaModule, RedisModule, RecordsModule],
   controllers: [DeviceTrustController, DeviceRegistrationController],
   providers: [
     ChallengeService,

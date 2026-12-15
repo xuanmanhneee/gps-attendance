@@ -6,6 +6,7 @@ import {
   type Location,
 } from '@gps-attendance/shared';
 import type { VerifiedKey } from './device-trust.repository';
+import { track } from '../audit-log/request-activity';
 
 export function verifyDeviceProof(
   userId: number,
@@ -28,8 +29,8 @@ export function verifyDeviceProof(
     )
       return null;
     const bytes = Buffer.from(signature, 'base64');
+    if (bytes.toString('base64') !== signature || !bytes.length) return null;
     if (
-      bytes.toString('base64') !== signature ||
       !verify(
         'sha256',
         Buffer.from(
@@ -38,8 +39,10 @@ export function verifyDeviceProof(
         key,
         bytes,
       )
-    )
+    ) {
+      if (checkIn) track({ badSignature: true });
       return null;
+    }
     return {
       publicKey,
       fingerprint: createHash('sha256').update(der).digest('hex'),

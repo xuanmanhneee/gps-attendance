@@ -130,15 +130,21 @@ export class PlayIntegrityVerifier implements IntegrityVerifier {
       }
 
       const age = Date.now() - Number(details.timestampMillis);
-      if (
-        age < -30_000 ||
-        age > 120_000 ||
-        !payload?.deviceIntegrity?.deviceRecognitionVerdict?.includes(
-          'MEETS_DEVICE_INTEGRITY',
-        )
-      ) {
-        return 'invalid';
-      }
+      if (age < -30_000 || age > 120_000) return 'invalid';
+      const labels = payload?.deviceIntegrity?.deviceRecognitionVerdict;
+      const trusted = labels?.includes('MEETS_DEVICE_INTEGRITY');
+      track({
+        badDevice:
+          !!payload?.deviceIntegrity &&
+          !trusted &&
+          app?.appRecognitionVerdict !== 'UNEVALUATED',
+        badCertificate:
+          !!this.sideloadDigest &&
+          app?.packageName === this.packageName &&
+          !!certs?.length &&
+          !certMatch,
+      });
+      if (!trusted) return 'invalid';
 
       if (this.sideloadDigest) {
         if (
@@ -152,7 +158,7 @@ export class PlayIntegrityVerifier implements IntegrityVerifier {
         return 'valid';
       }
       return app?.appRecognitionVerdict === 'PLAY_RECOGNIZED' &&
-        payload.accountDetails?.appLicensingVerdict === 'LICENSED'
+        payload?.accountDetails?.appLicensingVerdict === 'LICENSED'
         ? 'valid'
         : 'invalid';
     } catch (error) {

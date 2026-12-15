@@ -1,4 +1,5 @@
 export const AuditEntityType = {
+  RISK_FLAG:'RiskFlag',
   AUTH: 'Auth',
   ATTENDANCE_SESSION: 'AttendanceSession',
   REGISTERED_DEVICE: 'RegisteredDevice',
@@ -6,6 +7,7 @@ export const AuditEntityType = {
 } as const;
 
 export const AuditAction = {
+  RISK_UPDATED:'RISK_UPDATED',
   LOGIN_SUCCESS: 'LOGIN_SUCCESS',
   LOGIN_FAILED: 'LOGIN_FAILED',
   LOGOUT: 'LOGOUT',

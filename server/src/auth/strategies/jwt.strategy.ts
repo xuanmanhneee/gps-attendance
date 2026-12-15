@@ -1,4 +1,5 @@
 import { ConfigService } from '@nestjs/config';
+import { AccountService } from '../../account/account.service';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
@@ -13,7 +14,10 @@ export interface JwtPayload {
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor(configService: ConfigService) {
+  constructor(
+    configService: ConfigService,
+    private readonly accounts: AccountService,
+  ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
@@ -26,6 +30,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException();
     }
 
+    if (
+      payload.role === 'participant' &&
+      (await this.accounts.findByUserId(payload.sub))?.status !== 'active'
+    ) {
+      throw new UnauthorizedException();
+    }
     return {
       userId: payload.sub,
       username: payload.username,
