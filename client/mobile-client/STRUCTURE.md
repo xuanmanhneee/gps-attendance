@@ -47,7 +47,7 @@ client/mobile-client/
 │   │   ├── 📄 dev-mode.ts             # cờ "Chế độ dev" + ép mock location (trang Dev)
 │   │   ├── 📄 device-id.ts            # deviceId ổn định (AndroidId / iOS vendorId / UUID)
 │   │   ├── 📄 device-info.ts          # buildDeviceInfo → Device
-│   │   ├── 📄 integrity.ts            # getIntegrity → stub (Play Integrity/App Attest sau)
+│   │   ├── 📄 integrity.ts            # getIntegrity → Play Integrity trên Android
 │   │   ├── 📄 location.ts             # getCurrentLocation → Location (expo-location)
 │   │   ├── 📄 storage.ts              # SecureStore (web → localStorage)
 │   │   └── 📄 token.ts                # lưu/khôi phục/xoá JWT

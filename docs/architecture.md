@@ -75,7 +75,7 @@ src/
 │   ├── dev-mode.ts             # cờ "Chế độ dev" + ép mock location
 │   ├── device-id.ts            # deviceId ổn định (AndroidId / iOS vendorId / UUID)
 │   ├── device-info.ts          # buildDeviceInfo -> Device
-│   ├── integrity.ts            # getIntegrity -> stub (Play Integrity/App Attest sau)
+│   ├── integrity.ts            # getIntegrity → Play Integrity trên Android
 │   ├── location.ts             # getCurrentLocation -> Location (expo-location)
 │   ├── storage.ts              # SecureStore (web -> localStorage)
 │   └── token.ts                # lưu/khôi phục/xoá JWT
@@ -166,13 +166,13 @@ Danh sách đầy đủ endpoint, payload, quyền và error code nằm tại
 
 Chưa xong:
 
-- `integrity.ts` vẫn là stub (trả `null`) — xem mục 5.
+- `integrity.ts` dùng nonce của server để xin token Play Integrity trên Android.
 
 ## 5. Gap / nợ kỹ thuật (cần xử lý để khép kín luồng)
 
 | #   | Mức | Mô tả                                                              | Vị trí                      |
 | --- | --- | ------------------------------------------------------------------ | --------------------------- |
-| 1   | 🟡  | `integrity.ts` trả `null` (chưa có Play Integrity/App Attest thật) | `src/services/integrity.ts` |
+| 1   | 🟡  | Đã có Play Integrity trên Android, iOS chưa có App Attest | `src/services/integrity.ts` |
 | 3   | 🟢  | Chưa có tab Lịch sử điểm danh                                      | `src/app/(tabs)/`           |
 | 4   | 🟡  | Danh sách lý do validation lặp ở nhiều nơi, quên một chỗ thì review candidate bị lọc mất mà không báo lỗi (xem dưới) | nhiều file |
 
@@ -237,7 +237,7 @@ bằng dữ liệu thật → nhận kết quả → cập nhật trạng thái.
 
 ### Ngoài scope (giai đoạn 2)
 
-- Play Integrity (Android) / App Attest (iOS) thật trong `integrity.ts`.
+- App Attest (iOS) trong `integrity.ts`.
 - Tab Lịch sử điểm danh.
 - GPS "follow" liên tục / cập nhật khoảng cách realtime.
 

@@ -62,7 +62,7 @@ describe('createIntegrityVerifier', () => {
   });
 
   it('giá trị lạ không được lặng lẽ tắt xác minh', () => {
-    process.env.INTEGRITY_MODE = 'play';
+    process.env.INTEGRITY_MODE = 'unknown';
     expect(() => createIntegrityVerifier()).toThrow(/không hợp lệ/);
   });
 });
@@ -78,7 +78,13 @@ describe('MockIntegrityVerifier', () => {
     [null, 'unavailable'],
   ])('token %s -> %s', async (token, expected) => {
     await expect(
-      verifier.verify({ token, nonce: 'n1', userId: 1, sessionId: 1 }),
+      verifier.verify({
+        token,
+        platform: 'android',
+        nonce: 'n1',
+        userId: 1,
+        sessionId: 1,
+      }),
     ).resolves.toBe(expected);
   });
 });
@@ -147,9 +153,10 @@ describe('CheckInSignalsService', () => {
   describe('bật xác minh (verifier giả)', () => {
     it('thiếu nonce -> INVALID_CHALLENGE', async () => {
       const { service } = build(new MockIntegrityVerifier());
-      await expect(collect(service, 1, null, 'mock:valid:x')).resolves.toEqual(
-        { ok: false, reason: 'INVALID_CHALLENGE' },
-      );
+      await expect(collect(service, 1, null, 'mock:valid:x')).resolves.toEqual({
+        ok: false,
+        reason: 'INVALID_CHALLENGE',
+      });
     });
 
     it('nonce dùng được đúng một lần (chống replay)', async () => {

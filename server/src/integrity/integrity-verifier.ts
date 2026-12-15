@@ -1,3 +1,5 @@
+import type { Device } from '@gps-attendance/shared';
+
 /**
  * Kết quả xác minh bằng chứng toàn vẹn thiết bị/ứng dụng.
  *
@@ -10,6 +12,7 @@
 export type IntegrityVerdict = 'valid' | 'invalid' | 'unavailable' | 'skipped';
 
 export interface IntegrityVerifyInput {
+  platform: Device['platform'];
   token: string | null;
   /** Challenge server đã cấp cho lần điểm danh này. */
   nonce: string;

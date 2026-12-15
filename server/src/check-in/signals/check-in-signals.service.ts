@@ -55,6 +55,7 @@ export class CheckInSignalsService {
       if (!nonceOk) return { ok: false, reason: 'INVALID_CHALLENGE' };
 
       verdict = await this.verifier.verify({
+        platform: device.platform,
         token: integrity.integrityToken,
         nonce: integrity.nonce as string,
         userId,

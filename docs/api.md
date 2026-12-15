@@ -178,8 +178,25 @@ sao chép sang người khác, phiên khác hoặc dùng lại đều bị từ 
 - `off` (mặc định): không xác minh; endpoint challenge trả nonce rỗng.
 - `mock`: verifier giả để dev/test. Token có dạng `mock:valid:<nonce>` hoặc
   `mock:invalid:<nonce>`. Server **từ chối khởi động** với `mock` ở production.
-- Play Integrity thật chưa được thêm; giá trị khác bị từ chối khi khởi động
-  thay vì lặng lẽ tắt xác minh.
+- `play` dùng Google Play Integrity trên Android. Server kiểm tra package,
+  thời gian (tối đa 120 giây, cho phép lệch trước 30 giây), nonce,
+  `PLAY_RECOGNIZED`, `MEETS_DEVICE_INTEGRITY` và `LICENSED`.
+  Token sai dẫn đến `INTEGRITY_FAILED`. Thiếu token (kể cả iOS, Expo Go)
+  hoặc dịch vụ Google không khả dụng dẫn đến `INTEGRITY_UNAVAILABLE`
+  và chuyển organizer duyệt nếu các kiểm tra khác không từ chối.
+
+Để bật `play` trên standalone:
+
+1. Bật Play Integrity API trong dự án Google Cloud liên kết với ứng dụng
+   trên Play Console. Đặt `EXPO_PUBLIC_GOOGLE_CLOUD_PROJECT_NUMBER` bằng số
+   dự án đó trong `client/mobile-client/.env`, tắt `EXPO_PUBLIC_MOCK_INTEGRITY`.
+2. Build lại ứng dụng Android có module native và cài từ kênh kiểm thử
+   Google Play bằng tài khoản được cấp quyền. App dùng nonce làm `requestHash`.
+3. Trong `server/.env`, đặt `INTEGRITY_MODE=play`,
+   `GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME=com.bee_max_05.mobileclient` (khớp
+   `app.json`) và `GOOGLE_APPLICATION_CREDENTIALS_JSON` là JSON service account
+   một dòng trong dấu nháy đơn. Chỉ lưu khóa trên server. Khởi động lại server.
+   Server từ chối khởi động nếu thiếu cấu hình bắt buộc hoặc mode không hợp lệ.
 
 ## Attendance review
 
