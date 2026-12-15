@@ -1,8 +1,8 @@
 import { Module } from '@nestjs/common';
 
-import { AttendanceRecordModule } from '#attendance-record/attendance-record.module';
-import { AttendanceCheckInModule } from '#attendance-check-in/attendance-check-in.module';
-import { AttendanceSessionsModule } from '#attendance-sessions/attendance-sessions.module';
+import { RecordsModule } from '#records/records.module';
+import { CheckInModule } from '#check-in/check-in.module';
+import { SessionsModule } from '#sessions/sessions.module';
 import { UnitModule } from '#units/units.module';
 import { UsersModule } from '#user/users.module';
 import { TagModule } from '../tags/tag.module';
@@ -18,9 +18,9 @@ import { IntegrationService } from './integration.service';
   imports: [
     UnitModule,
     UsersModule,
-    AttendanceSessionsModule,
-    AttendanceRecordModule,
-    AttendanceCheckInModule,
+    SessionsModule,
+    RecordsModule,
+    CheckInModule,
     TagModule,
   ],
   controllers: [IntegrationController, IntegrationMobileController],

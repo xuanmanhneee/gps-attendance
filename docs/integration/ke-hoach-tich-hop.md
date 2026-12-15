@@ -35,7 +35,7 @@ của bên kia. `integration-openapi.yaml` là nguồn sự thật của giao th
 4. LMS gọi `POST /sessions`, gửi `organizerCode` và `participantCodes` đã tính.
 5. Attendance kiểm tra toàn bộ code và role trước khi tạo session.
 6. Port chuyển roster thành `participantCriteria.codeFilter`, rồi gọi lại
-   `AttendanceSessionsService` hiện có.
+   `SessionsService` hiện có.
 7. Sinh viên đăng nhập mobile bằng tài khoản LMS; LMS xác thực identity rồi gọi
    ba API mobile của Attendance bằng API key và `User.code`.
 8. Mobile check-in và organizer review bằng nghiệp vụ hiện tại.

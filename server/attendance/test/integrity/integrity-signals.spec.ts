@@ -6,9 +6,9 @@ import { createIntegrityVerifier } from '../../src/integrity/integrity.module';
 import { MockIntegrityVerifier } from '../../src/integrity/mock-integrity.verifier';
 import { OffIntegrityVerifier } from '../../src/integrity/off-integrity.verifier';
 import { PlayIntegrityVerifier } from '../../src/integrity/play-integrity.verifier';
-import { ChallengeService } from '../../src/attendance-check-in/signals/challenge.service';
-import { CheckInSignalsService } from '../../src/attendance-check-in/signals/check-in-signals.service';
-import { DeviceHistoryService } from '../../src/attendance-check-in/signals/device-history.service';
+import { ChallengeService } from '../../src/check-in/signals/challenge.service';
+import { CheckInSignalsService } from '../../src/check-in/signals/check-in-signals.service';
+import { DeviceHistoryService } from '../../src/check-in/signals/device-history.service';
 
 /** Redis giả trong bộ nhớ, đủ cho các thao tác challenge và lịch sử thiết bị. */
 class FakeRedis {

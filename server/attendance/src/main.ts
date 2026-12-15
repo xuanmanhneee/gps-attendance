@@ -52,7 +52,16 @@ async function bootstrap() {
     .addBearerAuth()
     .build();
 
-  const document = SwaggerModule.createDocument(app, config);
+  const document = SwaggerModule.createDocument(app, config, {
+    // Giữ operationId cho các client sinh từ OpenAPI sau khi rút gọn tên controller.
+    operationIdFactory: (controller, method, version) => {
+      const prefix =
+        controller === 'SessionsController' || controller === 'CheckInController'
+          ? 'Attendance'
+          : '';
+      return [prefix + controller, method, version].filter(Boolean).join('_');
+    },
+  });
   SwaggerModule.setup('api-docs', app, document);
 
   const port = process.env.PORT ?? 3000;

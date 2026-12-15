@@ -15,12 +15,12 @@ import type {
 } from '@gps-attendance/shared';
 import { IntegrationErrorCode } from '@gps-attendance/shared';
 
-import { AttendanceCheckInService } from '#attendance-check-in/attendance-check-in.service';
+import { CheckInService } from '#check-in/check-in.service';
 import {
   CheckInChallengeRequestDto,
   CheckInRequestDto,
-} from '#attendance-check-in/attendance-check-in.dto';
-import { AttendanceSessionQueryService } from '#attendance-sessions/attendance-session-query.service';
+} from '#check-in/attendance-check-in.dto';
+import { SessionQueryService } from '#sessions/session-query.service';
 import { UsersService } from '#user/users.service';
 
 import { IntegrationApiKeyGuard } from './integration-api-key.guard';
@@ -30,8 +30,8 @@ import { IntegrationApiKeyGuard } from './integration-api-key.guard';
 export class IntegrationMobileController {
   constructor(
     private readonly users: UsersService,
-    private readonly sessions: AttendanceSessionQueryService,
-    private readonly checkIns: AttendanceCheckInService,
+    private readonly sessions: SessionQueryService,
+    private readonly checkIns: CheckInService,
   ) {}
 
   @Get('users/me')

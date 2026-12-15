@@ -31,7 +31,7 @@ Seed account (username = password): `admin01`, `organizer01-03`, `participant01-
 ### Quy ước kiến trúc
 - Mỗi domain: `module / controller / service / model / repository (interface) / repository.token / infra/{prisma,in-memory,redis}`.
 - Service inject repository qua `Symbol` token, không phụ thuộc implementation.
-- Path alias `#account`, `#user`, `#units`, `#tag`, `#common`, `#prisma`, `#redis`, `#job-scheduler`, `#attendance-*`, `#auth`, `#geo`.
+- Path alias `#account`, `#user`, `#units`, `#tag`, `#common`, `#prisma`, `#redis`, `#job-scheduler`, `#check-in`, `#check-in-validation`, `#records`, `#reviews`, `#sessions`, `#auth`, `#geo`.
 - Transaction: `IUnitOfWork.runInTransaction(ctx)`; repo nhận `ctx?` rồi chọn `tx` hoặc `prisma` (`PrismaTransactionContext`).
 - Response: `ResponseInterceptor` bọc `{success:true,data}`; `AllExceptionsFilter` trả `{success:false, code, message}`. Lỗi nghiệp vụ throw `HttpException` với `{code, message}` lấy từ `packages/shared/.../codes`.
 - `ValidationPipe({whitelist:true, transform:true})` toàn cục.
@@ -46,14 +46,14 @@ Seed account (username = password): `admin01`, `organizer01-03`, `participant01-
 | users | `GET /v0/users`, `/me`, `/:id`, `POST /test-filter` | `UserFilterService.resolveUserIds` resolve tiêu chí unit/tag/code |
 | units | `GET/POST/PATCH /units`, `GET /units/tree` | Cây `UnitForest`; `level = parent.level+1`; có chống cycle. **Không có prefix `/v0`** |
 | tags | `/tags` (JWT) | Tag thuộc về owner; gán/gỡ user qua bảng `user_tags`. **Không có prefix `/v0`** |
-| attendance-sessions | `/v0/attendance-sessions` (create, update, cancel, list, `created-by-me`, `created-by?userId`, `me`, `:id`, `:id/criteria`) | Route tĩnh khai báo trước `:id`. `GET :id` (admin/organizer) nay truyền `viewer` vào `getDetail`: **organizer chỉ xem phiên do mình tạo, ngược lại 403 `ATTENDANCE_SESSION_FORBIDDEN`**, admin xem mọi phiên |
-| attendance-check-in | `POST /v0/attendance/check-in` (JWT) | Xem mục 3 |
-| attendance-record | (service nội bộ) | Buffer Redis + repository Postgres |
+| sessions | `/v0/attendance-sessions` (create, update, cancel, list, `created-by-me`, `created-by?userId`, `me`, `:id`, `:id/criteria`) | Route tĩnh khai báo trước `:id`. `GET :id` (admin/organizer) nay truyền `viewer` vào `getDetail`: **organizer chỉ xem phiên do mình tạo, ngược lại 403 `ATTENDANCE_SESSION_FORBIDDEN`**, admin xem mọi phiên |
+| check-in | `POST /v0/attendance/check-in` (JWT) | Xem mục 3 |
+| records | (service nội bộ) | Buffer Redis + repository Postgres |
 | job-scheduler | (nội bộ) | Scheduler tự viết trên Redis ZSET |
 
 ### Trạng thái phiên
 DB chỉ lưu `cancelled` thật sự. `pending/open/closed` được **tính theo giờ** trong
-`AttendanceSessionsService.withComputedStatus` (kiểm tra `cancelled` trước). `PrismaAttendanceSessionRepository.toDomain` map mọi thứ khác về `pending` rồi service ghi đè.
+`SessionsService.withComputedStatus` (kiểm tra `cancelled` trước). `PrismaAttendanceSessionRepository.toDomain` map mọi thứ khác về `pending` rồi service ghi đè.
 
 ### Vòng đời phiên (Redis + job)
 1. `create`: lưu session vào Postgres; criteria JSON vào Redis `attendance:session:{id}:criteria`.
@@ -69,12 +69,12 @@ Tick 10s (`@Interval`). Lua script: CLAIM (lease 120s, gia hạn mỗi 30s), ACK
 
 ## 3. Luồng check-in (lõi nghiệp vụ)
 
-`AttendanceCheckInService.checkIn(dto, userId)`:
+`CheckInService.checkIn(dto, userId)`:
 
 1. Chốt `checkedInAt = new Date()` trước mọi I/O.
 2. **Guard**: session tồn tại → status `open` → user có record trong session (`USER_NOT_IN_SESSION`) → chưa `present` (`ALREADY_CHECKED_IN`, 409).
 3. **Attempt limit** (`AttemptCheck` + Redis Lua ZSET): tối đa 3 lần / 2 phút / (session,user). Vượt → `REJECTED [TOO_MANY_ATTEMPTS]`. Lần thử được tính **trước** validate nên lần sai vị trí cũng tốn lượt.
-4. **Validation** (`AttendanceValidationService`, đồng bộ):
+4. **Validation** (`CheckInValidationService`, đồng bộ):
    - `isMockLocation` → `REJECTED [MOCK_LOCATION]` ngay.
    - Tuổi mẫu GPS: `checkedInAt - location.timestamp` phải trong `[-30s, +2 phút]`, ngược lại `REJECTED [INVALID_LOCATION_TIMESTAMP]`.
    - Điểm = integrity×35 + mock×25 + location×40. Location hợp lệ khi `distance(Haversine) + accuracy <= radius` (hệ số 1/0).
@@ -133,7 +133,7 @@ Migration tới `20261024010000_add_refresh_sessions`.
 11. Redis default port ở `RedisModule` là `6370` (khác `6379` ở `redis-client.provider.ts` và chuẩn Redis) — nghi gõ nhầm; `redis-client.provider.ts` không được dùng.
 
 ### Rác / trùng lặp
-12. `AttendanceRecordModule` đăng ký `ATTEMPT_REPOSITORY`, `DEVICE_USAGE_REPOSITORY`, `InMemoryAttendanceRecordStore` không dùng; `TAG_REPOSITORY` khai báo 2 nơi (`tag.service.ts`, `tag.repository.token.ts`); `AttendanceValidationReason` khai báo 2 nơi trong shared; `UnitModule` import `InMemoryUnitRepository` không dùng.
+12. `RecordsModule` đăng ký `ATTEMPT_REPOSITORY`, `DEVICE_USAGE_REPOSITORY`, `InMemoryAttendanceRecordStore` không dùng; `TAG_REPOSITORY` khai báo 2 nơi (`tag.service.ts`, `tag.repository.token.ts`); `AttendanceValidationReason` khai báo 2 nơi trong shared; `UnitModule` import `InMemoryUnitRepository` không dùng.
 13. `Integrity/MockLocation Check` thiếu `@Injectable()` (đang chạy được vì không inject gì).
 
 ### Client
@@ -182,7 +182,7 @@ Thư mục `plans/` chứa kế hoạch hoàn thiện, ảnh chụp hiện trạ
 
 Kế hoạch này tự ghi nhận đúng các vấn đề ở mục 7 (route thiếu guard, mobile refresh sai body, `REVIEW` không đạt được và bị ghi `present`, criteria/job chỉ ở Redis). Nên bám theo mã task khi chọn việc tiếp theo.
 
-Ghi chú từ plan, bổ sung cho mục 3: `AttendanceCheckInService` gọi `markPresent` cho cả `VALID` lẫn `REVIEW`, nên `REVIEW` hiện cũng thành `present`.
+Ghi chú từ plan, bổ sung cho mục 3: `CheckInService` gọi `markPresent` cho cả `VALID` lẫn `REVIEW`, nên `REVIEW` hiện cũng thành `present`.
 
 ## 11. Tài liệu có sẵn trong repo (đã đọc từ docs-all.md, 02/11/2026)
 

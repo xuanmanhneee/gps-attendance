@@ -8,11 +8,11 @@ import {
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 
-import { AttendanceRecordsService } from '#attendance-record/attendance-records.service';
-import { AttendanceSessionsService } from '#attendance-sessions/attendance-sessions.service';
+import { RecordsService } from '#records/records.service';
+import { SessionsService } from '#sessions/sessions.service';
 import { UnitService } from '#units/units.service';
 import { UsersService } from '#user/users.service';
-import type { AttendanceSession } from '#attendance-sessions/attendance-session.model';
+import type { AttendanceSession } from '#sessions/attendance-session.model';
 
 import type {
   CreateIntegrationSessionDto,
@@ -38,8 +38,8 @@ export class IntegrationService {
   constructor(
     private readonly units: UnitService,
     private readonly users: UsersService,
-    private readonly sessions: AttendanceSessionsService,
-    private readonly records: AttendanceRecordsService,
+    private readonly sessions: SessionsService,
+    private readonly records: RecordsService,
     private readonly tags: TagService,
     @Inject(INTEGRATION_SESSION_LINK_REPOSITORY)
     private readonly sessionLinks: IIntegrationSessionLinkRepository,

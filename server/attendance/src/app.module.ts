@@ -5,9 +5,9 @@ import { AuthModule } from './auth/auth.module';
 import { ConfigModule } from '@nestjs/config';
 import { UsersModule } from './users/users.module';
 import { GeoModule } from './geo/geo.module';
-import { AttendanceSessionsModule } from './attendance-sessions/attendance-sessions.module';
-import { AttendanceValidationModule } from './attendance-validation/attendance-validation.module';
-import { AttendanceCheckInModule } from './attendance-check-in/attendance-check-in.module';
+import { SessionsModule } from './sessions/sessions.module';
+import { CheckInValidationModule } from './check-in-validation/check-in-validation.module';
+import { CheckInModule } from './check-in/check-in.module';
 import { LoggingModule } from './common/logging/logging.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
@@ -28,10 +28,10 @@ import { HealthModule } from './health/health.module';
     }),
     AuthModule,
     UsersModule,
-    AttendanceSessionsModule,
+    SessionsModule,
     GeoModule,
-    AttendanceValidationModule,
-    AttendanceCheckInModule,
+    CheckInValidationModule,
+    CheckInModule,
     LoggingModule,
     PrismaModule,
     RedisModule,

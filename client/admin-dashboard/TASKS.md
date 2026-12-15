@@ -384,7 +384,7 @@ Sự thật về server (từ PROJECT_CONTEXT, AI phải xác minh lại ở cod
 
 ### P04-03.2 — Hàm thuần xác định field được sửa
 - **Trạng thái:** CẦN QUYẾT ĐỊNH · **Chế độ:** DỪNG SAU BÁO CÁO ĐỌC · **Xong:** [ ]
-- **Đối chiếu 06/11:** chưa có hàm thuần; `SessionEditPage` đang tự tính `isOpen`. Cần tôi quyết: có thêm ô sửa criteria vào trang sửa không? Có thì hàm cần mốc roster (`ROSTER_INIT_BUFFER_MS` = 5 phút ở `attendance-sessions.service.ts:37`, `isRosterInitDue`); không thì hàm chỉ cần theo trạng thái và thẻ thu nhỏ. Cũng đọc: server cho role nào gọi update (để chốt guard admin).
+- **Đối chiếu 06/11:** chưa có hàm thuần; `SessionEditPage` đang tự tính `isOpen`. Cần tôi quyết: có thêm ô sửa criteria vào trang sửa không? Có thì hàm cần mốc roster (`ROSTER_INIT_BUFFER_MS` = 5 phút ở `sessions.service.ts:37`, `isRosterInitDue`); không thì hàm chỉ cần theo trạng thái và thẻ thu nhỏ. Cũng đọc: server cho role nào gọi update (để chốt guard admin).
 - **Đọc trước:** service `update` của attendance-sessions ở `server/` (CHỈ ĐỌC; lấy chính xác quy tắc theo trạng thái và thời điểm); kiểu `AttendanceSession` và detail ở client (`plannedParticipants !== null` nghĩa là roster chưa khởi tạo, xác nhận lại bằng code).
 - **Việc cần làm:** tạo hàm thuần trong `utils/` (ví dụ nhận session và `now`, trả về field nào sửa được) kèm test dạng bảng: pending trước giờ roster, pending sau giờ roster, open, closed, cancelled. Quy tắc phải khớp server; chỗ nào server không rõ thì hỏi.
 - **Không được làm:** làm UI; tự suy ra quy tắc không thấy trong code server.
@@ -619,7 +619,7 @@ HỢP ĐỒNG API (từ PROJECT_CONTEXT mục 12, CHƯA đối chiếu với doc
 ### P04-05.1 — Duyệt `REVIEW`
 - **Trạng thái:** CẦN ĐỐI CHIẾU TRƯỚC · **Chế độ:** DỪNG SAU BÁO CÁO ĐỌC · **Xong:** [ ]
 - **Lưu ý 06/11:** `77e238a` sửa `SessionDetailPage.tsx` 223 dòng và `SessionsPage.tsx`; có thể xuanmanhneee đã làm một phần UI duyệt. `PROJECT_CONTEXT` ghi "chưa có UI duyệt" là từ commit message, CHƯA xác minh bằng code. Bước đầu tiên: `git grep -n -i "review" -- client/admin-dashboard/src`. Nếu UI đã có thì thẻ này thành "rà và bù".
-- **Đọc trước:** `docs/api.md` (mục review); controller review ở `server/attendance/src/attendance-check-in/attendance-check-in.controller.ts` (CHỈ ĐỌC); `packages/shared/src/api/response/codes/attendance-review.codes.ts`; types review trong `packages/shared` (CHỈ ĐỌC); `AttendanceRecordsPage`, `useAttendanceSessionDetail`; `api/` hiện có (đã có hàm gọi review chưa).
+- **Đọc trước:** `docs/api.md` (mục review); controller review ở `server/attendance/src/check-in/check-in.controller.ts` (CHỈ ĐỌC); `packages/shared/src/api/response/codes/attendance-review.codes.ts`; types review trong `packages/shared` (CHỈ ĐỌC); `AttendanceRecordsPage`, `useAttendanceSessionDetail`; `api/` hiện có (đã có hàm gọi review chưa).
 - **Việc cần làm (nếu chưa có):** client API cho GET và PATCH review; trong màn kết quả điểm danh của organizer tạo phiên: danh sách yêu cầu (mã, họ tên, lý do hệ thống `reasons`, ghi chú), nút duyệt/từ chối, ô lý do, chặn double-submit, hiển thị người sửa và thời điểm nếu API trả, lỗi map theo `ApiError.code` (bảng mã ở hợp đồng), không báo thành công khi API lỗi, tải lại sau khi xử lý. `reasons` map sang nhãn i18n, mã lạ có nhãn mặc định.
 - **Cần tôi quyết:** lý do khi từ chối có bắt buộc không (hợp đồng: `reason?` tối đa 500 ký tự; kế hoạch ghi bắt buộc); admin có xem được không (backend: chỉ organizer tạo phiên).
 - **Không được làm:** sửa `server/` hoặc `packages/shared`; hiện lỗi thô; viết lại `AttendanceRecordsPage`.
