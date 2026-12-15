@@ -5,6 +5,9 @@ import { lmsApi } from '../../api/lms-api';
 import { AsyncState } from '../../components/async-state';
 import type { Building, CourseDetail } from '../../types';
 
+const DURATION_PRESETS = [15, 30, 45, 90] as const;
+const RADIUS_PRESETS = [50, 100, 200, 300] as const;
+
 function toLocalInput(date: Date) {
   const offset = date.getTimezoneOffset() * 60_000;
   return new Date(date.getTime() - offset).toISOString().slice(0, 16);
@@ -78,6 +81,12 @@ export function CreateSessionPage() {
     }
   }
 
+  function applyDuration(minutes: number) {
+    const start = new Date(openAt);
+    if (Number.isNaN(start.getTime())) return;
+    setCloseAt(toLocalInput(new Date(start.getTime() + minutes * 60_000)));
+  }
+
   if (loading)
     return (
       <AsyncState kind="loading" message="Đang chuẩn bị form tạo phiên…" />
@@ -90,18 +99,20 @@ export function CreateSessionPage() {
         onRetry={load}
       />
     );
+
   const building = buildings.find((item) => item.id === buildingId);
+
   return (
     <>
       <Link className="back-link" to={`/courses/${classId}`}>
-        <FiArrowLeft /> Chi tiết lớp
+        <FiArrowLeft aria-hidden="true" /> Chi tiết lớp
       </Link>
       <header className="page-header">
         <div>
           <p className="eyebrow">{detail.course.code}</p>
           <h1>Tạo phiên điểm danh</h1>
           <span>
-            Kiểm tra thời gian và vị trí trước khi gửi sang Attendance.
+            Kiểm tra thời gian và vị trí trước khi gửi sang hệ thống Attendance.
           </span>
         </div>
       </header>
@@ -111,7 +122,7 @@ export function CreateSessionPage() {
       >
         <section className="form-panel">
           <header>
-            <FiClock />
+            <FiClock aria-hidden="true" />
             <div>
               <h2>Thông tin phiên</h2>
               <span>
@@ -147,6 +158,36 @@ export function CreateSessionPage() {
               onChange={(event) => setCloseAt(event.target.value)}
             />
           </label>
+
+          <div className="preset-row">
+            <div className="preset-group">
+              <span className="preset-group__label">Thời lượng:</span>
+              {DURATION_PRESETS.map((minutes) => (
+                <button
+                  type="button"
+                  key={minutes}
+                  className="preset-chip"
+                  onClick={() => applyDuration(minutes)}
+                >
+                  +{minutes} phút
+                </button>
+              ))}
+            </div>
+            <div className="preset-group">
+              <span className="preset-group__label">Bán kính:</span>
+              {RADIUS_PRESETS.map((meters) => (
+                <button
+                  type="button"
+                  key={meters}
+                  className={`preset-chip ${radius === meters ? 'preset-chip--active' : ''}`}
+                  onClick={() => setRadius(meters)}
+                >
+                  {meters} m
+                </button>
+              ))}
+            </div>
+          </div>
+
           <label className="field">
             Tòa nhà
             <select
@@ -192,10 +233,15 @@ export function CreateSessionPage() {
             </button>
           </div>
         </section>
+
         <aside className="location-panel">
           <div className="location-panel__map">
-            <FiMapPin />
-            <span>GPS anchor</span>
+            <div className="location-panel__radar">
+              <FiMapPin aria-hidden="true" />
+            </div>
+            <span className="location-panel__radius-tag">
+              GPS anchor · {radius} m
+            </span>
           </div>
           {building ? (
             <div>
@@ -204,12 +250,13 @@ export function CreateSessionPage() {
               <dl>
                 <div>
                   <dt>Mã tòa</dt>
-                  <dd>{building.code}</dd>
+                  <dd className="mono">{building.code}</dd>
                 </div>
                 <div>
                   <dt>Tọa độ</dt>
-                  <dd>
-                    {building.latitude}, {building.longitude}
+                  <dd className="mono">
+                    {building.latitude.toFixed(5)},{' '}
+                    {building.longitude.toFixed(5)}
                   </dd>
                 </div>
                 <div>
@@ -218,7 +265,7 @@ export function CreateSessionPage() {
                 </div>
               </dl>
               <small>
-                Tọa độ tòa nhà được chụp vào phiên tại thời điểm tạo.
+                Tọa độ tòa nhà được chụp cố định vào phiên tại thời điểm tạo.
               </small>
             </div>
           ) : (

@@ -1,25 +1,72 @@
 :root {
-  font-family: Inter, "Segoe UI", system-ui, sans-serif;
-  color: #17231c;
-  background: #f4f7f5;
+  font-family: 'Be Vietnam Pro', Inter, 'Segoe UI', system-ui, -apple-system, sans-serif;
+  color: #13221a;
+  background: #f3f6f4;
   font-synthesis: none;
-  --primary-900: #153b2a;
-  --primary-800: #1d5136;
-  --primary-700: #286b43;
-  --primary-600: #328653;
-  --primary-100: #e5f2e9;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+
+  /* Brand palette — DLU Forest Green */
+  --primary-950: #0c261a;
+  --primary-900: #133827;
+  --primary-800: #1b4d35;
+  --primary-700: #246644;
+  --primary-600: #2f8054;
+  --primary-500: #3d9a67;
+  --primary-200: #c4e3cf;
+  --primary-100: #e6f4ea;
+  --primary-50: #f2f9f4;
+
+  /* Warm Accent */
   --accent: #e9782f;
+  --accent-soft: #fff2e8;
+
+  /* Surfaces & Borders */
+  --canvas: #f3f6f4;
   --surface: #ffffff;
-  --surface-muted: #f7f9f7;
-  --border: #dce5df;
-  --text: #17231c;
-  --muted: #68776d;
-  --success: #277a46;
-  --warning: #a8630d;
-  --danger: #b33d36;
-  --info: #286b86;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 18px;
-  --shadow-overlay: 0 24px 70px rgb(11 45 27 / 18%);
+  --surface-muted: #f7faf8;
+  --surface-hover: #f0f5f2;
+  --border: #dde6e0;
+  --border-strong: #c2d1c7;
+  --border-subtle: #ebf1ed;
+
+  /* Typography */
+  --text: #13221a;
+  --text-secondary: #374a3f;
+  --muted: #607368;
+  --muted-light: #829489;
+
+  /* Semantic */
+  --success: #1f7a43;
+  --success-bg: #e7f6ec;
+  --success-border: #bfe4cc;
+  --warning: #a85d08;
+  --warning-bg: #fff4e0;
+  --warning-border: #f3d7a5;
+  --danger: #c0392b;
+  --danger-bg: #fff1f0;
+  --danger-border: #f5c6c2;
+  --info: #1d6b87;
+  --info-bg: #e6f4f9;
+  --info-border: #b9deeb;
+
+  /* Radii */
+  --radius-xs: 6px;
+  --radius-sm: 9px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 26px;
+
+  /* Elevation */
+  --shadow-xs: 0 1px 2px rgb(16 39 27 / 5%);
+  --shadow-sm: 0 2px 8px rgb(16 39 27 / 6%), 0 1px 2px rgb(16 39 27 / 4%);
+  --shadow-md: 0 10px 26px -6px rgb(16 39 27 / 10%), 0 2px 6px rgb(16 39 27 / 5%);
+  --shadow-lg: 0 20px 50px -12px rgb(12 38 26 / 18%);
+  --shadow-overlay: 0 24px 70px rgb(11 45 27 / 22%);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --transition-fast: 0.16s var(--ease-out);
+  --transition-base: 0.24s var(--ease-out);
 }

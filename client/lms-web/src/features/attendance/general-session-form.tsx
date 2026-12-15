@@ -6,11 +6,15 @@ import {
   FiMapPin,
   FiSearch,
   FiUsers,
+  FiX,
 } from 'react-icons/fi';
 import { useNavigate } from 'react-router-dom';
 import { lmsApi } from '../../api/lms-api';
 import type { AttendanceOptions, Building } from '../../types';
 import { buildUnitTree, type LmsUnitTreeNode } from './unit-tree';
+
+const DURATION_PRESETS = [15, 30, 45, 90] as const;
+const RADIUS_PRESETS = [50, 100, 200, 300] as const;
 
 function toLocalInput(date: Date) {
   const offset = date.getTimezoneOffset() * 60_000;
@@ -41,11 +45,15 @@ function UnitTreeChoice({
 }: UnitTreeChoiceProps) {
   const hasChildren = node.children.length > 0;
   const isExpanded = expandedCodes.has(node.code);
+  const isSelected = selectedCodes.includes(node.code);
   const Chevron = isExpanded ? FiChevronDown : FiChevronRight;
 
   return (
     <li>
-      <div className="unit-tree-row" style={{ paddingLeft: depth * 22 + 10 }}>
+      <div
+        className={`unit-tree-row ${isSelected ? 'unit-tree-row--selected' : ''}`}
+        style={{ paddingLeft: depth * 22 + 10 }}
+      >
         {hasChildren ? (
           <button
             type="button"
@@ -62,7 +70,7 @@ function UnitTreeChoice({
         <label>
           <input
             type="checkbox"
-            checked={selectedCodes.includes(node.code)}
+            checked={isSelected}
             onChange={() => onToggleSelected(node.code)}
           />
           <span>
@@ -170,6 +178,12 @@ export function GeneralSessionForm({ buildings, options }: Props) {
     }
   }
 
+  function applyDuration(minutes: number) {
+    const start = new Date(openAt);
+    if (Number.isNaN(start.getTime())) return;
+    setCloseAt(toLocalInput(new Date(start.getTime() + minutes * 60_000)));
+  }
+
   function toggleExpandedUnit(code: string) {
     setExpandedUnitCodes((current) => {
       const next = new Set(current);
@@ -210,6 +224,7 @@ export function GeneralSessionForm({ buildings, options }: Props) {
   }
 
   const building = buildings.find((item) => item.id === buildingId);
+
   return (
     <form
       className="general-session-workspace"
@@ -217,7 +232,7 @@ export function GeneralSessionForm({ buildings, options }: Props) {
     >
       <section className="form-panel">
         <header>
-          <FiClock />
+          <FiClock aria-hidden="true" />
           <div>
             <h2>Thông tin phiên</h2>
             <span>Tạo phiên độc lập, không cần chọn lớp học phần.</span>
@@ -251,6 +266,36 @@ export function GeneralSessionForm({ buildings, options }: Props) {
             onChange={(event) => setCloseAt(event.target.value)}
           />
         </label>
+
+        <div className="preset-row">
+          <div className="preset-group">
+            <span className="preset-group__label">Thời lượng:</span>
+            {DURATION_PRESETS.map((minutes) => (
+              <button
+                type="button"
+                key={minutes}
+                className="preset-chip"
+                onClick={() => applyDuration(minutes)}
+              >
+                +{minutes}p
+              </button>
+            ))}
+          </div>
+          <div className="preset-group">
+            <span className="preset-group__label">Bán kính:</span>
+            {RADIUS_PRESETS.map((meters) => (
+              <button
+                type="button"
+                key={meters}
+                className={`preset-chip ${radius === meters ? 'preset-chip--active' : ''}`}
+                onClick={() => setRadius(meters)}
+              >
+                {meters}m
+              </button>
+            ))}
+          </div>
+        </div>
+
         <label className="field">
           Tòa nhà
           <select
@@ -277,10 +322,10 @@ export function GeneralSessionForm({ buildings, options }: Props) {
           />
         </label>
         <div className="location-summary field--full">
-          <FiMapPin />
+          <FiMapPin aria-hidden="true" />
           <span>
             {building
-              ? `${building.name} · ${radius} m`
+              ? `${building.name} (${building.code}) · Bán kính ${radius} m`
               : 'Chưa có tòa nhà để chọn'}
           </span>
         </div>
@@ -288,14 +333,20 @@ export function GeneralSessionForm({ buildings, options }: Props) {
 
       <section className="participant-panel">
         <header>
-          <FiUsers />
+          <FiUsers aria-hidden="true" />
           <div>
             <h2>Người tham gia</h2>
-            <span>Chọn một nguồn, có thể chuyển tab mà không mất lựa chọn.</span>
+            <span>
+              Chọn một hoặc kết hợp cả hai nguồn, chuyển tab không mất lựa chọn.
+            </span>
           </div>
-          <b>{selectedStudents.length}</b>
+          <b title="Tổng sinh viên đã chọn">{selectedStudents.length}</b>
         </header>
-        <div className="participant-tabs" role="tablist" aria-label="Cách chọn người tham gia">
+        <div
+          className="participant-tabs"
+          role="tablist"
+          aria-label="Cách chọn người tham gia"
+        >
           <button
             type="button"
             role="tab"
@@ -353,32 +404,54 @@ export function GeneralSessionForm({ buildings, options }: Props) {
           >
             <legend>Danh sách sinh viên</legend>
             <label className="student-search">
-              <FiSearch />
+              <FiSearch aria-hidden="true" />
               <input
                 aria-label="Tìm mã số sinh viên"
-                placeholder="Tìm mã số hoặc tên sinh viên"
+                placeholder="Tìm mã số hoặc tên sinh viên…"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
+              {search && (
+                <button
+                  type="button"
+                  className="search-box__clear"
+                  aria-label="Xóa tìm kiếm"
+                  onClick={() => setSearch('')}
+                >
+                  <FiX size={13} />
+                </button>
+              )}
             </label>
             <div className="choice-grid">
-              {visibleStudents.map((student) => (
-                <label className="choice-row" key={student.code}>
-                  <input
-                    type="checkbox"
-                    checked={studentCodes.includes(student.code)}
-                    onChange={() =>
-                      toggle(student.code, studentCodes, setStudentCodes)
-                    }
-                  />
-                  <span>
-                    <b>{student.code}</b>
-                    <small>
-                      {student.fullname} · {student.unitCode}
-                    </small>
-                  </span>
-                </label>
-              ))}
+              {visibleStudents.length === 0 ? (
+                <div className="choice-grid__empty">
+                  Không tìm thấy sinh viên phù hợp với "{search}".
+                </div>
+              ) : (
+                visibleStudents.map((student) => {
+                  const isChecked = studentCodes.includes(student.code);
+                  return (
+                    <label
+                      className={`choice-row ${isChecked ? 'choice-row--selected' : ''}`}
+                      key={student.code}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() =>
+                          toggle(student.code, studentCodes, setStudentCodes)
+                        }
+                      />
+                      <span>
+                        <b className="mono">{student.code}</b>
+                        <small>
+                          {student.fullname} · {student.unitCode}
+                        </small>
+                      </span>
+                    </label>
+                  );
+                })
+              )}
             </div>
           </fieldset>
         )}
@@ -391,6 +464,7 @@ export function GeneralSessionForm({ buildings, options }: Props) {
           <button
             type="button"
             className="button button--secondary"
+            disabled={unitCodes.length === 0 && studentCodes.length === 0}
             onClick={() => {
               setUnitCodes([]);
               setStudentCodes([]);
@@ -400,7 +474,9 @@ export function GeneralSessionForm({ buildings, options }: Props) {
           </button>
           <button
             className="button button--primary"
-            disabled={submitting || !building || selectedStudents.length === 0}
+            disabled={
+              submitting || !building || selectedStudents.length === 0
+            }
           >
             {submitting
               ? 'Đang tạo phiên…'
