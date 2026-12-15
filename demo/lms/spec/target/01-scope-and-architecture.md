@@ -62,7 +62,7 @@ application service hoặc read port được feature sở hữu.
 ## 4. Cấu trúc source
 
 ```text
-server/lms/
+demo/lms/
 ├── prisma/
 │   ├── schema.prisma
 │   ├── migrations/

@@ -25,7 +25,7 @@ Prisma client hoặc model nội bộ của nhau.
 | Thành phần             | Công nghệ                         | Địa chỉ mặc định        |
 | ---------------------- | --------------------------------- | ----------------------- |
 | LMS API                | Deno 2, TypeScript, `Deno.serve`  | `http://localhost:3100` |
-| LMS database           | SQLite qua `node:sqlite`          | `server/lms/lms.sqlite` |
+| LMS database           | SQLite qua `node:sqlite`          | `demo/lms/lms.sqlite` |
 | LMS web                | React 19, Vite                    | `http://localhost:5174` |
 | Attendance integration | Mock gateway trong tiến trình LMS | Không mở port riêng     |
 
@@ -34,7 +34,7 @@ Vite proxy mọi request `/api` sang LMS API tại port `3100`.
 ## 3. Cấu trúc mã nguồn
 
 ```text
-server/lms/
+demo/lms/
   src/
     attendance-summary/ # thống kê mock ổn định phục vụ phát triển UI
     auth/          # xác thực LMS web/mobile và session trong RAM
@@ -222,7 +222,7 @@ session chỉ được giữ trong `Map` theo `externalId`, nên mất khi resta
 
 ## 9. Cấu hình và chạy
 
-Copy `server/lms/.env.example` thành `.env` nếu chưa có:
+Copy `demo/lms/.env.example` thành `.env` nếu chưa có:
 
 ```dotenv
 ATTENDANCE_INTEGRATION_URL=http://localhost:3000/v1/integration
@@ -240,7 +240,7 @@ pnpm dev:lms-web
 Kiểm tra:
 
 ```powershell
-cd server/lms
+cd demo/lms
 deno task check
 deno task test
 
@@ -375,6 +375,6 @@ AttendanceSession.courseSectionId     không gửi sang Attendance
 
 - LMS vẫn chạy khi Attendance server tắt.
 - Mock gateway vẫn là dependency được inject trong `main.ts`.
-- Không xuất hiện import từ `server/attendance` trong `server/lms`.
+- Không xuất hiện import từ `server/attendance` trong `demo/lms`.
 - Payload integration không chứa ID SQLite nội bộ.
 - `deno task check`, `deno task test` và LMS web production build đều đạt.

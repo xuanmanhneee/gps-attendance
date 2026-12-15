@@ -5,7 +5,7 @@
 - Trạng thái: `todo`
 - Ưu tiên: P1
 - Branch gợi ý: `feature/LMS-01-minimum-demo`
-- Phạm vi: `server/lms`, `client/lms-web` và test liên quan
+- Phạm vi: `demo/lms`, `client/lms-web` và test liên quan
 
 ## Mục tiêu
 
@@ -34,7 +34,7 @@ Giảng viên đăng nhập
   bị chặn khỏi web.
 - Danh sách lớp, chi tiết roster và bước chọn địa điểm khi tạo phiên.
 - Mock gateway bao phủ tám operation trong OpenAPI.
-- Spec hiện trạng tại `server/lms/spec/README.md`.
+- Spec hiện trạng tại `demo/lms/spec/README.md`.
 
 Giữ nguyên các bảng hiện có: `units`, `users`, `accounts`, `classes`,
 `enrollments`, `buildings`, `lms_sessions`.
@@ -43,7 +43,7 @@ Giữ nguyên các bảng hiện có: `units`, `users`, `accounts`, `classes`,
 
 ### 1. Chuẩn hóa response LMS
 
-Mọi endpoint trong `server/lms/src/http/lms-router.ts` trả discriminated union:
+Mọi endpoint trong `demo/lms/src/http/lms-router.ts` trả discriminated union:
 
 ```ts
 { success: true, data: T }
@@ -79,7 +79,7 @@ tạo response `pending` với `participantCount = 0`.
 
 ### 4. Test vertical slice
 
-Mở rộng `server/lms/src/http/lms-router.test.ts` để kiểm tra:
+Mở rộng `demo/lms/src/http/lms-router.test.ts` để kiểm tra:
 
 1. Sai mật khẩu bị từ chối.
 2. Participant bị từ chối đăng nhập web nhưng vẫn có trong roster.
@@ -96,7 +96,7 @@ fake LMS.
 
 ### 5. Đồng bộ tài liệu
 
-Cập nhật `server/lms/spec/README.md` và `server/lms/README.md` nếu response,
+Cập nhật `demo/lms/spec/README.md` và `demo/lms/README.md` nếu response,
 error code hoặc UI label thay đổi.
 
 ## Tham khảo nhánh khác

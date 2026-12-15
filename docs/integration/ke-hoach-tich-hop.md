@@ -19,7 +19,7 @@
 Hai ứng dụng nằm cùng monorepo nhưng chỉ giao tiếp qua HTTP:
 
 ```text
-server/lms hoặc connector      server/attendance
+demo/lms hoặc connector      server/attendance
 adapter + REST client   -----> /v1/integration (port trung tính)
 ```
 
@@ -89,10 +89,10 @@ server/attendance/src/integration/
   integration.service.ts
   integration.module.ts
 
-server/lms/
+demo/lms/
   deno.json
-  src/sqlite-lms.repository.ts
-  src/attendance-client.ts
+  src/database/sqlite-lms.repository.ts
+  src/integration/attendance-client.ts
   src/integration/mobile-attendance.integration.ts
   src/main.ts
 

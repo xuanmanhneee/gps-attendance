@@ -20,7 +20,8 @@ Hệ thống điểm danh tự động sử dụng định vị GPS thời gian 
 ```
 gps-attendance/
 ├── server/
-│   ├── attendance/                # Backend API (NestJS) — @gps-attendance/attendance
+│   └── attendance/                # Backend API (NestJS) — @gps-attendance/attendance
+├── demo/
 │   └── lms/                       # LMS demo (Deno + SQLite) — server
 ├── client/
 │   ├── admin-dashboard/           # Web dashboard cho giảng viên/quản trị (React + Vite)
@@ -180,7 +181,7 @@ pnpm dev:lms-web
 ```
 
 API mặc định chạy tại `http://localhost:3100`, web tại `http://localhost:5174`.
-Chi tiết luồng demo nằm trong `server/lms/README.md`.
+Chi tiết luồng demo nằm trong `demo/lms/README.md`.
 
 ## Build & dọn cache
 

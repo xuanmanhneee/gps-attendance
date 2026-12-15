@@ -72,7 +72,7 @@ services:
 
   lms:
     build:
-      context: ./server/lms
+      context: ./demo/lms
       dockerfile: Dockerfile
     image: gps-attendance-lms:local
     ports:
