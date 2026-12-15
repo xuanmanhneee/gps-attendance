@@ -4,7 +4,7 @@ import './admin-page.css';
 import { ApiError } from '../../api/http-client';
 import { lmsApi } from '../../api/lms-api';
 import { AsyncState } from '../../components/async-state';
-import type { Course, LmsUnit, LmsUser } from '../../types';
+import type { Building, Course, LmsUnit, LmsUser } from '../../types';
 
 function DirectorySection({ title, children, save, rows }: {
   title: string;
@@ -25,7 +25,7 @@ function DirectorySection({ title, children, save, rows }: {
     setSaved('');
     try {
       await save(data);
-      setSaved(`Đã lưu và đồng bộ ${data.get('code')}.`);
+      setSaved(`Đã lưu ${data.get('code')}.`);
       form.reset();
     } catch (reason) {
       if (reason instanceof ApiError && reason.code === 'LMS_ADMIN_SYNC_FAILED') {
@@ -64,6 +64,9 @@ function addByCode<T extends { code: string }>(items: T[], item: T) {
 }
 
 export function AdminPage() {
+  const [buildings, setBuildings] = useState<Building[]>([]);
+  const [buildingId, setBuildingId] = useState(0);
+  const building = buildings.find((item) => item.id === buildingId);
   const [units, setUnits] = useState<LmsUnit[]>([]);
   const [users, setUsers] = useState<LmsUser[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
@@ -73,12 +76,13 @@ export function AdminPage() {
   useEffect(() => {
     if (!loading) return;
     let active = true;
-    Promise.all([lmsApi.units(), lmsApi.users(), lmsApi.courses()])
-      .then(([units, users, courses]) => {
+    Promise.all([lmsApi.units(), lmsApi.users(), lmsApi.courses(), lmsApi.adminBuildings()])
+      .then(([units, users, courses, buildings]) => {
         if (!active) return;
         setUnits(units);
         setUsers(users);
         setCourses(courses);
+        setBuildings(buildings);
         setError('');
       })
       .catch((reason) => {
@@ -94,6 +98,21 @@ export function AdminPage() {
   const unitOptions = units.map(({ code, name }) => <option key={code} value={code}>{name} ({code})</option>);
   const lecturers = users.filter((user) => user.role === 'lecturer');
   const students = users.filter((user) => user.role === 'student');
+
+  async function saveBuilding(data: FormData) {
+    const saved = await lmsApi.saveBuilding({
+      id: building?.id,
+      campus: String(data.get('campus')),
+      code: String(data.get('code')),
+      name: String(data.get('name')),
+      latitude: Number(data.get('latitude')),
+      longitude: Number(data.get('longitude')),
+      radius: Number(data.get('radius')),
+      active: Number(data.get('active')),
+    });
+    setBuildings((current) => [saved, ...current.filter((item) => item.id !== saved.id)]);
+    setBuildingId(0);
+  }
 
   async function saveUnit(data: FormData) {
     const { unit } = await lmsApi.createUnit({
@@ -130,7 +149,7 @@ export function AdminPage() {
 
   return (
     <>
-      <header className="page-header"><h1>Quản trị</h1></header>
+      <header className="page-header"><h1>Quản trị</h1><a className="button" href="#locations">Địa điểm GPS</a></header>
       <DirectorySection title="Đơn vị" save={saveUnit} rows={units.map((unit) =>
         <li key={unit.code}>{unit.name} ({unit.code}){unit.parentCode && ` · Thuộc ${unit.parentCode}`}</li>
       )}>
@@ -177,6 +196,44 @@ export function AdminPage() {
           </div> : <p>Chưa có sinh viên.</p>}
         </div>
       </DirectorySection>
+
+      <div id="locations">
+        <DirectorySection title="Đăng ký địa điểm GPS" save={saveBuilding} rows={buildings.map((item) =>
+          <li key={item.id}>
+            {item.campus} · {item.name} ({item.code}) · {item.latitude}, {item.longitude} · {item.radius} m
+            {!item.active && ' · Ngừng hoạt động'}
+          </li>
+        )}>
+          <label className="field field--full">Tòa nhà
+            <select value={buildingId} onChange={(event) => setBuildingId(Number(event.target.value))}>
+              <option value={0}>Đăng ký tòa nhà mới</option>
+              {buildings.map((item) => (
+                <option key={item.id} value={item.id}>Sửa · {item.campus} · {item.name} ({item.code})</option>
+              ))}
+            </select>
+          </label>
+          <div className="location-fields" key={buildingId}>
+            <label className="field">Cơ sở
+              <input name="campus" list="campuses" required maxLength={150} defaultValue={building?.campus} />
+              <datalist id="campuses">
+                {[...new Set(buildings.map((item) => item.campus))].map((name) => <option key={name} value={name} />)}
+              </datalist>
+            </label>
+            <label className="field">Mã tòa nhà<input name="code" required maxLength={100} defaultValue={building?.code} /></label>
+            <label className="field field--full">Tên tòa nhà<input name="name" required maxLength={150} defaultValue={building?.name} /></label>
+            <label className="field">Vĩ độ<input name="latitude" type="number" min={-90} max={90} step="any" required defaultValue={building?.latitude} /></label>
+            <label className="field">Kinh độ<input name="longitude" type="number" min={-180} max={180} step="any" required defaultValue={building?.longitude} /></label>
+            <label className="field">Bán kính mặc định (m)<input name="radius" type="number" min={1} max={1000} required defaultValue={building?.radius ?? 100} /></label>
+            <label className="field">Trạng thái
+              <select name="active" defaultValue={building?.active ?? 1}>
+                <option value={1}>Hoạt động</option>
+                <option value={0}>Ngừng hoạt động</option>
+              </select>
+            </label>
+          </div>
+          <small className="field--full">Mỗi tòa nhà dùng chung một vùng GPS. Thay đổi chỉ áp dụng cho phiên mới.</small>
+        </DirectorySection>
+      </div>
     </>
   );
 }

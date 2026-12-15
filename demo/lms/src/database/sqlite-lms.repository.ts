@@ -26,6 +26,20 @@ export class SqliteLmsRepository implements ILmsRepository {
       CREATE TABLE IF NOT EXISTS buildings (id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, name TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL);
       CREATE TABLE IF NOT EXISTS lms_sessions (id INTEGER PRIMARY KEY, external_id TEXT UNIQUE NOT NULL, class_id INTEGER, title TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, radius REAL NOT NULL, open_at TEXT NOT NULL, close_at TEXT NOT NULL, created_at TEXT NOT NULL);
     `);
+    if (
+      !this.db.prepare(
+        "SELECT 1 FROM pragma_table_info('buildings') WHERE name = 'radius'",
+      ).get()
+    ) {
+      this.db.exec(`
+        BEGIN;
+        ALTER TABLE buildings ADD COLUMN campus TEXT NOT NULL DEFAULT 'Đại học Đà Lạt';
+        ALTER TABLE buildings ADD COLUMN radius INTEGER NOT NULL DEFAULT 100;
+        ALTER TABLE buildings ADD COLUMN active INTEGER NOT NULL DEFAULT 1;
+        UPDATE buildings SET radius = 300 WHERE code = 'GPS-TEST';
+        COMMIT;
+      `);
+    }
     this.allowGeneralSessions();
   }
 
@@ -40,10 +54,10 @@ export class SqliteLmsRepository implements ILmsRepository {
         ('CNTT-K48', 'CNTT K48', 'CNTT'),
         ('QTKD-K47', 'QTKD K47', 'QTKD'),
         ('NN-K47', 'Ngoại ngữ K47', 'NN');
-      INSERT OR IGNORE INTO buildings VALUES
-        (1, 'A', 'Tòa A — Cơ sở chính', 11.9404, 108.4583),
-        (2, 'B', 'Tòa B — Khu giảng đường', 11.9412, 108.4591),
-        (3, 'GPS-TEST', 'Điểm test GPS — sai số khoảng 132 m', 11.951604996184374, 108.43791111196973);
+      INSERT OR IGNORE INTO buildings (id, code, name, latitude, longitude, radius) VALUES
+        (1, 'A', 'Tòa A — Cơ sở chính', 11.9404, 108.4583, 100),
+        (2, 'B', 'Tòa B — Khu giảng đường', 11.9412, 108.4591, 100),
+        (3, 'GPS-TEST', 'Điểm test GPS — sai số khoảng 132 m', 11.951604996184374, 108.43791111196973, 300);
       INSERT OR IGNORE INTO users VALUES
         ('ADMIN', 'Quản trị LMS', 'admin', 'DLU'),
         ('GV001', 'Nguyễn Văn An', 'lecturer', 'CNTT'),
@@ -188,14 +202,30 @@ export class SqliteLmsRepository implements ILmsRepository {
     `).all(classId) as unknown as LmsUser[];
   }
 
-  listBuildings(): LmsBuilding[] {
+  saveBuilding(input: Omit<LmsBuilding, "id">, id?: number): LmsBuilding {
+    const { code, name, campus, latitude, longitude, radius, active } = input;
+    const values = [code, name, campus, latitude, longitude, radius, active];
+    if (id === undefined) {
+      const result = this.db.prepare(
+        "INSERT INTO buildings (code, name, campus, latitude, longitude, radius, active) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      ).run(...values);
+      id = Number(result.lastInsertRowid);
+    } else {
+      this.db.prepare(
+        "UPDATE buildings SET code=?, name=?, campus=?, latitude=?, longitude=?, radius=?, active=? WHERE id=?",
+      ).run(...values, id);
+    }
+    return { ...input, id };
+  }
+
+  listBuildings(includeInactive = false): LmsBuilding[] {
     return this.db.prepare(
-      "SELECT id, code, name, latitude, longitude FROM buildings ORDER BY code",
-    ).all() as unknown as LmsBuilding[];
+      "SELECT * FROM buildings WHERE active = 1 OR ? ORDER BY code",
+    ).all(Number(includeInactive)) as unknown as LmsBuilding[];
   }
   findBuilding(id: number): LmsBuilding | null {
     return (this.db.prepare(
-      "SELECT id, code, name, latitude, longitude FROM buildings WHERE id = ?",
+      "SELECT * FROM buildings WHERE id = ? AND active = 1",
     ).get(id) as unknown as LmsBuilding | undefined) ?? null;
   }
 

@@ -37,6 +37,7 @@ export function CreateSessionPage() {
         setTitle(`${course.course.code} — buổi học`);
         setBuildings(nextBuildings);
         setBuildingId(nextBuildings[0]?.id ?? 0);
+        setRadius(nextBuildings[0]?.radius ?? 100);
       })
       .catch((reason) =>
         setError(
@@ -73,9 +74,7 @@ export function CreateSessionPage() {
 
   function selectBuilding(id: number) {
     setBuildingId(id);
-    if (buildings.find((item) => item.id === id)?.code === 'GPS-TEST') {
-      setRadius((current) => Math.max(current, 300));
-    }
+    setRadius(buildings.find((item) => item.id === id)?.radius ?? 100);
   }
 
   if (loading)
@@ -156,7 +155,7 @@ export function CreateSessionPage() {
             >
               {buildings.map((item) => (
                 <option value={item.id} key={item.id}>
-                  {item.code} · {item.name}
+                  {item.campus} · {item.code} · {item.name}
                 </option>
               ))}
             </select>

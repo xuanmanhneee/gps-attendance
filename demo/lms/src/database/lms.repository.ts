@@ -29,6 +29,9 @@ export interface CreateLmsClassInput {
   studentCodes: string[];
 }
 export interface LmsBuilding {
+  campus: string;
+  radius: number;
+  active: number;
   id: number;
   code: string;
   name: string;
@@ -66,7 +69,8 @@ export interface ILmsRepository {
   findUnit(code: string): LmsUnit | null;
   createUnit(unit: LmsUnit): void;
   listUsers(): LmsUser[];
-  listBuildings(): LmsBuilding[];
+  listBuildings(includeInactive?: boolean): LmsBuilding[];
+  saveBuilding(input: Omit<LmsBuilding, "id">, id?: number): LmsBuilding;
   findBuilding(id: number): LmsBuilding | null;
   findAccount(username: string): LmsAccount | null;
   findUser(code: string): LmsUser | null;

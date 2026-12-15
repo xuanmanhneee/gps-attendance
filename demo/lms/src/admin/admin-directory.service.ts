@@ -1,5 +1,6 @@
 import type {
   ILmsRepository,
+  LmsBuilding,
   LmsClass,
   LmsUnit,
   LmsUser,
@@ -48,6 +49,54 @@ export interface CreateLmsClassRequest {
 
 export class AdminDirectoryService {
   constructor(private readonly repository: ILmsRepository) {}
+
+  buildings(): LmsBuilding[] {
+    return this.repository.listBuildings(true);
+  }
+
+  saveBuilding(input: Partial<LmsBuilding>): LmsBuilding {
+    const code = typeof input?.code === "string"
+      ? input.code.trim().toUpperCase()
+      : "";
+    const name = typeof input?.name === "string" ? input.name.trim() : "";
+    const campus = typeof input?.campus === "string" ? input.campus.trim() : "";
+    if (
+      !code || code.length > 100 || !name || name.length > 150 || !campus ||
+      campus.length > 150
+    ) {
+      throw this.invalid("Cơ sở, mã hoặc tên tòa nhà không hợp lệ");
+    }
+    const { id, latitude, longitude, radius, active } = input;
+    if (
+      typeof latitude !== "number" || !Number.isFinite(latitude) ||
+      Math.abs(latitude) > 90 ||
+      typeof longitude !== "number" || !Number.isFinite(longitude) ||
+      Math.abs(longitude) > 180 ||
+      typeof radius !== "number" || !Number.isInteger(radius) || radius < 1 ||
+      radius > 1000 ||
+      (active !== 0 && active !== 1)
+    ) throw this.invalid("Tọa độ, bán kính hoặc trạng thái không hợp lệ");
+    const buildings = this.buildings();
+    if (id !== undefined && !buildings.some((item) => item.id === id)) {
+      throw this.invalid("Không tìm thấy tòa nhà");
+    }
+    if (
+      buildings.some((item) =>
+        item.code.toUpperCase() === code && item.id !== id
+      )
+    ) {
+      throw this.conflict("Mã tòa nhà đã tồn tại");
+    }
+    return this.repository.saveBuilding({
+      code,
+      name,
+      campus,
+      latitude,
+      longitude,
+      radius,
+      active,
+    }, id);
+  }
 
   createUnit(input: CreateLmsUnitInput): { created: boolean; unit: LmsUnit } {
     if (

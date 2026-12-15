@@ -1,4 +1,9 @@
-.admin-section + .admin-section {
+.location-fields {
+  display: contents;
+}
+
+.admin-section + .admin-section,
+#locations {
   margin-top: 24px;
 }
 

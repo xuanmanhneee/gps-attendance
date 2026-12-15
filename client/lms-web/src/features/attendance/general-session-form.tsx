@@ -97,7 +97,7 @@ export function GeneralSessionForm({ buildings, options }: Props) {
   const navigate = useNavigate();
   const [title, setTitle] = useState('Phiên điểm danh chung');
   const [buildingId, setBuildingId] = useState(buildings[0]?.id ?? 0);
-  const [radius, setRadius] = useState(100);
+  const [radius, setRadius] = useState(buildings[0]?.radius ?? 100);
   const [openAt, setOpenAt] = useState(() =>
     toLocalInput(new Date(Date.now() + 60_000)),
   );
@@ -165,9 +165,7 @@ export function GeneralSessionForm({ buildings, options }: Props) {
 
   function selectBuilding(id: number) {
     setBuildingId(id);
-    if (buildings.find((item) => item.id === id)?.code === 'GPS-TEST') {
-      setRadius((current) => Math.max(current, 300));
-    }
+    setRadius(buildings.find((item) => item.id === id)?.radius ?? 100);
   }
 
   function toggleExpandedUnit(code: string) {
@@ -260,7 +258,7 @@ export function GeneralSessionForm({ buildings, options }: Props) {
           >
             {buildings.map((item) => (
               <option value={item.id} key={item.id}>
-                {item.code} · {item.name}
+                {item.campus} · {item.code} · {item.name}
               </option>
             ))}
           </select>

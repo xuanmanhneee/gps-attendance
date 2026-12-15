@@ -710,6 +710,68 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
           body: JSON.stringify(body),
         }),
       );
+    const path = "/api/admin/buildings";
+    const location = {
+      campus: "CS2",
+      code: "c",
+      name: "Tòa C",
+      latitude: 11,
+      longitude: 108,
+      radius: 60,
+      active: 1,
+    };
+    const denied = await router(
+      new Request("http://lms.test" + path, {
+        method: "POST",
+        headers: { authorization: `Bearer ${lecturer.token}` },
+        body: JSON.stringify(location),
+      }),
+    );
+    expect(denied.status === 403, "only admin may register locations");
+    for (
+      const invalid of [
+        { latitude: 91 },
+        { longitude: null },
+        { radius: 1001 },
+        { active: 2 },
+      ]
+    ) {
+      expect(
+        (await adminRequest(path, { ...location, ...invalid })).status === 400,
+        "reject invalid location",
+      );
+    }
+    const created = await adminRequest(path, location);
+    const { data } = await created.json();
+    expect(
+      created.status === 201 && courses.building(data.id)?.radius === 60,
+      "session can use registered building",
+    );
+    expect(
+      (await adminRequest(path, location)).status === 409,
+      "reject duplicate code",
+    );
+    const disabled = await adminRequest(path, { ...data, active: 0 });
+    expect(
+      disabled.ok && !courses.building(data.id) &&
+        !courses.buildings().some((b) => b.id === data.id),
+      "hide inactive buildings",
+    );
+    const list = await router(
+      new Request("http://lms.test" + path, {
+        headers: { authorization: `Bearer ${admin.token}` },
+      }),
+    );
+    expect(
+      (await list.json()).data.some((b: { id: number }) => b.id === data.id),
+      "admin can still edit inactive buildings",
+    );
+    await adminRequest(path, { ...data, latitude: 12 });
+    expect(
+      courses.building(data.id)?.latitude === 12,
+      "reactivate and update coordinates",
+    );
+
     const invalidUnit = await adminRequest("/api/admin/units", {
       code: 123,
       name: "Không hợp lệ",
@@ -772,14 +834,18 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
     for (const resource of ["units", "users"]) {
       const url = `http://lms.test/api/admin/${resource}`;
       const get = (token: string) =>
-        router(new Request(url, {
-          headers: { authorization: `Bearer ${token}` },
-        }));
+        router(
+          new Request(url, {
+            headers: { authorization: `Bearer ${token}` },
+          }),
+        );
       expect((await router(new Request(url))).status === 401, url);
       expect((await get(lecturer.token)).status === 403, url);
       const response = await get(admin.token);
       const body = await response.json();
-      const expected = resource === "units" ? students.units() : students.users();
+      const expected = resource === "units"
+        ? students.units()
+        : students.users();
       expect(
         response.status === 200 && body.success === true &&
           JSON.stringify(body.data) === JSON.stringify(expected),
@@ -790,7 +856,9 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
           body.data.every((user: Record<string, unknown>) =>
             Object.keys(user).sort().join() === "code,fullname,role,unitCode" &&
             ["lecturer", "student"].includes(String(user.role))
-          ) && body.data.some((user: { code: string }) => user.code === "SV100") &&
+          ) && body.data.some((user: { code: string }) =>
+            user.code === "SV100"
+          ) &&
             body.data.some((user: { code: string }) => user.code === "GV001"),
           "Only public lecturer and student profiles may be returned",
         );

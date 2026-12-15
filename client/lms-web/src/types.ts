@@ -1,5 +1,5 @@
 export type Course = { id: number; code: string; name: string; lecturerCode: string };
-export type Building = { id: number; code: string; name: string; latitude: number; longitude: number };
+export type Building = { id: number; campus: string; radius: number; active: number; code: string; name: string; latitude: number; longitude: number };
 export type LmsUser = { code: string; fullname: string; role: 'admin' | 'lecturer' | 'student'; unitCode: string };
 export type LmsUnit = { code: string; name: string; parentCode: string | null };
 export type AttendanceOptions = { units: LmsUnit[]; students: LmsUser[] };

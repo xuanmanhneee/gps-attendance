@@ -28,6 +28,9 @@ export const lmsApi = {
     request<{ class: Course }>('/api/admin/classes', { method: 'POST', body: JSON.stringify(input) }),
   courses: () => request<Course[]>('/api/classes'),
   course: (id: number) => request<CourseDetail>(`/api/classes/${id}`),
+  adminBuildings: () => request<Building[]>('/api/admin/buildings'),
+  saveBuilding: (input: Omit<Building, 'id'> & { id?: number }) =>
+    request<Building>('/api/admin/buildings', { method: 'POST', body: JSON.stringify(input) }),
   buildings: () => request<Building[]>('/api/buildings'),
   attendanceOptions: () => request<AttendanceOptions>('/api/attendance-options'),
   attendanceSummary: (id: number) => request<AttendanceSummary>(`/api/classes/${id}/attendance-summary`),

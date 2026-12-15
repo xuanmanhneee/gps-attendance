@@ -147,6 +147,19 @@ export function createLmsRouter(
           message: "Chỉ admin LMS được phép thực hiện thao tác này",
         }, 403);
       }
+      if (url.pathname === "/api/admin/buildings") {
+        if (request.method === "GET") {
+          return json({ success: true, data: adminDirectory.buildings() });
+        }
+        if (request.method === "POST") {
+          const input = await request.json();
+          const data = adminDirectory.saveBuilding(input);
+          return json(
+            { success: true, data },
+            input.id === undefined ? 201 : 200,
+          );
+        }
+      }
       if (request.method === "GET" && url.pathname === "/api/admin/units") {
         return json({ success: true, data: students.units() });
       }
@@ -344,6 +357,13 @@ export function createLmsRouter(
           code: AdminDirectoryErrorCode.INVALID_INPUT,
           message: "JSON không hợp lệ",
         }, 400);
+      }
+      if (url.pathname === "/api/admin/buildings") {
+        return json({
+          success: false,
+          code: "LMS_BUILDING_ERROR",
+          message: "Không thể truy cập danh sách tòa nhà",
+        }, 500);
       }
       if (request.method === "POST" && url.pathname.startsWith("/api/admin/")) {
         return json({
