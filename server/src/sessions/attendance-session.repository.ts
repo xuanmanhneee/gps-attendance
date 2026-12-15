@@ -10,6 +10,7 @@ export interface IAttendanceSessionRepository {
   update(
     id: number,
     data: UpdateAttendanceSessionRecord,
+    beforeCommit?: () => Promise<void>,
   ): Promise<AttendanceSession>;
 
   findAll(): Promise<AttendanceSession[]>;

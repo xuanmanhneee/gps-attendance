@@ -1,8 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
 
-import { IJobScheduler } from '#job-scheduler/job-scheduler.interface';
-import { JOB_SCHEDULER } from '#job-scheduler/job-scheduler.token';
-
 import { AttendanceRecord, MarkPresentInput } from './attendance-record.model';
 import { LOGGER_FACTORY } from '../common/logging/logger.token';
 import { ILogger } from '../common/logging/logger.interface';
@@ -29,9 +26,6 @@ export class RecordsService {
     @Inject(ATTENDANCE_RECORD_BUFFER)
     private readonly attendanceRecordBuffer: IAttendanceRecordBuffer,
 
-    @Inject(JOB_SCHEDULER)
-    private readonly jobScheduler: IJobScheduler,
-
     @Inject(LOGGER_FACTORY)
     loggerFactory: ILoggerFactory,
     private readonly redisService: RedisService,
@@ -39,19 +33,14 @@ export class RecordsService {
     this.logger = loggerFactory.create(RecordsService.name);
   }
 
-  onModuleInit() {
-    this.jobScheduler.onJob<{ sessionId: number }>(
-      'attendance:flush',
-      (payload) => this.flushSessionToDb(payload.sessionId),
-    );
-  }
-
   // Đẩy toàn bộ record của 1 session từ buffer (Redis) xuống Postgres,
   // rồi xoá buffer. Gọi bởi job 'attendance:flush' lúc session đóng.
   // beginSessionFlush chặn ghi mới và lấy snapshot nguyên tử: check-in hoặc
   // được đưa vào snapshot, hoặc bị từ chối trước khi server trả VALID.
   // Chỉ complete sau bulkUpsert để nếu Postgres lỗi, buffer vẫn còn cho job retry.
-  async flushSessionToDb(sessionId: number): Promise<void> {
+  async flushSessionToDb(
+    sessionId: number,
+  ): Promise<'persisted' | 'cancelled'> {
     const records =
       await this.attendanceRecordBuffer.beginSessionFlush(sessionId);
 
@@ -60,15 +49,17 @@ export class RecordsService {
       this.logger.warn(
         `Flush session ${sessionId}: không có record nào trong buffer`,
       );
-      return;
+      return 'persisted';
     }
 
-    await this.attendanceRecordRepository.bulkUpsert(records);
+    const result = await this.attendanceRecordRepository.bulkUpsert(records);
+    if (result === 'cancelled') return result;
     await this.attendanceRecordBuffer.completeSessionFlush(sessionId);
 
     this.logger.log(
       `Flushed ${records.length} record(s) xuống DB cho session ${sessionId}`,
     );
+    return result;
   }
 
   // Xoá toàn bộ record trong buffer của 1 session — dùng khi session bị huỷ

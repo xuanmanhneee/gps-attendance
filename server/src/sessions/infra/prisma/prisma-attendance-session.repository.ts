@@ -35,13 +35,20 @@ export class PrismaAttendanceSessionRepository implements IAttendanceSessionRepo
   async update(
     id: number,
     data: UpdateAttendanceSessionRecord,
+    beforeCommit?: () => Promise<void>,
   ): Promise<AttendanceSession> {
-    const record = await this.prisma.attendanceSession.update({
+    const args = {
       where: { id },
       data: { ...data, updatedAt: new Date() },
+    };
+    if (!beforeCommit) {
+      return this.toDomain(await this.prisma.attendanceSession.update(args));
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const record = await tx.attendanceSession.update(args);
+      await beforeCommit();
+      return this.toDomain(record);
     });
-
-    return this.toDomain(record);
   }
 
   async findAll(): Promise<AttendanceSession[]> {

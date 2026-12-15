@@ -11,6 +11,10 @@ import {
   ResolveAttendanceReviewRecordResult,
 } from '../../attendance-record.buffer';
 import { RedisService } from '../../../redis/redis.service'; // chỉnh path đúng theo project
+import {
+  criteriaKeyFor,
+  rosterInitializedKeyFor,
+} from '../../../sessions/attendance-session-keys';
 
 const keyFor = (sessionId: number) => `attendance:buffer:${sessionId}`;
 // Tập sessionId đang có buffer. findByUser đọc tập này thay vì SCAN toàn bộ
@@ -57,6 +61,7 @@ const RESOLVE_REVIEW_RECORD_SCRIPT = `
 // HSETNX cho cả lô trong một lần gọi: ARGV[1] là sessionId, sau đó là các
 // cặp (userId, record). Ghi sessionId vào tập chỉ mục trong cùng thao tác.
 const INSERT_RECORDS_IF_ABSENT_SCRIPT = `
+  if redis.call('EXISTS', KEYS[3]) == 0 then return 1 end
   redis.call('SADD', KEYS[2], ARGV[1])
   for i = 2, #ARGV, 2 do
     redis.call('HSETNX', KEYS[1], ARGV[i], ARGV[i + 1])
@@ -78,7 +83,9 @@ const FIND_BY_USER_SCRIPT = `
 // để một lớp lớn không làm các check-in khác phải chờ lâu.
 const INSERT_BATCH_SIZE = 500;
 
+// Phiên cũ có thể còn criteria do sửa sau khi roster đã chốt.
 const BEGIN_SESSION_FLUSH_SCRIPT = `
+  if redis.call('EXISTS', KEYS[3]) == 1 and redis.call('GET', KEYS[4]) ~= '1' then return nil end
   redis.call('SET', KEYS[2], '1')
   return redis.call('HVALS', KEYS[1])
 `;
@@ -175,11 +182,14 @@ export class RedisAttendanceRecordBuffer
 
     for (const [sessionId, args] of bySession) {
       for (let i = 0; i < args.length; i += INSERT_BATCH_SIZE * 2) {
-        await this.redisService.eval(
+        // Hủy hoặc chốt roster xóa criteria. Kiểm tra ngay trong mỗi lô
+        // để job còn chạy không thể tạo lại buffer sau cleanup.
+        const stopped = await this.redisService.eval(
           INSERT_RECORDS_IF_ABSENT_SCRIPT,
-          [keyFor(sessionId), OPEN_BUFFERS_KEY],
+          [keyFor(sessionId), OPEN_BUFFERS_KEY, criteriaKeyFor(sessionId)],
           [String(sessionId), ...args.slice(i, i + INSERT_BATCH_SIZE * 2)],
         );
+        if (stopped === 1) break;
       }
     }
   }
@@ -274,11 +284,21 @@ export class RedisAttendanceRecordBuffer
   async beginSessionFlush(sessionId: number): Promise<AttendanceRecord[]> {
     const result = await this.redisService.eval(
       BEGIN_SESSION_FLUSH_SCRIPT,
-      [keyFor(sessionId), flushingKeyFor(sessionId)],
+      [
+        keyFor(sessionId),
+        flushingKeyFor(sessionId),
+        criteriaKeyFor(sessionId),
+        rosterInitializedKeyFor(sessionId),
+      ],
       [],
     );
+    if (result === null) {
+      throw new Error(`Flush session ${sessionId}: roster chưa khởi tạo xong`);
+    }
     if (!Array.isArray(result)) {
-      throw new Error(`Unexpected session flush result: ${String(result)}`);
+      throw new Error(
+        `Unexpected session flush result: ${JSON.stringify(result)}`,
+      );
     }
 
     return result.map((raw) => this.deserialize(String(raw)));
@@ -297,7 +317,13 @@ export class RedisAttendanceRecordBuffer
   }
 
   private deserialize(raw: string): AttendanceRecord {
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(raw) as Omit<
+      AttendanceRecord,
+      'checkedInAt' | 'updatedAt'
+    > & {
+      checkedInAt: string | null;
+      updatedAt: string;
+    };
     return {
       ...parsed,
       // JSON.stringify biến Date thành string ISO — parse lại để giữ
