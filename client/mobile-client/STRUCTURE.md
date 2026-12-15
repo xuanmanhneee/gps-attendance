@@ -167,14 +167,13 @@ import { colors } from '../../theme';
 ### `authApi` / `userApi`
 ```typescript
 await authApi.login(username, password)
-await authApi.logout()      // ⏸️ tạm thời chưa được gọi (xem ghi chú dưới)
-await authApi.refreshToken()
+await authApi.logout(refreshToken)
+await authApi.refreshToken(refreshToken)
 await userApi.getProfile()
 ```
 
-> ⏸️ **Tạm thời**: `logout()` trong `context/auth-context.tsx` **không** gọi
-> endpoint `/v0/user/auth/logout` — chỉ xoá `user` / `token` state và SecureStore.
-> Hàm `authApi.logout()` vẫn giữ nguyên (có `TODO` trong code) để bật lại sau.
+Khi đăng xuất, ứng dụng gửi refresh token tới `/v0/user/auth/logout` để thu hồi
+phiên. Ứng dụng vẫn xóa token cục bộ nếu không liên lạc được với máy chủ.
 
 ### `attendanceSessionsApi` / `attendanceCheckInApi`
 ```typescript
