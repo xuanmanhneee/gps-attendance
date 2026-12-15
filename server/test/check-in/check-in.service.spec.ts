@@ -45,7 +45,7 @@ describe('CheckInService concurrent requests', () => {
     jest.resetAllMocks();
     signals.collect.mockResolvedValue({
       ok: true,
-      signals: { integrity: 'skipped', deviceShared: false },
+      signals: { integrity: 'skipped', deviceShared: false, trustStatus: 'TRUSTED' },
     });
     signals.remember.mockResolvedValue(undefined);
     records = new InMemoryAttendanceRecordStore();

@@ -6,6 +6,7 @@ import {
   MdManageAccounts,
   MdRateReview,
   MdSell,
+  MdSmartphone,
 } from 'react-icons/md';
 
 import type { NavigationItemId } from '../../config/navigation';
@@ -15,6 +16,7 @@ export const NAVIGATION_ICONS: Record<NavigationItemId, IconType> = {
   overview: MdGridView,
   adminManagement: MdManageAccounts,
   tags: MdSell,
+  devices: MdSmartphone,
   attendanceSessions: MdEventNote,
   attendanceReviews: MdRateReview,
   statistics: MdInsights,

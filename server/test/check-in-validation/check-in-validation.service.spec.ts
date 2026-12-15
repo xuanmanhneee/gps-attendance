@@ -35,6 +35,7 @@ const baseInput = () => ({
   device: { deviceId: 'device-1', platform: 'android' as const, model: 'x' },
   signals: {
     integrity: 'skipped',
+    trustStatus: 'TRUSTED',
     deviceShared: false,
   } as AttendanceValidationSignals,
 });
@@ -57,6 +58,17 @@ describe('CheckInValidationService (luật, không chấm điểm)', () => {
       signals: { ...input.signals, ...patch.signals },
     });
   };
+
+  it('đưa máy mới vào hàng chờ và giữ các lý do khác', () => {
+    expect(run({ signals: { trustStatus: 'UNVERIFIED', deviceShared: true } })).toEqual({
+      status: 'REVIEW',
+      reasons: ['DEVICE_UNVERIFIED', 'DEVICE_SHARED'],
+    });
+    expect(run({ signals: { trustStatus: 'UNVERIFIED', integrity: 'invalid' } })).toEqual({
+      status: 'REJECTED',
+      reasons: ['INTEGRITY_FAILED'],
+    });
+  });
 
   it('VALID khi không có tín hiệu nào', () => {
     expect(run({})).toEqual({ status: 'VALID' });

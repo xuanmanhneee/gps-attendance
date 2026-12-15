@@ -1,6 +1,7 @@
 import Redis from 'ioredis';
 
 const VALID_REASONS = new Set([
+  'DEVICE_UNVERIFIED',
   'LOW_CONFIDENCE_SCORE',
   'MOCK_LOCATION',
   'OUT_OF_RANGE',

@@ -154,10 +154,10 @@ Kết quả được quyết định bằng luật, không còn chấm điểm:
 | Kết quả | Điều kiện (lý do) |
 | --- | --- |
 | `REJECTED` | `MOCK_LOCATION` (cờ vị trí giả), `INVALID_LOCATION_TIMESTAMP` (dữ liệu vị trí cũ quá 2 phút hoặc ở tương lai), `OUT_OF_RANGE` (`khoảng cách + accuracy` vượt bán kính), `INTEGRITY_FAILED` (bằng chứng sai hoặc sai nonce). Trả đủ mọi lý do. |
-| `REVIEW` | `LOW_ACCURACY` (accuracy lớn hơn `ATTENDANCE_MAX_ACCURACY_M`, mặc định 50 m, hoặc `<= 0`), `DEVICE_SHARED` (thiết bị từng dùng cho tài khoản khác trong 14 ngày), `INTEGRITY_UNAVAILABLE` (thiết bị không cung cấp được bằng chứng). |
+| `REVIEW` | `DEVICE_UNVERIFIED` (máy chưa duyệt), `LOW_ACCURACY` (accuracy lớn hơn `ATTENDANCE_MAX_ACCURACY_M`, mặc định 50 m, hoặc `<= 0`), `DEVICE_SHARED` (thiết bị từng dùng cho tài khoản khác trong 14 ngày), `INTEGRITY_UNAVAILABLE` (thiết bị không cung cấp được bằng chứng). |
 | `VALID` | Không có tín hiệu nào ở trên. |
 
-Reason còn lại ở mức check-in: `TOO_MANY_ATTEMPTS`, `DUPLICATE_DEVICE` (thiết bị
+Reason còn lại ở mức check-in: `DEVICE_BLOCKED` (máy bị chặn), `TOO_MANY_ATTEMPTS`, `DUPLICATE_DEVICE` (thiết bị
 đã được người khác dùng trong chính phiên này; từ chối cứng) và
 `INVALID_CHALLENGE` (nonce thiếu, hết hạn, đã dùng hoặc không thuộc user/phiên
 này). `LOW_CONFIDENCE_SCORE` không còn được sinh ra nhưng vẫn hợp lệ trong dữ
@@ -165,6 +165,24 @@ liệu review cũ.
 
 `deviceId` do app tự sinh nên `DEVICE_SHARED` chỉ nâng chi phí gian lận (cần đổi
 cài đặt hoặc dùng máy khác cho mỗi tài khoản), không phải bằng chứng danh tính.
+
+### Quản lý thiết bị
+
+`admin` và `organizer` quản lý thiết bị trên toàn hệ thống. Mỗi bản ghi gắn
+với một cặp `userId` và `deviceId`. Thao tác thay đổi được ghi vào AuditLog.
+
+| API | Dữ liệu |
+| --- | --- |
+| GET `/v0/admin/devices` | Query tùy chọn `search`, `trustStatus`, `page` (từ 1), `limit` (1–100). Trả về `items`, `total`, `page`, `limit`, `totalPages`. |
+| PATCH `/v0/admin/devices/:id/trust` | Body gồm `trustStatus` và `note` tùy chọn. |
+| POST `/v0/admin/devices/:id/replace` | Body có thể gồm `newDeviceId`, `newModel`, `newPlatform`, `trustStatus` (mặc định `TRUSTED`) và `note`. Gộp bản ghi nếu máy mới đã đăng ký cho cùng người dùng. |
+| DELETE `/v0/admin/devices/:id` | Xóa liên kết. Query `note` tùy chọn. |
+
+`:id` là ID số của bản ghi. Nếu không tìm thấy, API trả 404 với mã
+`DEVICE_TRUST_NOT_FOUND`. Máy mới hoặc đăng ký lại sau khi xóa có trạng thái
+`UNVERIFIED`, nên lượt điểm danh hợp lệ cần duyệt. `BLOCKED` từ chối điểm danh.
+`TRUSTED` vẫn phải qua kiểm tra GPS, thiết bị dùng chung, challenge và integrity.
+Duyệt máy chỉ áp dụng từ lần kiểm tra tiếp theo, không tự duyệt lượt đang chờ.
 
 ### Challenge và xác minh integrity
 

@@ -92,6 +92,12 @@ function getCheckInFailureMessage(reasons: AttendanceCheckInReason[]): string {
         case 'LOW_ACCURACY':
           return 'Độ chính xác GPS thấp. Hãy ra nơi thoáng hơn rồi thử lại.';
 
+        case 'DEVICE_BLOCKED':
+          return 'Thiết bị này đã bị chặn. Vui lòng liên hệ người tổ chức.';
+
+        case 'DEVICE_UNVERIFIED':
+          return 'Thiết bị chưa được xác minh. Lượt điểm danh đang chờ duyệt.';
+
         case 'DEVICE_SHARED':
           return 'Thiết bị này từng được dùng cho tài khoản khác.';
 
@@ -273,7 +279,7 @@ export default function HomeScreen() {
         }
 
         showAlert(
-          'Điểm danh thất bại',
+          result.status === 'REVIEW' ? 'Điểm danh chờ duyệt' : 'Điểm danh thất bại',
           getCheckInFailureMessage(result.reasons),
         );
       } catch (error) {

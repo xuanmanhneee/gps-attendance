@@ -74,6 +74,7 @@ export type AttendanceValidationReason =
   | 'LOW_ACCURACY'
   // Thiết bị từng được tài khoản khác dùng để điểm danh: chuyển duyệt.
   | 'DEVICE_SHARED'
+  | 'DEVICE_UNVERIFIED'
   // Thiết bị không cung cấp được bằng chứng integrity: chuyển duyệt.
   | 'INTEGRITY_UNAVAILABLE'
   // Bằng chứng integrity sai hoặc không khớp challenge: từ chối.
@@ -87,6 +88,7 @@ export type AttendanceCheckInReason =
   | AttendanceValidationReason
   | 'TOO_MANY_ATTEMPTS'
   | 'DUPLICATE_DEVICE'
+  | 'DEVICE_BLOCKED'
   // Thiếu, hết hạn, đã dùng hoặc không thuộc user/phiên này.
   | 'INVALID_CHALLENGE';
 

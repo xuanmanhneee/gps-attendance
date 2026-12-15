@@ -4,6 +4,7 @@ import { GUARDS_METADATA, METHOD_METADATA } from '@nestjs/common/constants';
 import { AccountController } from '../../src/account/account.controller';
 import { AppController } from '../../src/app.controller';
 import { CheckInController } from '../../src/check-in/check-in.controller';
+import { DeviceTrustController } from '../../src/device-trust/device-trust.controller';
 import { SessionsController } from '../../src/sessions/sessions.controller';
 import { AdminAuthController } from '../../src/auth/controllers/admin-auth.controller';
 import { UserAuthController } from '../../src/auth/controllers/user-auth.controller';
@@ -30,6 +31,7 @@ const CONTROLLERS: Ctor[] = [
   AccountController,
   AppController,
   CheckInController,
+  DeviceTrustController,
   SessionsController,
   AdminAuthController,
   UserAuthController,

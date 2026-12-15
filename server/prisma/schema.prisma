@@ -121,6 +121,7 @@ model User {
   unit   Unit @relation(fields: [unitId], references: [id], onDelete: Restrict)
 
   account Account?
+  registeredDevices RegisteredDevice[]
 
   createdSessions   AttendanceSession[] @relation("SessionCreator")
   attendanceRecords AttendanceRecord[]
@@ -175,6 +176,32 @@ model AttendanceRecord {
   @@unique([sessionId, userId])
   @@index([userId, updatedAt])
   @@map("attendance_records")
+}
+
+enum DeviceTrustStatus {
+  UNVERIFIED
+  TRUSTED
+  BLOCKED
+}
+
+model RegisteredDevice {
+  id          Int               @id @default(autoincrement())
+  userId      Int               @map("user_id")
+  deviceId    String            @map("device_id") @db.VarChar(255)
+  platform    String            @db.VarChar(20)
+  model       String?           @db.VarChar(150)
+  trustStatus DeviceTrustStatus @default(UNVERIFIED) @map("trust_status")
+  firstSeenAt DateTime          @default(now()) @map("first_seen_at")
+  lastSeenAt  DateTime          @default(now()) @map("last_seen_at")
+  blockedAt   DateTime?         @map("blocked_at")
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, deviceId])
+  @@index([trustStatus])
+  @@map("registered_devices")
 }
 
 model AuditLog {

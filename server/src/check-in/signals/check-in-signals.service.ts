@@ -6,13 +6,14 @@ import {
   INTEGRITY_VERIFIER,
   type IntegrityVerifier,
 } from '../../integrity/integrity-verifier';
+import { DeviceTrustService } from '../../device-trust/device-trust.service';
 import { DeviceCheck } from '../checks/device.check';
 import { ChallengeService } from './challenge.service';
 import { DeviceHistoryService } from './device-history.service';
 
 export type CollectSignalsResult =
   | { ok: true; signals: AttendanceValidationSignals }
-  | { ok: false; reason: 'INVALID_CHALLENGE' | 'DUPLICATE_DEVICE' };
+  | { ok: false; reason: 'INVALID_CHALLENGE' | 'DUPLICATE_DEVICE' | 'DEVICE_BLOCKED' };
 
 /** Gom các tín hiệu cần I/O trước khi chạy `CheckInValidationService`. */
 @Injectable()
@@ -22,6 +23,7 @@ export class CheckInSignalsService {
     private readonly challenges: ChallengeService,
     private readonly deviceHistory: DeviceHistoryService,
     private readonly deviceCheck: DeviceCheck,
+    private readonly devices: DeviceTrustService,
   ) {}
 
   get requiresChallenge(): boolean {
@@ -45,6 +47,11 @@ export class CheckInSignalsService {
       return { ok: false, reason: 'DUPLICATE_DEVICE' };
     }
 
+    const trustStatus = await this.devices.register(userId, device);
+    if (trustStatus === 'BLOCKED') {
+      return { ok: false, reason: 'DEVICE_BLOCKED' };
+    }
+
     if (this.verifier.requiresChallenge) {
       // Nonce bị tiêu thụ dù bằng chứng sai: client phải xin challenge mới.
       const nonceOk = await this.challenges.consume(
@@ -66,7 +73,7 @@ export class CheckInSignalsService {
       device.deviceId,
       userId,
     );
-    return { ok: true, signals: { integrity: verdict, deviceShared } };
+    return { ok: true, signals: { integrity: verdict, deviceShared, trustStatus } };
   }
 
   issueChallenge(userId: number, sessionId: number): Promise<string> {

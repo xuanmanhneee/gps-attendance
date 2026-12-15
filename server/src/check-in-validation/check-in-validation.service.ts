@@ -69,6 +69,9 @@ export class CheckInValidationService {
     if (this.accuracyCheck.evaluate(input.location).isSuspicious) {
       review.push('LOW_ACCURACY');
     }
+    if (input.signals.trustStatus === 'UNVERIFIED') {
+      review.push('DEVICE_UNVERIFIED');
+    }
     if (input.signals.deviceShared) review.push('DEVICE_SHARED');
     if (input.signals.integrity === 'unavailable') {
       review.push('INTEGRITY_UNAVAILABLE');

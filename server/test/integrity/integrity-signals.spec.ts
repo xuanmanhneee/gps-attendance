@@ -90,20 +90,23 @@ describe('CheckInSignalsService', () => {
     model: 'x',
   };
 
-  const build = (verifier: unknown, usedInSession = false) => {
+  const build = (verifier: unknown, usedInSession = false, trustStatus = 'TRUSTED') => {
     const redis = new FakeRedis();
     const deviceCheck = {
       evaluate: jest.fn().mockResolvedValue({ isDuplicate: usedInSession }),
     };
+    const devices = { register: jest.fn().mockResolvedValue(trustStatus) };
     const challenges = new ChallengeService(redis as never);
     const history = new DeviceHistoryService(redis as never);
     return {
       redis,
+      devices,
       service: new CheckInSignalsService(
         verifier as never,
         challenges,
         history,
         deviceCheck as never,
+        devices as never,
       ),
     };
   };
@@ -122,11 +125,26 @@ describe('CheckInSignalsService', () => {
       integrity: { integrityToken: token, nonce },
     });
 
+  it('đăng ký theo user và thiết bị, chuyển trạng thái chưa duyệt tới validation', async () => {
+    const { service, devices } = build(new OffIntegrityVerifier(), false, 'UNVERIFIED');
+    await expect(collect(service, 7, null, null)).resolves.toMatchObject({
+      ok: true, signals: { trustStatus: 'UNVERIFIED' },
+    });
+    expect(devices.register).toHaveBeenCalledWith(7, device);
+  });
+
+  it('từ chối thiết bị bị chặn ngay cả khi tắt integrity', async () => {
+    const { service } = build(new OffIntegrityVerifier(), false, 'BLOCKED');
+    await expect(collect(service, 7, null, null)).resolves.toEqual({
+      ok: false, reason: 'DEVICE_BLOCKED',
+    });
+  });
+
   it('tắt xác minh: không cần nonce, integrity là skipped', async () => {
     const { service } = build(new OffIntegrityVerifier());
     await expect(collect(service, 1, null, 'bất kỳ')).resolves.toEqual({
       ok: true,
-      signals: { integrity: 'skipped', deviceShared: false },
+      signals: { integrity: 'skipped', deviceShared: false, trustStatus: 'TRUSTED' },
     });
   });
 

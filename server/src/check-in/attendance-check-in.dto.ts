@@ -9,6 +9,8 @@ import {
   IsNotEmpty,
   Max,
   MaxLength,
+  Matches,
+  IsObject,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -87,6 +89,8 @@ export class DeviceDto implements Device {
   })
   @IsString()
   @IsNotEmpty()
+  @Matches(/^\S(?:.*\S)?$/)
+  @MaxLength(255)
   deviceId!: string;
 
   @ApiProperty({
@@ -110,6 +114,7 @@ export class DeviceDto implements Device {
   })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(150)
   model!: string;
 }
 
@@ -168,6 +173,7 @@ export class CheckInRequestDto implements CheckInRequest {
     type: DeviceDto,
   })
   @ValidateNested()
+  @IsObject()
   @Type(() => DeviceDto)
   device!: DeviceDto;
 
