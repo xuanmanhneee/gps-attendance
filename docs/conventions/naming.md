@@ -1,6 +1,6 @@
 # Naming & Style
 
-- File, folder: kebab-case (`attendance-sessions.service.ts`).
+- File, folder: kebab-case (`session-query.service.ts`).
 - Class, interface, type: PascalCase.
 - Const object dùng như enum: PascalCase tên, SCREAMING_SNAKE_CASE giá
   trị, có `as const`.

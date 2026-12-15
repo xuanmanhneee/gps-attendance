@@ -182,7 +182,7 @@ phải sửa khoảng 7 nơi: kiểu trong `packages/shared`
 `client/admin-dashboard/src/types/attendance-review.ts`, bảng nhãn
 `config/attendance-review.ts`, hai file i18n vi/en, `switch` trong
 `client/mobile-client/src/app/(tabs)/home.tsx`, `REVIEW_REASONS` (một `Set`) ở
-`server/attendance/src/attendance-review/infra/audit-log/` và `docs/api.md`. Hai
+`server/attendance/src/reviews/infra/audit-log/` và `docs/api.md`. Hai
 danh sách `REVIEW_REASONS` chỉ khai báo kiểu, không bắt buộc đủ, nên quên thêm
 thì candidate bị bỏ qua im lặng; `switch` ở mobile cũng có thể thiếu `case` mà
 không lỗi (tsconfig có `strict` nhưng chưa thấy `noImplicitReturns`, chưa thử).
