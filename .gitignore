@@ -16,4 +16,4 @@ build/
 *.tsbuildinfo
 *.code-workspace
 
-server/attendance/src/prisma/generated/
+server/src/prisma/generated/

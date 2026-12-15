@@ -19,8 +19,7 @@ Hệ thống điểm danh tự động sử dụng định vị GPS thời gian 
 
 ```
 gps-attendance/
-├── server/
-│   └── attendance/                # Backend API (NestJS) — @gps-attendance/attendance
+├── server/                        # Backend API (NestJS) — @gps-attendance/attendance
 ├── client/
 │   ├── admin-dashboard/           # Web dashboard cho giảng viên/quản trị (React + Vite)
 │   └── mobile-client/             # Ứng dụng di động cho sinh viên (Expo / React Native)
@@ -29,7 +28,7 @@ gps-attendance/
     └── shared/                    # Type/DTO dùng chung giữa server, admin, mobile — @gps-attendance/shared
 ```
 
-Đây là **pnpm workspace monorepo** — các project (`server/attendance`, `admin-dashboard`, `mobile-client`) và `shared` được quản lý cùng nhau qua **1** `pnpm-lock.yaml` duy nhất ở root, không cài dependency riêng lẻ từng thư mục.
+Đây là **pnpm workspace monorepo** — các project (`server`, `admin-dashboard`, `mobile-client`) và `shared` được quản lý cùng nhau qua **1** `pnpm-lock.yaml` duy nhất ở root, không cài dependency riêng lẻ từng thư mục.
 
 ## Công nghệ sử dụng
 
@@ -50,7 +49,7 @@ gps-attendance/
   Repo đã pin sẵn version pnpm trong `package.json` (`packageManager`), corepack sẽ tự dùng đúng version, không cần cài thủ công.
 - App **Expo Go** trên điện thoại (Android/iOS) để chạy thử `mobile-client` mà không cần build native
   > Dự án đang dùng **Expo SDK 54** để đảm bảo tương thích với bản Expo Go hiện có trên CH Play/App Store. Nếu bản Expo Go trên máy bạn không khớp SDK, vào store cập nhật Expo Go lên bản mới nhất hoặc kiểm tra lại version SDK của project trong `client/mobile-client/package.json`.
-- **Docker** — bắt buộc để chạy PostgreSQL cho `server/attendance`.
+- **Docker** — bắt buộc để chạy PostgreSQL cho `server`.
 
 ## Cài đặt
 
@@ -63,18 +62,18 @@ pnpm install
 pnpm build:shared
 ```
 
-`pnpm install` sẽ tự động chạy `prisma generate` cho `server/attendance` (qua script `postinstall`) — không cần chạy thủ công.
+`pnpm install` sẽ tự động chạy `prisma generate` cho `server` (qua script `postinstall`) — không cần chạy thủ công.
 
 ## Database (PostgreSQL + Prisma)
 
-`server/attendance` dùng PostgreSQL, chạy qua Docker, và Prisma ORM 7 để quản lý schema/migration.
+`server` dùng PostgreSQL, chạy qua Docker, và Prisma ORM 7 để quản lý schema/migration.
 
 ### 1. Cấu hình biến môi trường
 
 Copy file mẫu và điền giá trị thật:
 
 ```bash
-cd server/attendance
+cd server
 cp .env.example .env
 ```
 
@@ -106,11 +105,11 @@ Lệnh này áp dụng schema vào database và tự sinh lại Prisma Client.
 pnpm --filter @gps-attendance/attendance prisma studio
 ```
 
-> **Lưu ý cấu hình Prisma:** project dùng generator `prisma-client` với `moduleFormat = "cjs"` (trong `server/attendance/prisma/schema.prisma`) vì NestJS build theo CommonJS, không phải ESM. Đây là chủ đích — nhiều tutorial Prisma 7 trên mạng hướng dẫn theo ESM mặc định, **không áp dụng cho project này**. Code sinh ra nằm ở `server/attendance/src/prisma/generated/` (đã `.gitignore`, không commit), và biến kết nối `DATABASE_URL` được đọc qua `server/attendance/prisma.config.ts`, không nằm trong `schema.prisma`.
+> **Lưu ý cấu hình Prisma:** project dùng generator `prisma-client` với `moduleFormat = "cjs"` (trong `server/prisma/schema.prisma`) vì NestJS build theo CommonJS, không phải ESM. Đây là chủ đích — nhiều tutorial Prisma 7 trên mạng hướng dẫn theo ESM mặc định, **không áp dụng cho project này**. Code sinh ra nằm ở `server/src/prisma/generated/` (đã `.gitignore`, không commit), và biến kết nối `DATABASE_URL` được đọc qua `server/prisma.config.ts`, không nằm trong `schema.prisma`.
 
 ## Chạy project
 
-Sau khi cài xong (và đã setup Database ở trên với `server/attendance`), chạy từng project bằng script ở root:
+Sau khi cài xong (và đã setup Database ở trên với `server`), chạy từng project bằng script ở root:
 
 ### 1. Server (NestJS)
 

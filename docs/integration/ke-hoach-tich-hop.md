@@ -30,12 +30,12 @@ Hai hệ thống chỉ trao đổi qua REST API và webhook. Không bên nào đ
 
 ## 3. Tổ chức mã nguồn
 
-Hai hệ thống được đặt trong cùng monorepo để thuận tiện phát triển, kiểm thử và demo, nhưng vẫn là hai ứng dụng độc lập:
+Nhánh `standalone` chứa backend điểm danh tại `server/`. Nhánh `integration/lms` bổ sung ứng dụng demo độc lập tại `demo/lms/`:
 
 ```text
 gps-attendance/
-  server/
-    attendance/       # Hệ thống điểm danh
+  server/             # Hệ thống điểm danh
+  demo/
     lms/              # Hệ thống quản lý sinh viên
   packages/
     shared/           # Chỉ chứa kiểu dữ liệu và quy ước thực sự dùng chung
@@ -47,16 +47,16 @@ gps-attendance/
 
 Việc nằm trong cùng repository không làm thay đổi ranh giới tích hợp:
 
-- `server/lms` không import service, repository, Prisma client hoặc module nội bộ từ `server/attendance`.
-- `server/attendance` không import nghiệp vụ nội bộ từ `server/lms`.
+- `demo/lms` không import service, repository, Prisma client hoặc module nội bộ từ `server`.
+- `server` không import nghiệp vụ nội bộ từ `demo/lms`.
 - Mỗi server có cấu hình môi trường, port, migration và database riêng.
 - LMS không dùng chung hoặc đọc trực tiếp database và Redis của hệ thống điểm danh.
 - Mọi giao tiếp giữa hai server phải đi qua API và webhook được định nghĩa trong `integration-openapi.yaml`.
-- Trong giai đoạn phát triển, `server/lms` phải gọi mock server trước; việc cùng monorepo không cho phép gọi thẳng code nội bộ của `server/attendance` để thay thế mock hoặc REST API.
+- Trong giai đoạn phát triển, `demo/lms` phải gọi mock server trước; việc cùng monorepo không cho phép gọi thẳng code nội bộ của `server` để thay thế mock hoặc REST API.
 - `packages/shared` không chứa model nghiệp vụ riêng, repository hoặc logic nội bộ của một trong hai hệ thống. Chỉ đưa vào đây các kiểu và quy ước trung tính thực sự cần dùng chung.
 - Có thể dùng chung pnpm workspace, lint, TypeScript, CI và Docker Compose để vận hành thuận tiện, nhưng mỗi server phải có khả năng build và khởi động độc lập.
 
-Cấu trúc này giúp đồ án dễ chạy trong một repository, đồng thời vẫn chứng minh được hai hệ thống tích hợp qua hợp đồng. Nếu cần triển khai hoặc phát triển riêng sau này, `server/lms` có thể được tách thành repository độc lập mà không đổi giao thức tích hợp.
+Cấu trúc này giúp đồ án dễ chạy trong một repository, đồng thời vẫn chứng minh được hai hệ thống tích hợp qua hợp đồng. Nếu cần triển khai hoặc phát triển riêng sau này, `demo/lms` có thể được tách thành repository độc lập mà không đổi giao thức tích hợp.
 
 ## 4. Stack gợi ý cho LMS
 
@@ -76,10 +76,10 @@ Stack không phải là một phần của hợp đồng tích hợp. Phía LMS 
 
 Express được gợi ý vì ít boilerplate và phù hợp để xây nhanh các module quản lý sinh viên, học phần, lớp học phần, lịch học và roster. Nếu phía LMS đã quen NestJS, Spring Boot, ASP.NET hoặc Django thì có thể sử dụng stack đó; không cần đổi sang Express chỉ để đồng nhất công nghệ.
 
-Nếu dùng Express, `server/lms` nên giữ cấu trúc module rõ ràng ngay từ đầu:
+Nếu dùng Express, `demo/lms` nên giữ cấu trúc module rõ ràng ngay từ đầu:
 
 ```text
-server/lms/src/
+demo/lms/src/
   modules/
     users/
     units/
@@ -94,7 +94,7 @@ server/lms/src/
   main.ts
 ```
 
-Bất kể stack nào được chọn, LMS phải có validation request, migration riêng, cấu hình bằng biến môi trường, test cho client tích hợp và webhook, cùng lệnh build/start rõ ràng. Không được chia sẻ Prisma client, database connection hoặc service nội bộ với `server/attendance`.
+Bất kể stack nào được chọn, LMS phải có validation request, migration riêng, cấu hình bằng biến môi trường, test cho client tích hợp và webhook, cùng lệnh build/start rõ ràng. Không được chia sẻ Prisma client, database connection hoặc service nội bộ với `server`.
 
 ## 5. Phạm vi và nguồn dữ liệu
 

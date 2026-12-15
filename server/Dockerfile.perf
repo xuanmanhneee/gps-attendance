@@ -10,13 +10,13 @@ RUN corepack enable
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc tsconfig.json ./
 COPY packages/shared ./packages/shared
-COPY server/attendance ./server/attendance
+COPY server ./server
 
 RUN DATABASE_URL=postgresql://perf:perf@localhost:5432/perf \
     pnpm install --frozen-lockfile --filter @gps-attendance/attendance...
 RUN pnpm build:attendance
 
-WORKDIR /app/server/attendance
+WORKDIR /app/server
 ENV NODE_ENV=production
 EXPOSE 3000
 CMD ["node", "dist/main.js"]

@@ -6,7 +6,7 @@
 
 ### P07-01 — Pipeline kiểm tra tự động (P0, 1–2 ngày)
 
-- **Làm:** thêm scripts không sửa file cho lint/typecheck/test trong từng package; CI chạy `pnpm install --frozen-lockfile`, Prisma generate, build shared→server/dashboard, test backend/dashboard, lint mobile, kiểm tra migration và secrets/dependency theo khả năng công cụ. `server/attendance` hiện có `lint` với `--fix`; CI cần lệnh lint chỉ kiểm tra. Mobile chưa có test runner tự động, ghi rõ gate thiết bị thủ công.
+- **Làm:** thêm scripts không sửa file cho lint/typecheck/test trong từng package; CI chạy `pnpm install --frozen-lockfile`, Prisma generate, build shared→server/dashboard, test backend/dashboard, lint mobile, kiểm tra migration và secrets/dependency theo khả năng công cụ. `server` hiện có `lint` với `--fix`; CI cần lệnh lint chỉ kiểm tra. Mobile chưa có test runner tự động, ghi rõ gate thiết bị thủ công.
 - **Nghiệm thu:** PR lỗi build/test/lint không thể qua gate; CI chạy từ checkout mới không cần file `.env` thật hoặc service production.
 
 ### P07-02 — Test tích hợp và hợp đồng API (P0, 2–3 ngày)

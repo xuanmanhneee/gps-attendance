@@ -15,7 +15,7 @@ Là **pnpm workspace monorepo** — dùng chung 1 `pnpm-lock.yaml` ở root.
 
 | Thành phần | Package                  | Công nghệ                              | Vai trò                                    |
 | ---------- | ------------------------ | -------------------------------------- | ------------------------------------------ |
-| Backend    | `server/attendance`      | NestJS + Prisma 7 (PostgreSQL) + Redis | API, prefix `/v0`                          |
+| Backend    | `server`                 | NestJS + Prisma 7 (PostgreSQL) + Redis | API, prefix `/v0`                          |
 | Admin      | `client/admin-dashboard` | React + Vite + TS                      | Giảng viên/quản trị tạo phiên, xem kết quả |
 | Mobile     | `client/mobile-client`   | Expo SDK 54 (React Native 0.81)        | Sinh viên điểm danh                        |
 | Shared     | `packages/shared`        | TypeScript thuần                       | Type/DTO + HTTP client dùng chung          |
@@ -182,7 +182,7 @@ phải sửa khoảng 7 nơi: kiểu trong `packages/shared`
 `client/admin-dashboard/src/types/attendance-review.ts`, bảng nhãn
 `config/attendance-review.ts`, hai file i18n vi/en, `switch` trong
 `client/mobile-client/src/app/(tabs)/home.tsx`, `REVIEW_REASONS` (một `Set`) ở
-`server/attendance/src/reviews/infra/audit-log/` và `docs/api.md`. Hai
+`server/src/reviews/infra/audit-log/` và `docs/api.md`. Hai
 danh sách `REVIEW_REASONS` chỉ khai báo kiểu, không bắt buộc đủ, nên quên thêm
 thì candidate bị bỏ qua im lặng; `switch` ở mobile cũng có thể thiếu `case` mà
 không lỗi (tsconfig có `strict` nhưng chưa thấy `noImplicitReturns`, chưa thử).
@@ -286,7 +286,7 @@ phiên đóng. Các key chính:
 - **Health**: `GET /health` kiểm tra PostgreSQL và Redis (xem `docs/api.md`).
 
 Stack đo tải tách riêng (`docker-compose.perf.yml`, hướng dẫn tại
-`server/attendance/perf/README.md`): nginx cân bằng tải trước
+`server/perf/README.md`): nginx cân bằng tải trước
 `PERF_API_REPLICAS` instance API, k6 cho check-in (`check-in.js`), tranh chấp
 (`check-in-race.js`) và API đọc (`read-api.js`), script đo khởi tạo roster
-(`roster`). Kết quả đo lưu tại `server/attendance/perf/RESULTS-<ngày>.md`.
+(`roster`). Kết quả đo lưu tại `server/perf/RESULTS-<ngày>.md`.
