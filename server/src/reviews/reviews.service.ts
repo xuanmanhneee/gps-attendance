@@ -61,6 +61,10 @@ export class ReviewsService {
     return 'requested';
   }
 
+  async hasPendingReview(sessionId: number, userId: number): Promise<boolean> {
+    return !!(await this.attendanceReviewRepository.find(sessionId, userId));
+  }
+
   findBySession(sessionId: number) {
     return this.attendanceReviewRepository.findBySession(sessionId);
   }

@@ -58,18 +58,27 @@ export interface AttendanceClient {
 }
 
 export type ParticipantSessionStatus =
-  Exclude<SessionStatus, 'open'> | AttendanceStatus;
+  Exclude<SessionStatus, 'open'> | AttendanceStatus | 'review' | 'locked';
 
 export function getParticipantSessionStatus(
   session: MyAttendanceSessionResponse,
 ): ParticipantSessionStatus {
-  return session.status === 'open'
-    ? session.myAttendance.status
-    : session.status;
+  if (session.status === 'pending' || session.status === 'cancelled')
+    return session.status;
+  const { status, reviewState } = session.myAttendance;
+  if (status !== 'absent') return status;
+  if (reviewState === 'locked') return 'locked';
+  if (reviewState === 'pending') return 'review';
+  return session.status === 'open' ? 'absent' : 'closed';
 }
 
-export function canCheckIn(status: ParticipantSessionStatus): boolean {
-  return status === 'absent';
+export function canCheckIn(
+  status: ParticipantSessionStatus,
+  sessionStatus?: SessionStatus,
+): boolean {
+  return (
+    status === 'absent' || (status === 'review' && sessionStatus === 'open')
+  );
 }
 
 export function createAttendanceClient(

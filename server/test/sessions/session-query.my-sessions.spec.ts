@@ -17,12 +17,45 @@ const session = {
 describe('SessionQueryService.getMySessions', () => {
   const sessions = { findByIds: jest.fn() };
   const records = { findByUser: jest.fn() };
+  const reviews = { hasPendingReview: jest.fn() };
   const service = new SessionQueryService(
     sessions as never,
     records as never,
     {} as never,
     {} as never,
+    reviews as never,
   );
+
+  it('chỉ lấy trạng thái chờ duyệt của chính người dùng trong thời gian còn duyệt được', async () => {
+    sessions.findByIds.mockResolvedValue([
+      { ...session, closeAt: new Date(Date.now() + 60000) },
+      { ...session, id: 8, status: 'closed', closeAt: new Date() },
+      { ...session, id: 9, status: 'closed', closeAt: new Date(0) },
+      { ...session, id: 10, closeAt: new Date(Date.now() + 60000) },
+      { ...session, id: 11, closeAt: new Date(Date.now() + 60000) },
+    ]);
+    records.findByUser.mockResolvedValue(
+      [7, 8, 9, 10, 11].map((sessionId) => ({
+        sessionId,
+        status: sessionId === 11 ? 'present' : 'absent',
+        checkedInAt: null,
+        updateBy: sessionId === 10 ? 42 : null,
+      })),
+    );
+    reviews.hasPendingReview.mockResolvedValue(true);
+    const mine = await service.getMySessions(3);
+    expect(mine.map((s) => s.myAttendance.reviewState)).toEqual([
+      'pending',
+      'pending',
+      undefined,
+      'locked',
+      undefined,
+    ]);
+    expect(reviews.hasPendingReview.mock.calls).toEqual([
+      [7, 3],
+      [8, 3],
+    ]);
+  });
 
   it('không trả tọa độ và bán kính cho participant', async () => {
     records.findByUser.mockResolvedValue([

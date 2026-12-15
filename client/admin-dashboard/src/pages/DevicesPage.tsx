@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { MdContentCopy, MdRefresh } from 'react-icons/md';
 import { toast } from 'react-toastify';
 import {
+  ApiError,
+  DeviceTrustErrorCode,
   DeviceTrustStatus,
   type DeviceListResponse,
   type RegisteredDeviceItem,
@@ -69,10 +71,12 @@ export default function DevicesPage() {
     };
   }, [page, search, status, revision]);
 
-  const copyId = async (id: string) => {
+  const copyId = async (id: string, fingerprint = false) => {
     try {
       await navigator.clipboard.writeText(id);
-      toast.success(t('devices.copied'));
+      toast.success(
+        t(fingerprint ? 'devices.fingerprintCopied' : 'devices.copied'),
+      );
     } catch {
       toast.error(t('devices.copyFailed'));
     }
@@ -180,13 +184,23 @@ export default function DevicesPage() {
                             <MdContentCopy />
                           </button>
                         </div>
-                        {d.fingerprint && (
-                          <code
-                            className="text-xs text-muted"
+                        {d.fingerprint ? (
+                          <button
+                            type="button"
+                            className="flex items-center gap-2 py-1 text-xs text-muted hover:text-accent-strong"
                             title={d.fingerprint}
+                            aria-label={t('devices.copyFingerprint')}
+                            onClick={() =>
+                              d.fingerprint && void copyId(d.fingerprint, true)
+                            }
                           >
-                            SHA-256 · {d.fingerprint.slice(0, 16)}…
-                          </code>
+                            <code>SHA-256 · {d.fingerprint.slice(0, 16)}…</code>
+                            <MdContentCopy aria-hidden />
+                          </button>
+                        ) : (
+                          <span className="text-xs text-warning">
+                            {t('devices.noKey')}
+                          </span>
                         )}
                       </td>
                       <td className="px-5 py-3">
@@ -273,6 +287,12 @@ function ManageDevice({
   const { t } = useTranslation();
   const [action, setAction] = useState<Action | ''>('');
   const [saving, setSaving] = useState(false);
+  const label = (a: Action) =>
+    t(
+      a === 'UNVERIFIED' && device.trustStatus === 'BLOCKED'
+        ? 'devices.unblock'
+        : actions[a],
+    );
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!action || saving) return;
@@ -291,8 +311,15 @@ function ManageDevice({
       toast.success(t('devices.saved'));
       onSaved();
       onClose();
-    } catch {
-      toast.error(t('devices.failed'));
+    } catch (error) {
+      toast.error(
+        t(
+          error instanceof ApiError &&
+            error.code === DeviceTrustErrorCode.INVALID_CHANGE
+            ? 'devices.invalidChange'
+            : 'devices.failed',
+        ),
+      );
       setSaving(false);
     }
   };
@@ -310,9 +337,20 @@ function ManageDevice({
         <h2 className="font-bold">
           {device.userFullname} · {device.userCode}
         </h2>
-        <p className="mb-4 break-all text-xs text-muted">
-          {device.model} · {device.deviceId}
-        </p>
+        <div className="mb-4 mt-2 space-y-2 rounded-lg border border-line bg-surface-subtle p-3 text-xs">
+          <p className="break-all font-semibold">
+            {device.model} · {device.platform} ·{' '}
+            {t(`devices.${device.trustStatus}`)}
+          </p>
+          <p className="break-all text-muted">ID · {device.deviceId}</p>
+          {device.fingerprint ? (
+            <code className="block select-all break-all">
+              SHA-256 · {device.fingerprint}
+            </code>
+          ) : (
+            <p className="text-warning">{t('devices.noKeyHint')}</p>
+          )}
+        </div>
         <fieldset disabled={saving} className="grid gap-3">
           <select
             required
@@ -334,7 +372,7 @@ function ManageDevice({
               )
               .map((a) => (
                 <option key={a} value={a}>
-                  {t(actions[a])}
+                  {label(a)}
                 </option>
               ))}
           </select>
@@ -379,7 +417,7 @@ function ManageDevice({
                   : 'bg-accent-strong')
               }
             >
-              {action ? t(actions[action]) : t('devices.manage')}
+              {action ? label(action) : t('devices.manage')}
             </button>
           </div>
         </fieldset>

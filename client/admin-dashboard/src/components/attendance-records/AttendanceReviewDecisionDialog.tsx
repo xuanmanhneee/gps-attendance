@@ -53,6 +53,7 @@ export const AttendanceReviewDecisionDialog = ({
       panelClassName="max-w-xl"
     >
       <form
+        className="max-h-[90dvh] overflow-y-auto"
         onSubmit={(event) => {
           event.preventDefault();
           onConfirm(
@@ -136,11 +137,11 @@ export const AttendanceReviewDecisionDialog = ({
                 onChange={(event) => setTrustDevice(event.target.checked)}
               />
               <span className="min-w-0">
-                <strong className="break-words">
+                <strong className="break-all">
                   {t('attendanceReview.trustDevice', { model: device.model })}
                 </strong>
                 <code className="mt-1 block break-all text-muted">
-                  {device.fingerprint}
+                  SHA-256 · {device.fingerprint}
                 </code>
                 <span className="mt-1 block leading-relaxed text-muted">
                   {t('attendanceReview.trustHint')}

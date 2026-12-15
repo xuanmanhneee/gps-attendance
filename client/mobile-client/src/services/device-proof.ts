@@ -3,6 +3,8 @@ import {
   deviceProofMessage,
   type Device,
   type DeviceChallenge,
+  type DeviceRegistrationResponse,
+  type MyDevice,
   type DeviceSignature,
   type Location,
 } from '@gps-attendance/shared';
@@ -41,8 +43,16 @@ export async function registerDevice() {
     '/v0/devices/challenge',
   );
   const proof = await signDevice(userId, nonce, device);
-  await httpClient.post('/v0/devices/register', {
-    device,
-    integrity: { ...proof, integrityToken: null },
-  });
+  const registered = await httpClient.post<DeviceRegistrationResponse>(
+    '/v0/devices/register',
+    {
+      device,
+      integrity: { ...proof, integrityToken: null },
+    },
+  );
+  return { ...device, ...registered };
+}
+
+export function getMyDevices() {
+  return httpClient.get<MyDevice[]>('/v0/devices/me');
 }

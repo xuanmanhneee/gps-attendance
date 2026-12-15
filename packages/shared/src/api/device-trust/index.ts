@@ -25,6 +25,17 @@ export interface RegisteredDeviceItem {
   blockedAt: string | null;
 }
 
+export type MyDevice = Pick<
+  RegisteredDeviceItem,
+  'id' | 'deviceId' | 'fingerprint' | 'trustStatus' | 'model' | 'platform'
+>;
+
+export interface DeviceRegistrationResponse {
+  id: number;
+  fingerprint: string;
+  trustStatus: DeviceTrustStatus;
+}
+
 export interface DeviceListResponse {
   items: RegisteredDeviceItem[];
   total: number;

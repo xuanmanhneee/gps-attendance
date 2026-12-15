@@ -128,8 +128,11 @@ export class PrismaDeviceTrustRepository implements IDeviceTrustRepository {
   mine(userId: number) {
     return this.prisma.registeredDevice.findMany({
       where: { userId, resetAt: null },
+      orderBy: [{ lastSeenAt: 'desc' }, { id: 'desc' }],
       select: {
         id: true,
+        model: true,
+        platform: true,
         deviceId: true,
         fingerprint: true,
         trustStatus: true,

@@ -83,7 +83,26 @@ describe('DeviceTrustModule', () => {
     );
   });
 
-  it('không cho participant xem hoặc sửa thiết bị', async () => {
+  it('chỉ đọc máy còn liên kết với chính participant, không trả khóa công khai', async () => {
+    role = 'participant';
+    devices.findMany.mockResolvedValue([]);
+    await request(app.getHttpServer()).get('/v0/devices/me').expect(200);
+    expect(devices.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: 42, resetAt: null },
+        select: {
+          id: true,
+          deviceId: true,
+          platform: true,
+          model: true,
+          fingerprint: true,
+          trustStatus: true,
+        },
+      }),
+    );
+  });
+
+  it('không cho participant xem hoặc sửa thiết bị của người khác', async () => {
     role = 'participant';
     await request(app.getHttpServer()).get(url).expect(403);
     await request(app.getHttpServer())

@@ -2,6 +2,7 @@ import type {
   Device,
   DeviceListResponse,
   DeviceTrustStatus,
+  MyDevice,
   RegisteredDeviceItem,
 } from '@gps-attendance/shared';
 import type {
@@ -34,14 +35,7 @@ export interface IDeviceTrustRepository {
     device: Device,
     key: VerifiedKey,
   ): Promise<{ id: number; trustStatus: DeviceTrustStatus } | null>;
-  mine(
-    userId: number,
-  ): Promise<
-    Pick<
-      RegisteredDeviceItem,
-      'id' | 'deviceId' | 'fingerprint' | 'trustStatus'
-    >[]
-  >;
+  mine(userId: number): Promise<MyDevice[]>;
   list(query: ListDevicesDto): Promise<DeviceListResponse>;
   change(
     id: number,

@@ -104,7 +104,12 @@ const AttendanceReviewsPage = () => {
     reason: string,
     trustDeviceReviewId?: string,
   ) => {
-    if (!reviewIntent) return;
+    if (
+      !reviewIntent ||
+      reviewIntent.candidate.sessionId !== effectiveSessionId ||
+      resolvingUserId !== null
+    )
+      return;
 
     setDecisionErrorKey(null);
 
@@ -293,20 +298,21 @@ const AttendanceReviewsPage = () => {
         )}
       </Panel>
 
-      {reviewIntent && (
-        <AttendanceReviewDecisionDialog
-          key={`${reviewIntent.candidate.userId}:${reviewIntent.decision}`}
-          candidate={reviewIntent.candidate}
-          decision={reviewIntent.decision}
-          isSubmitting={resolvingUserId === reviewIntent.candidate.userId}
-          errorMessage={decisionErrorKey ? t(decisionErrorKey) : null}
-          onClose={() => {
-            setReviewIntent(null);
-            setDecisionErrorKey(null);
-          }}
-          onConfirm={(reason, id) => void handleConfirmReview(reason, id)}
-        />
-      )}
+      {reviewIntent &&
+        reviewIntent.candidate.sessionId === effectiveSessionId && (
+          <AttendanceReviewDecisionDialog
+            key={`${reviewIntent.candidate.userId}:${reviewIntent.decision}`}
+            candidate={reviewIntent.candidate}
+            decision={reviewIntent.decision}
+            isSubmitting={resolvingUserId === reviewIntent.candidate.userId}
+            errorMessage={decisionErrorKey ? t(decisionErrorKey) : null}
+            onClose={() => {
+              setReviewIntent(null);
+              setDecisionErrorKey(null);
+            }}
+            onConfirm={(reason, id) => void handleConfirmReview(reason, id)}
+          />
+        )}
     </PageContainer>
   );
 };

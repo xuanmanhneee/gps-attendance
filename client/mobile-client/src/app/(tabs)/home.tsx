@@ -1,5 +1,11 @@
 import { DeviceKeyUnavailable } from '../../services/device-proof';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -21,15 +27,28 @@ import {
   canCheckIn,
   getParticipantSessionStatus,
 } from '@gps-attendance/attendance-client';
-import { isRetryableApiError } from '@gps-attendance/shared';
+import {
+  ApiError,
+  AttendanceReviewErrorCode,
+  isRetryableApiError,
+} from '@gps-attendance/shared';
+import { useAuth } from '../../context/auth-context';
 
 import { attendanceApi } from '../../api/attendance.api';
 import { useNow } from '../../hooks/use-now';
 import { LocationPermissionError } from '../../services/location';
 import { colors } from '../../../theme';
 
-function getParticipantSessionStatusLabel(status: ParticipantSessionStatus): string {
+function getParticipantSessionStatusLabel(
+  status: ParticipantSessionStatus,
+): string {
   switch (status) {
+    case 'review':
+      return 'Chờ duyệt';
+
+    case 'locked':
+      return 'Đã chốt vắng';
+
     case 'pending':
       return 'Chưa mở';
 
@@ -57,6 +76,12 @@ function getCheckInButtonLabel(status: ParticipantSessionStatus): string {
   switch (status) {
     case 'absent':
       return 'Điểm danh ngay';
+
+    case 'review':
+      return 'Chờ duyệt';
+
+    case 'locked':
+      return 'Đã chốt vắng';
 
     case 'pending':
       return 'Chưa mở';
@@ -166,6 +191,8 @@ function getStatusStyle(status: ParticipantSessionStatus) {
         text: styles.statusAbsentText,
       };
 
+    case 'locked':
+    case 'review':
     case 'pending':
       return {
         container: styles.statusPending,
@@ -187,6 +214,7 @@ function getStatusStyle(status: ParticipantSessionStatus) {
 }
 
 export default function HomeScreen() {
+  const { registration, retryRegistration } = useAuth();
   const [sessions, setSessions] = useState<MyAttendanceSessionResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -258,6 +286,8 @@ export default function HomeScreen() {
 
       try {
         const result = await attendanceApi.checkIn(sessionId);
+        if (registration?.error && result.status !== 'REJECTED')
+          retryRegistration();
 
         if (result.status === 'VALID') {
           setSessions((current) =>
@@ -269,7 +299,6 @@ export default function HomeScreen() {
               return {
                 ...session,
                 myAttendance: {
-                  ...session.myAttendance,
                   status: 'present',
                   checkedInAt: new Date().toISOString(),
                 },
@@ -282,18 +311,49 @@ export default function HomeScreen() {
           return;
         }
 
+        if (result.status === 'REVIEW') {
+          setSessions((current) =>
+            current.map((session) =>
+              session.id === sessionId
+                ? {
+                    ...session,
+                    myAttendance: {
+                      ...session.myAttendance,
+                      reviewState: 'pending',
+                    },
+                  }
+                : session,
+            ),
+          );
+        }
+
         showAlert(
-          result.status === 'REVIEW' ? 'Điểm danh chờ duyệt' : 'Điểm danh thất bại',
+          result.status === 'REVIEW'
+            ? 'Điểm danh chờ duyệt'
+            : 'Điểm danh thất bại',
           getCheckInFailureMessage(result.reasons),
         );
       } catch (error) {
         if (error instanceof DeviceKeyUnavailable) {
-          showAlert('Không thể ký điểm danh', 'Hãy dùng bản cài Android hoặc iOS có hỗ trợ khóa thiết bị và mở khóa điện thoại.');
+          showAlert(
+            'Không thể ký điểm danh',
+            'Hãy dùng bản cài Android hoặc iOS có hỗ trợ khóa thiết bị và mở khóa điện thoại.',
+          );
         } else if (error instanceof LocationPermissionError) {
           showAlert(
             'Chưa có quyền vị trí',
             'Vui lòng cấp quyền truy cập vị trí để điểm danh.',
           );
+        } else if (
+          error instanceof ApiError &&
+          (error.code === AttendanceReviewErrorCode.RECORD_LOCKED ||
+            error.code === AttendanceReviewErrorCode.ALREADY_CHECKED_IN)
+        ) {
+          showAlert(
+            'Đã có kết quả điểm danh',
+            'Lượt điểm danh này đã được chốt. Vui lòng kiểm tra kết quả mới nhất.',
+          );
+          await loadSessions();
         } else if (isRetryableApiError(error)) {
           showAlert('Điểm danh chưa được ghi nhận', error.message);
         } else {
@@ -303,7 +363,7 @@ export default function HomeScreen() {
         setCheckingInId(null);
       }
     },
-    [checkingInId],
+    [checkingInId, registration, retryRegistration, loadSessions],
   );
 
   if (loading) {
@@ -360,7 +420,8 @@ export default function HomeScreen() {
         }
         renderItem={({ item }) => {
           const status = getParticipantSessionStatus(item);
-          const isCheckInAllowed = canCheckIn(status);
+          const isCheckInAllowed = canCheckIn(status, item.status);
+          const retryReview = status === 'review' && isCheckInAllowed;
           const isCheckingIn = checkingInId === item.id;
           const statusStyle = getStatusStyle(status);
 
@@ -404,6 +465,13 @@ export default function HomeScreen() {
                 </View>
               </View>
 
+              {status === 'review' && (
+                <Text style={styles.reviewHint}>
+                  {retryReview
+                    ? 'Đã gửi người tổ chức duyệt. Chỉ gửi lại nếu cần thay đổi thông tin điểm danh.'
+                    : 'Đang chờ người tổ chức duyệt. Kéo xuống để cập nhật kết quả.'}
+                </Text>
+              )}
               <TouchableOpacity
                 activeOpacity={0.8}
                 style={[
@@ -421,7 +489,9 @@ export default function HomeScreen() {
                   </>
                 ) : (
                   <Text style={styles.buttonText}>
-                    {getCheckInButtonLabel(status)}
+                    {retryReview
+                      ? 'Gửi lại điểm danh'
+                      : getCheckInButtonLabel(status)}
                   </Text>
                 )}
               </TouchableOpacity>
@@ -437,6 +507,13 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.background,
+  },
+
+  reviewHint: {
+    color: colors.textSecondary,
+    fontSize: 13,
+    lineHeight: 19,
+    marginBottom: 12,
   },
 
   loadingContainer: {

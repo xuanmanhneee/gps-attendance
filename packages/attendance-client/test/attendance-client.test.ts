@@ -204,4 +204,28 @@ test('derives participant status before deciding check-in eligibility', () => {
   });
   assert.equal(openStatus, 'absent');
   assert.equal(canCheckIn(openStatus), true);
+  for (const status of ['open', 'closed'] as const) {
+    const pending = getParticipantSessionStatus({
+      ...session,
+      status,
+      myAttendance: { ...session.myAttendance, reviewState: 'pending' },
+    });
+    assert.equal(pending, 'review');
+    assert.equal(canCheckIn(pending, status), status === 'open');
+    const locked = getParticipantSessionStatus({
+      ...session,
+      status,
+      myAttendance: { ...session.myAttendance, reviewState: 'locked' },
+    });
+    assert.equal(locked, 'locked');
+    assert.equal(canCheckIn(locked), false);
+    assert.equal(
+      getParticipantSessionStatus({
+        ...session,
+        status,
+        myAttendance: { ...session.myAttendance, status: 'present' },
+      }),
+      'present',
+    );
+  }
 });

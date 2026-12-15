@@ -94,6 +94,11 @@ thời điểm đó đã qua khi tạo phiên, việc khởi tạo chạy ngay t
 
 ## Check-in
 
+Với `GET /v0/attendance-sessions/me`, khi trạng thái điểm danh còn là `absent`,
+`myAttendance.reviewState` là `pending` nếu đang chờ duyệt hoặc `locked` nếu đã
+chốt vắng. Trường này được bỏ qua trong các trường hợp khác. Chỉ có thể gửi
+lại lượt đang chờ khi phiên còn mở.
+
 ### `POST /v0/attendance/check-in`
 
 JWT của participant. Tối đa ba lần thử trong hai phút cho mỗi người và phiên.
@@ -169,7 +174,8 @@ liệu review cũ.
 
 Sau đăng nhập hoặc khôi phục phiên, app của participant tự đăng ký khóa. Nếu mạng lỗi,
 lượt điểm danh có chữ ký hợp lệ cũng thực hiện đăng ký. Có thể đọc các liên kết
-đang hoạt động qua `GET /v0/devices/me`.
+đang hoạt động qua `GET /v0/devices/me`. Mỗi bản ghi gồm `id`, `deviceId`,
+`platform`, `model`, `fingerprint` và `trustStatus`, xếp theo lần dùng gần nhất.
 
 1. `POST /v0/devices/challenge` trả `{ userId, nonce, expiresInSec }` từ JWT.
 2. Ký trên Android Keystore hoặc iOS Secure Enclave. Khóa riêng chỉ dùng trên máy.
