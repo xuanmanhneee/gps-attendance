@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AsyncState } from '../components/async-state';
+import { AdminPage } from '../features/admin/admin-page';
 import { AttendanceSummaryPage } from '../features/attendance/attendance-summary-page';
 import { CreateSessionPage } from '../features/attendance/create-session-page';
 import { SessionPage } from '../features/attendance/session-page';
@@ -24,6 +25,7 @@ export function AppRouter() {
         <Route path="courses/:classId/report" element={<AttendanceSummaryPage />} />
         <Route path="courses/:classId/create-session" element={<CreateSessionPage />} />
         <Route path="attendance/:externalId" element={<SessionPage />} />
+        <Route path="admin" element={user?.role === 'admin' ? <AdminPage /> : <Navigate to="/" replace />} />
         <Route path="integration" element={<IntegrationPage />} />
       </Route>
       <Route path="*" element={<Navigate to={user ? '/' : '/login'} replace />} />

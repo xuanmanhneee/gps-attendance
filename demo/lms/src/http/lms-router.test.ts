@@ -272,10 +272,11 @@ Deno.test("login protects LMS routes and returns seeded data", async () => {
   const database = createDatabase(":memory:");
   try {
     const courses = new CourseService(database.repository);
+    const students = new StudentService(database.repository);
     const router = createLmsRouter(
       courses,
       new AttendanceIntegration(
-        new StudentService(database.repository),
+        students,
         courses,
         new MockAttendanceGateway(),
       ),
@@ -286,6 +287,7 @@ Deno.test("login protects LMS routes and returns seeded data", async () => {
       ),
       new AttendanceSummaryService(courses),
       new AdminDirectoryService(database.repository),
+      students,
     );
 
     const unauthorized = await router(
@@ -544,10 +546,11 @@ Deno.test("mobile authenticates with LMS identity and rotates its session", asyn
   try {
     const courses = new CourseService(database.repository);
     let upstreamUserCode = "";
+    const students = new StudentService(database.repository);
     const router = createLmsRouter(
       courses,
       new AttendanceIntegration(
-        new StudentService(database.repository),
+        students,
         courses,
         new MockAttendanceGateway(),
       ),
@@ -570,6 +573,7 @@ Deno.test("mobile authenticates with LMS identity and rotates its session", asyn
       ),
       new AttendanceSummaryService(courses),
       new AdminDirectoryService(database.repository),
+      students,
     );
 
     const login = await router(
@@ -669,6 +673,7 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
       ),
       new AttendanceSummaryService(courses),
       new AdminDirectoryService(database.repository),
+      students,
     );
     const login = async (username: string) => {
       const response = await router(
@@ -764,6 +769,33 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
       mobileLogin.status === 200,
       "created student must login on mobile",
     );
+    for (const resource of ["units", "users"]) {
+      const url = `http://lms.test/api/admin/${resource}`;
+      const get = (token: string) =>
+        router(new Request(url, {
+          headers: { authorization: `Bearer ${token}` },
+        }));
+      expect((await router(new Request(url))).status === 401, url);
+      expect((await get(lecturer.token)).status === 403, url);
+      const response = await get(admin.token);
+      const body = await response.json();
+      const expected = resource === "units" ? students.units() : students.users();
+      expect(
+        response.status === 200 && body.success === true &&
+          JSON.stringify(body.data) === JSON.stringify(expected),
+        `Admin must see the current directory at ${url}`,
+      );
+      if (resource === "users") {
+        expect(
+          body.data.every((user: Record<string, unknown>) =>
+            Object.keys(user).sort().join() === "code,fullname,role,unitCode" &&
+            ["lecturer", "student"].includes(String(user.role))
+          ) && body.data.some((user: { code: string }) => user.code === "SV100") &&
+            body.data.some((user: { code: string }) => user.code === "GV001"),
+          "Only public lecturer and student profiles may be returned",
+        );
+      }
+    }
     const invalidClass = await adminRequest("/api/admin/classes", {
       code: "NEW101",
       name: "Lớp thiếu roster",
