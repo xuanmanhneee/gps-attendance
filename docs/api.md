@@ -249,7 +249,7 @@ audit thất bại, quyết định Redis không bị hoàn tác và lỗi đư�
 
 ## Tags
 
-Tất cả endpoint tag yêu cầu JWT. Base path hiện tại là `/tags`, chưa có `/v0`.
+Tất cả endpoint tag yêu cầu JWT và vai trò `organizer`. Base path hiện tại là `/tags`, chưa có `/v0`.
 
 | Method   | Path                         | Mô tả                           |
 | -------- | ---------------------------- | ------------------------------- |

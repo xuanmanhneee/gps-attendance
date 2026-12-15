@@ -12,6 +12,8 @@ import { TagController } from '../../src/tags/tag.controller';
 import { UnitController } from '../../src/units/unit.controller';
 import { UserController } from '../../src/users/user.controller';
 import { JwtAuthGuard } from '../../src/auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../../src/auth/guards/roles.guard';
+import { ROLES_KEY } from '../../src/auth/decorators/roles.decorator';
 import { LocalAuthGuard } from '../../src/auth/guards/local-auth.guard';
 import type { ExecutionContext } from '@nestjs/common';
 import { ClientRateLimitGuard } from '../../src/auth/guards/client-rate-limit.guard';
@@ -72,6 +74,13 @@ function routesOf(ctor: Ctor): string[] {
 }
 
 describe('route guards', () => {
+  it('chỉ organizer được quản lý tag', () => {
+    expect(Reflect.getMetadata(ROLES_KEY, TagController)).toEqual(['organizer']);
+    for (const method of routesOf(TagController)) {
+      expect(guardsOf(TagController, method)).toContain(RolesGuard);
+    }
+  });
+
   it('từ chối username không hợp lệ trước khi gọi Passport', async () => {
     const context = {
       switchToHttp: () => ({

@@ -6,6 +6,7 @@
 export const ROUTE_PATHS = {
   login: '/login',
   overview: '/dashboard',
+  adminManagement: '/admin-management',
   users: '/users',
   units: '/units',
   tags: '/tags',

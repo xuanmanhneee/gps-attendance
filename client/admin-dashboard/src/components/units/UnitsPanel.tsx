@@ -5,7 +5,6 @@ import { toast } from 'react-toastify';
 import { useTranslation } from '../../hooks/useTranslation';
 import type { UseUnitsResult } from '../../hooks/useUnits';
 import { DataState, EmptyState, ErrorState, LoadingState } from '../ui/DataState';
-import { PageHeading } from '../ui/PageHeading';
 import { Panel, PanelHeader } from '../ui/Panel';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { resolveUnitErrorKey } from './unit-errors';
@@ -165,14 +164,7 @@ export const UnitsPanel = ({ unitsState }: UnitsPanelProps) => {
   const showListWarning = Boolean(listErrorMessage) && !isLoading;
 
   return (
-    <>
-      <PageHeading
-        title={t('units.title')}
-        description={t('units.description')}
-        action={
-          <PrimaryButton label={t('units.create')} icon={MdAdd} onClick={openCreate} />
-        }
-      />
+    <div className="w-full">
       {showListWarning && (
         <div className="mb-4">
           <Panel>
@@ -185,9 +177,15 @@ export const UnitsPanel = ({ unitsState }: UnitsPanelProps) => {
         </div>
       )}
 
-      <div className="mx-auto w-full max-w-3xl">
+      <div className="w-full">
         <Panel>
-          <PanelHeader title={t('units.treeTitle')} subtitle={t('units.treeSubtitle')} />
+          <PanelHeader
+            title={t('units.treeTitle')}
+            subtitle={t('units.treeSubtitle')}
+            action={
+              <PrimaryButton label={t('units.create')} icon={MdAdd} onClick={openCreate} />
+            }
+          />
           <div className="border-b border-line px-5 py-3">
             <input
               type="search"
@@ -247,6 +245,6 @@ export const UnitsPanel = ({ unitsState }: UnitsPanelProps) => {
         onClose={closeModal}
         onSubmit={handleSubmit}
       />
-    </>
+    </div>
   );
 };

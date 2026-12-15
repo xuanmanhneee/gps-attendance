@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 
 import { DashboardLayout } from '../components/layout/DashboardLayout';
 import { LoadingState } from '../components/ui/DataState';
+import AdminManagementPage from '../pages/AdminManagementPage';
 import AttendanceReviewsPage from '../pages/AttendanceReviewsPage';
 import DashboardPage from '../pages/DashboardPage';
 import LoginPage from '../pages/LoginPage';
@@ -12,8 +13,6 @@ import SessionEditPage from '../pages/SessionEditPage';
 import SessionsPage from '../pages/SessionsPage';
 import StatisticsPage from '../pages/StatisticsPage';
 import TagsPage from '../pages/TagsPage';
-import UnitsPage from '../pages/UnitsPage';
-import UsersPage from '../pages/UsersPage';
 import { getDefaultRoute } from '../config/navigation';
 import { useAuth } from '../hooks/useAuth';
 import ProtectedRoute from './ProtectedRoute';
@@ -62,9 +61,23 @@ const AppRoutes = () => (
         <Route path={ROUTE_PATHS.overview} element={<OverviewRoute />} />
 
         <Route element={<RoleGuard allowedRoles={['admin']} />}>
-          <Route path={ROUTE_PATHS.users} element={<UsersPage />} />
-          <Route path={ROUTE_PATHS.units} element={<UnitsPage />} />
-          <Route path={ROUTE_PATHS.tags} element={<TagsPage />} />
+          <Route
+            path={ROUTE_PATHS.adminManagement}
+            element={<AdminManagementPage />}
+          />
+          <Route
+            path={ROUTE_PATHS.users}
+            element={<Navigate to={ROUTE_PATHS.adminManagement} replace />}
+          />
+          <Route
+            path={ROUTE_PATHS.units}
+            element={
+              <Navigate
+                to={ROUTE_PATHS.adminManagement + '?tab=units'}
+                replace
+              />
+            }
+          />
         </Route>
 
         {/* Danh sách phiên: organizer xem của mình, admin xem toàn bộ + lọc theo organizer
@@ -81,6 +94,7 @@ const AppRoutes = () => (
             Route tĩnh `/sessions/new` không phụ thuộc thứ tự khai báo vì
             react-router ưu tiên route khớp cụ thể hơn `/sessions/:id`. */}
         <Route element={<RoleGuard allowedRoles={['organizer']} />}>
+          <Route path={ROUTE_PATHS.tags} element={<TagsPage />} />
           <Route
             path={ROUTE_PATHS.attendanceReviews}
             element={<AttendanceReviewsPage />}
