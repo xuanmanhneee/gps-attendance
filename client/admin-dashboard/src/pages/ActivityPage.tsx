@@ -207,9 +207,12 @@ export default function ActivityPage() {
                       <td className="px-5 py-3">
                         {row.entityType === AuditEntityType.AUTH
                           ? '—'
-                          : row.entityType === AuditEntityType.REGISTERED_DEVICE
-                            ? t('activity.deviceLabel', { id })
-                            : t('activity.sessionLabel', { id })}
+                          : row.entityType === AuditEntityType.RISK_FLAG
+                            ? t('risk.flag', { id })
+                            : row.entityType ===
+                                AuditEntityType.REGISTERED_DEVICE
+                              ? t('activity.deviceLabel', { id })
+                              : t('activity.sessionLabel', { id })}
                         {user && (
                           <div className="text-xs text-muted">
                             {t('activity.user', { id: user })}

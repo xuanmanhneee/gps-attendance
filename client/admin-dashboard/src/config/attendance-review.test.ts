@@ -20,6 +20,7 @@ describe('ATTENDANCE_REVIEW_REASON_LABEL_KEYS', () => {
       'LOW_CONFIDENCE_SCORE',
       'MOCK_LOCATION',
       'OUT_OF_RANGE',
+      'RISK_REVIEW',
     ]);
 
     for (const key of Object.values(ATTENDANCE_REVIEW_REASON_LABEL_KEYS)) {

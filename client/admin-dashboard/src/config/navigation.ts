@@ -8,6 +8,7 @@ export type NavigationItemId =
   | 'tags'
   | 'devices'
   | 'activity'
+  | 'risk'
   | 'attendanceSessions'
   | 'attendanceReviews'
   | 'statistics';
@@ -71,6 +72,12 @@ export const NAVIGATION_ITEMS: readonly NavigationItem[] = [
     id: 'devices',
     labelKey: 'navigation.devices',
     path: ROUTE_PATHS.devices,
+    roles: ['admin', 'organizer'],
+  },
+  {
+    id: 'risk',
+    labelKey: 'navigation.risk',
+    path: ROUTE_PATHS.risk,
     roles: ['admin', 'organizer'],
   },
   {

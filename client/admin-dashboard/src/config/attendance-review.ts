@@ -12,6 +12,7 @@ export const ATTENDANCE_REVIEW_REASON_LABEL_KEYS: Record<
   INVALID_LOCATION_TIMESTAMP: 'attendanceReview.reason.invalidTimestamp',
   LOW_ACCURACY: 'attendanceReview.reason.lowAccuracy',
   DEVICE_UNVERIFIED: 'attendanceReview.reason.deviceUnverified',
+  RISK_REVIEW: 'risk.review',
   DEVICE_SHARED: 'attendanceReview.reason.deviceShared',
   INTEGRITY_UNAVAILABLE: 'attendanceReview.reason.integrityUnavailable',
   INTEGRITY_FAILED: 'attendanceReview.reason.integrityFailed',

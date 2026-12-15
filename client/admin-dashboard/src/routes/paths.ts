@@ -12,6 +12,7 @@ export const ROUTE_PATHS = {
   tags: '/tags',
   devices: '/devices',
   activity: '/activity',
+  risk: '/risk-flags',
   attendanceSessions: '/sessions',
   attendanceSessionCreate: '/sessions/new',
   attendanceSessionDetail: '/sessions/:id',
