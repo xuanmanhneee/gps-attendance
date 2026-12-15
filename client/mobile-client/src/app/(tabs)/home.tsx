@@ -127,6 +127,8 @@ function getCheckInFailureMessage(reasons: AttendanceCheckInReason[]): string {
         case 'DEVICE_UNVERIFIED':
           return 'Thiết bị chưa được xác minh. Lượt điểm danh đang chờ duyệt.';
 
+        case 'RISK_REVIEW':
+          return 'Lượt điểm danh cần xét duyệt. Xem cảnh báo trong Tài khoản.';
         case 'DEVICE_SHARED':
           return 'Thiết bị này từng được dùng cho tài khoản khác.';
 

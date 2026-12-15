@@ -14,6 +14,7 @@ import {
 import type { Role } from '@gps-attendance/shared';
 
 import { DeviceTrustCard } from '../../components/device-trust-card';
+import { RiskCard } from '../../components/risk-card';
 import { useAuth } from '../../context/auth-context';
 import { restoreDevMode, setDevMode } from '../../services/dev-mode';
 import { colors } from '../../../theme';
@@ -87,6 +88,7 @@ export default function Profile() {
       </View>
 
       {user?.role === 'participant' && <DeviceTrustCard key={user.code} />}
+      {user?.role === 'participant' && <RiskCard key={'risk-' + user.code} />}
 
       <View style={[styles.card, styles.devSection]}>
         <View style={styles.devRow}>
