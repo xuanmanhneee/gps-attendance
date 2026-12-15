@@ -83,7 +83,7 @@ export default function DevScreen() {
           </View>
 
           <Button
-            title="Đổi deviceId mới"
+            title="Đổi deviceId đến khi mở lại ứng dụng"
             size="medium"
             onPress={() => void reset()}
             style={styles.action}

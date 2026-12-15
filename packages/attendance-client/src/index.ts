@@ -32,11 +32,8 @@ export type AttendanceIntegrityInput = Pick<
   CheckInRequest,
   'sessionId' | 'location' | 'device'
 > & {
-  /**
-   * Challenge của server, null khi server không bật xác minh integrity. Bằng
-   * chứng integrity phải được tạo kèm nonce này để không dùng lại được.
-   */
-  nonce: string | null;
+  userId: number;
+  nonce: string;
 };
 
 export type AttendanceHttpClient = Pick<HttpClient, 'get' | 'post'>;
@@ -50,7 +47,7 @@ export interface AttendancePlatformAdapters {
 export interface AttendanceCheckInContext {
   location: Location;
   device: Device;
-  integrity: DeviceIntegrity;
+  integrity: DeviceIntegrity | null;
 }
 
 export interface AttendanceClient {
@@ -61,8 +58,7 @@ export interface AttendanceClient {
 }
 
 export type ParticipantSessionStatus =
-  | Exclude<SessionStatus, 'open'>
-  | AttendanceStatus;
+  Exclude<SessionStatus, 'open'> | AttendanceStatus;
 
 export function getParticipantSessionStatus(
   session: MyAttendanceSessionResponse,
@@ -88,7 +84,7 @@ export function createAttendanceClient(
       platform.getDevice(),
     ]);
     if (sessionId === undefined) {
-      return { location, device, integrity: { integrityToken: null } };
+      return { location, device, integrity: null };
     }
 
     // Xin challenge sau khi lấy vị trí để nonce (hết hạn sau 120 giây) còn mới.
@@ -96,26 +92,32 @@ export function createAttendanceClient(
       '/v0/attendance/challenge',
       { sessionId } satisfies CheckInChallengeRequest,
     );
-    const nonce = challenge?.nonce || null;
+    const { nonce, userId } = challenge;
+    if (!nonce || !Number.isSafeInteger(userId) || userId < 1)
+      throw new Error('Invalid device challenge');
     const integrity = await platform.getIntegrity({
       sessionId,
       location,
       device,
+      userId,
       nonce,
     });
     return {
       location,
       device,
-      integrity: nonce ? { ...integrity, nonce } : integrity,
+      integrity: { ...integrity, nonce },
     };
   };
 
   const buildCheckInPayload = async (
     sessionId: number,
-  ): Promise<CheckInRequest> => ({
-    sessionId,
-    ...(await collectCheckInContext(sessionId)),
-  });
+  ): Promise<CheckInRequest> => {
+    const { location, device, integrity } =
+      await collectCheckInContext(sessionId);
+    if (!integrity?.publicKey || !integrity.signature)
+      throw new Error('Missing device signature');
+    return { sessionId, location, device, integrity };
+  };
 
   return {
     collectCheckInContext,

@@ -100,26 +100,34 @@ const AttendanceReviewsPage = () => {
         )
       : 'closed';
 
-  const handleConfirmReview = async (reason: string) => {
+  const handleConfirmReview = async (
+    reason: string,
+    trustDeviceReviewId?: string,
+  ) => {
     if (!reviewIntent) return;
 
     setDecisionErrorKey(null);
 
     try {
-      await resolveCandidate(
+      const result = await resolveCandidate(
         reviewIntent.candidate.userId,
         reviewIntent.decision,
         reason || undefined,
+        trustDeviceReviewId,
       );
 
-      toast.success(
-        t(
-          reviewIntent.decision === 'approve'
-            ? 'attendanceReview.approveSuccess'
-            : 'attendanceReview.rejectSuccess',
-          { name: reviewIntent.candidate.student.fullname },
-        ),
-      );
+      if (trustDeviceReviewId) {
+        if (result?.deviceTrusted) toast.success(t('attendanceReview.trusted'));
+        else toast.warning(t('attendanceReview.trustFailed'));
+      } else
+        toast.success(
+          t(
+            reviewIntent.decision === 'approve'
+              ? 'attendanceReview.approveSuccess'
+              : 'attendanceReview.rejectSuccess',
+            { name: reviewIntent.candidate.student.fullname },
+          ),
+        );
       setReviewIntent(null);
     } catch (error) {
       setDecisionErrorKey(resolveAttendanceReviewErrorKey(error, 'resolve'));
@@ -296,7 +304,7 @@ const AttendanceReviewsPage = () => {
             setReviewIntent(null);
             setDecisionErrorKey(null);
           }}
-          onConfirm={(reason) => void handleConfirmReview(reason)}
+          onConfirm={(reason, id) => void handleConfirmReview(reason, id)}
         />
       )}
     </PageContainer>

@@ -132,43 +132,23 @@ export class DeviceIntegrityDto implements DeviceIntegrity {
   @IsOptional()
   integrityToken!: string | null;
 
-  @ApiProperty({
-    description:
-      'Challenge từ POST /v0/attendance/challenge; bắt buộc khi server bật xác minh integrity',
-    nullable: true,
-    required: false,
-  })
+  @ApiProperty()
   @IsString()
-  @IsOptional()
-  @MaxLength(128)
-  nonce?: string | null;
+  @Matches(/^[A-Za-z0-9_-]{32}$/)
+  nonce!: string;
+
+  @ApiProperty({ description: 'SPKI P-256 dạng base64' })
+  @IsString()
+  @MaxLength(124)
+  publicKey!: string;
+
+  @ApiProperty({ description: 'Chữ ký SHA256withECDSA dạng DER base64' })
+  @IsString()
+  @MaxLength(96)
+  signature!: string;
 }
 
-export class CheckInChallengeRequestDto implements CheckInChallengeRequest {
-  @ApiProperty({ example: 1 })
-  @IsInt()
-  sessionId!: number;
-}
-
-// -----------------------------------------------------------------------------
-// Check-in
-// -----------------------------------------------------------------------------
-
-export class CheckInRequestDto implements CheckInRequest {
-  @ApiProperty({
-    description: 'Phiên điểm danh',
-    example: 1,
-  })
-  @IsInt()
-  sessionId!: number;
-
-  @ApiProperty({
-    type: LocationDto,
-  })
-  @ValidateNested()
-  @Type(() => LocationDto)
-  location!: LocationDto;
-
+export class RegisterDeviceDto {
   @ApiProperty({
     type: DeviceDto,
   })
@@ -181,6 +161,30 @@ export class CheckInRequestDto implements CheckInRequest {
     type: DeviceIntegrityDto,
   })
   @ValidateNested()
+  @IsObject()
   @Type(() => DeviceIntegrityDto)
   integrity!: DeviceIntegrityDto;
+}
+
+export class CheckInChallengeRequestDto implements CheckInChallengeRequest {
+  @ApiProperty({ example: 1 })
+  @IsInt()
+  @Min(1)
+  sessionId!: number;
+}
+
+export class CheckInRequestDto
+  extends RegisterDeviceDto
+  implements CheckInRequest
+{
+  @ApiProperty({ example: 1 })
+  @IsInt()
+  @Min(1)
+  sessionId!: number;
+
+  @ApiProperty({ type: LocationDto })
+  @IsObject()
+  @ValidateNested()
+  @Type(() => LocationDto)
+  location!: LocationDto;
 }

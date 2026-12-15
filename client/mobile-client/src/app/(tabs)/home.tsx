@@ -1,3 +1,4 @@
+import { DeviceKeyUnavailable } from '../../services/device-proof';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -91,6 +92,9 @@ function getCheckInFailureMessage(reasons: AttendanceCheckInReason[]): string {
 
         case 'LOW_ACCURACY':
           return 'Độ chính xác GPS thấp. Hãy ra nơi thoáng hơn rồi thử lại.';
+
+        case 'INVALID_DEVICE_PROOF':
+          return 'Không xác minh được chữ ký thiết bị. Hãy đăng nhập lại.';
 
         case 'DEVICE_BLOCKED':
           return 'Thiết bị này đã bị chặn. Vui lòng liên hệ người tổ chức.';
@@ -283,7 +287,9 @@ export default function HomeScreen() {
           getCheckInFailureMessage(result.reasons),
         );
       } catch (error) {
-        if (error instanceof LocationPermissionError) {
+        if (error instanceof DeviceKeyUnavailable) {
+          showAlert('Không thể ký điểm danh', 'Hãy dùng bản cài Android hoặc iOS có hỗ trợ khóa thiết bị và mở khóa điện thoại.');
+        } else if (error instanceof LocationPermissionError) {
           showAlert(
             'Chưa có quyền vị trí',
             'Vui lòng cấp quyền truy cập vị trí để điểm danh.',

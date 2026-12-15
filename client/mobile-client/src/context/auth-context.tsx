@@ -12,6 +12,7 @@ import {
   type UserProfileResponse,
 } from '@gps-attendance/shared';
 
+import { registerDevice } from '../services/device-proof';
 import { authApi } from '../api/auth.api';
 import { userApi } from '../api/user.api';
 import {
@@ -69,6 +70,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void restoreAuth();
     return unsubscribe;
   }, []);
+
+  useEffect(() => {
+    if (user?.role === 'participant') {
+      void registerDevice().catch(() => {
+        // Giữ phiên đăng nhập, gửi lại bằng chứng cùng lượt điểm danh.
+        console.warn('Chưa đăng ký được khóa thiết bị');
+      });
+    }
+  }, [user?.code, user?.role]);
 
   // Chỉ lỗi xác thực (401 sau khi refresh thất bại, http.ts đã xoá token) mới
   // làm mất phiên. Lỗi tạm thời / lỗi khác giữ token và báo "chưa tải được

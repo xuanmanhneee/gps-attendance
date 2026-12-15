@@ -27,7 +27,7 @@ const requestFor = (deviceId: string): CheckInRequestDto => ({
     isMockLocation: false,
   },
   device: { deviceId, platform: 'android', model: 'Test device' },
-  integrity: { integrityToken: null },
+  integrity: { integrityToken: null, publicKey:'key',signature:'test',nonce:'nonce' },
 });
 
 describe('CheckInService concurrent requests', () => {
@@ -43,10 +43,11 @@ describe('CheckInService concurrent requests', () => {
 
   beforeEach(async () => {
     jest.resetAllMocks();
-    signals.collect.mockResolvedValue({
+    signals.collect.mockImplementation(async ({device}) => ({
+      registeredDeviceId: 1, fingerprint:device.deviceId,
       ok: true,
       signals: { integrity: 'skipped', deviceShared: false, trustStatus: 'TRUSTED' },
-    });
+    }));
     signals.remember.mockResolvedValue(undefined);
     records = new InMemoryAttendanceRecordStore();
     for (const userId of [1, 2]) {
@@ -111,6 +112,7 @@ describe('CheckInService concurrent requests', () => {
         }),
       } as never,
       signals as never,
+      {} as never,
     );
   });
 

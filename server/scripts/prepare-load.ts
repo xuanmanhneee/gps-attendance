@@ -1,3 +1,4 @@
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import 'dotenv/config';
 
 import bcrypt from 'bcrypt';
@@ -33,7 +34,8 @@ const redis = new Redis({
 });
 
 const codeFor = (index: number) => `LOAD${String(index).padStart(6, '0')}`;
-const usernameFor = (index: number) => `load-student-${String(index).padStart(6, '0')}`;
+const usernameFor = (index: number) =>
+  `load-student-${String(index).padStart(6, '0')}`;
 
 async function main(): Promise<void> {
   // Dữ liệu có prefix riêng để chạy lại script mà không nhân đôi user/account.
@@ -128,26 +130,37 @@ async function main(): Promise<void> {
     },
   });
 
-  // Kịch bản tải và tranh chấp đo nhánh VALID với các máy thử đã duyệt.
-  const devices = students.map((student, index) => ({
-    userId: student.id,
-    deviceId: `load-device-${String(index + 1).padStart(6, '0')}`,
-  }));
-  if (students.length >= 3) {
-    const shared = `race-shared-${session.id}`;
-    devices.push(
-      { userId: students[0].id, deviceId: shared },
-      { userId: students[1].id, deviceId: shared },
-      { userId: students[2].id, deviceId: `race-user-a-${session.id}` },
-      { userId: students[2].id, deviceId: `race-user-b-${session.id}` },
-    );
-  }
-  await prisma.registeredDevice.createMany({
-    data: devices.map((device) => ({
-      ...device, platform: 'android', trustStatus: 'TRUSTED' as const,
-    })),
-    skipDuplicates: true,
+  // Chỉ dùng khóa tạm cho tài khoản LOAD của môi trường perf.
+  const devices = students.map((student, index) => {
+    const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const der = pair.publicKey.export({ format: 'der', type: 'spki' });
+    return {
+      userId: student.id,
+      deviceId: `load-device-${String(index + 1).padStart(6, '0')}`,
+      platform: 'android',
+      publicKey: der.toString('base64'),
+      fingerprint: createHash('sha256').update(der).digest('hex'),
+      privateKey: pair.privateKey
+        .export({ format: 'der', type: 'pkcs8' })
+        .toString('base64'),
+    };
   });
+  await prisma.$transaction([
+    prisma.registeredDevice.updateMany({
+      where: {
+        userId: { in: students.map((s) => s.id) },
+        deviceId: { startsWith: 'load-device-' },
+        resetAt: null,
+      },
+      data: { resetAt: new Date(), trustStatus: 'UNVERIFIED' },
+    }),
+    prisma.registeredDevice.createMany({
+      data: devices.map(({ privateKey: _privateKey, ...device }) => ({
+        ...device,
+        trustStatus: 'TRUSTED' as const,
+      })),
+    }),
+  ]);
 
   const bufferKey = `attendance:buffer:${session.id}`;
   const pipeline = redis.pipeline();
@@ -207,6 +220,8 @@ async function main(): Promise<void> {
     users: students.map((student, index) => ({
       userId: student.id,
       deviceId: devices[index].deviceId,
+      publicKey: devices[index].publicKey,
+      privateKey: devices[index].privateKey,
       token: jwt.sign({
         sub: student.id,
         username: usernameFor(index + 1),

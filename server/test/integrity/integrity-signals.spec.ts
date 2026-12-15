@@ -1,3 +1,5 @@
+import { generateKeyPairSync, sign, createHash } from 'node:crypto';
+import { deviceProofMessage } from '@gps-attendance/shared';
 import { createIntegrityVerifier } from '../../src/integrity/integrity.module';
 import { MockIntegrityVerifier } from '../../src/integrity/mock-integrity.verifier';
 import { OffIntegrityVerifier } from '../../src/integrity/off-integrity.verifier';
@@ -90,12 +92,18 @@ describe('CheckInSignalsService', () => {
     model: 'x',
   };
 
-  const build = (verifier: unknown, usedInSession = false, trustStatus = 'TRUSTED') => {
+  const build = (
+    verifier: unknown,
+    usedInSession = false,
+    trustStatus = 'TRUSTED',
+  ) => {
     const redis = new FakeRedis();
     const deviceCheck = {
       evaluate: jest.fn().mockResolvedValue({ isDuplicate: usedInSession }),
     };
-    const devices = { register: jest.fn().mockResolvedValue(trustStatus) };
+    const devices = {
+      register: jest.fn().mockResolvedValue({ id: 9, trustStatus }),
+    };
     const challenges = new ChallengeService(redis as never);
     const history = new DeviceHistoryService(redis as never);
     return {
@@ -111,63 +119,109 @@ describe('CheckInSignalsService', () => {
     };
   };
 
-  const collect = (
+  const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const publicKey = pair.publicKey
+    .export({ format: 'der', type: 'spki' })
+    .toString('base64');
+  const fingerprint = createHash('sha256')
+    .update(Buffer.from(publicKey, 'base64'))
+    .digest('hex');
+  const location = {
+    latitude: 10,
+    longitude: 106,
+    accuracy: 8,
+    timestamp: 123,
+    isMockLocation: false,
+  };
+  const collect = async (
     service: CheckInSignalsService,
     userId: number,
     nonce: string | null,
     token: string | null,
     sessionId = 1,
-  ) =>
-    service.collect({
+    tamper = false,
+  ) => {
+    if (nonce === null) nonce = await service.issueChallenge(userId, sessionId);
+    const message = deviceProofMessage(userId, nonce, device, publicKey, {
+      location,
+      sessionId,
+    });
+    const signature = sign(
+      'sha256',
+      Buffer.from(message),
+      pair.privateKey,
+    ).toString('base64');
+    return service.collect({
       userId,
       sessionId,
       device,
-      integrity: { integrityToken: token, nonce },
+      location: tamper ? { ...location, latitude: 1 } : location,
+      integrity: { integrityToken: token, nonce, publicKey, signature },
     });
+  };
+
+  it('không đăng ký khi dữ liệu GPS đã thay đổi sau khi ký', async () => {
+    const { service, devices } = build(new OffIntegrityVerifier());
+    await expect(collect(service, 1, null, null, 1, true)).resolves.toEqual({
+      ok: false,
+      reason: 'INVALID_DEVICE_PROOF',
+    });
+    expect(devices.register).not.toHaveBeenCalled();
+  });
 
   it('đăng ký theo user và thiết bị, chuyển trạng thái chưa duyệt tới validation', async () => {
-    const { service, devices } = build(new OffIntegrityVerifier(), false, 'UNVERIFIED');
+    const { service, devices } = build(
+      new OffIntegrityVerifier(),
+      false,
+      'UNVERIFIED',
+    );
     await expect(collect(service, 7, null, null)).resolves.toMatchObject({
-      ok: true, signals: { trustStatus: 'UNVERIFIED' },
+      ok: true,
+      signals: { trustStatus: 'UNVERIFIED' },
     });
-    expect(devices.register).toHaveBeenCalledWith(7, device);
+    expect(devices.register).toHaveBeenCalledWith(7, device, {
+      publicKey,
+      fingerprint,
+    });
   });
 
   it('từ chối thiết bị bị chặn ngay cả khi tắt integrity', async () => {
     const { service } = build(new OffIntegrityVerifier(), false, 'BLOCKED');
     await expect(collect(service, 7, null, null)).resolves.toEqual({
-      ok: false, reason: 'DEVICE_BLOCKED',
+      ok: false,
+      reason: 'DEVICE_BLOCKED',
     });
   });
 
-  it('tắt xác minh: không cần nonce, integrity là skipped', async () => {
+  it('tắt xác minh: vẫn cần chữ ký, integrity là skipped', async () => {
     const { service } = build(new OffIntegrityVerifier());
-    await expect(collect(service, 1, null, 'bất kỳ')).resolves.toEqual({
+    await expect(collect(service, 1, null, 'bất kỳ')).resolves.toMatchObject({
       ok: true,
-      signals: { integrity: 'skipped', deviceShared: false, trustStatus: 'TRUSTED' },
+      signals: {
+        integrity: 'skipped',
+        deviceShared: false,
+        trustStatus: 'TRUSTED',
+      },
     });
   });
 
-  it('thiết bị đã được người khác dùng trong chính phiên này -> DUPLICATE_DEVICE, không tiêu thụ nonce', async () => {
+  it('thiết bị đã được người khác dùng trong chính phiên này -> DUPLICATE_DEVICE, tiêu thụ nonce', async () => {
     const used = build(new MockIntegrityVerifier(), true);
     const nonce = await used.service.issueChallenge(1, 1);
 
     await expect(
       collect(used.service, 1, nonce, `mock:valid:${nonce}`),
     ).resolves.toEqual({ ok: false, reason: 'DUPLICATE_DEVICE' });
-    // nonce chưa bị tiêu thụ: vẫn còn trong kho
-    expect(used.redis.store.size).toBeGreaterThan(0);
-    expect([...used.redis.store.keys()]).toContain(
-      `attendance:challenge:${nonce}`,
-    );
+    expect(used.redis.store.size).toBe(0);
   });
 
   describe('bật xác minh (verifier giả)', () => {
     it('thiếu nonce -> INVALID_CHALLENGE', async () => {
       const { service } = build(new MockIntegrityVerifier());
-      await expect(collect(service, 1, null, 'mock:valid:x')).resolves.toEqual(
-        { ok: false, reason: 'INVALID_CHALLENGE' },
-      );
+      await expect(collect(service, 1, '', 'mock:valid:x')).resolves.toEqual({
+        ok: false,
+        reason: 'INVALID_CHALLENGE',
+      });
     });
 
     it('nonce dùng được đúng một lần (chống replay)', async () => {
@@ -210,8 +264,8 @@ describe('CheckInSignalsService', () => {
       await expect(
         collect(service, 1, a, 'mock:valid:khac'),
       ).resolves.toMatchObject({
-        ok: true,
-        signals: { integrity: 'invalid' },
+        ok: false,
+        reason: 'INTEGRITY_FAILED',
       });
 
       const b = await service.issueChallenge(1, 1);
@@ -228,7 +282,7 @@ describe('CheckInSignalsService', () => {
     await expect(collect(service, 1, null, null)).resolves.toMatchObject({
       signals: { deviceShared: false },
     });
-    await service.remember('dev-1', 1);
+    await service.remember(fingerprint, 1);
     await expect(collect(service, 1, null, null)).resolves.toMatchObject({
       signals: { deviceShared: false },
     });
@@ -237,7 +291,9 @@ describe('CheckInSignalsService', () => {
     });
 
     // tài khoản thứ hai không giành được quyền sở hữu thiết bị
-    await service.remember('dev-1', 2);
-    expect(redis.store.get('attendance:device-owner:dev-1')?.value).toBe('1');
+    await service.remember(fingerprint, 2);
+    expect(
+      redis.store.get(`attendance:device-owner:${fingerprint}`)?.value,
+    ).toBe('1');
   });
 });

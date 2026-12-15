@@ -2,6 +2,18 @@
 
 This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
 
+## Điểm danh có chữ ký
+
+Dùng native build với module Expo cục bộ `modules/attendance-key`. Chạy
+`pnpm.cmd --filter @gps-attendance/mobile-client exec expo run:android` cho Android hoặc
+`pnpm --filter @gps-attendance/mobile-client exec expo run:ios --device` trên macOS cho iPhone.
+Expo Go và web không có module ký. iOS cần thiết bị có Secure Enclave.
+Khi sửa mã native, hãy build lại ứng dụng.
+
+Áp dụng migration `20261215010000_device_key_tofu` và cập nhật app cùng server.
+Máy cũ chưa có khóa sẽ cần duyệt lại. Thiết bị bị chặn giữ nguyên trạng thái.
+Xem [giao thức đăng ký và ký điểm danh](../../docs/api.md#đăng-ký-khóa-thiết-bị).
+
 ## Get started
 
 1. Install dependencies

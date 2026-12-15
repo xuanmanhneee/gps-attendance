@@ -39,6 +39,16 @@ export const isAttendanceReviewCandidate = (
   value: unknown,
 ): value is AttendanceReviewCandidateResponse => {
   if (!isRecord(value) || !isRecord(value.student)) return false;
+  const device = value.device;
+  if (
+    device !== undefined &&
+    (!isRecord(device) ||
+      typeof device.reviewId !== 'string' ||
+      typeof device.model !== 'string' ||
+      typeof device.fingerprint !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(device.fingerprint))
+  )
+    return false;
 
   return (
     isPositiveId(value.sessionId) &&

@@ -180,6 +180,14 @@ export default function DevicesPage() {
                             <MdContentCopy />
                           </button>
                         </div>
+                        {d.fingerprint && (
+                          <code
+                            className="text-xs text-muted"
+                            title={d.fingerprint}
+                          >
+                            SHA-256 · {d.fingerprint.slice(0, 16)}…
+                          </code>
+                        )}
                       </td>
                       <td className="px-5 py-3">
                         <span
@@ -276,8 +284,6 @@ function ManageDevice({
       else if (action === 'replace') {
         await deviceTrustApi.replaceDevice(device.id, {
           newDeviceId: String(form.get('deviceId')).trim(),
-          newPlatform: form.get('platform') === 'ios' ? 'ios' : 'android',
-          newModel: String(form.get('model')).trim() || undefined,
           trustStatus: 'TRUSTED',
           note,
         });
@@ -319,13 +325,22 @@ function ManageDevice({
               {t('devices.actions')}
             </option>
             {(Object.keys(actions) as Action[])
-              .filter((a) => a !== device.trustStatus)
+              .filter(
+                (a) =>
+                  a !== device.trustStatus &&
+                  (a !== 'TRUSTED' || !!device.fingerprint) &&
+                  (device.trustStatus !== 'BLOCKED' ||
+                    (a !== 'reset' && a !== 'replace')),
+              )
               .map((a) => (
                 <option key={a} value={a}>
                   {t(actions[a])}
                 </option>
               ))}
           </select>
+          {action === 'TRUSTED' && (
+            <p className="text-muted">{t('attendanceReview.trustHint')}</p>
+          )}
           {action === 'reset' && (
             <p className="text-danger">{t('devices.resetHint')}</p>
           )}
@@ -340,22 +355,6 @@ function ManageDevice({
                 maxLength={255}
                 aria-label={t('devices.newId')}
                 placeholder={t('devices.newId')}
-              />
-              <select
-                className={field}
-                name="platform"
-                defaultValue={device.platform}
-                aria-label={t('devices.platform')}
-              >
-                <option value="android">Android</option>
-                <option value="ios">iOS</option>
-              </select>
-              <input
-                className={field}
-                name="model"
-                maxLength={150}
-                aria-label={t('devices.model')}
-                placeholder={t('devices.model')}
               />
             </>
           )}

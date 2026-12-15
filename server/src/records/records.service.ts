@@ -117,6 +117,7 @@ export class RecordsService {
     decision: 'approve' | 'reject',
     resolverId: number,
     candidateCreatedAt: Date,
+    device?: { fingerprint: string; reviewId: string },
   ) {
     return this.attendanceRecordBuffer.resolveReviewRecord(
       sessionId,
@@ -124,6 +125,7 @@ export class RecordsService {
       decision,
       resolverId,
       candidateCreatedAt,
+      device,
     );
   }
 

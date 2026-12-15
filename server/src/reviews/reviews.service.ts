@@ -37,6 +37,7 @@ export class ReviewsService {
         sessionId: input.sessionId,
         userId: input.userId,
         reasons: [...input.reasons],
+        device: input.device,
         createdAt: input.createdAt,
       },
       input.expiresAt,
@@ -92,12 +93,21 @@ export class ReviewsService {
     userId: number,
     decision: 'approve' | 'reject',
     resolverId: number,
+    trustDeviceReviewId?: string,
   ): Promise<ResolveAttendanceReviewResult> {
     const candidate = await this.attendanceReviewRepository.find(
       sessionId,
       userId,
     );
     if (!candidate) return { status: 'not-requested' };
+    if (
+      trustDeviceReviewId &&
+      (decision !== 'approve' ||
+        !candidate.reasons.includes('DEVICE_UNVERIFIED') ||
+        candidate.device?.reviewId !== trustDeviceReviewId)
+    ) {
+      return { status: 'not-requested' };
+    }
 
     const result = await this.recordsService.resolveReviewRecord(
       sessionId,
@@ -105,6 +115,7 @@ export class ReviewsService {
       decision,
       resolverId,
       candidate.createdAt,
+      candidate.device,
     );
     if (result.status !== 'resolved') return result;
 
@@ -121,9 +132,7 @@ export class ReviewsService {
   }
 
   private getRequestFailure(
-    record: Awaited<
-      ReturnType<RecordsService['getBySessionAndUser']>
-    >,
+    record: Awaited<ReturnType<RecordsService['getBySessionAndUser']>>,
   ): Exclude<RequestAttendanceReviewResult, 'requested'> | null {
     if (!record) return 'record-missing';
     if (record.status === 'present') return 'already-present';

@@ -1,7 +1,6 @@
 import { Type } from 'class-transformer';
 import {
   IsEnum,
-  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -54,20 +53,10 @@ export class ReplaceDeviceDto
   extends DeviceNoteDto
   implements ReplaceDevicePayload
 {
-  @IsOptional()
   @IsString()
   @Matches(/\S/)
   @MaxLength(255)
-  newDeviceId?: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(150)
-  newModel?: string;
-
-  @IsOptional()
-  @IsIn(['android', 'ios'])
-  newPlatform?: 'android' | 'ios';
+  newDeviceId!: string;
 
   @IsEnum(DeviceTrustStatus)
   trustStatus: DeviceTrustStatus = 'TRUSTED';

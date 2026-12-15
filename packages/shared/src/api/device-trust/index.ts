@@ -1,3 +1,4 @@
+export * from './proof';
 export * from '../response/error_codes/device-trust-error.codes';
 
 export const DeviceTrustStatus = {
@@ -15,6 +16,7 @@ export interface RegisteredDeviceItem {
   userCode: string;
   userFullname: string;
   deviceId: string;
+  fingerprint: string | null;
   platform: string;
   model: string | null;
   trustStatus: DeviceTrustStatus;
@@ -32,9 +34,7 @@ export interface DeviceListResponse {
 }
 
 export interface ReplaceDevicePayload {
-  newDeviceId?: string;
-  newPlatform?: 'android' | 'ios';
-  newModel?: string;
+  newDeviceId: string;
   trustStatus?: DeviceTrustStatus;
   note?: string;
 }

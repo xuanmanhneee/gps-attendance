@@ -190,6 +190,9 @@ model RegisteredDevice {
   deviceId    String            @map("device_id") @db.VarChar(255)
   platform    String            @db.VarChar(20)
   model       String?           @db.VarChar(150)
+  publicKey   String?           @map("public_key") @db.VarChar(124)
+  fingerprint String?           @db.Char(64)
+  resetAt     DateTime?         @map("reset_at")
   trustStatus DeviceTrustStatus @default(UNVERIFIED) @map("trust_status")
   firstSeenAt DateTime          @default(now()) @map("first_seen_at")
   lastSeenAt  DateTime          @default(now()) @map("last_seen_at")
@@ -199,7 +202,9 @@ model RegisteredDevice {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, deviceId])
+  @@index([userId, deviceId])
+  @@index([deviceId])
+  @@index([fingerprint])
   @@index([trustStatus])
   @@map("registered_devices")
 }

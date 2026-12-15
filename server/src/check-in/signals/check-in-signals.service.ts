@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { Device, DeviceIntegrity } from '@gps-attendance/shared';
+import { verifyDeviceProof } from '../../device-trust/device-proof';
+import type { Device, DeviceIntegrity, Location } from '@gps-attendance/shared';
 
 import { AttendanceValidationSignals } from '../../check-in-validation/attendance-validation.types';
 import {
@@ -12,8 +13,21 @@ import { ChallengeService } from './challenge.service';
 import { DeviceHistoryService } from './device-history.service';
 
 export type CollectSignalsResult =
-  | { ok: true; signals: AttendanceValidationSignals }
-  | { ok: false; reason: 'INVALID_CHALLENGE' | 'DUPLICATE_DEVICE' | 'DEVICE_BLOCKED' };
+  | {
+      ok: true;
+      fingerprint: string;
+      registeredDeviceId: number;
+      signals: AttendanceValidationSignals;
+    }
+  | {
+      ok: false;
+      reason:
+        | 'INTEGRITY_FAILED'
+        | 'INVALID_DEVICE_PROOF'
+        | 'INVALID_CHALLENGE'
+        | 'DUPLICATE_DEVICE'
+        | 'DEVICE_BLOCKED';
+    };
 
 /** Gom các tín hiệu cần I/O trước khi chạy `CheckInValidationService`. */
 @Injectable()
@@ -26,54 +40,57 @@ export class CheckInSignalsService {
     private readonly devices: DeviceTrustService,
   ) {}
 
-  get requiresChallenge(): boolean {
-    return this.verifier.requiresChallenge;
-  }
-
   async collect(input: {
     userId: number;
     sessionId: number;
     device: Device;
     integrity: DeviceIntegrity;
+    location: Location;
   }): Promise<CollectSignalsResult> {
     const { userId, sessionId, device, integrity } = input;
     let verdict: AttendanceValidationSignals['integrity'] = 'skipped';
 
-    // Thiết bị đã được người khác dùng để điểm danh trong CHÍNH phiên này là
-    // bằng chứng mạnh nhất (cùng lúc, cùng máy) nên từ chối cứng, và kiểm tra
-    // trước để không tiêu thụ nonce. Nếu chính user này đã giữ thiết bị thì
-    // record đã `present` và check-in đã bị chặn từ trước.
-    if ((await this.deviceCheck.evaluate({ sessionId, deviceId: device.deviceId })).isDuplicate) {
+    if (
+      !integrity.nonce ||
+      !(await this.challenges.consume(integrity.nonce, userId, sessionId))
+    ) {
+      return { ok: false, reason: 'INVALID_CHALLENGE' };
+    }
+    const key = verifyDeviceProof(userId, device, integrity, input);
+    if (!key) return { ok: false, reason: 'INVALID_DEVICE_PROOF' };
+    const { fingerprint } = key;
+    if (
+      (await this.deviceCheck.evaluate({ sessionId, deviceId: fingerprint }))
+        .isDuplicate
+    ) {
       return { ok: false, reason: 'DUPLICATE_DEVICE' };
     }
 
-    const trustStatus = await this.devices.register(userId, device);
-    if (trustStatus === 'BLOCKED') {
-      return { ok: false, reason: 'DEVICE_BLOCKED' };
-    }
-
     if (this.verifier.requiresChallenge) {
-      // Nonce bị tiêu thụ dù bằng chứng sai: client phải xin challenge mới.
-      const nonceOk = await this.challenges.consume(
-        integrity.nonce,
-        userId,
-        sessionId,
-      );
-      if (!nonceOk) return { ok: false, reason: 'INVALID_CHALLENGE' };
-
       verdict = await this.verifier.verify({
         token: integrity.integrityToken,
-        nonce: integrity.nonce as string,
+        nonce: integrity.nonce,
         userId,
         sessionId,
       });
     }
-
+    if (verdict === 'invalid') return { ok: false, reason: 'INTEGRITY_FAILED' };
+    // Điểm danh có chữ ký cũng đăng ký lại nếu lúc đăng nhập bị mất mạng.
+    const registered = await this.devices.register(userId, device, key);
+    if (!registered) return { ok: false, reason: 'INVALID_DEVICE_PROOF' };
+    const { trustStatus, id: registeredDeviceId } = registered;
+    if (trustStatus === 'BLOCKED')
+      return { ok: false, reason: 'DEVICE_BLOCKED' };
     const deviceShared = await this.deviceHistory.isSharedWithOtherUser(
-      device.deviceId,
+      fingerprint,
       userId,
     );
-    return { ok: true, signals: { integrity: verdict, deviceShared, trustStatus } };
+    return {
+      ok: true,
+      fingerprint,
+      registeredDeviceId,
+      signals: { integrity: verdict, deviceShared, trustStatus },
+    };
   }
 
   issueChallenge(userId: number, sessionId: number): Promise<string> {

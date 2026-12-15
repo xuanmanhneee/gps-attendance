@@ -1,4 +1,9 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   AuditAction,
   DeviceTrustErrorCode,
@@ -7,6 +12,8 @@ import {
 import { DEVICE_TRUST_REPOSITORY } from './device-trust.repository.token';
 import type {
   DeviceChange,
+  VerifiedKey,
+  DeviceReview,
   IDeviceTrustRepository,
 } from './device-trust.repository';
 import type {
@@ -22,8 +29,20 @@ export class DeviceTrustService {
     private readonly repository: IDeviceTrustRepository,
   ) {}
 
-  register(userId: number, device: Device) {
-    return this.repository.register(userId, device);
+  register(userId: number, device: Device, key: VerifiedKey) {
+    return this.repository.register(userId, device, key);
+  }
+
+  mine(userId: number) {
+    return this.repository.mine(userId);
+  }
+
+  trustFromReview(id: number, actorId: number, review: DeviceReview) {
+    return this.change(id, actorId, {
+      action: AuditAction.DEVICE_TRUST_UPDATED,
+      data: { trustStatus: 'TRUSTED' },
+      review,
+    });
   }
 
   listDevices(query: ListDevicesDto) {
@@ -54,6 +73,12 @@ export class DeviceTrustService {
 
   private async change(id: number, actorId: number, change: DeviceChange) {
     const result = await this.repository.change(id, actorId, change);
+    if (result === 'invalid') {
+      throw new ConflictException({
+        code: DeviceTrustErrorCode.INVALID_CHANGE,
+        message: 'Thiết bị chưa đăng ký khóa hoặc đã thay đổi trạng thái',
+      });
+    }
     if (!result) {
       throw new NotFoundException({
         code: DeviceTrustErrorCode.NOT_FOUND,

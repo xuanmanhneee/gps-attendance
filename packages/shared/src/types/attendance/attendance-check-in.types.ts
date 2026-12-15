@@ -38,25 +38,29 @@ export interface Device {
 // Device Integrity
 // -----------------------------------------------------------------------------
 
-export interface DeviceIntegrity {
+export interface DeviceSignature {
+  publicKey: string;
+  signature: string;
+  nonce: string;
+}
+
+export interface DeviceIntegrity extends DeviceSignature {
   /** Play Integrity (Android) / App Attest (iOS) token */
   integrityToken: string | null;
-  /**
-   * Challenge lấy từ `POST /v0/attendance/challenge`, gắn vào bằng chứng
-   * integrity. Server chỉ yêu cầu khi bật xác minh integrity.
-   */
-  nonce?: string | null;
 }
 
 export interface CheckInChallengeRequest {
   sessionId: number;
 }
 
-export interface CheckInChallengeResponse {
+export interface DeviceChallenge {
+  userId: number;
   nonce: string;
   /** Thời gian nonce còn hiệu lực, dùng một lần. */
   expiresInSec: number;
 }
+
+export type CheckInChallengeResponse = DeviceChallenge;
 
 // -----------------------------------------------------------------------------
 // Attendance Validation
@@ -89,6 +93,7 @@ export type AttendanceCheckInReason =
   | 'TOO_MANY_ATTEMPTS'
   | 'DUPLICATE_DEVICE'
   | 'DEVICE_BLOCKED'
+  | 'INVALID_DEVICE_PROOF'
   // Thiếu, hết hạn, đã dùng hoặc không thuộc user/phiên này.
   | 'INVALID_CHALLENGE';
 

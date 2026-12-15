@@ -96,8 +96,7 @@ thời điểm đó đã qua khi tạo phiên, việc khởi tạo chạy ngay t
 
 ### `POST /v0/attendance/check-in`
 
-Quyền: JWT. Cooldown theo user và session là 10 giây, được kiểm tra trước
-validation.
+JWT của participant. Tối đa ba lần thử trong hai phút cho mỗi người và phiên.
 
 Body:
 
@@ -118,13 +117,16 @@ Body:
   },
   "integrity": {
     "integrityToken": null,
-    "nonce": null
+    "nonce": "<nonce dùng một lần>",
+    "publicKey": "<SPKI DER dạng base64>",
+    "signature": "<chữ ký ECDSA DER dạng base64>"
   }
 }
 ```
 
-`integrity.nonce` lấy từ `POST /v0/attendance/challenge`; chỉ bắt buộc khi server
-bật xác minh integrity (`INTEGRITY_MODE`, xem bên dưới).
+Lấy `integrity.nonce` từ `POST /v0/attendance/challenge`. Mọi lượt đều phải ký.
+Server trả `INVALID_DEVICE_PROOF` khi chữ ký, khóa hoặc liên kết thiết bị sai.
+Các trường bắt buộc bị thiếu sẽ bị từ chối ở bước kiểm tra DTO.
 
 Data trả về là discriminated union:
 
@@ -146,14 +148,14 @@ Data trả về là discriminated union:
 }
 ```
 
-`VALID` ghi `present` và giữ thiết bị. `REVIEW` vẫn là `absent`, chỉ lưu reasons
-trong Redis và không giữ thiết bị. `REJECTED` không ghi record mới vào buffer.
+`VALID` ghi `present` và giữ thiết bị. `REVIEW` vẫn là `absent`, lưu lý do và khóa thiết bị đã xác minh
+trong Redis. Chỉ giữ fingerprint trong phiên khi duyệt có mặt. `REJECTED` không ghi record mới vào buffer.
 
 Kết quả được quyết định bằng luật, không còn chấm điểm:
 
 | Kết quả | Điều kiện (lý do) |
 | --- | --- |
-| `REJECTED` | `MOCK_LOCATION` (cờ vị trí giả), `INVALID_LOCATION_TIMESTAMP` (dữ liệu vị trí cũ quá 2 phút hoặc ở tương lai), `OUT_OF_RANGE` (`khoảng cách + accuracy` vượt bán kính), `INTEGRITY_FAILED` (bằng chứng sai hoặc sai nonce). Trả đủ mọi lý do. |
+| `REJECTED` | `MOCK_LOCATION` (cờ vị trí giả), `INVALID_LOCATION_TIMESTAMP` (dữ liệu vị trí cũ quá 2 phút hoặc ở tương lai), `OUT_OF_RANGE` (`khoảng cách + accuracy` vượt bán kính), `INTEGRITY_FAILED` (bằng chứng sai hoặc sai nonce). |
 | `REVIEW` | `DEVICE_UNVERIFIED` (máy chưa duyệt), `LOW_ACCURACY` (accuracy lớn hơn `ATTENDANCE_MAX_ACCURACY_M`, mặc định 50 m, hoặc `<= 0`), `DEVICE_SHARED` (thiết bị từng dùng cho tài khoản khác trong 14 ngày), `INTEGRITY_UNAVAILABLE` (thiết bị không cung cấp được bằng chứng). |
 | `VALID` | Không có tín hiệu nào ở trên. |
 
@@ -163,23 +165,47 @@ Reason còn lại ở mức check-in: `DEVICE_BLOCKED` (máy bị chặn), `TOO_
 này). `LOW_CONFIDENCE_SCORE` không còn được sinh ra nhưng vẫn hợp lệ trong dữ
 liệu review cũ.
 
-`deviceId` do app tự sinh nên `DEVICE_SHARED` chỉ nâng chi phí gian lận (cần đổi
-cài đặt hoặc dùng máy khác cho mỗi tài khoản), không phải bằng chứng danh tính.
+### Đăng ký khóa thiết bị
+
+Sau đăng nhập hoặc khôi phục phiên, app của participant tự đăng ký khóa. Nếu mạng lỗi,
+lượt điểm danh có chữ ký hợp lệ cũng thực hiện đăng ký. Có thể đọc các liên kết
+đang hoạt động qua `GET /v0/devices/me`.
+
+1. `POST /v0/devices/challenge` trả `{ userId, nonce, expiresInSec }` từ JWT.
+2. Ký trên Android Keystore hoặc iOS Secure Enclave. Khóa riêng chỉ dùng trên máy.
+3. `POST /v0/devices/register` nhận `{ device, integrity }` như payload trên, trả
+   `{ id, fingerprint, trustStatus }`. Challenge sai hoặc chữ ký sai trả
+   `DEVICE_TRUST_INVALID_PROOF`. Nonce đăng ký và nonce điểm danh tách biệt.
+
+Dùng ECDSA P-256 với SHA-256 trên UTF-8 của mảng JSON theo đúng thứ tự trong
+`packages/shared/src/api/device-trust/proof.ts`. Mảng đăng ký gồm
+`["gps-register-v1", userId, nonce, publicKey, deviceId, platform, model]`.
+Mảng điểm danh đổi phần tử đầu thành `"gps-check-in-v1"` và nối
+`sessionId, latitude, longitude, accuracy, Math.round(timestamp), isMockLocation`.
+Server tính fingerprint SHA-256 dạng hex từ SPKI DER không nén và kiểm tra
+trùng khóa khi ghi nhận có mặt.
+
+TOFU tự duyệt đúng lần đầu khi cả người dùng, fingerprint và mã máy đều chưa
+có lịch sử. Máy mới, khóa mới và máy đăng ký lại sau reset cần duyệt. Tài khoản
+bị chiếm trước lần đăng ký đầu tiên vẫn có rủi ro bị liên kết sai. Chữ ký chứng minh
+quyền sử dụng khóa, không xác minh phần cứng hay tính chính xác của GPS.
 
 ### Quản lý thiết bị
 
-`admin` và `organizer` quản lý thiết bị trên toàn hệ thống. Mỗi bản ghi gắn
-với một cặp `userId` và `deviceId`. Thao tác thay đổi được ghi vào AuditLog.
+`admin` và `organizer` quản lý thiết bị trên toàn hệ thống. Mỗi tài khoản
+chỉ có tối đa một khóa đang được tin tưởng. Duyệt khóa mới bỏ quyền tin cậy
+của khóa trước và ghi nhật ký trong cùng giao dịch. Reset giữ lịch sử và yêu cầu
+bỏ chặn trước nếu thiết bị đang bị chặn.
 
 | API | Dữ liệu |
 | --- | --- |
 | GET `/v0/admin/devices` | Query tùy chọn `search`, `trustStatus`, `page` (từ 1), `limit` (1–100). Trả về `items`, `total`, `page`, `limit`, `totalPages`. |
 | PATCH `/v0/admin/devices/:id/trust` | Body gồm `trustStatus` và `note` tùy chọn. |
-| POST `/v0/admin/devices/:id/replace` | Body có thể gồm `newDeviceId`, `newModel`, `newPlatform`, `trustStatus` (mặc định `TRUSTED`) và `note`. Gộp bản ghi nếu máy mới đã đăng ký cho cùng người dùng. |
+| POST `/v0/admin/devices/:id/replace` | Gửi `newDeviceId`, tùy chọn `trustStatus` và `note`. Máy mới phải có đúng một khóa đã đăng ký cho người dùng và chưa bị chặn. |
 | DELETE `/v0/admin/devices/:id` | Xóa liên kết. Query `note` tùy chọn. |
 
 `:id` là ID số của bản ghi. Nếu không tìm thấy, API trả 404 với mã
-`DEVICE_TRUST_NOT_FOUND`. Máy mới hoặc đăng ký lại sau khi xóa có trạng thái
+`DEVICE_TRUST_NOT_FOUND`. Máy thay thế chưa được duyệt hoặc đăng ký lại sau khi xóa có trạng thái
 `UNVERIFIED`, nên lượt điểm danh hợp lệ cần duyệt. `BLOCKED` từ chối điểm danh.
 `TRUSTED` vẫn phải qua kiểm tra GPS, thiết bị dùng chung, challenge và integrity.
 Duyệt máy chỉ áp dụng từ lần kiểm tra tiếp theo, không tự duyệt lượt đang chờ.
@@ -187,13 +213,13 @@ Duyệt máy chỉ áp dụng từ lần kiểm tra tiếp theo, không tự duy
 ### Challenge và xác minh integrity
 
 `POST /v0/attendance/challenge` — JWT, body `{ sessionId }`, trả
-`{ nonce, expiresInSec }`. Nonce dùng một lần, hết hạn sau 120 giây và gắn với
+`{ userId, nonce, expiresInSec }`. Nonce dùng một lần, hết hạn sau 120 giây và gắn với
 (user, phiên); bằng chứng integrity phải mang nonce này nên một gói hợp lệ bị
 sao chép sang người khác, phiên khác hoặc dùng lại đều bị từ chối.
 
 `INTEGRITY_MODE`:
 
-- `off` (mặc định): không xác minh; endpoint challenge trả nonce rỗng.
+- `off` (mặc định) chỉ tắt kiểm tra attestation. Chữ ký và nonce vẫn bắt buộc.
 - `mock`: verifier giả để dev/test. Token có dạng `mock:valid:<nonce>` hoặc
   `mock:invalid:<nonce>`. Server **từ chối khởi động** với `mock` ở production.
 - Play Integrity thật chưa được thêm; giá trị khác bị từ chối khi khởi động
@@ -235,6 +261,13 @@ Client không được gửi `reasons`.
 - Chỉ xử lý từ `openAt` đến `closeAt + 10 phút`.
 - `approve` chuyển record thành `present`; `reject` giữ `absent`.
 - Cả hai quyết định đều đặt `updateBy` và khóa các lần check-in/resolve tiếp theo.
+- Với `DEVICE_UNVERIFIED`, candidate có thêm `device: { reviewId, fingerprint, model }`.
+  Gửi `trustDeviceReviewId` bằng `device.reviewId` cùng `approve` để tin tưởng
+  thiết bị này. Bỏ trường trên nếu chỉ duyệt điểm danh. Server từ chối ID cũ
+  hoặc thao tác kèm `reject`.
+- Nếu Redis đã chốt điểm danh nhưng PostgreSQL không thể cấp quyền cho khóa
+  (ví dụ máy vừa bị chặn), API trả `{ deviceTrusted: false }`. Kiểm tra lại
+  trong mục Thiết bị. Khi cả hai thành công, giá trị này là `true`.
 
 ```json
 {

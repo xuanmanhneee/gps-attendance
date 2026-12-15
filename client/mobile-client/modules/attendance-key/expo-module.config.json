@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["AttendanceKeyModule"] },
+  "android": { "modules": ["expo.modules.attendancekey.AttendanceKeyModule"] }
+}

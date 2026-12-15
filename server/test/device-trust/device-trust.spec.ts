@@ -22,6 +22,8 @@ describe('DeviceTrustModule', () => {
     userId: 7,
     user: { code: 'P7', fullname: 'An' },
     deviceId: 'old',
+    fingerprint: 'a'.repeat(64),
+    publicKey: 'pk',
     platform: 'android',
     model: 'Pixel',
     trustStatus: 'UNVERIFIED',
@@ -35,7 +37,8 @@ describe('DeviceTrustModule', () => {
     delete: jest.fn(),
     count: jest.fn(),
     findMany: jest.fn(),
-    upsert: jest.fn(),
+    findFirst: jest.fn(),
+    create: jest.fn(),
   };
   const auditLog = { create: jest.fn() };
   const tx = { registeredDevice: devices, auditLog };
@@ -46,6 +49,8 @@ describe('DeviceTrustModule', () => {
     const module = await Test.createTestingModule({
       imports: [DeviceTrustModule],
     })
+      .overrideProvider('REDIS')
+      .useValue({ quit: async () => {} })
       .overrideProvider(PrismaService)
       .useValue({
         ...tx,
@@ -98,7 +103,7 @@ describe('DeviceTrustModule', () => {
       expect.objectContaining({
         skip: 2,
         take: 2,
-        where: { trustStatus: 'UNVERIFIED' },
+        where: { trustStatus: 'UNVERIFIED', resetAt: null },
       }),
     );
     expect(res.body).toMatchObject({
@@ -108,21 +113,91 @@ describe('DeviceTrustModule', () => {
   });
 
   it('không ghi đè trạng thái khi thiết bị đã chặn điểm danh lại', async () => {
-    devices.upsert.mockResolvedValue({ trustStatus: 'BLOCKED' });
+    devices.findFirst.mockResolvedValue({ ...row, trustStatus: 'BLOCKED' });
+    devices.update.mockResolvedValueOnce({ id: 1, trustStatus: 'BLOCKED' });
+    await expect(
+      app
+        .get(DeviceTrustService)
+        .register(
+          7,
+          { deviceId: 'old', platform: 'android', model: 'Pixel' },
+          { fingerprint: row.fingerprint, publicKey: 'pk' },
+        ),
+    ).resolves.toEqual(expect.objectContaining({ trustStatus: 'BLOCKED' }));
+    expect(devices.update.mock.calls[0][0].data).not.toHaveProperty(
+      'trustStatus',
+    );
+  });
+
+  it('đọc lại lịch sử TOFU khi adapter-pg trả lỗi serialization lúc commit', async () => {
+    const client = app.get(PrismaService);
+    const transaction = jest.spyOn(client, '$transaction');
+    transaction.mockRejectedValueOnce({ cause: { originalCode: '40001' } });
+    devices.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 7 });
+    devices.create.mockImplementation(({ data }) => ({
+      id: 2,
+      trustStatus: data.trustStatus,
+    }));
+    try {
+      await expect(
+        app
+          .get(DeviceTrustService)
+          .register(
+            7,
+            { deviceId: 'second', platform: 'android', model: 'Test' },
+            { fingerprint: row.fingerprint, publicKey: 'pk' },
+          ),
+      ).resolves.toMatchObject({ trustStatus: 'UNVERIFIED' });
+      expect(transaction).toHaveBeenCalledTimes(2);
+    } finally {
+      transaction.mockRestore();
+    }
+  });
+
+  it('TOFU chỉ cấp quyền khi chưa có lịch sử', async () => {
+    const key = { fingerprint: row.fingerprint, publicKey: 'pk' };
     const device = {
       deviceId: 'old',
       platform: 'android' as const,
       model: 'Pixel',
     };
-    await expect(app.get(DeviceTrustService).register(7, device)).resolves.toBe(
-      'BLOCKED',
-    );
-    expect(devices.upsert.mock.calls[0][0].update).not.toHaveProperty(
-      'trustStatus',
-    );
-    expect(devices.upsert.mock.calls[0][0].where).toEqual({
-      userId_deviceId: { userId: 7, deviceId: 'old' },
+    devices.create.mockImplementation(({ data }) => ({
+      id: 1,
+      trustStatus: data.trustStatus,
+    }));
+    const service = app.get(DeviceTrustService);
+    await expect(service.register(7, device, key)).resolves.toMatchObject({
+      trustStatus: 'TRUSTED',
     });
+    devices.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 7 });
+    await expect(service.register(7, device, key)).resolves.toMatchObject({
+      trustStatus: 'UNVERIFIED',
+    });
+  });
+
+  it('review không mở chặn hoặc cấp quyền cho khóa đã bị thay thế', async () => {
+    const service = app.get(DeviceTrustService);
+    const review = {
+      userId: 7,
+      sessionId: 2,
+      reviewId: 'review',
+      fingerprint: row.fingerprint,
+    };
+    devices.findUnique.mockResolvedValueOnce({
+      ...row,
+      trustStatus: 'BLOCKED',
+    });
+    await expect(service.trustFromReview(1, 42, review)).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(
+      service.trustFromReview(1, 42, { ...review, fingerprint: 'bad' }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(devices.update).not.toHaveBeenCalled();
   });
 
   it('chặn máy và lưu người thao tác vào nhật ký', async () => {
@@ -140,18 +215,27 @@ describe('DeviceTrustModule', () => {
   });
 
   it('gộp máy đã đăng ký của cùng người dùng khi thay thế', async () => {
-    devices.findUnique
+    const target = {
+      ...row,
+      id: 2,
+      deviceId: 'new',
+      fingerprint: 'b'.repeat(64),
+    };
+    devices.findMany.mockResolvedValue([target]);
+    devices.update
       .mockResolvedValueOnce(row)
-      .mockResolvedValueOnce({ ...row, id: 2, deviceId: 'new' });
+      .mockResolvedValueOnce({ ...target, trustStatus: 'TRUSTED' });
     const res = await request(app.getHttpServer())
       .post(url + '/1/replace')
       .send({ newDeviceId: ' new ' })
       .expect(201);
-    expect(devices.findUnique.mock.calls[1][0].where).toEqual({
-      userId_deviceId: { userId: 7, deviceId: 'new' },
+    expect(devices.findMany.mock.calls[0][0].where).toMatchObject({
+      userId: 7,
+      deviceId: 'new',
     });
-    expect(devices.delete).toHaveBeenCalledWith({ where: { id: 2 } });
+    expect(devices.update.mock.calls[0][0].data.resetAt).toBeInstanceOf(Date);
     expect(res.body.data).toMatchObject({
+      id: 2,
       deviceId: 'new',
       trustStatus: 'TRUSTED',
     });
@@ -170,7 +254,7 @@ describe('DeviceTrustModule', () => {
       .delete(url + '/1')
       .expect(404);
     expect(res.body.code).toBe('DEVICE_TRUST_NOT_FOUND');
-    expect(devices.delete).toHaveBeenCalledTimes(1);
+    expect(devices.update).toHaveBeenCalledTimes(1);
   });
 
   it('kiểm tra dữ liệu đầu vào trước khi ghi', async () => {

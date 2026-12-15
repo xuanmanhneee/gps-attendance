@@ -10,8 +10,8 @@ const keyFor = (deviceId: string) => `attendance:device-owner:${deviceId}`;
  * Nhớ thiết bị đã dùng để điểm danh cho tài khoản nào, xuyên các phiên (chống
  * trùng thiết bị sẵn có chỉ xét trong một phiên). Một thiết bị gắn với hai tài
  * khoản là tín hiệu "nhờ bạn điểm danh hộ" → chuyển organizer duyệt, không từ
- * chối vì hai người thật có thể dùng chung máy. `deviceId` do app tự sinh nên
- * đây chỉ là tín hiệu nâng chi phí gian lận, không phải bằng chứng danh tính.
+ * chối vì hai người thật có thể dùng chung máy. Khóa tra cứu là fingerprint
+ * đã xác minh, độc lập với mã máy do client gửi.
  */
 @Injectable()
 export class DeviceHistoryService {

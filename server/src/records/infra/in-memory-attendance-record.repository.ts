@@ -95,6 +95,7 @@ export class InMemoryAttendanceRecordStore implements IAttendanceRecordBuffer {
     decision: 'approve' | 'reject',
     resolverId: number,
     candidateCreatedAt: Date,
+    device?: { fingerprint: string; reviewId: string },
   ): Promise<ResolveAttendanceReviewRecordResult> {
     if (this.flushingSessions.has(sessionId))
       return { status: 'session-flushing' };
@@ -103,6 +104,12 @@ export class InMemoryAttendanceRecordStore implements IAttendanceRecordBuffer {
     if (record.updateBy !== null) return { status: 'locked' };
     if (record.status !== 'absent') {
       return { status: 'locked' };
+    }
+    if (decision === 'approve' && device) {
+      const used = this.usedDevicesBySession.get(sessionId) ?? new Set<string>();
+      if (used.has(device.fingerprint)) return {status:'locked'};
+      used.add(device.fingerprint);
+      this.usedDevicesBySession.set(sessionId, used);
     }
     const previousStatus = record.status;
     Object.assign(record, {
