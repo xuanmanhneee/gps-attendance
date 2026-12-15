@@ -94,6 +94,7 @@ export const useAttendanceReviews = (
       userId: number,
       decision: AttendanceReviewDecision,
       reason?: string,
+      trustDeviceReviewId?: string,
     ) => {
       if (!enabled || sessionId === null || mutationInFlightRef.current) {
         return;
@@ -103,9 +104,10 @@ export const useAttendanceReviews = (
       setResolving({ sessionId, userId });
 
       try {
-        await attendanceReviewsApi.resolve(sessionId, userId, {
+        const result = await attendanceReviewsApi.resolve(sessionId, userId, {
           decision,
           ...(reason ? { reason } : {}),
+          trustDeviceReviewId,
         });
 
         setCandidateState((current) =>
@@ -118,6 +120,7 @@ export const useAttendanceReviews = (
               }
             : current,
         );
+        return result;
       } finally {
         mutationInFlightRef.current = false;
         setResolving(null);

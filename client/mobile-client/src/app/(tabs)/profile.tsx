@@ -13,6 +13,7 @@ import {
 
 import type { Role } from '@gps-attendance/shared';
 
+import { DeviceTrustCard } from '../../components/device-trust-card';
 import { useAuth } from '../../context/auth-context';
 import { restoreDevMode, setDevMode } from '../../services/dev-mode';
 import { colors } from '../../../theme';
@@ -84,6 +85,8 @@ export default function Profile() {
           <Text style={styles.meta}>Vai trò: {roleLabel}</Text>
         </View>
       </View>
+
+      {user?.role === 'participant' && <DeviceTrustCard key={user.code} />}
 
       <View style={[styles.card, styles.devSection]}>
         <View style={styles.devRow}>

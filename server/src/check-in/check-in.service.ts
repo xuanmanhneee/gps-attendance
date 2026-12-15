@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { DeviceTrustService } from '../device-trust/device-trust.service';
 import {
   BadRequestException,
   ConflictException,
@@ -42,20 +44,16 @@ export class CheckInService {
     private readonly usersService: UsersService,
     @Inject(LOGGER_FACTORY) loggerFactory: ILoggerFactory,
     private readonly signals: CheckInSignalsService,
+    private readonly devices: DeviceTrustService,
   ) {
     this.logger = loggerFactory.create(CheckInService.name);
   }
 
-  /**
-   * Cấp nonce dùng một lần cho lần điểm danh sắp tới. Khi server không bật xác
-   * minh integrity thì không cần challenge và trả nonce rỗng.
-   */
+  /** Chữ ký thiết bị luôn cần nonce, kể cả khi tắt attestation. */
   async issueChallenge(
     sessionId: number,
     userId: number,
   ): Promise<CheckInChallengeResponse> {
-    if (!this.signals.requiresChallenge) return { nonce: '', expiresInSec: 0 };
-
     const session = await this.sessionsService.findById(sessionId);
     if (session.status !== 'open') {
       throw new BadRequestException({
@@ -75,6 +73,7 @@ export class CheckInService {
     }
 
     return {
+      userId,
       nonce: await this.signals.issueChallenge(userId, sessionId),
       expiresInSec: CHALLENGE_TTL_SEC,
     };
@@ -85,9 +84,7 @@ export class CheckInService {
     userId: number,
   ): Promise<CheckInResponse> {
     const checkedInAt = new Date();
-    const session = await this.sessionsService.findById(
-      dto.sessionId,
-    );
+    const session = await this.sessionsService.findById(dto.sessionId);
 
     if (session.status !== 'open') {
       throw new BadRequestException({
@@ -132,6 +129,7 @@ export class CheckInService {
       sessionId: dto.sessionId,
       device: dto.device,
       integrity: dto.integrity,
+      location: dto.location,
     });
     if (!collected.ok) {
       return { status: 'REJECTED', reasons: [collected.reason] };
@@ -152,7 +150,7 @@ export class CheckInService {
     // Ghi nhận thiết bị cho cả VALID lẫn REVIEW. Lỗi Redis ở đây không được làm
     // hỏng điểm danh: đây chỉ là tín hiệu phụ cho các lần sau.
     try {
-      await this.signals.remember(dto.device.deviceId, userId);
+      await this.signals.remember(collected.fingerprint, userId);
     } catch (error) {
       this.logger.error(
         `Ghi lịch sử thiết bị thất bại: userId=${userId}`,
@@ -165,6 +163,12 @@ export class CheckInService {
         sessionId: dto.sessionId,
         userId,
         reasons: validation.reasons,
+        device: {
+          registeredDeviceId: collected.registeredDeviceId,
+          fingerprint: collected.fingerprint,
+          model: dto.device.model,
+          reviewId: randomUUID(),
+        },
         createdAt: checkedInAt,
         expiresAt: new Date(
           session.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS,
@@ -207,7 +211,7 @@ export class CheckInService {
         accuracy: dto.location.accuracy,
         updateBy: userId,
       },
-      dto.device.deviceId,
+      collected.fingerprint,
       deviceTtlSeconds,
     );
 
@@ -284,6 +288,14 @@ export class CheckInService {
             fullname: student.fullname,
           },
           reasons: record.reasons,
+          ...(record.device &&
+            record.reasons.includes('DEVICE_UNVERIFIED') && {
+              device: {
+                reviewId: record.device.reviewId,
+                model: record.device.model,
+                fingerprint: record.device.fingerprint,
+              },
+            }),
         },
       ];
     });
@@ -292,8 +304,7 @@ export class CheckInService {
   async listReviewHistory(
     resolverId: number,
   ): Promise<AttendanceReviewHistoryResponse[]> {
-    const history =
-      await this.reviewsService.findHistoryByResolver(resolverId);
+    const history = await this.reviewsService.findHistoryByResolver(resolverId);
 
     const [sessions, users] = await Promise.all([
       this.sessionsService.findByIds([
@@ -338,7 +349,8 @@ export class CheckInService {
     decision: AttendanceReviewDecision,
     resolverId: number,
     reason?: string,
-  ): Promise<void> {
+    trustDeviceReviewId?: string,
+  ): Promise<void | { deviceTrusted: boolean }> {
     const session = await this.assertReviewOwner(sessionId, resolverId);
     const now = Date.now();
     if (
@@ -357,6 +369,7 @@ export class CheckInService {
       userId,
       decision,
       resolverId,
+      trustDeviceReviewId,
     );
     if (result.status !== 'resolved') {
       this.throwForReviewMutationFailure(result.status);
@@ -383,6 +396,30 @@ export class CheckInService {
         `Ghi history review thất bại: ${JSON.stringify(historyEntry)}`,
         error instanceof Error ? error.stack : String(error),
       );
+    }
+    if (
+      trustDeviceReviewId &&
+      decision === 'approve' &&
+      result.candidate.device
+    ) {
+      const { registeredDeviceId, fingerprint, reviewId } =
+        result.candidate.device;
+      try {
+        await this.devices.trustFromReview(registeredDeviceId, resolverId, {
+          userId,
+          sessionId,
+          fingerprint,
+          reviewId,
+        });
+        return { deviceTrusted: true };
+      } catch (error) {
+        // Redis đã chốt lượt điểm danh. Báo riêng lỗi cấp quyền ở PostgreSQL.
+        this.logger.error(
+          `Không thể duyệt thiết bị cho review ${reviewId}`,
+          String(error),
+        );
+        return { deviceTrusted: false };
+      }
     }
   }
 

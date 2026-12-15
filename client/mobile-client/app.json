@@ -14,7 +14,7 @@
       }
     },
     "android": {
-      "package": "com.bee_max_05.mobileclient",
+      "package": "com.nhom09.gpsattendance",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

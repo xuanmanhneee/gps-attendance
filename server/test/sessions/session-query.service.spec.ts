@@ -43,6 +43,7 @@ describe('SessionQueryService.getDetail', () => {
     records as never,
     users as never,
     userFilter as never,
+    {} as never,
   );
 
   beforeEach(() => {

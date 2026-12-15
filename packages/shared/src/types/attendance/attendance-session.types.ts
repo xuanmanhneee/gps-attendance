@@ -33,6 +33,8 @@ export interface MyAttendanceSessionResponse
   extends Omit<AttendanceSessionResponse, 'latitude' | 'longitude' | 'radius'> {
   myAttendance: {
     status: AttendanceStatus;
+    /** Khi vẫn vắng, phân biệt yêu cầu đang chờ với kết quả đã chốt. */
+    reviewState?: 'pending' | 'locked';
     checkedInAt: string | null; // null nếu absent
   };
 }

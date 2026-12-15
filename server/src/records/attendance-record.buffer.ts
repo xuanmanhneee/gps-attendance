@@ -44,6 +44,7 @@ export interface IAttendanceRecordBuffer {
     decision: 'approve' | 'reject',
     resolverId: number,
     candidateCreatedAt: Date,
+    device?: { fingerprint: string; reviewId: string },
   ): Promise<ResolveAttendanceReviewRecordResult>;
   // Đóng quyền ghi và lấy snapshot trong cùng một thao tác nguyên tử.
   beginSessionFlush(sessionId: number): Promise<AttendanceRecord[]>;

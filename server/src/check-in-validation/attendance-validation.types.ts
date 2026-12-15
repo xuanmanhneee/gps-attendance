@@ -37,6 +37,7 @@ export interface AttendanceValidationSignals {
   integrity: IntegrityVerdict;
   /** Thiết bị từng được tài khoản khác dùng để điểm danh. */
   deviceShared: boolean;
+  trustStatus: 'UNVERIFIED' | 'TRUSTED';
 }
 
 // -----------------------------------------------------------------------------

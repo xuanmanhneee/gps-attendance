@@ -1,3 +1,4 @@
+import { signedRequest } from './signed-request.js';
 import http from 'k6/http';
 import { check } from 'k6';
 
@@ -10,46 +11,32 @@ export const options = {
   thresholds: { checks: ['rate==1'] },
 };
 
-function requestFor(user, deviceId) {
-  return [
-    'POST',
-    `${__ENV.API_URL}/v0/attendance/check-in`,
-    JSON.stringify({
-      sessionId: fixture.sessionId,
-      location: {
-        latitude: fixture.latitude,
-        longitude: fixture.longitude,
-        accuracy: 10,
-        timestamp: Date.now(),
-        isMockLocation: false,
-      },
-      device: {
-        deviceId,
-        platform: 'android',
-        model: 'Race test device',
-      },
-      integrity: { integrityToken: null },
-    }),
-    {
-      headers: {
-        Authorization: `Bearer ${user.token}`,
-        'Content-Type': 'application/json',
-      },
-    },
-  ];
-}
-
 function outcome(response) {
   const body = response.json();
   if (body.success) return body.data.status;
   return body.code;
 }
 
-export default function () {
-  const sharedDevice = `race-shared-${fixture.sessionId}`;
+export default async function () {
+  const [first, second, third] = fixture.users;
+  // Cả hai tài khoản phải được duyệt trước khi kiểm tra tranh chấp cùng khóa.
+  const shared = http
+    .request(...(await signedRequest(fixture, second, first, true)))
+    .json().data;
+  const trusted = http.patch(
+    `${__ENV.API_URL}/v0/admin/devices/${shared.id}/trust`,
+    JSON.stringify({ trustStatus: 'TRUSTED' }),
+    {
+      headers: {
+        Authorization: `Bearer ${fixture.organizer.token}`,
+        'Content-Type': 'application/json',
+      },
+    },
+  );
+  if (trusted.status !== 200) throw new Error('Cannot prepare shared device');
   const differentUsers = http.batch([
-    requestFor(fixture.users[0], sharedDevice),
-    requestFor(fixture.users[1], sharedDevice),
+    await signedRequest(fixture, first),
+    await signedRequest(fixture, second, first),
   ]);
   const deviceOutcomes = differentUsers.map(outcome).sort();
   check(deviceOutcomes, {
@@ -59,18 +46,19 @@ export default function () {
   check(differentUsers, {
     'duplicate device reason': (responses) =>
       responses.some(
-        (response) =>
-          response.json().data?.reasons?.[0] === 'DUPLICATE_DEVICE',
+        (response) => response.json().data?.reasons?.[0] === 'DUPLICATE_DEVICE',
       ),
   });
 
   const sameUser = http.batch([
-    requestFor(fixture.users[2], `race-user-a-${fixture.sessionId}`),
-    requestFor(fixture.users[2], `race-user-b-${fixture.sessionId}`),
+    await signedRequest(fixture, third),
+    await signedRequest(fixture, third),
   ]);
-  const userOutcomes = sameUser.map(outcome).sort();
-  check(userOutcomes, {
+  check(sameUser.map(outcome), {
     'one check-in per student': (values) =>
-      JSON.stringify(values) === JSON.stringify(['ATTENDANCE_REVIEW_ALREADY_CHECKED_IN', 'VALID']),
+      values.filter((v) => v === 'VALID').length === 1 &&
+      values.some(
+        (v) => v === 'ATTENDANCE_REVIEW_ALREADY_CHECKED_IN' || v === 'REJECTED',
+      ),
   });
 }

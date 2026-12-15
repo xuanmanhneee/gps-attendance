@@ -14,6 +14,7 @@ const REVIEW_REASONS: readonly AttendanceValidationReason[] = [
   'INVALID_LOCATION_TIMESTAMP',
   'LOW_ACCURACY',
   'DEVICE_SHARED',
+  'DEVICE_UNVERIFIED',
   'INTEGRITY_UNAVAILABLE',
   'INTEGRITY_FAILED',
 ];
@@ -38,6 +39,19 @@ export const isAttendanceReviewCandidate = (
   value: unknown,
 ): value is AttendanceReviewCandidateResponse => {
   if (!isRecord(value) || !isRecord(value.student)) return false;
+  const device = value.device;
+  if (
+    device !== undefined &&
+    (!isRecord(device) ||
+      typeof device.reviewId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        device.reviewId,
+      ) ||
+      typeof device.model !== 'string' ||
+      typeof device.fingerprint !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(device.fingerprint))
+  )
+    return false;
 
   return (
     isPositiveId(value.sessionId) &&

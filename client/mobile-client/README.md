@@ -2,6 +2,49 @@
 
 This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
 
+## Điểm danh có chữ ký
+
+Dùng native build với module Expo cục bộ `modules/attendance-key`. Chạy
+`pnpm.cmd --filter @gps-attendance/mobile-client exec expo run:android` cho Android hoặc
+`pnpm --filter @gps-attendance/mobile-client exec expo run:ios --device` trên macOS cho iPhone.
+Expo Go và web không có module ký. iOS cần thiết bị có Secure Enclave.
+Khi sửa mã native, hãy build lại ứng dụng.
+
+Áp dụng migration `20261215010000_device_key_tofu` và cập nhật app cùng server.
+Máy cũ chưa có khóa sẽ cần duyệt lại. Thiết bị bị chặn giữ nguyên trạng thái.
+Xem [giao thức đăng ký và ký điểm danh](../../docs/api.md#đăng-ký-khóa-thiết-bị).
+
+### Thử Device Trust cùng Play Integrity trên Android
+
+Chọn cấu hình trước khi build. Expo nhúng các biến `EXPO_PUBLIC_*` vào ứng dụng.
+
+| Mục | APK thử nội bộ | Bản Google Play Internal testing |
+| --- | --- | --- |
+| `server/.env` | `INTEGRITY_MODE=mock` (chỉ dev) | `INTEGRITY_MODE=play` |
+| `client/mobile-client/.env` | `EXPO_PUBLIC_MOCK_INTEGRITY=true` | `EXPO_PUBLIC_MOCK_INTEGRITY=false` và `EXPO_PUBLIC_GOOGLE_CLOUD_PROJECT_NUMBER` |
+| Chữ ký Android Keystore | Thật | Thật |
+| Xác minh Google | Mô phỏng | [Cấu hình Google và khóa server](../../docs/api.md#challenge-và-xác-minh-integrity) |
+
+Đặt `EXPO_PUBLIC_API_URL` trỏ đến API mà điện thoại truy cập được. Ưu tiên HTTPS.
+Từ thư mục gốc, khi Docker Desktop đã chạy và `DATABASE_URL` trỏ đến DB test:
+
+```powershell
+docker compose -f docker-compose.yml up -d postgres redis
+pnpm.cmd -C server exec prisma migrate status
+# Kiểm tra các migration đang chờ trước khi áp dụng.
+pnpm.cmd -C server exec prisma migrate deploy
+pnpm.cmd -C server exec prisma generate
+pnpm.cmd dev:attendance
+```
+
+Mở terminal khác, đặt `VITE_API_BASE_URL` cùng cổng với server rồi chạy
+`pnpm.cmd dev:admin`. Đăng nhập participant trên máy mới, cấp GPS chính xác
+và điểm danh trong bán kính. Kiểm tra lý do `DEVICE_UNVERIFIED` trên dashboard,
+chọn **Duyệt có mặt** và **Tin tưởng thiết bị**. Mở phiên thứ hai, điểm danh
+lại bằng cùng tài khoản và máy. Nếu các kiểm tra khác đạt, lượt này tự ghi nhận.
+Nếu còn `INTEGRITY_UNAVAILABLE` thì chưa xác minh được token. Gỡ app có thể
+làm mất khóa và phải duyệt lại thiết bị.
+
 ## Get started
 
 1. Install dependencies

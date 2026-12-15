@@ -36,9 +36,10 @@ export class CheckInController {
   @ApiOperation({
     summary: 'Xin challenge (nonce dùng một lần) trước khi điểm danh',
     description:
-      'Nonce gắn với user và phiên, hết hạn sau vài chục giây. Trả nonce rỗng khi server không bật xác minh integrity.',
+      'Nonce chữ ký dùng một lần, gắn với user và phiên, hết hạn sau 120 giây.',
   })
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('participant')
   @Post('challenge')
   async challenge(
     @Body() dto: CheckInChallengeRequestDto,
@@ -56,7 +57,8 @@ export class CheckInController {
     description:
       'VALID ghi nhận present; REVIEW tạo candidate riêng, giữ record absent và trả reasons; REJECTED không ghi nhận điểm danh.',
   })
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('participant')
   @Post('check-in')
   async checkIn(
     @Body() dto: CheckInRequestDto,
@@ -110,13 +112,14 @@ export class CheckInController {
     @Param('userId', ParseIntPipe) userId: number,
     @Body() dto: ResolveAttendanceReviewDto,
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<void> {
+  ) {
     return this.checkInService.resolveReview(
       sessionId,
       userId,
       dto.decision,
       user.userId,
       dto.reason,
+      dto.trustDeviceReviewId,
     );
   }
 }

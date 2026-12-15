@@ -16,7 +16,7 @@ type AttendanceReviewDecisionDialogProps = {
   isSubmitting: boolean;
   errorMessage: string | null;
   onClose: () => void;
-  onConfirm: (reason: string) => void;
+  onConfirm: (reason: string, trustDeviceReviewId?: string) => void;
 };
 
 const MAX_REASON_LENGTH = 500;
@@ -31,8 +31,13 @@ export const AttendanceReviewDecisionDialog = ({
 }: AttendanceReviewDecisionDialogProps) => {
   const { t } = useTranslation();
   const [reason, setReason] = useState('');
+  const [trustDevice, setTrustDevice] = useState(false);
   const reasonRef = useRef<HTMLTextAreaElement>(null);
   const isApprove = decision === 'approve';
+  const device =
+    isApprove && candidate.reasons.includes('DEVICE_UNVERIFIED')
+      ? candidate.device
+      : undefined;
   const normalizedReason = reason.trim();
 
   return (
@@ -48,9 +53,13 @@ export const AttendanceReviewDecisionDialog = ({
       panelClassName="max-w-xl"
     >
       <form
+        className="max-h-[90dvh] overflow-y-auto"
         onSubmit={(event) => {
           event.preventDefault();
-          onConfirm(normalizedReason);
+          onConfirm(
+            normalizedReason,
+            trustDevice ? device?.reviewId : undefined,
+          );
         }}
       >
         <div className="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
@@ -119,6 +128,28 @@ export const AttendanceReviewDecisionDialog = ({
             </div>
           </div>
 
+          {device && (
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-line p-3 text-xs text-ink">
+              <input
+                type="checkbox"
+                checked={trustDevice}
+                disabled={isSubmitting}
+                onChange={(event) => setTrustDevice(event.target.checked)}
+              />
+              <span className="min-w-0">
+                <strong className="break-all">
+                  {t('attendanceReview.trustDevice', { model: device.model })}
+                </strong>
+                <code className="mt-1 block break-all text-muted">
+                  SHA-256 · {device.fingerprint}
+                </code>
+                <span className="mt-1 block leading-relaxed text-muted">
+                  {t('attendanceReview.trustHint')}
+                </span>
+              </span>
+            </label>
+          )}
+
           <label className="block">
             <span className="flex items-center justify-between gap-3 text-[11px] font-bold text-muted">
               {t('attendanceReview.dialog.note')}
@@ -169,9 +200,11 @@ export const AttendanceReviewDecisionDialog = ({
             {isSubmitting
               ? t('attendanceReview.resolving')
               : t(
-                  isApprove
-                    ? 'attendanceReview.dialog.confirmApprove'
-                    : 'attendanceReview.dialog.confirmReject',
+                  trustDevice && device
+                    ? 'attendanceReview.confirmTrust'
+                    : isApprove
+                      ? 'attendanceReview.dialog.confirmApprove'
+                      : 'attendanceReview.dialog.confirmReject',
                 )}
           </button>
         </div>

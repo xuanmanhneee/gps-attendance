@@ -12,6 +12,7 @@ describe('ATTENDANCE_REVIEW_REASON_LABEL_KEYS', () => {
   it('mọi reason backend đều có nhãn ở cả vi và en', () => {
     assert.deepEqual(Object.keys(ATTENDANCE_REVIEW_REASON_LABEL_KEYS).sort(), [
       'DEVICE_SHARED',
+      'DEVICE_UNVERIFIED',
       'INTEGRITY_FAILED',
       'INTEGRITY_UNAVAILABLE',
       'INVALID_LOCATION_TIMESTAMP',

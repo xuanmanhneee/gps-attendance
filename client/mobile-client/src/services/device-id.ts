@@ -58,7 +58,7 @@ export async function getDeviceId(): Promise<string> {
 
 export async function resetDeviceId(): Promise<string> {
   const id = `debug-${Crypto.randomUUID()}`;
-  await writeStored(id);
+  // Chỉ giả lập trong bộ nhớ để lần mở sau vẫn dùng ID đã gắn với khóa.
   cached = id;
   return id;
 }

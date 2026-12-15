@@ -1,0 +1,281 @@
+import { Injectable } from '@nestjs/common';
+import {
+  AuditEntityType,
+  AuditAction,
+  type Device,
+  type RegisteredDeviceItem,
+} from '@gps-attendance/shared';
+import type { Prisma } from '../../prisma/generated/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import type {
+  DeviceChange,
+  VerifiedKey,
+  IDeviceTrustRepository,
+} from '../device-trust.repository';
+import type { ListDevicesDto } from '../dto/device-trust.dto';
+
+const include = { user: { select: { code: true, fullname: true } } } as const;
+
+function toItem(
+  row: Prisma.RegisteredDeviceGetPayload<{ include: typeof include }>,
+): RegisteredDeviceItem {
+  return {
+    id: row.id,
+    userId: row.userId,
+    userCode: row.user.code,
+    userFullname: row.user.fullname,
+    deviceId: row.deviceId,
+    fingerprint: row.fingerprint,
+    platform: row.platform,
+    model: row.model,
+    trustStatus: row.trustStatus,
+    firstSeenAt: row.firstSeenAt.toISOString(),
+    lastSeenAt: row.lastSeenAt.toISOString(),
+    blockedAt: row.blockedAt?.toISOString() ?? null,
+  };
+}
+
+@Injectable()
+export class PrismaDeviceTrustRepository implements IDeviceTrustRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  // Các đăng ký đồng thời có thể trùng user, mã máy hoặc khóa. Đọc lại toàn bộ
+  // điều kiện TOFU nếu PostgreSQL phát hiện xung đột ghi hoặc phantom.
+  private async serialize<T>(
+    work: (tx: Prisma.TransactionClient) => Promise<T>,
+  ) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.prisma.$transaction(work, {
+          isolationLevel: 'Serializable',
+        });
+      } catch (error) {
+        // adapter-pg trả SQLSTATE trực tiếp nếu xung đột xảy ra ở COMMIT.
+        const { code, cause } = error as {
+          code?: string;
+          cause?: { originalCode?: string };
+        };
+        const conflict =
+          code === 'P2034' ||
+          code === 'P2002' ||
+          cause?.originalCode === '40001';
+        if (attempt >= 3 || !conflict) throw error;
+      }
+    }
+  }
+
+  register(
+    userId: number,
+    { deviceId, platform, model }: Device,
+    key: VerifiedKey,
+  ) {
+    return this.serialize(async (tx) => {
+      const devices = tx.registeredDevice;
+      const { fingerprint } = key;
+      const existing = await devices.findFirst({
+        where: { userId, fingerprint, resetAt: null },
+      });
+      if (existing) {
+        if (
+          existing.publicKey !== key.publicKey ||
+          existing.deviceId !== deviceId
+        )
+          return null;
+        return devices.update({
+          where: { id: existing.id },
+          data: { platform, model, lastSeenAt: new Date() },
+          select: { id: true, trustStatus: true },
+        });
+      }
+
+      const prior = await devices.findFirst({
+        where: { OR: [{ userId }, { fingerprint }, { deviceId }] },
+        select: { id: true },
+      });
+      const blocked =
+        prior &&
+        (await devices.findFirst({
+          where: { userId, deviceId, trustStatus: 'BLOCKED', resetAt: null },
+          select: { id: true },
+        }));
+      if (blocked) return { id: blocked.id, trustStatus: 'BLOCKED' as const };
+      const created = await devices.create({
+        data: {
+          userId,
+          deviceId,
+          platform,
+          model,
+          ...key,
+          trustStatus: prior ? 'UNVERIFIED' : 'TRUSTED',
+        },
+        select: { id: true, trustStatus: true },
+      });
+      if (!prior) {
+        await tx.auditLog.create({
+          data: {
+            entityType: AuditEntityType.REGISTERED_DEVICE,
+            entityId: String(created.id),
+            actorId: userId,
+            action: 'DEVICE_FIRST_USE_TRUSTED',
+            metadata: { fingerprint },
+          },
+        });
+      }
+      return created;
+    });
+  }
+
+  mine(userId: number) {
+    return this.prisma.registeredDevice.findMany({
+      where: { userId, resetAt: null },
+      orderBy: [{ lastSeenAt: 'desc' }, { id: 'desc' }],
+      select: {
+        id: true,
+        model: true,
+        platform: true,
+        deviceId: true,
+        fingerprint: true,
+        trustStatus: true,
+      },
+    });
+  }
+
+  async list({ search, trustStatus, page, limit }: ListDevicesDto) {
+    const where: Prisma.RegisteredDeviceWhereInput = {
+      trustStatus,
+      resetAt: null,
+    };
+    if (search?.trim()) {
+      const filter = { contains: search.trim(), mode: 'insensitive' as const };
+      where.OR = [
+        { deviceId: filter },
+        { model: filter },
+        { fingerprint: filter },
+        { user: { code: filter } },
+        { user: { fullname: filter } },
+      ];
+    }
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.registeredDevice.count({ where }),
+      this.prisma.registeredDevice.findMany({
+        where,
+        include,
+        orderBy: [{ lastSeenAt: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+    ]);
+    return {
+      items: rows.map(toItem),
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    };
+  }
+
+  change(id: number, actorId: number, change: DeviceChange) {
+    return this.serialize(async (tx) => {
+      const devices = tx.registeredDevice;
+      const existing = await devices.findUnique({ where: { id }, include });
+      if (!existing || existing.resetAt) return null;
+      const before = toItem(existing);
+      const userId = existing.userId;
+      let target = existing;
+      let after: RegisteredDeviceItem | undefined;
+      const reset = async () => {
+        await devices.update({
+          where: { id },
+          data: { resetAt: new Date(), trustStatus: 'UNVERIFIED' },
+        });
+      };
+      if (change.action === 'DEVICE_RESET') {
+        if (existing.trustStatus === 'BLOCKED') return 'invalid' as const;
+        await reset();
+      } else {
+        if (change.action === 'DEVICE_REPLACED') {
+          // Chỉ chuyển quyền sang khóa đã đăng ký, không gán khóa cũ cho ID mới.
+          const deviceId = change.data.newDeviceId?.trim();
+          if (!deviceId || existing.trustStatus === 'BLOCKED')
+            return 'invalid' as const;
+          const matches = await devices.findMany({
+            where: {
+              userId,
+              deviceId,
+              id: { not: id },
+              resetAt: null,
+              fingerprint: { not: null },
+            },
+            include,
+            take: 2,
+          });
+          if (matches.length !== 1 || matches[0].trustStatus === 'BLOCKED')
+            return 'invalid' as const;
+          target = matches[0];
+          await reset();
+        }
+        if (
+          change.review &&
+          (change.review.userId !== userId ||
+            change.review.fingerprint !== target.fingerprint ||
+            target.trustStatus !== 'UNVERIFIED')
+        ) {
+          return 'invalid' as const;
+        }
+        const { trustStatus } = change.data;
+        if (trustStatus === 'TRUSTED') {
+          if (!target.fingerprint || !target.publicKey)
+            return 'invalid' as const;
+          const previous = await devices.findFirst({
+            where: {
+              userId,
+              trustStatus: 'TRUSTED',
+              resetAt: null,
+              id: { not: target.id },
+            },
+          });
+          if (previous) {
+            await devices.update({
+              where: { id: previous.id },
+              data: { trustStatus: 'UNVERIFIED' },
+            });
+            await tx.auditLog.create({
+              data: {
+                actorId,
+                entityType: AuditEntityType.REGISTERED_DEVICE,
+                entityId: String(previous.id),
+                action: AuditAction.DEVICE_TRUST_UPDATED,
+                metadata: { replacedBy: target.id },
+                oldValue: { trustStatus: 'TRUSTED' },
+                newValue: { trustStatus: 'UNVERIFIED' },
+              },
+            });
+          }
+        }
+        after = toItem(
+          await devices.update({
+            where: { id: target.id },
+            include,
+            data: {
+              trustStatus,
+              blockedAt: trustStatus === 'BLOCKED' ? new Date() : null,
+            },
+          }),
+        );
+      }
+      await tx.auditLog.create({
+        data: {
+          actorId,
+          entityType: AuditEntityType.REGISTERED_DEVICE,
+          entityId: String(id),
+          action: change.action,
+          reason: change.data.note,
+          oldValue: { ...before },
+          newValue: after && { ...after },
+          metadata: change.review && { ...change.review },
+        },
+      });
+      return after ?? before;
+    });
+  }
+}

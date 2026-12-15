@@ -10,14 +10,16 @@ export interface AttendanceReviewCandidate {
   sessionId: number;
   userId: number;
   reasons: AttendanceValidationReason[];
+  device?: {
+    registeredDeviceId: number;
+    fingerprint: string;
+    model: string;
+    reviewId: string;
+  };
   createdAt: Date;
 }
 
-export interface RequestAttendanceReviewInput {
-  sessionId: number;
-  userId: number;
-  reasons: AttendanceValidationReason[];
-  createdAt: Date;
+export interface RequestAttendanceReviewInput extends AttendanceReviewCandidate {
   expiresAt: Date;
 }
 

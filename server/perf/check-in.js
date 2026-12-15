@@ -1,3 +1,4 @@
+import { signedRequest } from './signed-request.js';
 import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { SharedArray } from 'k6/data';
@@ -60,7 +61,7 @@ function recordProxyTimings(response) {
   }
 }
 
-export default function () {
+export default async function () {
   // Chờ mọi VU khởi tạo xong để các request burst thực sự đến cùng lúc.
   if (mode === 'burst') sleep(2);
   const index = exec.scenario.iterationInTest;
@@ -68,32 +69,7 @@ export default function () {
   // duration; chỉ gửi đúng một request cho mỗi sinh viên trong fixture.
   if (index >= users.length) return;
   const user = users[index];
-  const response = http.post(
-    `${__ENV.API_URL}/v0/attendance/check-in`,
-    JSON.stringify({
-      sessionId: fixture.sessionId,
-      location: {
-        latitude: fixture.latitude,
-        longitude: fixture.longitude,
-        accuracy: 10,
-        timestamp: Date.now(),
-        isMockLocation: false,
-      },
-      device: {
-        deviceId: user.deviceId,
-        platform: 'android',
-        model: 'Performance test device',
-      },
-      integrity: { integrityToken: null },
-    }),
-    {
-      headers: {
-        Authorization: `Bearer ${user.token}`,
-        'Content-Type': 'application/json',
-      },
-      tags: { endpoint: 'check-in' },
-    },
-  );
+  const response = http.request(...(await signedRequest(fixture, user)));
   sent.add(1);
   recordProxyTimings(response);
 

@@ -47,6 +47,16 @@ const RESOLVE_REVIEW_RECORD_SCRIPT = `
   local rec = cjson.decode(existing)
   if rec.updateBy ~= nil and rec.updateBy ~= cjson.null then return {1} end
   if rec.status ~= 'absent' then return {1} end
+  if ARGV[6] ~= '' then
+    local candidate = redis.call('HGET', KEYS[3], ARGV[1])
+    if not candidate then return {1} end
+    local device = cjson.decode(candidate).device
+    if not device or device.reviewId ~= ARGV[6] then return {1} end
+    if ARGV[2] == 'approve' then
+      local ttl = math.max(3600, redis.call('TTL', KEYS[3]))
+      if not redis.call('SET', KEYS[4], ARGV[1], 'NX', 'EX', ttl) then return {1} end
+    end
+  end
   local previousStatus = rec.status
   if ARGV[2] == 'approve' then rec.status = 'present' else rec.status = 'absent' end
   if ARGV[2] == 'approve' then
@@ -244,16 +254,27 @@ export class RedisAttendanceRecordBuffer
     decision: 'approve' | 'reject',
     resolverId: number,
     candidateCreatedAt: Date,
+    device?: { fingerprint: string; reviewId: string },
   ): Promise<ResolveAttendanceReviewRecordResult> {
     const result = await this.redisService.eval(
       RESOLVE_REVIEW_RECORD_SCRIPT,
-      [keyFor(sessionId), flushingKeyFor(sessionId)],
+      [
+        keyFor(sessionId),
+        flushingKeyFor(sessionId),
+        ...(device
+          ? [
+              `attendance:review:${sessionId}`,
+              deviceKeyFor(sessionId, device.fingerprint),
+            ]
+          : []),
+      ],
       [
         String(userId),
         decision,
         String(resolverId),
         candidateCreatedAt.toISOString(),
         new Date().toISOString(),
+        device?.reviewId ?? '',
       ],
     );
     if (!Array.isArray(result)) {

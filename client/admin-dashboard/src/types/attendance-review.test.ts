@@ -19,6 +19,33 @@ const buildCandidate = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('isAttendanceReviewCandidate', () => {
+  it('kiểm tra fingerprint và mã review trước khi cho phép tin tưởng', () => {
+    const device = {
+      model: 'Pixel',
+      reviewId: '3d62b1a1-fab9-4d8a-aeec-39da7cc89521',
+      fingerprint: 'a'.repeat(64),
+    };
+    assert.equal(isAttendanceReviewCandidate(buildCandidate({ device })), true);
+    assert.equal(
+      isAttendanceReviewCandidate(
+        buildCandidate({ device: { ...device, reviewId: '' } }),
+      ),
+      false,
+    );
+    assert.equal(
+      isAttendanceReviewCandidate(
+        buildCandidate({ device: { ...device, fingerprint: 'bad' } }),
+      ),
+      false,
+    );
+    assert.equal(
+      isAttendanceReviewCandidate(
+        buildCandidate({ device: { ...device, reviewId: null } }),
+      ),
+      false,
+    );
+  });
+
   it('chấp nhận candidate đúng contract với nhiều tín hiệu', () => {
     assert.equal(
       isAttendanceReviewCandidate(

@@ -21,7 +21,7 @@ export interface IntegrityVerifyInput {
 }
 
 export interface IntegrityVerifier {
-  /** Có cần challenge (nonce) trước khi điểm danh không. */
+  /** Verifier có dùng nonce hay không. Chữ ký thiết bị luôn cần nonce. */
   readonly requiresChallenge: boolean;
   verify(input: IntegrityVerifyInput): Promise<IntegrityVerdict>;
 }

@@ -1,5 +1,7 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { SessionsService } from './sessions.service';
+import { ReviewsService } from '../reviews/reviews.service';
+import { REVIEW_RESOLUTION_WINDOW_MS } from '../reviews/attendance-review.constants';
 import { RecordsService } from '../records/records.service';
 import { UsersService } from '../users/users.service';
 import { UserFilterService } from '../users/user-filter.service';
@@ -21,6 +23,7 @@ export class SessionQueryService {
     private readonly recordsService: RecordsService,
     private readonly usersService: UsersService,
     private readonly userFilterService: UserFilterService,
+    private readonly reviewsService: ReviewsService,
   ) {}
 
   async getDetail(
@@ -36,8 +39,7 @@ export class SessionQueryService {
       });
     }
 
-    const criteria =
-      await this.sessionsService.getPendingCriteria(sessionId);
+    const criteria = await this.sessionsService.getPendingCriteria(sessionId);
     if (criteria) {
       const userIds = await this.userFilterService.resolveUserIds(criteria);
       const users = await this.usersService.findByIds(userIds);
@@ -53,8 +55,7 @@ export class SessionQueryService {
       };
     }
 
-    const records =
-      await this.recordsService.findBySessionId(sessionId);
+    const records = await this.recordsService.findBySessionId(sessionId);
 
     const users = await this.usersService.findByIds(
       records.map((record) => record.userId),
@@ -104,38 +105,49 @@ export class SessionQueryService {
     const sessionIds = records.map((r) => r.sessionId);
     const sessions = await this.sessionsService.findByIds(sessionIds);
 
-    return this.toMySessionsResponse(sessions, records);
-  }
-
-  private toMySessionsResponse(
-    sessions: AttendanceSession[],
-    records: AttendanceRecord[],
-  ): MyAttendanceSessionResponse[] {
+    const now = Date.now();
     const recordBySessionId = new Map(
       records.map((record) => [record.sessionId, record]),
     );
 
-    return sessions.map((session) => {
-      const record = recordBySessionId.get(session.id);
+    return Promise.all(
+      sessions.map(async (session) => {
+        const record = recordBySessionId.get(session.id);
 
-      if (!record) {
-        throw new Error(`Record cho session ${session.id} không tồn tại`);
-      }
+        if (!record) {
+          throw new Error(`Record cho session ${session.id} không tồn tại`);
+        }
 
-      // Không trả tọa độ/bán kính cho participant (xem MyAttendanceSessionResponse).
-      return {
-        id: session.id,
-        title: session.title,
-        openAt: session.openAt.toISOString(),
-        closeAt: session.closeAt.toISOString(),
-        status: session.status,
+        let reviewState: 'pending' | 'locked' | undefined;
+        if (
+          record.status === 'absent' &&
+          (session.status === 'open' || session.status === 'closed')
+        ) {
+          if (record.updateBy != null) reviewState = 'locked';
+          else if (
+            now <= session.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS &&
+            (await this.reviewsService.hasPendingReview(session.id, userId))
+          ) {
+            reviewState = 'pending';
+          }
+        }
 
-        myAttendance: {
-          status: record.status,
-          checkedInAt: record.checkedInAt?.toISOString() ?? null,
-        },
-      };
-    });
+        // Không trả tọa độ/bán kính cho participant (xem MyAttendanceSessionResponse).
+        return {
+          id: session.id,
+          title: session.title,
+          openAt: session.openAt.toISOString(),
+          closeAt: session.closeAt.toISOString(),
+          status: session.status,
+
+          myAttendance: {
+            status: record.status,
+            ...(reviewState && { reviewState }),
+            checkedInAt: record.checkedInAt?.toISOString() ?? null,
+          },
+        };
+      }),
+    );
   }
 
   private toSessionBase(session: AttendanceSession): AttendanceSessionResponse {

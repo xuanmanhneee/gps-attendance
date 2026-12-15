@@ -54,6 +54,34 @@ describe('ReviewsService', () => {
     return { records, repository, service };
   };
 
+  it('chỉ duyệt kèm tin tưởng cho đúng yêu cầu chưa xác minh đang chờ', async () => {
+    const { service, records } = await createFixture();
+    const device = {
+      registeredDeviceId: 4,
+      reviewId: 'current',
+      fingerprint: 'abc',
+      model: 'Test',
+    };
+    await service.requestReview({
+      ...input([]),
+      reasons: ['DEVICE_UNVERIFIED'],
+      device,
+    });
+    await expect(
+      service.resolveReview(1, 2, 'approve', 99, 'stale'),
+    ).resolves.toEqual({ status: 'not-requested' });
+    await expect(
+      service.resolveReview(1, 2, 'reject', 99, 'current'),
+    ).resolves.toEqual({ status: 'not-requested' });
+    expect((await records.getRecord(1, 2))?.updateBy).toBeNull();
+    await expect(
+      service.resolveReview(1, 2, 'approve', 99, 'current'),
+    ).resolves.toMatchObject({
+      status: 'resolved',
+      candidate: { device },
+    });
+  });
+
   it('lưu candidate riêng và retry thay reasons mới nhất', async () => {
     const { records, service } = await createFixture();
 

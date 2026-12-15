@@ -38,25 +38,29 @@ export interface Device {
 // Device Integrity
 // -----------------------------------------------------------------------------
 
-export interface DeviceIntegrity {
+export interface DeviceSignature {
+  publicKey: string;
+  signature: string;
+  nonce: string;
+}
+
+export interface DeviceIntegrity extends DeviceSignature {
   /** Play Integrity (Android) / App Attest (iOS) token */
   integrityToken: string | null;
-  /**
-   * Challenge lấy từ `POST /v0/attendance/challenge`, gắn vào bằng chứng
-   * integrity. Server chỉ yêu cầu khi bật xác minh integrity.
-   */
-  nonce?: string | null;
 }
 
 export interface CheckInChallengeRequest {
   sessionId: number;
 }
 
-export interface CheckInChallengeResponse {
+export interface DeviceChallenge {
+  userId: number;
   nonce: string;
   /** Thời gian nonce còn hiệu lực, dùng một lần. */
   expiresInSec: number;
 }
+
+export type CheckInChallengeResponse = DeviceChallenge;
 
 // -----------------------------------------------------------------------------
 // Attendance Validation
@@ -74,6 +78,7 @@ export type AttendanceValidationReason =
   | 'LOW_ACCURACY'
   // Thiết bị từng được tài khoản khác dùng để điểm danh: chuyển duyệt.
   | 'DEVICE_SHARED'
+  | 'DEVICE_UNVERIFIED'
   // Thiết bị không cung cấp được bằng chứng integrity: chuyển duyệt.
   | 'INTEGRITY_UNAVAILABLE'
   // Bằng chứng integrity sai hoặc không khớp challenge: từ chối.
@@ -87,6 +92,8 @@ export type AttendanceCheckInReason =
   | AttendanceValidationReason
   | 'TOO_MANY_ATTEMPTS'
   | 'DUPLICATE_DEVICE'
+  | 'DEVICE_BLOCKED'
+  | 'INVALID_DEVICE_PROOF'
   // Thiếu, hết hạn, đã dùng hoặc không thuộc user/phiên này.
   | 'INVALID_CHALLENGE';
 

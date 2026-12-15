@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsUUID, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 import type { ResolveAttendanceReviewRequest } from '@gps-attendance/shared';
 
 export class ResolveAttendanceReviewDto implements ResolveAttendanceReviewRequest {
@@ -12,4 +12,9 @@ export class ResolveAttendanceReviewDto implements ResolveAttendanceReviewReques
   @IsString()
   @MaxLength(500)
   reason?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID('4')
+  trustDeviceReviewId?: string;
 }

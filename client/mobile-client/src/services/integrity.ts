@@ -2,19 +2,16 @@ import type {
   AttendanceIntegrityInput,
   DeviceIntegrity,
 } from '@gps-attendance/attendance-client';
-
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { Platform } from 'react-native';
 import PlayIntegrity from 'react-native-google-play-integrity';
+import { signDevice } from './device-proof';
 
 let preparation: Promise<void> | null = null;
 
-export async function getIntegrity({
-  nonce,
-}: AttendanceIntegrityInput): Promise<DeviceIntegrity> {
-  if (!nonce) return { integrityToken: null };
+async function getIntegrityToken(nonce: string): Promise<string | null> {
   if (process.env.EXPO_PUBLIC_MOCK_INTEGRITY === 'true') {
-    return { integrityToken: `mock:valid:${nonce}` };
+    return `mock:valid:${nonce}`;
   }
 
   const project = process.env.EXPO_PUBLIC_GOOGLE_CLOUD_PROJECT_NUMBER;
@@ -24,23 +21,30 @@ export async function getIntegrity({
     !project ||
     !/^\d+$/.test(project)
   ) {
-    return { integrityToken: null };
+    return null;
   }
 
   try {
     if (!(await PlayIntegrity.isPlayIntegrityAvailable())) {
-      return { integrityToken: null };
+      return null;
     }
     preparation ??= PlayIntegrity.prepareStandardIntegrityTokenProvider(
       project as `${number}`,
     );
     await preparation;
-    return {
-      integrityToken: await PlayIntegrity.requestStandardIntegrityToken(nonce),
-    };
+    return await PlayIntegrity.requestStandardIntegrityToken(nonce);
   } catch {
     // Provider có thể hết hạn. Lần sau chuẩn bị lại, lần này chuyển duyệt.
     preparation = null;
-    return { integrityToken: null };
+    return null;
   }
+}
+
+export async function getIntegrity(
+  input: AttendanceIntegrityInput,
+): Promise<DeviceIntegrity> {
+  const { userId, nonce, device } = input;
+  if (!nonce || !userId) throw new Error('Thiếu challenge chữ ký thiết bị');
+  const proof = await signDevice(userId, nonce, device, input);
+  return { ...proof, integrityToken: await getIntegrityToken(nonce) };
 }

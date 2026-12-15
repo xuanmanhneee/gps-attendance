@@ -17,11 +17,13 @@ export interface AttendanceReviewCandidateResponse {
   sessionId: number;
   userId: number;
   student: UserResponse;
+  device?: { reviewId: string; fingerprint: string; model: string };
   reasons: AttendanceValidationReason[];
 }
 
 export interface ResolveAttendanceReviewRequest {
   decision: AttendanceReviewDecision;
+  trustDeviceReviewId?: string;
   reason?: string;
 }
 
