@@ -10,8 +10,8 @@ export const authApi = {
     });
   },
 
-  logout() {
-    return httpClient.post<null>('/v0/user/auth/logout');
+  logout(refreshToken: string) {
+    return httpClient.post<null>('/v0/user/auth/logout', { refreshToken });
   },
 
   refreshToken(refreshToken: string) {

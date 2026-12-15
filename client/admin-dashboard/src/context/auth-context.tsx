@@ -74,9 +74,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const logout = () => {
+    const refreshToken = tokenService.getRefresh();
     tokenService.remove();
     clearGetCache();
     setUser(null);
+    if (refreshToken) {
+      void authApi.logout(refreshToken).catch(() => {
+        console.warn('Không thể thu hồi phiên đăng nhập trên máy chủ.');
+      });
+    }
   };
 
   return (

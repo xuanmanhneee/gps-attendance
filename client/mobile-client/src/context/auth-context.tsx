@@ -15,6 +15,7 @@ import {
 import { authApi } from '../api/auth.api';
 import { userApi } from '../api/user.api';
 import {
+  getRefreshToken,
   removeTokens,
   restoreTokens,
   saveTokens,
@@ -145,7 +146,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       setIsLoading(true);
 
-      await authApi.logout();
+      const refreshToken = getRefreshToken();
+      if (refreshToken) await authApi.logout(refreshToken);
 
       setUser(null);
       setToken(null);

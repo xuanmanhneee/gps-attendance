@@ -131,7 +131,6 @@ export const AdminOverview = () => {
               itemLabelKeys={[
                 'summary.totalUsers',
                 'summary.units',
-                'summary.tags',
               ]}
             />
           </Panel>

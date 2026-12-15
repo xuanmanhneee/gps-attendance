@@ -606,7 +606,7 @@ Deno.test("mobile authenticates with LMS identity and rotates its session", asyn
       ),
     );
     const refreshedBody = await refreshed.json() as {
-      data: { accessToken: string };
+      data: { accessToken: string; refreshToken: string };
     };
     const stale = await router(
       new Request("http://lms.test/v0/users/me", {
@@ -618,6 +618,31 @@ Deno.test("mobile authenticates with LMS identity and rotates its session", asyn
         refreshedBody.data.accessToken !== loginBody.data.accessToken &&
         stale.status === 401,
       "refresh must rotate and revoke the previous LMS access token",
+    );
+
+    const { accessToken, refreshToken } = refreshedBody.data;
+    const headers = { authorization: "Bearer " + accessToken };
+    const body = JSON.stringify({ refreshToken });
+    const logout = await router(
+      new Request("http://lms.test/v0/user/auth/logout", {
+        method: "POST",
+        headers,
+        body,
+      }),
+    );
+    const profileAfterLogout = await router(
+      new Request("http://lms.test/v0/users/me", { headers }),
+    );
+    const refreshAfterLogout = await router(
+      new Request("http://lms.test/v0/user/auth/refresh", {
+        method: "POST",
+        body,
+      }),
+    );
+    expect(
+      logout.status === 200 && profileAfterLogout.status === 401 &&
+        refreshAfterLogout.status === 401,
+      "mobile logout must invalidate both LMS tokens",
     );
   } finally {
     database.close();

@@ -1,7 +1,4 @@
-/**
- * Route `/tags` — quản lý tag cho Admin, nối trực tiếp Tags API backend.
- * Route đã nằm trong `RoleGuard allowedRoles={['admin']}` nên giữ nguyên.
- */
+import { ScrollArea } from '../components/layout/ScrollArea';
 import { toast } from 'react-toastify';
 
 import { TagsPanel } from '../components/tags/TagsPanel';
@@ -13,11 +10,13 @@ const TagsPage = () => {
   const assignmentState = useTagAssignment();
 
   return (
-    <TagsPanel
-      tagsState={tagsState}
-      assignmentState={assignmentState}
-      onToastSuccess={(message) => toast.success(message)}
-    />
+    <ScrollArea className="px-4 py-5 sm:px-6">
+      <TagsPanel
+        tagsState={tagsState}
+        assignmentState={assignmentState}
+        onToastSuccess={(message) => toast.success(message)}
+      />
+    </ScrollArea>
   );
 };
 

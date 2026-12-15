@@ -19,7 +19,7 @@ COPY client/admin-dashboard ./client/admin-dashboard
 
 # Build shared package then dashboard
 RUN pnpm --filter @gps-attendance/shared build
-RUN pnpm --filter @gps-attendance/admin-dashboard build
+RUN VITE_API_BASE_URL="" pnpm --filter @gps-attendance/admin-dashboard build
 
 # Stage 2: Nginx runner
 FROM nginx:alpine AS runner

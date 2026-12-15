@@ -123,13 +123,17 @@ docker compose up --build -d
 docker compose ps
 ```
 
-- Attendance API: `http://localhost:3000`
-- Swagger: `http://localhost:3000/api-docs`
-- LMS API: `http://localhost:3100`
+- Attendance API tại `http://localhost:38000`, kiểm tra kết nối tại `/health`.
+- Dashboard tại `http://localhost:38081`.
+- LMS API tại `http://localhost:38100`.
 
-Hai backend mặc định dùng chung integration key `demo-integration-key`. Có thể
-đặt `INTEGRATION_API_KEY` và `JWT_SECRET` trong môi trường trước khi chạy
-Compose. Dữ liệu PostgreSQL, Redis và SQLite LMS nằm trong named volume nên vẫn
+Compose chạy Attendance ở chế độ production. Đặt `ENABLE_SWAGGER=true` nếu
+cần xem `http://localhost:38000/api-docs` khi demo. Nếu không đặt `JWT_SECRET`,
+container demo tạo khóa ngẫu nhiên mỗi lần khởi động nên access token cũ
+hết hiệu lực. Để giữ khóa qua các lần khởi động, đặt `JWT_SECRET` ngẫu nhiên
+dài ít nhất 32 ký tự. Hai backend dùng chung `INTEGRATION_API_KEY`
+(mặc định `demo-integration-key` chỉ dành cho demo cục bộ).
+Dữ liệu PostgreSQL, Redis và SQLite LMS nằm trong named volume nên vẫn
 còn sau `docker compose down`.
 
 ```bash

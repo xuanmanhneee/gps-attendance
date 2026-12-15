@@ -19,7 +19,7 @@ export type CreateTagRequest = {
 /**
  * User tối thiểu để hiển thị khi gán tag.
  *
- * Lấy từ `GET /v0/users` (controller hiện có, không guard). Nếu directory
+ * Lấy từ `GET /v0/users` (admin hoặc organizer). Nếu directory
  * không tải được, UI fallback hiển thị `ID {id}` thay vì bịa tên.
  */
 export type DirectoryUser = {
