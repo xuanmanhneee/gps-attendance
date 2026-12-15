@@ -1,5 +1,5 @@
 import { request } from './http-client';
-import type { AttendanceOptions, AttendanceSession, AttendanceSummary, Building, CallReport, Course, CourseDetail, LmsUser } from '../types';
+import type { AttendanceOptions, AttendanceSession, AttendanceSummary, Building, CallReport, Course, CourseDetail, LmsUnit, LmsUser } from '../types';
 
 export type CreateSessionInput = {
   title: string;
@@ -18,6 +18,14 @@ export const lmsApi = {
   login: (username: string, password: string) => request<{ token: string; user: LmsUser }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
   me: () => request<LmsUser>('/api/auth/me'),
   logout: () => request('/api/auth/logout', { method: 'POST' }),
+  units: () => request<LmsUnit[]>('/api/admin/units'),
+  users: () => request<LmsUser[]>('/api/admin/users'),
+  createUnit: (input: LmsUnit) =>
+    request<{ unit: LmsUnit }>('/api/admin/units', { method: 'POST', body: JSON.stringify(input) }),
+  createUser: (input: LmsUser & { role: 'lecturer' | 'student'; username: string; password: string }) =>
+    request<{ user: LmsUser }>('/api/admin/users', { method: 'POST', body: JSON.stringify(input) }),
+  createClass: (input: Omit<Course, 'id'> & { studentCodes: string[] }) =>
+    request<{ class: Course }>('/api/admin/classes', { method: 'POST', body: JSON.stringify(input) }),
   courses: () => request<Course[]>('/api/classes'),
   course: (id: number) => request<CourseDetail>(`/api/classes/${id}`),
   buildings: () => request<Building[]>('/api/buildings'),

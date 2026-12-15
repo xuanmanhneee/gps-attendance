@@ -37,5 +37,6 @@ Deno.serve(
     mobileAttendance,
     attendanceSummaries,
     adminDirectory,
+    students,
   ),
 );

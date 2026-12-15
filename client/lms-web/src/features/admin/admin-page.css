@@ -1,0 +1,21 @@
+.admin-section + .admin-section {
+  margin-top: 24px;
+}
+
+.admin-section fieldset,
+.admin-section .field,
+.admin-section select {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-section summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.admin-section ul {
+  max-height: 180px;
+  overflow: auto;
+  line-height: 1.8;
+}

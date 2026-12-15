@@ -1,3 +1,4 @@
+import type { StudentService } from "../students/student.service.ts";
 import type { CourseService } from "../courses/course.service.ts";
 import type { AttendanceIntegration } from "../integration/attendance.integration.ts";
 import type { AuthService } from "../auth/auth.service.ts";
@@ -63,6 +64,7 @@ export function createLmsRouter(
   mobileAttendance: MobileAttendanceIntegration,
   attendanceSummaries: AttendanceSummaryService,
   adminDirectory: AdminDirectoryService,
+  students: StudentService,
 ) {
   const json = (data: unknown, status = 200) =>
     Response.json(data, {
@@ -138,18 +140,18 @@ export function createLmsRouter(
       }
       const user = auth.authenticate(request);
       if (!user) return json({ message: "Bạn cần đăng nhập" }, 401);
-      if (
-        request.method === "POST" &&
-        ["/api/admin/units", "/api/admin/users", "/api/admin/classes"].includes(
-          url.pathname,
-        ) &&
-        user.role !== "admin"
-      ) {
+      if (url.pathname.startsWith("/api/admin/") && user.role !== "admin") {
         return json({
           success: false,
           code: AdminDirectoryErrorCode.FORBIDDEN,
           message: "Chỉ admin LMS được phép thực hiện thao tác này",
         }, 403);
+      }
+      if (request.method === "GET" && url.pathname === "/api/admin/units") {
+        return json({ success: true, data: students.units() });
+      }
+      if (request.method === "GET" && url.pathname === "/api/admin/users") {
+        return json({ success: true, data: students.users() });
       }
       if (request.method === "POST" && url.pathname === "/api/admin/units") {
         const result = adminDirectory.createUnit(
@@ -343,7 +345,7 @@ export function createLmsRouter(
           message: "JSON không hợp lệ",
         }, 400);
       }
-      if (url.pathname.startsWith("/api/admin/")) {
+      if (request.method === "POST" && url.pathname.startsWith("/api/admin/")) {
         return json({
           success: false,
           code: AdminDirectoryErrorCode.SYNC_FAILED,
