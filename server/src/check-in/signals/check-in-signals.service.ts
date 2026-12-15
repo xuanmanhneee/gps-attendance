@@ -9,6 +9,7 @@ import {
 } from '../../integrity/integrity-verifier';
 import { DeviceTrustService } from '../../device-trust/device-trust.service';
 import { DeviceCheck } from '../checks/device.check';
+import { track } from '../../audit-log/request-activity';
 import { ChallengeService } from './challenge.service';
 import { DeviceHistoryService } from './device-history.service';
 
@@ -59,6 +60,7 @@ export class CheckInSignalsService {
     const key = verifyDeviceProof(userId, device, integrity, input);
     if (!key) return { ok: false, reason: 'INVALID_DEVICE_PROOF' };
     const { fingerprint } = key;
+    track({ device: fingerprint.slice(0, 16) });
     if (
       (await this.deviceCheck.evaluate({ sessionId, deviceId: fingerprint }))
         .isDuplicate
@@ -75,6 +77,7 @@ export class CheckInSignalsService {
         sessionId,
       });
     }
+    track({ integrity: verdict });
     if (verdict === 'invalid') return { ok: false, reason: 'INTEGRITY_FAILED' };
     // Điểm danh có chữ ký cũng đăng ký lại nếu lúc đăng nhập bị mất mạng.
     const registered = await this.devices.register(userId, device, key);
@@ -86,6 +89,7 @@ export class CheckInSignalsService {
       fingerprint,
       userId,
     );
+    track({ shared: deviceShared });
     return {
       ok: true,
       fingerprint,

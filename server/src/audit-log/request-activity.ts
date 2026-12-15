@@ -1,0 +1,24 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { ActivityItem } from '@gps-attendance/shared';
+import type { IntegrityVerdict } from '../integrity/integrity-verifier';
+
+export interface RequestActivity {
+  userId?: number;
+  sessionId?: number;
+  member?: boolean;
+  result?: 'VALID' | 'REVIEW' | 'REJECTED';
+  reasons?: readonly string[];
+  device?: string;
+  shared?: boolean;
+  integrity?: IntegrityVerdict;
+  play?: ActivityItem['play'];
+  code?: string;
+  stack?: string[];
+}
+
+export const activity = new AsyncLocalStorage<RequestActivity>();
+
+export function track(values: RequestActivity) {
+  const current = activity.getStore();
+  if (current) Object.assign(current, values);
+}

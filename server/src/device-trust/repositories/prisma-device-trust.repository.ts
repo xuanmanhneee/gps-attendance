@@ -110,17 +110,25 @@ export class PrismaDeviceTrustRepository implements IDeviceTrustRepository {
         },
         select: { id: true, trustStatus: true },
       });
-      if (!prior) {
+      await tx.auditLog.create({
+        data: {
+          entityType: AuditEntityType.REGISTERED_DEVICE,
+          entityId: String(created.id),
+          actorId: userId,
+          action: AuditAction.DEVICE_REGISTERED,
+          metadata: { device: fingerprint.slice(0, 16) },
+        },
+      });
+      if (!prior)
         await tx.auditLog.create({
           data: {
             entityType: AuditEntityType.REGISTERED_DEVICE,
             entityId: String(created.id),
             actorId: userId,
-            action: 'DEVICE_FIRST_USE_TRUSTED',
+            action: AuditAction.DEVICE_FIRST_USE_TRUSTED,
             metadata: { fingerprint },
           },
         });
-      }
       return created;
     });
   }

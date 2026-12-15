@@ -11,6 +11,7 @@ export const ROUTE_PATHS = {
   units: '/units',
   tags: '/tags',
   devices: '/devices',
+  activity: '/activity',
   attendanceSessions: '/sessions',
   attendanceSessionCreate: '/sessions/new',
   attendanceSessionDetail: '/sessions/:id',

@@ -1,4 +1,7 @@
 import { createPrivateKey } from 'node:crypto';
+import { Logger } from '@nestjs/common';
+import { track } from '../audit-log/request-activity';
+import type { ActivityItem } from '@gps-attendance/shared';
 import { auth, playintegrity } from 'googleapis/build/src/apis/playintegrity';
 
 import type {
@@ -43,6 +46,7 @@ export class PlayIntegrityVerifier implements IntegrityVerifier {
   private readonly packageName =
     process.env.GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME?.trim() ?? '';
   private readonly client: ReturnType<typeof playintegrity>;
+  private readonly sideloadDigest?: string;
 
   constructor() {
     if (
@@ -54,15 +58,41 @@ export class PlayIntegrityVerifier implements IntegrityVerifier {
         'GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME thiếu hoặc không hợp lệ',
       );
     }
+    const policy = process.env.PLAY_INTEGRITY_POLICY ?? 'strict';
+    if (policy === 'sideload') {
+      const env = process.env.NODE_ENV;
+      if (env !== 'development' && env !== 'test') {
+        throw new Error(
+          'PLAY_INTEGRITY_POLICY=sideload chỉ dùng ở development hoặc test',
+        );
+      }
+      const hex = process.env.PLAY_INTEGRITY_CERT_SHA256?.trim() ?? '';
+      if (!/^[a-fA-F0-9]{64}$/.test(hex)) {
+        throw new Error('PLAY_INTEGRITY_CERT_SHA256 phải gồm 64 ký tự hex');
+      }
+      this.sideloadDigest = Buffer.from(hex, 'hex').toString('base64url');
+    } else if (policy !== 'strict') {
+      throw new Error('PLAY_INTEGRITY_POLICY không hợp lệ (strict | sideload)');
+    }
     this.client = playintegrity({ version: 'v1', auth: serviceAccount() });
   }
 
   async verify({
+    sessionId,
     platform,
     token,
     nonce,
   }: IntegrityVerifyInput): Promise<IntegrityVerdict> {
-    if (!token?.trim()) return 'unavailable';
+    const trace = (result: NonNullable<ActivityItem['play']>) => {
+      track({ play: result });
+      if (this.sideloadDigest && process.env.NODE_ENV === 'development') {
+        Logger.log(JSON.stringify({ sessionId, ...result }), 'PlayIntegrity');
+      }
+    };
+    if (!token?.trim()) {
+      trace({ error: 'NO_TOKEN' });
+      return 'unavailable';
+    }
     if (platform !== 'android' || !nonce) return 'invalid';
 
     try {
@@ -75,6 +105,22 @@ export class PlayIntegrityVerifier implements IntegrityVerifier {
       );
       const payload = data.tokenPayloadExternal;
       const details = payload?.requestDetails;
+      const app = payload?.appIntegrity;
+      const certs = app?.certificateSha256Digest;
+      const certMatch =
+        !!this.sideloadDigest &&
+        Array.isArray(certs) &&
+        certs.length === 1 &&
+        (certs[0] === this.sideloadDigest ||
+          certs[0] === this.sideloadDigest + '=');
+      trace({
+        app: app?.appRecognitionVerdict ?? undefined,
+        device: payload?.deviceIntegrity?.deviceRecognitionVerdict ?? undefined,
+        license: payload?.accountDetails?.appLicensingVerdict ?? undefined,
+        challengeMatch: (details?.requestHash ?? details?.nonce) === nonce,
+        packageMatch: app?.packageName === this.packageName,
+        certMatch: this.sideloadDigest ? certMatch : undefined,
+      });
       if (
         details?.requestPackageName !== this.packageName ||
         !/^\d+$/.test(details.timestampMillis ?? '') ||
@@ -87,18 +133,32 @@ export class PlayIntegrityVerifier implements IntegrityVerifier {
       if (
         age < -30_000 ||
         age > 120_000 ||
-        payload?.appIntegrity?.appRecognitionVerdict !== 'PLAY_RECOGNIZED' ||
-        !payload.deviceIntegrity?.deviceRecognitionVerdict?.includes(
+        !payload?.deviceIntegrity?.deviceRecognitionVerdict?.includes(
           'MEETS_DEVICE_INTEGRITY',
-        ) ||
-        payload.accountDetails?.appLicensingVerdict !== 'LICENSED'
+        )
       ) {
         return 'invalid';
       }
-      return 'valid';
+
+      if (this.sideloadDigest) {
+        if (
+          (app?.appRecognitionVerdict !== 'UNRECOGNIZED_VERSION' &&
+            app?.appRecognitionVerdict !== 'PLAY_RECOGNIZED') ||
+          app.packageName !== this.packageName ||
+          !certMatch
+        ) {
+          return 'invalid';
+        }
+        return 'valid';
+      }
+      return app?.appRecognitionVerdict === 'PLAY_RECOGNIZED' &&
+        payload.accountDetails?.appLicensingVerdict === 'LICENSED'
+        ? 'valid'
+        : 'invalid';
     } catch (error) {
       const status = (error as { response?: { status?: number } })?.response
         ?.status;
+      trace({ error: 'DECODE_FAILED', status });
       return status === 400 ? 'invalid' : 'unavailable';
     }
   }

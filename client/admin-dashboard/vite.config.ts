@@ -5,6 +5,12 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  server: {
+    host: '127.0.0.1',
+    port: 38081,
+    strictPort: true,
+    allowedHosts: ['gps.imxuanmanh.io.vn'],
+  },
 
   resolve: {
     alias: {

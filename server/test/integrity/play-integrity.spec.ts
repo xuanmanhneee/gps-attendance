@@ -1,4 +1,5 @@
 import { generateKeyPairSync } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import { playintegrity_v1 } from 'googleapis/build/src/apis/playintegrity';
 
 import { createIntegrityVerifier } from '../../src/integrity/integrity.module';
@@ -32,6 +33,8 @@ describe('Play Integrity', () => {
         private_key: key,
       }),
     };
+    delete process.env.PLAY_INTEGRITY_POLICY;
+    delete process.env.PLAY_INTEGRITY_CERT_SHA256;
     jest
       .spyOn(playintegrity_v1.Resource$V1.prototype, 'decodeIntegrityToken')
       .mockImplementation(decode);
@@ -92,6 +95,101 @@ describe('Play Integrity', () => {
       await expect(verify({ ...valid, [field]: {} })).resolves.toBe('invalid');
     }
     await expect(verify(null)).resolves.toBe('invalid');
+  });
+
+  it('chặn sideload ngoài dev/test, thiếu hoặc sai cấu hình', () => {
+    process.env.PLAY_INTEGRITY_POLICY = 'typo';
+    expect(createIntegrityVerifier).toThrow('PLAY_INTEGRITY_POLICY');
+    process.env.PLAY_INTEGRITY_POLICY = 'sideload';
+    expect(createIntegrityVerifier).toThrow('PLAY_INTEGRITY_CERT_SHA256');
+    process.env.PLAY_INTEGRITY_CERT_SHA256 = 'xx'.repeat(32);
+    expect(createIntegrityVerifier).toThrow('PLAY_INTEGRITY_CERT_SHA256');
+    process.env.PLAY_INTEGRITY_CERT_SHA256 = 'ab'.repeat(32);
+    process.env.NODE_ENV = 'production';
+    expect(createIntegrityVerifier).toThrow('sideload');
+  });
+
+  it('chỉ ghi kết quả sideload khi phát triển, không ghi token hay challenge', async () => {
+    const log = jest.spyOn(Logger, 'log').mockImplementation(() => {});
+    process.env.NODE_ENV = 'development';
+    await verifier.verify({ ...input, token: null });
+    expect(log).not.toHaveBeenCalled();
+    process.env.PLAY_INTEGRITY_POLICY = 'sideload';
+    process.env.PLAY_INTEGRITY_CERT_SHA256 = 'ab'.repeat(32);
+    verifier = createIntegrityVerifier();
+    decode.mockResolvedValueOnce({
+      data: {
+        tokenPayloadExternal: {
+          requestDetails: { nonce: input.nonce },
+          appIntegrity: { appRecognitionVerdict: 'UNEVALUATED' },
+        },
+      },
+    });
+    await verifier.verify(input);
+    expect(JSON.parse(log.mock.calls[0][0])).toEqual({
+      sessionId: 2,
+      app: 'UNEVALUATED',
+      challengeMatch: true,
+      packageMatch: false,
+      certMatch: false,
+    });
+  });
+
+  it('sideload kiểm tra chứng chỉ, package, nonce và thiết bị dù không có giấy phép Play', async () => {
+    const digest = Buffer.alloc(32, 255);
+    const app = {
+      appRecognitionVerdict: 'UNRECOGNIZED_VERSION',
+      packageName,
+      certificateSha256Digest: [digest.toString('base64url')],
+    };
+    const requestDetails = {
+      requestPackageName: packageName,
+      requestHash: input.nonce,
+      timestampMillis: String(Date.now()),
+    };
+    const verify = (changes = {}) => {
+      decode.mockResolvedValueOnce({
+        data: {
+          tokenPayloadExternal: {
+            requestDetails,
+            appIntegrity: app,
+            deviceIntegrity: {
+              deviceRecognitionVerdict: ['MEETS_DEVICE_INTEGRITY'],
+            },
+            accountDetails: { appLicensingVerdict: 'UNLICENSED' },
+            ...changes,
+          },
+        },
+      });
+      return verifier.verify(input);
+    };
+    await expect(verify()).resolves.toBe('invalid');
+    process.env.PLAY_INTEGRITY_POLICY = 'sideload';
+    process.env.PLAY_INTEGRITY_CERT_SHA256 = digest.toString('hex');
+    verifier = createIntegrityVerifier();
+    await expect(verify()).resolves.toBe('valid');
+    await expect(
+      verify({
+        appIntegrity: {
+          ...app,
+          certificateSha256Digest: [app.certificateSha256Digest[0] + '='],
+        },
+      }),
+    ).resolves.toBe('valid');
+    for (const change of [
+      { packageName: 'com.other.app' },
+      { appRecognitionVerdict: 'UNEVALUATED' },
+      { certificateSha256Digest: undefined },
+      { certificateSha256Digest: [Buffer.alloc(32).toString('base64url')] },
+    ]) {
+      await expect(
+        verify({ appIntegrity: { ...app, ...change } }),
+      ).resolves.toBe('invalid');
+    }
+    await expect(verify({ deviceIntegrity: {} })).resolves.toBe('invalid');
+    await expect(
+      verify({ requestDetails: { ...requestDetails, requestHash: 'other' } }),
+    ).resolves.toBe('invalid');
   });
 
   it('phân biệt thiếu token, sai token và lỗi dịch vụ', async () => {

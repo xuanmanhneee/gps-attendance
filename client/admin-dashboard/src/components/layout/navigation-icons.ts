@@ -1,6 +1,7 @@
 import type { IconType } from 'react-icons';
 import {
   MdEventNote,
+  MdHistory,
   MdGridView,
   MdInsights,
   MdManageAccounts,
@@ -17,6 +18,7 @@ export const NAVIGATION_ICONS: Record<NavigationItemId, IconType> = {
   adminManagement: MdManageAccounts,
   tags: MdSell,
   devices: MdSmartphone,
+  activity: MdHistory,
   attendanceSessions: MdEventNote,
   attendanceReviews: MdRateReview,
   statistics: MdInsights,

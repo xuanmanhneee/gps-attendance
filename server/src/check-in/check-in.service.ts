@@ -22,6 +22,7 @@ import { CheckInValidationService } from '../check-in-validation/check-in-valida
 import { RecordsService } from '../records/records.service';
 import { UsersService } from '../users/users.service';
 import { LOGGER_FACTORY } from '../common/logging/logger.token';
+import { track } from '../audit-log/request-activity';
 import type { ILoggerFactory } from '../common/logging/logger.factory';
 import type { ILogger } from '../common/logging/logger.interface';
 import { CheckInRequestDto } from './attendance-check-in.dto';
@@ -103,6 +104,7 @@ export class CheckInService {
         message: 'User không thuộc session này',
       });
     }
+    track({ member: true });
     if (record.status === 'present') {
       throw new ConflictException({
         code: AttendanceReviewErrorCode.ALREADY_CHECKED_IN,

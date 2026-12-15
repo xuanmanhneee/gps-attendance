@@ -5,6 +5,7 @@ import { LoadingState } from '../components/ui/DataState';
 import AdminManagementPage from '../pages/AdminManagementPage';
 import AttendanceReviewsPage from '../pages/AttendanceReviewsPage';
 import DevicesPage from '../pages/DevicesPage';
+import ActivityPage from '../pages/ActivityPage';
 import DashboardPage from '../pages/DashboardPage';
 import LoginPage from '../pages/LoginPage';
 import NotFoundPage from '../pages/NotFoundPage';
@@ -85,6 +86,7 @@ const AppRoutes = () => (
             (endpoint `created-by` phía sau yêu cầu role admin). */}
         <Route element={<RoleGuard allowedRoles={['admin', 'organizer']} />}>
           <Route path={ROUTE_PATHS.devices} element={<DevicesPage />} />
+          <Route path={ROUTE_PATHS.activity} element={<ActivityPage />} />
           <Route
             path={ROUTE_PATHS.attendanceSessions}
             element={<SessionsPage />}

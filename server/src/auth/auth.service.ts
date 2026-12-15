@@ -1,5 +1,6 @@
 import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { track } from '../audit-log/request-activity';
 import { AccountService } from '../account/account.service';
 import { UsersService } from '../users/users.service';
 import type { AuthenticatedUser } from './types/authenticated-user.type';
@@ -66,6 +67,7 @@ export class AuthService {
     password: string,
   ): Promise<AuthenticatedUser> {
     const account = await this.accountService.findByUsername(username);
+    track({ userId: account?.userId });
 
     const passwordMatches = await passwordGate.run(() =>
       bcrypt.compare(password, account?.passwordHash ?? DUMMY_PASSWORD_HASH),

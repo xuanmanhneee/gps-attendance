@@ -86,7 +86,7 @@ DATABASE_URL="postgresql://user:password@localhost:5432/gps_attendance"
 ### 2. Khởi động Postgres qua Docker
 
 ```bash
-docker compose up -d
+docker compose -p gps-attendance-standalone -f docker-compose.yml up -d postgres redis
 ```
 
 Kiểm tra container đã chạy: `docker ps`.
@@ -107,6 +107,26 @@ pnpm --filter @gps-attendance/attendance prisma studio
 
 > **Lưu ý cấu hình Prisma:** project dùng generator `prisma-client` với `moduleFormat = "cjs"` (trong `server/prisma/schema.prisma`) vì NestJS build theo CommonJS, không phải ESM. Đây là chủ đích — nhiều tutorial Prisma 7 trên mạng hướng dẫn theo ESM mặc định, **không áp dụng cho project này**. Code sinh ra nằm ở `server/src/prisma/generated/` (đã `.gitignore`, không commit), và biến kết nối `DATABASE_URL` được đọc qua `server/prisma.config.ts`, không nằm trong `schema.prisma`.
 
+## Cổng cho tunnel
+
+Khi tunnel chạy trên cùng máy với các dịch vụ, dùng bảng sau để trỏ từng
+subdomain về đúng cổng trên máy chủ. Các cổng này khớp với nhánh `feature/lms-ui`.
+
+| Dịch vụ | Subdomain | Đích tunnel |
+| --- | --- | --- |
+| Attendance API | `gps-api.imxuanmanh.io.vn` | `http://127.0.0.1:38000` |
+| Attendance Dashboard | `gps.imxuanmanh.io.vn` | `http://127.0.0.1:38081` |
+| LMS API | `lms-api.imxuanmanh.io.vn` | `http://127.0.0.1:38100` |
+| LMS Web | `lms.imxuanmanh.io.vn` | `http://127.0.0.1:38082` |
+
+Nhánh `standalone` chạy hai dịch vụ Attendance. Dùng `PORT=38000` và
+`CORS_ORIGINS` như trong `server/.env.example`. Đặt `EXPO_PUBLIC_API_URL` của
+mobile và `VITE_API_BASE_URL` của Dashboard thành `https://gps-api.imxuanmanh.io.vn`.
+Khi đổi URL, build lại APK. Nếu chạy trực tiếp trên máy có tunnel, khởi động
+PostgreSQL và Redis theo mục 2 ở trên. Nếu đã có container standalone, dùng
+`docker start gps-attendance-standalone-postgres-1 gps-attendance-standalone-redis-1`
+để giữ nguyên volume và cấu hình cổng loopback.
+
 ## Chạy project
 
 Sau khi cài xong (và đã setup Database ở trên với `server`), chạy từng project bằng script ở root:
@@ -114,10 +134,10 @@ Sau khi cài xong (và đã setup Database ở trên với `server`), chạy t�
 ### 1. Server (NestJS)
 
 ```bash
-pnpm dev:server
+pnpm dev:attendance
 ```
 
-Mặc định chạy tại `http://localhost:3000`. Lệnh này tự build `shared` trước khi khởi động.
+Với `server/.env` như trên, API chạy tại `http://127.0.0.1:38000`. Lệnh này tự build `shared` trước khi khởi động.
 
 ### 2. Admin Dashboard (React)
 
@@ -125,7 +145,7 @@ Mặc định chạy tại `http://localhost:3000`. Lệnh này tự build `shar
 pnpm dev:admin
 ```
 
-Mặc định chạy tại `http://localhost:5173`.
+Dashboard chạy tại `http://127.0.0.1:38081`. Vite báo lỗi nếu cổng này đã được dùng.
 
 ### 3. Mobile Client (Expo)
 

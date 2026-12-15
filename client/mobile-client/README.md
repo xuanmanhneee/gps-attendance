@@ -18,18 +18,27 @@ Xem [giao thức đăng ký và ký điểm danh](../../docs/api.md#đăng-ký-k
 
 Chọn cấu hình trước khi build. Expo nhúng các biến `EXPO_PUBLIC_*` vào ứng dụng.
 
-| Mục | APK thử nội bộ | Bản Google Play Internal testing |
+| Mục | APK mock | APK dùng Google Play Integrity |
 | --- | --- | --- |
 | `server/.env` | `INTEGRITY_MODE=mock` (chỉ dev) | `INTEGRITY_MODE=play` |
 | `client/mobile-client/.env` | `EXPO_PUBLIC_MOCK_INTEGRITY=true` | `EXPO_PUBLIC_MOCK_INTEGRITY=false` và `EXPO_PUBLIC_GOOGLE_CLOUD_PROJECT_NUMBER` |
 | Chữ ký Android Keystore | Thật | Thật |
 | Xác minh Google | Mô phỏng | [Cấu hình Google và khóa server](../../docs/api.md#challenge-và-xác-minh-integrity) |
 
-Đặt `EXPO_PUBLIC_API_URL` trỏ đến API mà điện thoại truy cập được. Ưu tiên HTTPS.
+Với APK dùng Google Play Integrity, chọn `PLAY_INTEGRITY_POLICY=sideload` trên
+server dev/test để cài trực tiếp và đặt `PLAY_INTEGRITY_CERT_SHA256` theo chứng chỉ
+ký APK. Dùng `strict` cho bản cài qua Google Play. Đổi chính sách chỉ cần
+khởi động lại server.
+
+Trong `client/mobile-client/.env`, đặt `ANDROID_PACKAGE=com.nhom09.gpsattendance`
+khớp với `GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME` trên server. Nếu đổi mã ứng dụng,
+hãy tạo lại project Android bằng Expo prebuild rồi build lại APK.
+Đặt `EXPO_PUBLIC_API_URL` bằng URL HTTPS của tunnel trước khi build.
 Từ thư mục gốc, khi Docker Desktop đã chạy và `DATABASE_URL` trỏ đến DB test:
 
 ```powershell
-docker compose -f docker-compose.yml up -d postgres redis
+# Nếu đã có hai container standalone, dùng docker start để giữ cấu hình cổng.
+docker compose -p gps-attendance-standalone -f docker-compose.yml up -d postgres redis
 pnpm.cmd -C server exec prisma migrate status
 # Kiểm tra các migration đang chờ trước khi áp dụng.
 pnpm.cmd -C server exec prisma migrate deploy
@@ -37,7 +46,7 @@ pnpm.cmd -C server exec prisma generate
 pnpm.cmd dev:attendance
 ```
 
-Mở terminal khác, đặt `VITE_API_BASE_URL` cùng cổng với server rồi chạy
+Mở terminal khác, đặt `VITE_API_BASE_URL=https://gps-api.imxuanmanh.io.vn` trong `client/admin-dashboard/.env` rồi chạy
 `pnpm.cmd dev:admin`. Đăng nhập participant trên máy mới, cấp GPS chính xác
 và điểm danh trong bán kính. Kiểm tra lý do `DEVICE_UNVERIFIED` trên dashboard,
 chọn **Duyệt có mặt** và **Tin tưởng thiết bị**. Mở phiên thứ hai, điểm danh

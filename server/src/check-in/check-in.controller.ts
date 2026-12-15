@@ -9,6 +9,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { CheckInService } from './check-in.service';
+import { track } from '../audit-log/request-activity';
 import {
   CheckInChallengeRequestDto,
   CheckInRequestDto,
@@ -64,7 +65,13 @@ export class CheckInController {
     @Body() dto: CheckInRequestDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.checkInService.checkIn(dto, user.userId);
+    track({ userId: user.userId, sessionId: dto.sessionId });
+    const result = await this.checkInService.checkIn(dto, user.userId);
+    track({
+      result: result.status,
+      reasons: 'reasons' in result ? result.reasons : undefined,
+    });
+    return result;
   }
 
   @ApiBearerAuth()

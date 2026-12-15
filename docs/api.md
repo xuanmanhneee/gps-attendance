@@ -230,21 +230,33 @@ sao chép sang người khác, phiên khác hoặc dùng lại đều bị từ 
   `mock:invalid:<nonce>`. Server **từ chối khởi động** với `mock` ở production.
 - `play` dùng Google Play Integrity trên Android. Server kiểm tra package,
   thời gian (tối đa 120 giây, cho phép lệch trước 30 giây), nonce,
-  `PLAY_RECOGNIZED`, `MEETS_DEVICE_INTEGRITY` và `LICENSED`.
+  `MEETS_DEVICE_INTEGRITY` và chính sách ứng dụng bên dưới.
   Token sai dẫn đến `INTEGRITY_FAILED`. Thiếu token (kể cả iOS)
   hoặc dịch vụ Google không khả dụng dẫn đến `INTEGRITY_UNAVAILABLE`
   và chuyển organizer duyệt nếu các kiểm tra khác không từ chối.
 
+Với `INTEGRITY_MODE=play`, chọn `PLAY_INTEGRITY_POLICY` trong `server/.env`:
+
+- `strict` (mặc định) yêu cầu `PLAY_RECOGNIZED` và `LICENSED`.
+- `sideload` chỉ chạy khi `NODE_ENV=development` hoặc `test`. Server chấp nhận
+  `UNRECOGNIZED_VERSION` hoặc `PLAY_RECOGNIZED` và bỏ qua giấy phép Play.
+  Google phải trả đúng package và một chứng chỉ ký khớp `PLAY_INTEGRITY_CERT_SHA256`.
+  Lấy 64 ký tự hex ở dòng `Signer #1 certificate SHA-256 digest` khi chạy
+  `apksigner verify --print-certs <file.apk>`. Không dùng hash của file APK.
+  Thiếu chứng chỉ hoặc app có verdict `UNEVALUATED` sẽ bị từ chối.
+  Các bản cùng package ký bằng cùng khóa có thể dùng chung cấu hình này.
+
 Để bật `play` trên standalone:
 
-1. Bật Play Integrity API trong dự án Google Cloud liên kết với ứng dụng
-   trên Play Console. Đặt `EXPO_PUBLIC_GOOGLE_CLOUD_PROJECT_NUMBER` bằng số
+1. Bật Play Integrity API trong dự án Google Cloud. Đặt
+   `EXPO_PUBLIC_GOOGLE_CLOUD_PROJECT_NUMBER` bằng số
    dự án đó trong `client/mobile-client/.env`, tắt `EXPO_PUBLIC_MOCK_INTEGRITY`.
-2. Build lại ứng dụng Android có module native và cài từ kênh kiểm thử
-   Google Play bằng tài khoản được cấp quyền. App dùng nonce làm `requestHash`.
+2. Dùng APK có module native và đúng cấu hình trên. Với `sideload`, cài APK trực tiếp.
+   Với `strict`, liên kết dự án trên Play Console và cài từ Google Play bằng
+   tài khoản được cấp quyền. App dùng nonce làm `requestHash`.
 3. Trong `server/.env`, đặt `INTEGRITY_MODE=play`,
    `GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME=com.nhom09.gpsattendance` (khớp
-   `app.json`) và `GOOGLE_APPLICATION_CREDENTIALS_JSON` là JSON service account
+   `ANDROID_PACKAGE` trong `client/mobile-client/.env`) và `GOOGLE_APPLICATION_CREDENTIALS_JSON` là JSON service account
    một dòng trong dấu nháy đơn. Chỉ lưu khóa trên server. Khởi động lại server.
    Server từ chối khởi động nếu thiếu cấu hình bắt buộc hoặc mode không hợp lệ.
 
@@ -302,6 +314,28 @@ Client không được gửi `reasons`.
 `decision` là `approve | reject`; `reason` là tùy chọn, tối đa 500 ký tự.
 Quyết định thành công được ghi `AuditLog` với action `REVIEW_RESOLVED`. Nếu ghi
 audit thất bại, quyết định Redis không bị hoàn tác và lỗi được ghi vào server log.
+
+### Nhật ký hoạt động
+
+`GET /v0/audit-logs` dùng Bearer JWT. Admin xem toàn bộ. Organizer chỉ xem
+điểm danh của thành viên và quyết định xét duyệt trong phiên mình tạo. API
+ẩn mã thiết bị và phản hồi chi tiết Play Integrity với organizer. Participant
+nhận 403.
+
+Lọc bằng `account` (một phần username), `device` (16 ký tự đầu SHA-256, chỉ
+admin), `action`, `sessionId`, `from` (ISO, tính cả mốc đầu), `until` (ISO,
+không tính mốc cuối). `page` bắt đầu từ 1. Trả `data.items` tối đa 20 sự kiện
+mới nhất trước và `data.hasMore`.
+
+PostgreSQL lưu trong `audit_logs`. Đăng nhập và điểm danh được ghi bất đồng bộ
+sau phản hồi HTTP. Nếu tiến trình dừng đột ngột có thể mất sự kiện đang ghi.
+`NOT_EVALUATED` nghĩa là chưa chạy bộ xác minh. `UNEVALUATED` là giá trị do
+Google trả về. Không tự tạo lại lịch sử trước khi bật ghi log.
+
+Khi chạy từ thư mục server, file `logs/requests-YYYY-MM-DD.jsonl` ghi từng
+request đã hoàn thành, thời gian xử lý, mã lỗi và các dòng stack của lỗi server.
+Ngày theo UTC. Lần ghi đầu ngày dọn file cùng mẫu, giữ ngày hiện tại và 13 ngày
+trước. Quy tắc này không xóa dữ liệu PostgreSQL. Giữ thư mục logs ngoài web root.
 
 ## Accounts
 
