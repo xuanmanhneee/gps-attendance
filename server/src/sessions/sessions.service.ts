@@ -38,6 +38,28 @@ import { ReviewsService } from '../reviews/reviews.service';
 
 const ROSTER_INIT_BUFFER_MS = 5 * 60 * 1000;
 
+// Trong lúc ghi theo lô, cờ giữ danh sách ID đã chốt. Hai lần resolve
+// đồng thời phải cùng dùng danh sách được lưu đầu tiên, kể cả sau retry.
+const LOCK_ROSTER_SCRIPT = `
+  if redis.call('GET', KEYS[1]) ~= ARGV[1] then return nil end
+  local saved = redis.call('GET', KEYS[2])
+  if saved and saved ~= 'initializing' then return saved end
+  redis.call('SET', KEYS[2], ARGV[2])
+  return ARGV[2]
+`;
+
+const COMPLETE_ROSTER_SCRIPT = `
+  if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+  redis.call('SET', KEYS[2], '1')
+  return redis.call('DEL', KEYS[1])
+`;
+
+const UPDATE_CRITERIA_SCRIPT = `
+  if redis.call('EXISTS', KEYS[2]) == 1 or redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+  redis.call('SET', KEYS[1], ARGV[1])
+  return 1
+`;
+
 // Session được đọc ở mọi request check-in. Cache trong Redis để cú check-in
 // đồng loạt không dồn hết vào PostgreSQL. Mọi thao tác ghi session đều ghi đè
 // cache (write-through), TTL chỉ là lưới an toàn nếu ghi cache thất bại.
@@ -54,6 +76,12 @@ const notOwnerError = () =>
   new ForbiddenException({
     code: AttendanceSessionErrorCode.FORBIDDEN,
     message: 'Chỉ giảng viên tạo session này mới được thao tác',
+  });
+
+const criteriaLockedError = () =>
+  new ConflictException({
+    code: AttendanceSessionErrorCode.CRITERIA_LOCKED,
+    message: 'Roster đã khởi tạo, không thể sửa criteria.',
   });
 
 @Injectable()
@@ -84,15 +112,8 @@ export class SessionsService {
     );
     this.jobScheduler.onJob<{ sessionId: number }>(
       'attendance:flush',
-      async (payload) => this.finalizeSession(payload.sessionId),
+      ({ sessionId }) => this.flushIfDue(sessionId),
     );
-  }
-
-  private async finalizeSession(sessionId: number): Promise<void> {
-    await this.recordsService.flushSessionToDb(sessionId);
-    await this.attendanceSessionRepository.update(sessionId, {
-      finalizedAt: new Date(),
-    });
   }
 
   async create(
@@ -132,29 +153,26 @@ export class SessionsService {
       closeAt,
       createdBy,
     });
-    await this.cacheSession(session);
-
-    await this.redisService.set(
-      criteriaKeyFor(session.id),
-      JSON.stringify(dto.participantCriteria),
-    );
-
-    if (initAt.getTime() <= Date.now()) {
-      await this.initializeRoster(session.id);
-    } else {
-      await this.jobScheduler.schedule(
-        'attendance:init-roster',
-        initAt,
-        { sessionId: session.id },
-        `init-roster:${session.id}`,
+    // Phải có đủ dữ liệu phục hồi trước khi ghi lô roster đầu tiên.
+    try {
+      await this.redisService.set(
+        criteriaKeyFor(session.id),
+        JSON.stringify(dto.participantCriteria),
       );
+      await this.schedule(
+        'flush',
+        session.id,
+        new Date(session.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS),
+      );
+      await this.schedule('init-roster', session.id, initAt);
+    } catch (error) {
+      await this.cancelAndCleanup(session.id);
+      throw error;
     }
-    await this.jobScheduler.schedule(
-      'attendance:flush',
-      new Date(session.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS),
-      { sessionId: session.id },
-      `flush:${session.id}`,
-    );
+    await this.cacheSession(session);
+    if (isRosterInitDue(session)) {
+      await this.initializeNow(session.id);
+    }
 
     return this.withComputedStatus(session);
   }
@@ -172,8 +190,6 @@ export class SessionsService {
     const isEnded =
       session.status === 'closed' || session.status === 'cancelled';
     const isOpen = session.status === 'open';
-    const rosterLocked =
-      session.status !== 'pending' || isRosterInitDue(session);
     const touchesLockedField = Object.entries(dto).some(
       ([key, value]) => key !== 'closeAt' && value !== undefined,
     );
@@ -193,12 +209,12 @@ export class SessionsService {
         message: 'Session đang mở chỉ được sửa thời gian đóng.',
       });
     }
-    if (dto.participantCriteria && rosterLocked) {
-      throw new ConflictException({
-        code: AttendanceSessionErrorCode.CRITERIA_LOCKED,
-        message: 'Roster đã khởi tạo, không thể sửa criteria.',
-      });
-    }
+    const rosterLocked =
+      isRosterInitDue(session) ||
+      (Boolean(dto.participantCriteria || dto.openAt) &&
+        (await this.redisService.get(rosterInitializedKeyFor(sessionId))) !==
+          null);
+    if (dto.participantCriteria && rosterLocked) throw criteriaLockedError();
     if (
       dto.participantCriteria &&
       !isValidUserFilterCriteria(dto.participantCriteria)
@@ -222,84 +238,125 @@ export class SessionsService {
     }
 
     // 3. Ghi
-    const updated = await this.attendanceSessionRepository.update(sessionId, {
-      title: dto.title,
-      latitude: dto.latitude,
-      longitude: dto.longitude,
-      radius: dto.radius,
-      openAt,
-      closeAt,
-    });
+    // Nếu init vừa chốt roster, lỗi từ Lua phải rollback cả PATCH.
+    const updated = await this.attendanceSessionRepository.update(
+      sessionId,
+      {
+        title: dto.title,
+        latitude: dto.latitude,
+        longitude: dto.longitude,
+        radius: dto.radius,
+        openAt,
+        closeAt,
+      },
+      dto.participantCriteria
+        ? async () => {
+            const saved = await this.redisService.eval(
+              UPDATE_CRITERIA_SCRIPT,
+              [criteriaKeyFor(sessionId), rosterInitializedKeyFor(sessionId)],
+              [JSON.stringify(dto.participantCriteria)],
+            );
+            if (!saved) throw criteriaLockedError();
+          }
+        : undefined,
+    );
     await this.cacheSession(updated);
 
-    if (dto.participantCriteria) {
-      await this.redisService.set(
-        criteriaKeyFor(sessionId),
-        JSON.stringify(dto.participantCriteria),
-      );
-    }
-    if (dto.openAt && !rosterLocked) {
-      if (initAt <= Date.now()) {
-        await this.jobScheduler.cancel(`init-roster:${sessionId}`);
-        await this.initializeRoster(sessionId);
-      } else {
-        await this.reschedule('init-roster', sessionId, new Date(initAt));
-      }
-    }
     if (dto.closeAt) {
       const reviewExpiresAt = new Date(
         closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS,
       );
       await Promise.all([
-        this.reschedule('flush', sessionId, reviewExpiresAt),
+        this.schedule('flush', sessionId, reviewExpiresAt),
         this.reviewsService.updateSessionExpiry(
           sessionId,
           reviewExpiresAt,
         ),
       ]);
     }
+    if (dto.openAt && !rosterLocked) {
+      await this.schedule('init-roster', sessionId, new Date(initAt));
+      if (initAt <= Date.now()) await this.initializeNow(sessionId);
+    }
 
     return this.withComputedStatus(updated);
   }
 
-  // Huỷ session — chỉ cho phép khi chưa đóng (pending hoặc open), chưa từng
-  // bị huỷ trước đó. Nếu đang open, dọn luôn buffer để không lẫn dữ liệu
-  // check-in dở dang vào lần flush kế (dù job flush đã bị cancel, phòng
-  // trường hợp job đã trót chạy trước khi cancel kịp tới nơi).
   async cancel(sessionId: number, userId: number): Promise<AttendanceSession> {
     // 1. Load + giá trị dẫn xuất
     const session = await this.findById(sessionId);
     const isEnded =
       session.status === 'closed' || session.status === 'cancelled';
-    const wasOpen = session.status === 'open';
 
     // 2. Guards
     if (!isOwner(session, userId)) throw notOwnerError();
     if (isEnded) {
+      if (session.status === 'cancelled')
+        await this.cleanupCancelled(sessionId);
       throw new ConflictException({
         code: AttendanceSessionErrorCode.CANCEL_INVALID_STATUS,
         message: `Không thể huỷ session ${sessionId} vì đang ở trạng thái "${session.status}"`,
       });
     }
 
-    // 3. Ghi
+    return this.cancelAndCleanup(sessionId);
+  }
+
+  private async cancelAndCleanup(
+    sessionId: number,
+  ): Promise<AttendanceSession> {
     const cancelled = await this.attendanceSessionRepository.update(sessionId, {
       status: 'cancelled',
     });
     await this.cacheSession(cancelled);
-
-    await this.jobScheduler.cancel(`init-roster:${sessionId}`);
-    await this.jobScheduler.cancel(`flush:${sessionId}`);
-    await this.redisService.del(criteriaKeyFor(sessionId));
-
-    if (wasOpen) {
-      await Promise.all([
-        this.recordsService.clearSessionBuffer(sessionId),
-        this.reviewsService.clearSession(sessionId),
-      ]);
+    try {
+      await this.cleanupCancelled(sessionId);
+    } catch (error) {
+      // Nếu Redis mất kết nối, lịch flush cũ vẫn còn để dọn khi phục hồi.
+      await this.schedule('flush', sessionId, new Date());
+      throw error;
     }
+    return cancelled;
+  }
 
-    return { ...session, status: 'cancelled' };
+  private async cleanupCancelled(
+    sessionId: number,
+    runningJob?: 'init-roster' | 'flush',
+  ): Promise<void> {
+    // Ngắt các lô init đang chạy trước khi xóa buffer, kể cả khi chưa mở.
+    await this.redisService.del(criteriaKeyFor(sessionId));
+    await Promise.all([
+      this.recordsService.clearSessionBuffer(sessionId),
+      this.reviewsService.clearSession(sessionId),
+    ]);
+    // Chỉ gỡ lịch sau khi dọn xong. Scheduler tự ACK job đang chạy.
+    if (runningJob !== 'init-roster')
+      await this.jobScheduler.cancel(`init-roster:${sessionId}`);
+    if (runningJob !== 'flush')
+      await this.jobScheduler.cancel(`flush:${sessionId}`);
+  }
+
+  private async flushIfDue(sessionId: number): Promise<void> {
+    // Job có thể đã được claim trước khi hủy hoặc đổi lịch. Bỏ qua cache.
+    const session = await this.attendanceSessionRepository.findById(sessionId);
+    if (!session || session.status === 'cancelled') {
+      await this.cleanupCancelled(sessionId, 'flush');
+      return;
+    }
+    const flushAt = new Date(
+      session.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS,
+    );
+    if (Date.now() < flushAt.getTime()) {
+      await this.schedule('flush', sessionId, flushAt);
+      return;
+    }
+    const result = await this.recordsService.flushSessionToDb(sessionId);
+    if (result === 'cancelled') return this.cleanupCancelled(sessionId, 'flush');
+
+    const finalized = await this.attendanceSessionRepository.update(sessionId, {
+      finalizedAt: new Date(),
+    });
+    await this.cacheSession(finalized);
   }
 
   // null = roster đã khởi tạo hoặc session đã huỷ, không còn criteria
@@ -377,30 +434,45 @@ export class SessionsService {
     return sessions.map((session) => this.withComputedStatus(session));
   }
 
-  private async reschedule(
+  private async schedule(
     name: 'init-roster' | 'flush',
     sessionId: number,
     at: Date,
   ) {
-    const jobId = `${name}:${sessionId}`;
-    await this.jobScheduler.cancel(jobId);
+    // Scheduler thay thế nguyên tử theo id, không cần hủy lịch cũ trước.
     await this.jobScheduler.schedule(
       `attendance:${name}`,
       at,
       { sessionId },
-      jobId,
+      `${name}:${sessionId}`,
     );
   }
 
-  private async initializeRoster(sessionId: number): Promise<void> {
+  private async initializeNow(sessionId: number): Promise<void> {
+    await this.initializeRoster(sessionId);
     if (
-      (await this.redisService.get(rosterInitializedKeyFor(sessionId))) === '1'
+      (await this.redisService.get(rosterInitializedKeyFor(sessionId))) !== '1'
     ) {
-      await this.redisService.del(criteriaKeyFor(sessionId));
-      await this.scheduleFlushIfClosed(sessionId);
+      throw new Error(`Init roster session ${sessionId}: chưa hoàn tất`);
+    }
+    await this.jobScheduler.cancel(`init-roster:${sessionId}`);
+  }
+
+  private async initializeRoster(sessionId: number): Promise<void> {
+    const session = await this.attendanceSessionRepository.findById(sessionId);
+    if (!session || session.status === 'cancelled') {
+      await this.cleanupCancelled(sessionId, 'init-roster');
       return;
     }
     const rawCriteria = await this.redisService.get(criteriaKeyFor(sessionId));
+    const state = await this.redisService.get(
+      rosterInitializedKeyFor(sessionId),
+    );
+    if (state === '1') {
+      if (rawCriteria) await this.redisService.del(criteriaKeyFor(sessionId));
+      await this.scheduleFlushIfClosed(sessionId);
+      return;
+    }
 
     if (!rawCriteria) {
       throw new Error(
@@ -416,15 +488,39 @@ export class SessionsService {
       );
     }
 
-    const userIds = await this.userFilterService.resolveUserIds(criteria);
-
+    const keys = [
+      criteriaKeyFor(sessionId),
+      rosterInitializedKeyFor(sessionId),
+    ];
+    const snapshot =
+      state && state !== 'initializing'
+        ? state
+        : await this.redisService.eval(LOCK_ROSTER_SCRIPT, keys, [
+            rawCriteria,
+            JSON.stringify(
+              await this.userFilterService.resolveUserIds(criteria),
+            ),
+          ]);
+    if (typeof snapshot !== 'string') {
+      if (!(await this.redisService.get(criteriaKeyFor(sessionId)))) return;
+      throw new Error(`Init roster session ${sessionId}: criteria đã thay đổi`);
+    }
+    const userIds: unknown = JSON.parse(snapshot);
+    if (
+      !Array.isArray(userIds) ||
+      !userIds.every((id: unknown): id is number => Number.isSafeInteger(id))
+    ) {
+      throw new Error(
+        `Init roster session ${sessionId}: danh sách ID không hợp lệ`,
+      );
+    }
     await this.recordsService.initializeForSession(
       sessionId,
       userIds,
     );
-    await this.redisService.set(rosterInitializedKeyFor(sessionId), '1');
-    await this.redisService.del(criteriaKeyFor(sessionId));
-    await this.scheduleFlushIfClosed(sessionId);
+    if (await this.redisService.eval(COMPLETE_ROSTER_SCRIPT, keys, [])) {
+      await this.scheduleFlushIfClosed(sessionId);
+    }
   }
 
   private async scheduleFlushIfClosed(sessionId: number): Promise<void> {
@@ -436,12 +532,7 @@ export class SessionsService {
           session.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS,
         ),
       );
-      await this.jobScheduler.schedule(
-        'attendance:flush',
-        flushAt,
-        { sessionId },
-        `flush:${sessionId}`,
-      );
+      await this.schedule('flush', sessionId, flushAt);
     }
   }
 
@@ -501,6 +592,9 @@ export class SessionsService {
         closeAt: new Date(parsed.closeAt as string),
         createdAt: new Date(parsed.createdAt as string),
         updatedAt: new Date(parsed.updatedAt as string),
+        finalizedAt: parsed.finalizedAt
+          ? new Date(parsed.finalizedAt as string)
+          : null,
       };
       if (
         session.id !== id ||

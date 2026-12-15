@@ -7,5 +7,5 @@ export interface IAttendanceRecordRepository {
   ): Promise<AttendanceRecord | null>;
   findByUser(userId: number): Promise<AttendanceRecord[]>;
   findBySession(sessionId: number): Promise<AttendanceRecord[]>;
-  bulkUpsert(records: AttendanceRecord[]): Promise<void>;
+  bulkUpsert(records: AttendanceRecord[]): Promise<'persisted' | 'cancelled'>;
 }

@@ -37,36 +37,51 @@ export class PrismaAttendanceRecordRepository implements IAttendanceRecordReposi
     return records.map((r) => this.toModel(r));
   }
 
-  async bulkUpsert(records: AttendanceRecord[]): Promise<void> {
-    if (records.length === 0) return;
+  async bulkUpsert(
+    records: AttendanceRecord[],
+  ): Promise<'persisted' | 'cancelled'> {
+    if (records.length === 0) return 'persisted';
+    const { sessionId } = records[0];
+    if (records.some((record) => record.sessionId !== sessionId)) {
+      throw new Error('Mỗi lần flush chỉ được ghi một phiên');
+    }
 
-    await this.prisma.$transaction(
-      records.map((r) =>
-        this.prisma.attendanceRecord.upsert({
-          where: {
-            sessionId_userId: { sessionId: r.sessionId, userId: r.userId },
-          },
-          create: {
-            sessionId: r.sessionId,
-            userId: r.userId,
-            status: r.status,
-            checkedInAt: r.checkedInAt,
-            latitude: r.latitude ?? undefined,
-            longitude: r.longitude ?? undefined,
-            accuracy: r.accuracy ?? undefined,
-            updatedBy: r.updateBy ?? undefined,
-          },
-          update: {
-            status: r.status,
-            checkedInAt: r.checkedInAt,
-            latitude: r.latitude ?? undefined,
-            longitude: r.longitude ?? undefined,
-            accuracy: r.accuracy ?? undefined,
-            updatedBy: r.updateBy ?? undefined,
-          },
-        }),
-      ),
-    );
+    return this.prisma.$transaction(async (tx) => {
+      // Hủy có thể đã commit sau khi lấy snapshot Redis. Giữ khóa đến khi ghi xong.
+      const [session] = await tx.$queryRaw<{ status: string }[]>`
+        SELECT status FROM attendance_sessions WHERE id = ${sessionId} FOR UPDATE
+      `;
+      if (!session || session.status === 'cancelled') return 'cancelled';
+
+      await Promise.all(
+        records.map((r) =>
+          tx.attendanceRecord.upsert({
+            where: {
+              sessionId_userId: { sessionId: r.sessionId, userId: r.userId },
+            },
+            create: {
+              sessionId: r.sessionId,
+              userId: r.userId,
+              status: r.status,
+              checkedInAt: r.checkedInAt,
+              latitude: r.latitude ?? undefined,
+              longitude: r.longitude ?? undefined,
+              accuracy: r.accuracy ?? undefined,
+              updatedBy: r.updateBy ?? undefined,
+            },
+            update: {
+              status: r.status,
+              checkedInAt: r.checkedInAt,
+              latitude: r.latitude ?? undefined,
+              longitude: r.longitude ?? undefined,
+              accuracy: r.accuracy ?? undefined,
+              updatedBy: r.updateBy ?? undefined,
+            },
+          }),
+        ),
+      );
+      return 'persisted';
+    });
   }
 
   private toModel(record: PrismaAttendanceRecord): AttendanceRecord {

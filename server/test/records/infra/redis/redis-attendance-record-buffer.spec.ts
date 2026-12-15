@@ -1,3 +1,4 @@
+import Redis from 'ioredis';
 import { RedisService } from '../../../../src/redis/redis.service';
 import { RedisAttendanceRecordBuffer } from '../../../../src/records/infra/redis/redis-attendance-record-buffer';
 
@@ -10,6 +11,56 @@ const markPresentInput = {
   accuracy: 5,
   updateBy: 9,
 };
+
+const testUrl = process.env.REDIS_BUFFER_TEST_URL;
+const testWithRedis = testUrl ? it : it.skip;
+
+testWithRedis(
+  'Lua chặn flush dở dang, giữ VALID khi retry và bỏ qua criteria cũ sau khi chốt',
+  async () => {
+    const client = new Redis(testUrl!);
+    const buffer = new RedisAttendanceRecordBuffer(new RedisService(client));
+    const criteria = 'attendance:session:4:criteria';
+    const flag = 'attendance:session:4:roster-initialized';
+    const record = {
+      ...markPresentInput,
+      status: 'absent' as const,
+      checkedInAt: null,
+      updateBy: null,
+    };
+    try {
+      if (await client.dbsize())
+        throw new Error('Redis test database phải trống');
+      await client.set(criteria, '{}');
+      try {
+        await buffer.insertRecordsIfAbsent([record]);
+        await expect(buffer.beginSessionFlush(4)).rejects.toThrow('roster');
+        expect(
+          await buffer.tryMarkPresentAndClaimDevice(
+            markPresentInput,
+            'test',
+            60,
+          ),
+        ).toBe('present');
+        await buffer.insertRecordsIfAbsent([record]);
+        await client.set(flag, '1');
+        expect(await buffer.beginSessionFlush(4)).toMatchObject([
+          { userId: 9, status: 'present' },
+        ]);
+        await buffer.completeSessionFlush(4);
+        await client.del(criteria, flag);
+        await buffer.insertRecordsIfAbsent([record]);
+        expect(await buffer.findBySession(4)).toEqual([]);
+        expect(await client.smembers('attendance:open-buffers')).toEqual([]);
+      } finally {
+        await buffer.clearSession(4);
+        await client.del(criteria, flag, 'attendance:device:4:test');
+      }
+    } finally {
+      await client.quit();
+    }
+  },
+);
 
 describe('RedisAttendanceRecordBuffer session flush', () => {
   it('không đọc hoặc ghi key review khi commit check-in VALID', async () => {
@@ -105,13 +156,26 @@ describe('RedisAttendanceRecordBuffer session flush', () => {
 
     expect(redisService.eval).toHaveBeenCalledWith(
       expect.stringContaining("return redis.call('HVALS', KEYS[1])"),
-      ['attendance:buffer:4', 'attendance:buffer-flushing:4'],
+      [
+        'attendance:buffer:4',
+        'attendance:buffer-flushing:4',
+        'attendance:session:4:criteria',
+        'attendance:session:4:roster-initialized',
+      ],
       [],
     );
     expect(snapshot).toHaveLength(1);
     expect(snapshot[0]).toMatchObject({ sessionId: 4, userId: 9 });
     expect(snapshot[0].checkedInAt).toBeInstanceOf(Date);
     expect(snapshot[0].updatedAt).toBeInstanceOf(Date);
+  });
+
+  it('không lấy snapshot dở dang khi còn criteria chờ retry', async () => {
+    const redis = { eval: jest.fn().mockResolvedValue(null) };
+    const buffer = new RedisAttendanceRecordBuffer(
+      redis as unknown as RedisService,
+    );
+    await expect(buffer.beginSessionFlush(4)).rejects.toThrow('roster');
   });
 
   it('normalizes the legacy updateBy=0 sentinel before flushing to Postgres', async () => {
@@ -181,7 +245,11 @@ describe('RedisAttendanceRecordBuffer roster insert', () => {
     expect(calls.map(([, , args]) => args.length)).toEqual([1001, 1001, 3]);
     for (const [script, keys, args] of calls) {
       expect(script).toContain('HSETNX');
-      expect(keys).toEqual(['attendance:buffer:7', 'attendance:open-buffers']);
+      expect(keys).toEqual([
+        'attendance:buffer:7',
+        'attendance:open-buffers',
+        'attendance:session:7:criteria',
+      ]);
       expect(args[0]).toBe('7');
     }
     const [, , firstArgs] = calls[0];
@@ -192,6 +260,19 @@ describe('RedisAttendanceRecordBuffer roster insert', () => {
     });
     const [, , lastArgs] = calls[2];
     expect(lastArgs[1]).toBe('1001');
+  });
+
+  it('dừng các lô tiếp theo nếu phiên bị hủy sau lô đầu', async () => {
+    const redis = {
+      eval: jest.fn().mockResolvedValueOnce(0).mockResolvedValue(1),
+    };
+    const buffer = new RedisAttendanceRecordBuffer(
+      redis as unknown as RedisService,
+    );
+    await buffer.insertRecordsIfAbsent(
+      Array.from({ length: 1001 }, (_, i) => absent(7, i + 1)),
+    );
+    expect(redis.eval).toHaveBeenCalledTimes(2);
   });
 
   it('không gọi Redis khi roster rỗng', async () => {
@@ -281,6 +362,7 @@ describe('RedisAttendanceRecordBuffer open-buffers index', () => {
     expect(calls[0][1]).toEqual([
       'attendance:buffer:7',
       'attendance:open-buffers',
+      'attendance:session:7:criteria',
     ]);
     expect(calls[0][2][0]).toBe('7');
     expect(calls[1][0]).toContain('SREM');

@@ -4,8 +4,66 @@ import { IAttendanceRecordBuffer } from '../../src/records/attendance-record.buf
 import { AttendanceRecord } from '../../src/records/attendance-record.model';
 import { IAttendanceRecordRepository } from '../../src/records/attendance-record.repository';
 import { RecordsService } from '../../src/records/records.service';
+import { InMemoryAttendanceRecordStore } from '../../src/records/infra/in-memory-attendance-record.repository';
 
 describe('RecordsService', () => {
+  it('retry init và flush giữ VALID, duyệt và từ chối kể cả khi lỗi sau commit', async () => {
+    const buffer = new InMemoryAttendanceRecordStore();
+    const bulkUpsert = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('DB lỗi'))
+      .mockResolvedValue('persisted');
+    const service = new RecordsService(
+      { bulkUpsert } as unknown as IAttendanceRecordRepository,
+      buffer,
+      {
+        create: () => ({
+          log: jest.fn(),
+          warn: jest.fn(),
+          error: jest.fn(),
+          debug: jest.fn(),
+          verbose: jest.fn(),
+        }),
+      },
+      {} as RedisService,
+    );
+    const checkedInAt = new Date();
+    await service.initializeForSession(1, [10, 11, 12]);
+    await service.markPresent(
+      {
+        sessionId: 1,
+        userId: 10,
+        checkedInAt,
+        latitude: 10,
+        longitude: 106,
+        accuracy: 5,
+        updateBy: 10,
+      },
+      'device',
+      3600,
+    );
+    await service.resolveReviewRecord(1, 11, 'approve', 99, checkedInAt);
+    await service.resolveReviewRecord(1, 12, 'reject', 99, checkedInAt);
+    await service.initializeForSession(1, [10, 11, 12]);
+    const snapshot = await buffer.findBySession(1);
+    expect(snapshot).toMatchObject([
+      { userId: 10, status: 'present', checkedInAt, updateBy: 10 },
+      { userId: 11, status: 'present', checkedInAt, updateBy: 99 },
+      { userId: 12, status: 'absent', checkedInAt: null, updateBy: 99 },
+    ]);
+
+    await expect(service.flushSessionToDb(1)).rejects.toThrow('DB lỗi');
+    expect(await buffer.findBySession(1)).toEqual(snapshot);
+    jest
+      .spyOn(buffer, 'completeSessionFlush')
+      .mockRejectedValueOnce(new Error('Redis lỗi'));
+    await expect(service.flushSessionToDb(1)).rejects.toThrow('Redis lỗi');
+    await service.flushSessionToDb(1);
+    await service.flushSessionToDb(1);
+    expect(bulkUpsert.mock.calls).toEqual([[snapshot], [snapshot], [snapshot]]);
+    expect(await buffer.findBySession(1)).toEqual([]);
+  });
+
   it('không nhận check-in mới sau khi session bắt đầu flush', async () => {
     let bufferedRecord: AttendanceRecord | null = {
       sessionId: 1,
@@ -77,6 +135,7 @@ describe('RecordsService', () => {
         signalBulkUpsertStarted();
         await bulkUpsertAllowed;
         persistedRecord = { ...records[0] };
+        return 'persisted' as const;
       }),
     };
     const loggerFactory: ILoggerFactory = {
@@ -183,7 +242,7 @@ describe('RecordsService', () => {
       updateBy: null,
     };
     const repository = {
-      bulkUpsert: jest.fn().mockResolvedValue(undefined),
+      bulkUpsert: jest.fn().mockResolvedValue('persisted'),
     } as unknown as IAttendanceRecordRepository;
     const buffer = {
       beginSessionFlush: jest.fn().mockResolvedValue([record]),

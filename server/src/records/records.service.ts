@@ -38,7 +38,9 @@ export class RecordsService {
   // beginSessionFlush chặn ghi mới và lấy snapshot nguyên tử: check-in hoặc
   // được đưa vào snapshot, hoặc bị từ chối trước khi server trả VALID.
   // Chỉ complete sau bulkUpsert để nếu Postgres lỗi, buffer vẫn còn cho job retry.
-  async flushSessionToDb(sessionId: number): Promise<void> {
+  async flushSessionToDb(
+    sessionId: number,
+  ): Promise<'persisted' | 'cancelled'> {
     const records =
       await this.attendanceRecordBuffer.beginSessionFlush(sessionId);
 
@@ -47,15 +49,17 @@ export class RecordsService {
       this.logger.warn(
         `Flush session ${sessionId}: không có record nào trong buffer`,
       );
-      return;
+      return 'persisted';
     }
 
-    await this.attendanceRecordRepository.bulkUpsert(records);
+    const result = await this.attendanceRecordRepository.bulkUpsert(records);
+    if (result === 'cancelled') return result;
     await this.attendanceRecordBuffer.completeSessionFlush(sessionId);
 
     this.logger.log(
       `Flushed ${records.length} record(s) xuống DB cho session ${sessionId}`,
     );
+    return result;
   }
 
   // Xoá toàn bộ record trong buffer của 1 session — dùng khi session bị huỷ

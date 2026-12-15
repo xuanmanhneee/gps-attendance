@@ -30,6 +30,7 @@ export class InMemoryAttendanceSessionRepository implements IAttendanceSessionRe
   async update(
     id: number,
     data: UpdateAttendanceSessionRecord,
+    beforeCommit?: () => Promise<void>,
   ): Promise<AttendanceSession> {
     const current = this.sessions.get(id);
 
@@ -47,6 +48,7 @@ export class InMemoryAttendanceSessionRepository implements IAttendanceSessionRe
       ...defined,
       updatedAt: new Date(),
     };
+    if (beforeCommit) await beforeCommit();
     this.sessions.set(id, updated);
     return updated;
   }

@@ -6,6 +6,7 @@ import { UsersModule } from '../users/users.module';
 import { LoggingModule } from '../common/logging/logging.module';
 import { RecordsModule } from '../records/records.module';
 import { RedisModule } from '#redis/redis.module';
+import { JobSchedulerModule } from '#job-scheduler/job-scheduler.module';
 import { ATTENDANCE_SESSION_REPOSITORY } from './attendance-session.token';
 import { SessionQueryService } from './session-query.service';
 import { PrismaAttendanceSessionRepository } from './infra/prisma/prisma-attendance-session.repository';
@@ -14,6 +15,7 @@ import { ReviewsModule } from '../reviews/reviews.module';
 @Module({
   imports: [
     RedisModule,
+    JobSchedulerModule,
     UsersModule,
     GeoModule,
     RecordsModule,
