@@ -1,15 +1,20 @@
+import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import { router } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
   Platform,
+  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type {
   AttendanceCheckInReason,
@@ -23,9 +28,21 @@ import {
 import { isRetryableApiError } from '@gps-attendance/shared';
 
 import { attendanceApi } from '../../api/attendance.api';
+import { useAuth } from '../../context/auth-context';
+import { useLiveNotifications } from '../../context/notification-live-context';
 import { useNow } from '../../hooks/use-now';
-import { LocationPermissionError } from '../../services/location';
+import {
+  getCurrentLocation,
+  LocationPermissionError,
+} from '../../services/location';
+import { appAlert } from '../../utils/app-alert';
+import {
+  assessGeofence,
+  haversineDistanceMeters,
+} from '../../utils/geofence-assessment';
 import { colors } from '../../../theme';
+
+type SessionFilter = 'all' | 'active' | 'history';
 
 function getParticipantSessionStatusLabel(status: ParticipantSessionStatus): string {
   switch (status) {
@@ -115,12 +132,7 @@ function getCheckInFailureMessage(reasons: AttendanceCheckInReason[]): string {
 }
 
 function showAlert(title: string, message: string) {
-  if (Platform.OS === 'web') {
-    window.alert(`${title}\n\n${message}`);
-    return;
-  }
-
-  Alert.alert(title, message);
+  appAlert(title, message);
 }
 
 function formatTime(value: string) {
@@ -177,7 +189,59 @@ function getStatusStyle(status: ParticipantSessionStatus) {
 }
 
 export default function HomeScreen() {
+  const insets = useSafeAreaInsets();
+  const { user } = useAuth();
+  const { unreadCount } = useLiveNotifications();
   const [sessions, setSessions] = useState<MyAttendanceSessionResponse[]>([]);
+  const [filter, setFilter] = useState<SessionFilter>('all');
+  const [myCoords, setMyCoords] = useState<{
+    latitude: number;
+    longitude: number;
+    accuracy: number;
+  } | null>(null);
+  const [locating, setLocating] = useState(false);
+
+  const refreshLocation = useCallback(async () => {
+    setLocating(true);
+    try {
+      const loc = await getCurrentLocation();
+      setMyCoords({
+        latitude: loc.latitude,
+        longitude: loc.longitude,
+        accuracy: loc.accuracy,
+      });
+    } catch {
+      // Không chặn màn hình nếu người dùng chưa cấp quyền GPS
+    } finally {
+      setLocating(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshLocation();
+  }, [refreshLocation]);
+
+  const filteredSessions = useMemo(() => {
+    if (filter === 'active') {
+      return sessions.filter((s) => {
+        const st = getParticipantSessionStatus(s);
+        return st === 'absent' || st === 'pending';
+      });
+    }
+    if (filter === 'history') {
+      return sessions.filter((s) => {
+        const st = getParticipantSessionStatus(s);
+        return (
+          st === 'present' ||
+          st === 'late' ||
+          st === 'excused' ||
+          st === 'closed' ||
+          st === 'cancelled'
+        );
+      });
+    }
+    return sessions;
+  }, [sessions, filter]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [checkingInId, setCheckingInId] = useState<number | null>(null);
@@ -313,7 +377,7 @@ export default function HomeScreen() {
   return (
     <View style={styles.container}>
       <FlatList
-        data={sessions}
+        data={filteredSessions}
         keyExtractor={(session) => String(session.id)}
         contentContainerStyle={styles.list}
         showsVerticalScrollIndicator={false}
@@ -325,13 +389,123 @@ export default function HomeScreen() {
           />
         }
         ListHeaderComponent={
-          <View style={styles.header}>
-            <Text style={styles.headerTitle}>Điểm danh</Text>
+          <>
+          <LinearGradient
+            colors={[colors.primary, colors.primaryDark]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[
+              styles.heroHeader,
+              { paddingTop: Math.max(insets.top, 14) + 12 },
+            ]}
+          >
+            <View style={styles.heroTopRow}>
+              <View style={styles.heroBrandRow}>
+                <View style={styles.heroBrandPill}>
+                  <Ionicons name="location" size={12} color="#FDE68A" />
+                  <Text style={styles.heroBrandText}>Dlu Attendance</Text>
+                </View>
+                <Text style={styles.heroGreeting} numberOfLines={1}>
+                  Xin chào, {user?.fullname ?? 'Sinh viên'}
+                </Text>
+                <Text style={styles.heroSubtitle}>
+                  Điểm danh GPS nhanh chóng & chính xác
+                </Text>
+              </View>
 
-            <Text style={styles.headerSubtitle}>
-              Các phiên điểm danh của bạn
-            </Text>
+              <Pressable
+                onPress={() => router.push('/notifications')}
+                style={styles.bellButton}
+                accessibilityLabel="Thông báo"
+              >
+                <Ionicons
+                  name="notifications-outline"
+                  size={22}
+                  color="#FFFFFF"
+                />
+                {unreadCount > 0 && (
+                  <View style={styles.bellBadge}>
+                    <Text style={styles.bellBadgeText}>
+                      {unreadCount > 9 ? '9+' : unreadCount}
+                    </Text>
+                  </View>
+                )}
+              </Pressable>
+            </View>
+
+            <View style={styles.heroStatsRow}>
+              <View style={styles.heroStatChip}>
+                <Text style={styles.heroStatValue}>
+                  {
+                    sessions.filter(
+                      (s) => getParticipantSessionStatus(s) === 'absent',
+                    ).length
+                  }
+                </Text>
+                <Text style={styles.heroStatLabel}>Đang mở</Text>
+              </View>
+              <View style={styles.heroStatChip}>
+                <Text style={styles.heroStatValue}>
+                  {
+                    sessions.filter((s) => {
+                      const st = getParticipantSessionStatus(s);
+                      return st === 'present' || st === 'late';
+                    }).length
+                  }
+                </Text>
+                <Text style={styles.heroStatLabel}>Đã điểm danh</Text>
+              </View>
+              <View style={styles.heroStatChip}>
+                <Text style={styles.heroStatValue}>{sessions.length}</Text>
+                <Text style={styles.heroStatLabel}>Tổng phiên</Text>
+              </View>
+            </View>
+          </LinearGradient>
+
+          <View style={styles.filterToolbar}>
+            <View style={styles.filterPills}>
+              {(
+                [
+                  ['all', 'Tất cả'],
+                  ['active', 'Đang mở'],
+                  ['history', 'Lịch sử'],
+                ] as const
+              ).map(([key, label]) => (
+                <Pressable
+                  key={key}
+                  onPress={() => setFilter(key)}
+                  style={[
+                    styles.filterPill,
+                    filter === key && styles.filterPillActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.filterPillText,
+                      filter === key && styles.filterPillTextActive,
+                    ]}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <Pressable
+              onPress={() => void refreshLocation()}
+              disabled={locating}
+              style={styles.gpsChip}
+            >
+              <Ionicons
+                name="navigate-outline"
+                size={13}
+                color={colors.primary}
+              />
+              <Text style={styles.gpsChipText}>
+                {locating ? 'Đang định vị…' : myCoords ? 'Cập nhật GPS' : 'Lấy GPS'}
+              </Text>
+            </Pressable>
           </View>
+          </>
         }
         ListEmptyComponent={
           <View style={styles.empty}>
@@ -351,6 +525,29 @@ export default function HomeScreen() {
           const isCheckInAllowed = canCheckIn(status);
           const isCheckingIn = checkingInId === item.id;
           const statusStyle = getStatusStyle(status);
+          const sessionGeo = item as MyAttendanceSessionResponse & {
+            latitude?: number;
+            longitude?: number;
+            radius?: number;
+          };
+          const distanceMeters =
+            myCoords &&
+            typeof sessionGeo.latitude === 'number' &&
+            typeof sessionGeo.longitude === 'number'
+              ? haversineDistanceMeters(
+                  myCoords.latitude,
+                  myCoords.longitude,
+                  sessionGeo.latitude,
+                  sessionGeo.longitude,
+                )
+              : null;
+          const radiusMeters =
+            typeof sessionGeo.radius === 'number' ? sessionGeo.radius : 100;
+          const geofence = assessGeofence(
+            distanceMeters,
+            radiusMeters,
+            myCoords?.accuracy ?? null,
+          );
 
           return (
             <View style={styles.card}>
@@ -367,6 +564,53 @@ export default function HomeScreen() {
                   </Text>
                 </View>
               </View>
+
+              {isCheckInAllowed && distanceMeters !== null && (
+                <View
+                  style={[
+                    styles.geofencePill,
+                    geofence.status === 'inside'
+                      ? styles.geofenceInside
+                      : styles.geofenceOutside,
+                  ]}
+                >
+                  <Ionicons
+                    name={
+                      geofence.status === 'inside'
+                        ? 'checkmark-circle'
+                        : 'alert-circle'
+                    }
+                    size={14}
+                    color={
+                      geofence.status === 'inside'
+                        ? colors.success
+                        : colors.danger
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.geofenceText,
+                      {
+                        color:
+                          geofence.status === 'inside'
+                            ? colors.success
+                            : colors.danger,
+                      },
+                    ]}
+                  >
+                    {geofence.status === 'inside'
+                      ? `Trong phạm vi · cách ${distanceMeters}m / ${radiusMeters}m`
+                      : `Ngoài phạm vi · cách ${distanceMeters}m / ${radiusMeters}m`}
+                    {geofence.nearBoundary ? ' (sát biên GPS)' : ''}
+                  </Text>
+                </View>
+              )}
+
+              {item.myAttendance?.checkedInAt && (
+                <Text style={styles.checkedInMeta}>
+                  Đã ghi nhận lúc {formatTime(item.myAttendance.checkedInAt)}
+                </Text>
+              )}
 
               <View style={styles.divider} />
 
@@ -460,27 +704,210 @@ const styles = StyleSheet.create({
 
   list: {
     paddingHorizontal: 16,
-    paddingTop: 20,
+    paddingTop: 0,
     paddingBottom: 32,
     flexGrow: 1,
   },
 
-  header: {
-    marginBottom: 20,
-    paddingHorizontal: 2,
+  heroHeader: {
+    marginHorizontal: -16,
+    marginBottom: 18,
+    paddingHorizontal: 20,
+    paddingBottom: 20,
+    borderBottomLeftRadius: 26,
+    borderBottomRightRadius: 26,
+    shadowColor: '#003B1F',
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 6,
   },
 
-  headerTitle: {
-    fontSize: 28,
+  heroTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+
+  heroBrandRow: {
+    flex: 1,
+  },
+
+  heroBrandPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    marginBottom: 8,
+  },
+
+  heroBrandText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+  },
+
+  heroGreeting: {
+    fontSize: 22,
     fontWeight: '800',
-    color: colors.text,
-    letterSpacing: -0.5,
+    color: '#FFFFFF',
+    letterSpacing: -0.3,
   },
 
-  headerSubtitle: {
-    marginTop: 5,
-    fontSize: 14,
+  heroSubtitle: {
+    marginTop: 4,
+    fontSize: 13,
+    color: 'rgba(255,255,255,0.82)',
+  },
+
+  bellButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+
+  bellBadge: {
+    position: 'absolute',
+    top: 5,
+    right: 5,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: colors.danger,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    borderWidth: 1.5,
+    borderColor: colors.primaryDark,
+  },
+
+  bellBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+
+  heroStatsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 18,
+  },
+
+  heroStatChip: {
+    flex: 1,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    borderRadius: 14,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+  },
+
+  heroStatValue: {
+    color: '#FFFFFF',
+    fontSize: 20,
+    fontWeight: '800',
+  },
+
+  heroStatLabel: {
+    color: 'rgba(255,255,255,0.8)',
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+
+  filterToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 14,
+  },
+
+  filterPills: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+
+  filterPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+
+  filterPillActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+
+  filterPillText: {
+    fontSize: 12,
+    fontWeight: '700',
     color: colors.textSecondary,
+  },
+
+  filterPillTextActive: {
+    color: '#FFFFFF',
+  },
+
+  gpsChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: colors.primaryLight,
+  },
+
+  gpsChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.primaryDark,
+  },
+
+  geofencePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+
+  geofenceInside: {
+    backgroundColor: colors.successLight,
+  },
+
+  geofenceOutside: {
+    backgroundColor: colors.dangerLight,
+  },
+
+  geofenceText: {
+    fontSize: 12,
+    fontWeight: '600',
+    flex: 1,
+  },
+
+  checkedInMeta: {
+    marginTop: 8,
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.success,
   },
 
   card: {
@@ -488,14 +915,16 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     padding: 16,
     marginBottom: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
 
-    shadowColor: '#000000',
+    shadowColor: '#002E18',
     shadowOffset: {
       width: 0,
       height: 3,
     },
-    shadowOpacity: 0.07,
-    shadowRadius: 8,
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
     elevation: 3,
   },
 

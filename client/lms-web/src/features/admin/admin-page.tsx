@@ -1,9 +1,11 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { FiBookOpen, FiLayers, FiMapPin, FiUsers } from 'react-icons/fi';
 import { Link } from 'react-router-dom';
 import './admin-page.css';
 import { ApiError } from '../../api/http-client';
 import { lmsApi } from '../../api/lms-api';
 import { AsyncState } from '../../components/async-state';
+import { PageBreadcrumb } from '../../components/ui/page-breadcrumb';
 import type {
   AcademicTerm,
   Building,
@@ -28,13 +30,13 @@ function DirectorySection({
   subtitle,
   children,
   save,
-  rows,
+  table,
 }: {
   title: string;
   subtitle?: string;
   children: ReactNode;
   save: (data: FormData) => Promise<void>;
-  rows: ReactNode[];
+  table?: ReactNode;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -100,14 +102,7 @@ function DirectorySection({
             {saving ? 'Đang lưu…' : 'Lưu'}
           </button>
         </div>
-        {rows.length ? (
-          <details className="field--full" open>
-            <summary>Danh sách ({rows.length})</summary>
-            <ul>{rows}</ul>
-          </details>
-        ) : (
-          <p role="status">Danh sách trống.</p>
-        )}
+        {table && <div className="field--full">{table}</div>}
       </fieldset>
     </form>
   );
@@ -125,6 +120,7 @@ type AdminTab = 'org' | 'academic' | 'facilities';
 
 export function AdminPage() {
   const [tab, setTab] = useState<AdminTab>('org');
+  const [userQuery, setUserQuery] = useState('');
   const [campuses, setCampuses] = useState<Campus[]>([]);
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [buildingId, setBuildingId] = useState(0);
@@ -212,6 +208,16 @@ export function AdminPage() {
   ));
   const lecturers = users.filter((user) => user.role === 'lecturer');
   const students = users.filter((user) => user.role === 'student');
+  const filteredUsers = userQuery.trim()
+    ? users.filter((u) => {
+        const q = userQuery.trim().toLowerCase();
+        return (
+          u.code.toLowerCase().includes(q) ||
+          u.fullname.toLowerCase().includes(q) ||
+          u.unitCode.toLowerCase().includes(q)
+        );
+      })
+    : users;
   const buildingById = new Map(buildings.map((item) => [item.id, item]));
 
   async function saveUnit(data: FormData) {
@@ -253,10 +259,13 @@ export function AdminPage() {
   }
 
   async function saveSubject(data: FormData) {
+    const credits = Number(data.get('credits'));
+    const totalPeriods = Number(data.get('totalPeriods')) || credits * 15;
     const saved = await lmsApi.saveSubject({
       code: String(data.get('code')),
       name: String(data.get('name')),
-      credits: Number(data.get('credits')),
+      credits,
+      totalPeriods,
       unitCode: String(data.get('unitCode')) || null,
       active: 1,
     });
@@ -336,39 +345,66 @@ export function AdminPage() {
 
   return (
     <>
-      <header className="page-header">
-        <div>
-          <p className="eyebrow">LMS – Quản lý đào tạo</p>
-          <h1>Quản trị đào tạo</h1>
-          <span>
-            Khoa/ngành/lớp ánh xạ sang Unit; lớp học phần ánh xạ sang Tag; chỉ
-            tòa nhà lưu tọa độ GPS.
-          </span>
+      <PageBreadcrumb pageTitle="Quản trị đào tạo" />
+      <p className="-mt-4 mb-6 text-sm text-gray-500 dark:text-gray-400">
+        Khoa/ngành/lớp ánh xạ sang Unit; lớp học phần ánh xạ sang Tag; chỉ tòa nhà lưu tọa độ GPS.
+      </p>
+
+      <section className="stats-grid" aria-label="Tổng quan danh mục đào tạo">
+        <div className="stat-card stat-card--lead">
+          <FiUsers />
+          <div>
+            <b>{users.length}</b>
+            <span>
+              {lecturers.length} giảng viên · {students.length} sinh viên
+            </span>
+          </div>
         </div>
-        <div className="action-cluster">
-          <button
-            type="button"
-            className={`button ${tab === 'org' ? 'button--primary' : 'button--secondary'}`}
-            onClick={() => setTab('org')}
-          >
-            Khoa, ngành & Nhân sự
-          </button>
-          <button
-            type="button"
-            className={`button ${tab === 'academic' ? 'button--primary' : 'button--secondary'}`}
-            onClick={() => setTab('academic')}
-          >
-            Học kỳ, Môn & Lớp HP
-          </button>
-          <button
-            type="button"
-            className={`button ${tab === 'facilities' ? 'button--primary' : 'button--secondary'}`}
-            onClick={() => setTab('facilities')}
-          >
-            Cơ sở, Tòa nhà & Phòng
-          </button>
+        <div className="stat-card">
+          <FiBookOpen />
+          <div>
+            <b>{courses.length}</b>
+            <span>
+              Lớp học phần · {subjects.length} môn · {terms.length} học kỳ
+            </span>
+          </div>
         </div>
-      </header>
+        <div className="stat-card">
+          <FiMapPin />
+          <div>
+            <b>
+              {buildings.length} / {rooms.length}
+            </b>
+            <span>
+              Tòa nhà GPS / Phòng học ({campuses.length} cơ sở)
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <div className="admin-tabs" role="tablist" aria-label="Nhóm danh mục quản trị">
+        <button
+          type="button"
+          className={tab === 'org' ? 'active' : ''}
+          onClick={() => setTab('org')}
+        >
+          <FiUsers /> Khoa, ngành & Nhân sự
+        </button>
+        <button
+          type="button"
+          className={tab === 'academic' ? 'active' : ''}
+          onClick={() => setTab('academic')}
+        >
+          <FiBookOpen /> Học kỳ, Môn & Lớp học phần
+        </button>
+        <button
+          type="button"
+          className={tab === 'facilities' ? 'active' : ''}
+          onClick={() => setTab('facilities')}
+        >
+          <FiLayers /> Cơ sở, Tòa nhà & Phòng
+        </button>
+      </div>
 
       {tab === 'org' && (
         <>
@@ -376,15 +412,38 @@ export function AdminPage() {
             title="Khoa, ngành, lớp hành chính"
             subtitle="LMS lưu phân loại nội bộ & cấp bậc; khi đồng bộ sang Attendance chỉ ánh xạ thành Unit trung tính."
             save={saveUnit}
-            rows={units.map((unit) => (
-              <li key={unit.code}>
-                <b>{unit.name}</b> ({unit.code})
-                {unit.unitType &&
-                  ` · ${UNIT_TYPE_LABELS[unit.unitType] ?? unit.unitType}`}
-                {unit.level !== undefined && ` · Cấp ${unit.level}`}
-                {unit.parentCode && ` · Thuộc ${unit.parentCode}`}
-              </li>
-            ))}
+            table={
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Mã đơn vị</th>
+                      <th>Tên đơn vị</th>
+                      <th>Phân loại LMS</th>
+                      <th>Cấp bậc</th>
+                      <th>Đơn vị cha</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {units.map((unit) => (
+                      <tr key={unit.code}>
+                        <td><b>{unit.code}</b></td>
+                        <td>{unit.name}</td>
+                        <td>
+                          <span className="status status--info">
+                            {unit.unitType
+                              ? UNIT_TYPE_LABELS[unit.unitType] ?? unit.unitType
+                              : 'Đơn vị'}
+                          </span>
+                        </td>
+                        <td>Cấp {unit.level ?? 0}</td>
+                        <td>{unit.parentCode ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            }
           >
             <label className="field">
               Mã đơn vị
@@ -416,15 +475,67 @@ export function AdminPage() {
             title="Sinh viên & Giảng viên"
             subtitle="Ánh xạ giảng viên → organizer, sinh viên → participant ở Attendance."
             save={saveUser}
-            rows={users.map((user) => (
-              <li key={user.code}>
-                <b>{user.fullname}</b> ({user.code}) ·{' '}
-                {user.role === 'lecturer' ? 'Giảng viên' : 'Sinh viên'} ·{' '}
-                {user.unitCode}
-                {user.email ? ` · ${user.email}` : ''}
-                {user.cohort ? ` · ${user.cohort}` : ''}
-              </li>
-            ))}
+            table={
+              <>
+                <div className="admin-toolbar" style={{ marginBottom: 10 }}>
+                  <span className="count-badge">
+                    {filteredUsers.length} / {users.length} người dùng
+                  </span>
+                  <input
+                    type="search"
+                    className="admin-search"
+                    placeholder="Tìm theo mã, họ tên hoặc đơn vị…"
+                    value={userQuery}
+                    onChange={(event) => setUserQuery(event.target.value)}
+                  />
+                </div>
+                <div className="admin-table-wrap">
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>Mã số</th>
+                        <th>Họ và tên</th>
+                        <th>Vai trò</th>
+                        <th>Đơn vị</th>
+                        <th>Liên hệ / Khóa</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredUsers.map((user) => (
+                        <tr key={user.code}>
+                          <td><b>{user.code}</b></td>
+                          <td>{user.fullname}</td>
+                          <td>
+                            <span
+                              className={`status ${
+                                user.role === 'lecturer'
+                                  ? 'status--info'
+                                  : 'status--success'
+                              }`}
+                            >
+                              {user.role === 'lecturer'
+                                ? 'Giảng viên'
+                                : 'Sinh viên'}
+                            </span>
+                          </td>
+                          <td>{user.unitCode}</td>
+                          <td>
+                            {user.email || '—'}
+                            {(user.cohort || user.studyMode) && (
+                              <small>
+                                {[user.cohort, user.studyMode]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </small>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            }
           >
             <label className="field">
               Mã SV / GV
@@ -498,12 +609,34 @@ export function AdminPage() {
           <DirectorySection
             title="Học kỳ"
             save={saveTerm}
-            rows={terms.map((term) => (
-              <li key={term.id}>
-                <b>{term.name}</b> ({term.code}) · Năm học {term.academicYear} ·
-                HK {term.semester} · {term.startDate} → {term.endDate}
-              </li>
-            ))}
+            table={
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Mã học kỳ</th>
+                      <th>Tên học kỳ</th>
+                      <th>Năm học</th>
+                      <th>Thời gian</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {terms.map((term) => (
+                      <tr key={term.id}>
+                        <td><b>{term.code}</b></td>
+                        <td>{term.name}</td>
+                        <td>
+                          {term.academicYear} · HK {term.semester}
+                        </td>
+                        <td>
+                          {term.startDate} → {term.endDate}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            }
           >
             <label className="field">
               Mã học kỳ
@@ -554,15 +687,44 @@ export function AdminPage() {
           </DirectorySection>
 
           <DirectorySection
-            title="Môn học & Tín chỉ"
+            title="Môn học, Tín chỉ & Số tiết"
+            subtitle="Ngưỡng cấm thi được tính theo 20% tổng số tiết của môn học."
             save={saveSubject}
-            rows={subjects.map((subject) => (
-              <li key={subject.id}>
-                <b>{subject.name}</b> ({subject.code}) · {subject.credits} tín
-                chỉ
-                {subject.unitCode ? ` · Khoa/Ngành ${subject.unitCode}` : ''}
-              </li>
-            ))}
+            table={
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Mã môn</th>
+                      <th>Tên môn học</th>
+                      <th>Tín chỉ</th>
+                      <th>Tổng số tiết</th>
+                      <th>Khoa / Ngành</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {subjects.map((subject) => (
+                      <tr key={subject.id}>
+                        <td><b>{subject.code}</b></td>
+                        <td>{subject.name}</td>
+                        <td>
+                          <span className="count-badge">
+                            {subject.credits} TC
+                          </span>
+                        </td>
+                        <td>
+                          <b>{subject.totalPeriods} tiết</b>
+                          <small>
+                            Tối đa nghỉ {Math.floor(subject.totalPeriods * 0.2)} tiết (20%)
+                          </small>
+                        </td>
+                        <td>{subject.unitCode ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            }
           >
             <label className="field">
               Mã môn học
@@ -584,6 +746,17 @@ export function AdminPage() {
               />
             </label>
             <label className="field">
+              Tổng số tiết
+              <input
+                name="totalPeriods"
+                type="number"
+                min={1}
+                max={300}
+                required
+                defaultValue={45}
+              />
+            </label>
+            <label className="field field--full">
               Khoa / Ngành phụ trách
               <select name="unitCode">
                 <option value="">Không chọn</option>
@@ -593,22 +766,55 @@ export function AdminPage() {
           </DirectorySection>
 
           <DirectorySection
-            title="Tạo lớp học phần"
+            title="Lớp học phần & Danh sách đăng ký"
             subtitle="Ánh xạ mỗi lớp học phần thành Tag + roster sang Attendance."
             save={saveClass}
-            rows={courses.map((course) => (
-              <li key={course.id}>
-                <Link to={`/courses/${course.id}`}>
-                  <b>{course.name}</b> ({course.code})
-                </Link>
-                {' · '}GV {course.lecturerCode}
-                {course.termName ? ` · ${course.termName}` : ''}
-                {course.roomCode ? ` · Phòng ${course.roomCode}` : ''}
-                {course.studentCount !== undefined
-                  ? ` · ${course.studentCount}/${course.capacity ?? 60} SV`
-                  : ''}
-              </li>
-            ))}
+            table={
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Lớp học phần</th>
+                      <th>Giảng viên</th>
+                      <th>Phòng / Học kỳ</th>
+                      <th>Sĩ số</th>
+                      <th>Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {courses.map((course) => (
+                      <tr key={course.id}>
+                        <td>
+                          <Link to={`/courses/${course.id}`}>
+                            <b>{course.name}</b>
+                          </Link>
+                          <small>{course.code}</small>
+                        </td>
+                        <td>{course.lecturerCode}</td>
+                        <td>
+                          {course.roomCode ? `Phòng ${course.roomCode}` : '—'}
+                          {course.termName && <small>{course.termName}</small>}
+                        </td>
+                        <td>
+                          <span className="count-badge">
+                            {course.studentCount ?? 0}/{course.capacity ?? 60}
+                          </span>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="button button--secondary"
+                            onClick={() => setEditingClassId(course.id)}
+                          >
+                            Phân công
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            }
           >
             <label className="field">
               Mã lớp học phần
@@ -698,7 +904,6 @@ export function AdminPage() {
             title="Phân công giảng dạy & điều chỉnh lớp học phần"
             subtitle="Thay đổi giảng viên phụ trách hoặc phòng học sẽ tự động đồng bộ lại Tag sang Attendance."
             save={assignClass}
-            rows={[]}
           >
             <label className="field field--full">
               Chọn lớp học phần
@@ -781,11 +986,26 @@ export function AdminPage() {
           <DirectorySection
             title="Cơ sở đào tạo (Campus)"
             save={saveCampus}
-            rows={campuses.map((item) => (
-              <li key={item.id}>
-                <b>{item.name}</b> ({item.code})
-              </li>
-            ))}
+            table={
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Mã cơ sở</th>
+                      <th>Tên cơ sở</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {campuses.map((item) => (
+                      <tr key={item.id}>
+                        <td><b>{item.code}</b></td>
+                        <td>{item.name}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            }
           >
             <label className="field">
               Mã cơ sở
@@ -806,16 +1026,58 @@ export function AdminPage() {
             title="Tòa nhà & Tọa độ GPS"
             subtitle="Chỉ Tòa nhà lưu tọa độ GPS và bán kính mặc định để gửi sang Attendance."
             save={saveBuilding}
-            rows={buildings.map((item) => (
-              <li key={item.id}>
-                {item.campus} · <b>{item.name}</b> ({item.code}) ·{' '}
-                {item.latitude}, {item.longitude} · {item.radius} m
-                {!item.active && ' · Ngừng hoạt động'}
-              </li>
-            ))}
+            table={
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Tòa nhà</th>
+                      <th>Cơ sở</th>
+                      <th>Tọa độ GPS</th>
+                      <th>Bán kính</th>
+                      <th>Trạng thái</th>
+                      <th>Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {buildings.map((item) => (
+                      <tr key={item.id}>
+                        <td>
+                          <b>{item.name}</b>
+                          <small>{item.code}</small>
+                        </td>
+                        <td>{item.campus}</td>
+                        <td>
+                          {item.latitude}, {item.longitude}
+                        </td>
+                        <td>{item.radius} m</td>
+                        <td>
+                          <span
+                            className={`status ${
+                              item.active ? 'status--success' : 'status--danger'
+                            }`}
+                          >
+                            {item.active ? 'Hoạt động' : 'Ngừng'}
+                          </span>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="button button--secondary"
+                            onClick={() => setBuildingId(item.id)}
+                          >
+                            Sửa
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            }
           >
             <label className="field field--full">
-              Tòa nhà
+              Tòa nhà đang chỉnh sửa
               <select
                 value={buildingId}
                 onChange={(event) => setBuildingId(Number(event.target.value))}
@@ -922,14 +1184,35 @@ export function AdminPage() {
             title="Phòng học (Room)"
             subtitle="Phòng học thuộc một tòa nhà và không lưu GPS riêng."
             save={saveRoom}
-            rows={rooms.map((item) => (
-              <li key={item.id}>
-                <b>{item.name}</b> ({item.code}) · Tòa{' '}
-                {buildingById.get(item.buildingId)?.name ?? `#${item.buildingId}`}
-                {item.floor ? ` · ${item.floor}` : ''}
-                {item.capacity ? ` · ${item.capacity} chỗ` : ''}
-              </li>
-            ))}
+            table={
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Mã phòng</th>
+                      <th>Tên phòng</th>
+                      <th>Thuộc tòa nhà</th>
+                      <th>Tầng</th>
+                      <th>Sức chứa</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rooms.map((item) => (
+                      <tr key={item.id}>
+                        <td><b>{item.code}</b></td>
+                        <td>{item.name}</td>
+                        <td>
+                          {buildingById.get(item.buildingId)?.name ??
+                            `Tòa #${item.buildingId}`}
+                        </td>
+                        <td>{item.floor ?? '—'}</td>
+                        <td>{item.capacity ? `${item.capacity} chỗ` : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            }
           >
             <label className="field">
               Mã phòng

@@ -1,10 +1,24 @@
+@reference "../../style.css";
+
 .location-fields {
   display: contents;
 }
 
+.admin-tabs {
+  @apply mb-6 grid grid-cols-1 gap-1.5 rounded-2xl border border-gray-200 bg-gray-100 p-1.5 sm:grid-cols-3 dark:border-gray-800 dark:bg-gray-800/80;
+}
+
+.admin-tabs button {
+  @apply flex min-h-[42px] items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 py-2.5 text-sm font-medium text-gray-500 transition-all hover:text-gray-800 dark:text-gray-400 dark:hover:text-white;
+}
+
+.admin-tabs button.active {
+  @apply bg-white text-brand-600 shadow-theme-xs dark:bg-gray-900 dark:text-brand-400;
+}
+
 .admin-section + .admin-section,
 #locations {
-  margin-top: 24px;
+  @apply mt-6;
 }
 
 .admin-section fieldset,
@@ -14,13 +28,60 @@
   overflow-wrap: anywhere;
 }
 
-.admin-section summary {
-  cursor: pointer;
-  font-weight: 600;
+.admin-table-wrap {
+  @apply mt-2 overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-800;
 }
 
-.admin-section ul {
-  max-height: 180px;
-  overflow: auto;
-  line-height: 1.8;
+.admin-table {
+  @apply w-full border-collapse text-sm;
+  min-width: 560px;
+}
+
+.admin-table thead {
+  @apply border-b border-gray-100 bg-gray-50 text-xs font-medium uppercase tracking-wider text-gray-500 dark:border-gray-800 dark:bg-white/[0.02] dark:text-gray-400;
+}
+
+.admin-table th,
+.admin-table td {
+  @apply border-b border-gray-100 px-4 py-3 text-left align-middle text-gray-700 dark:border-gray-800 dark:text-gray-300;
+}
+
+.admin-table tbody tr:last-child td {
+  @apply border-b-0;
+}
+
+.admin-table tbody tr:hover {
+  @apply bg-gray-50/70 dark:bg-white/[0.02];
+}
+
+.admin-table small {
+  @apply mt-0.5 block text-xs text-gray-500 dark:text-gray-400;
+}
+
+.admin-table .button {
+  @apply shrink-0 whitespace-nowrap;
+}
+
+.admin-toolbar {
+  @apply flex flex-wrap items-center justify-between gap-3;
+}
+
+.admin-search {
+  @apply h-10 min-w-[240px] rounded-lg border border-gray-300 bg-transparent px-3.5 py-2 text-sm text-gray-800 placeholder:text-gray-400 focus:border-brand-300 focus:outline-none focus:ring-3 focus:ring-brand-500/15 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90;
+}
+
+.day-filter-bar {
+  @apply mb-4 flex flex-wrap gap-2;
+}
+
+.day-pill {
+  @apply inline-flex min-h-[36px] items-center rounded-full border border-gray-200 bg-white px-4 py-1.5 text-sm font-medium text-gray-600 transition-colors hover:border-brand-300 hover:text-brand-600 dark:border-gray-800 dark:bg-white/[0.03] dark:text-gray-300 dark:hover:border-brand-500/40 dark:hover:text-brand-400;
+}
+
+.day-pill--active {
+  @apply border-brand-500 bg-brand-500 text-white hover:border-brand-600 hover:bg-brand-600 hover:text-white;
+}
+
+.grade-input {
+  @apply h-9 w-[72px] rounded-lg border border-gray-300 bg-white px-2 py-1 text-center text-sm font-semibold text-gray-800 focus:border-brand-400 focus:outline-none focus:ring-3 focus:ring-brand-500/15 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90;
 }

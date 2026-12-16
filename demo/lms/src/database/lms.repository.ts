@@ -85,6 +85,7 @@ export interface LmsCourse {
   code: string;
   name: string;
   credits: number;
+  totalPeriods: number;
   unitCode: string | null;
   active: number;
 }
@@ -127,6 +128,7 @@ export interface LmsTimetableSlot {
   scheduledDate: string | null;
   startMinute: number;
   endMinute: number;
+  periods: number;
   roomId: number | null;
 }
 
@@ -136,7 +138,43 @@ export interface SaveLmsTimetableSlotInput {
   scheduledDate: string | null;
   startMinute: number;
   endMinute: number;
+  periods: number;
   roomId: number | null;
+}
+
+export type LmsNotificationType =
+  | "ATTENDANCE_WARNING"
+  | "EXAM_BANNED"
+  | "ATTENDANCE_OPENED";
+export type LmsEmailDeliveryStatus = "sent" | "simulated" | "failed" | "no_email";
+
+export interface LmsNotification {
+  id: number;
+  studentCode: string;
+  classId: number;
+  type: LmsNotificationType;
+  title: string;
+  message: string;
+  absentPeriods: number;
+  totalPeriods: number;
+  absentRate: number;
+  emailTo: string | null;
+  emailStatus: LmsEmailDeliveryStatus;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface CreateLmsNotificationInput {
+  studentCode: string;
+  classId: number;
+  type: LmsNotificationType;
+  title: string;
+  message: string;
+  absentPeriods: number;
+  totalPeriods: number;
+  absentRate: number;
+  emailTo: string | null;
+  emailStatus: LmsEmailDeliveryStatus;
 }
 
 export interface LmsClassGrade {
@@ -160,6 +198,7 @@ export interface CreateLmsSessionInput {
   openAt: string;
   closeAt: string;
   buildingId: number;
+  periods?: number;
 }
 
 export interface LmsSession extends CreateLmsSessionInput {
@@ -231,6 +270,18 @@ export interface ILmsRepository {
   listClassGrades(classId: number): LmsClassGrade[];
   upsertClassGrade(grade: LmsClassGrade): LmsClassGrade;
 
+  // Notifications (cảnh cáo chuyên cần & cấm thi qua App + Email)
+  listNotificationsByClass(classId: number): LmsNotification[];
+  listNotificationsByStudent(studentCode: string): LmsNotification[];
+  findNotificationByStudentClassType(
+    studentCode: string,
+    classId: number,
+    type: LmsNotificationType,
+  ): LmsNotification | null;
+  createNotification(input: CreateLmsNotificationInput): LmsNotification;
+  markNotificationRead(id: number, studentCode: string): LmsNotification | null;
+
   // Attendance sessions
   createSession(input: CreateLmsSessionInput): LmsSession;
+  listSessionsByClass(classId: number): LmsSession[];
 }

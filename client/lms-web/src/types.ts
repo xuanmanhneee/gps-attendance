@@ -66,6 +66,7 @@ export type SubjectCourse = {
   code: string;
   name: string;
   credits: number;
+  totalPeriods: number;
   unitCode: string | null;
   active: number;
 };
@@ -77,6 +78,8 @@ export type Course = {
   lecturerCode: string;
   courseCode?: string | null;
   credits?: number | null;
+  totalPeriods?: number;
+  sessionPeriods?: number;
   termId?: number | null;
   termName?: string | null;
   roomId?: number | null;
@@ -95,6 +98,7 @@ export type TimetableSlot = {
   scheduledDate: string | null;
   startMinute: number;
   endMinute: number;
+  periods: number;
   roomId: number | null;
   classCode: string;
   className: string;
@@ -128,12 +132,56 @@ export type AttendanceSession = {
   finalized: boolean;
 };
 
+export type LmsScheduledSession = {
+  id: number;
+  externalId: string;
+  classId: number | null;
+  title: string;
+  latitude: number;
+  longitude: number;
+  radius: number;
+  openAt: string;
+  closeAt: string;
+  buildingId: number;
+  periods?: number;
+  createdAt: string;
+};
+
+export type ScheduleTimetableSessionsResult = {
+  created: Array<{
+    session: LmsScheduledSession;
+    attendance: AttendanceSession;
+  }>;
+  skippedCount: number;
+  building: Building | null;
+  room: Room | null;
+  sessions: LmsScheduledSession[];
+};
+
 export type CallReport = {
   endpoint: string;
   source: 'attendance' | 'mock' | string;
   ok: boolean;
   message?: string;
   at: string;
+};
+
+export type AttendanceWarningStatus = 'safe' | 'warning' | 'exam_banned';
+
+export type LmsNotification = {
+  id: number;
+  studentCode: string;
+  classId: number;
+  type: 'ATTENDANCE_WARNING' | 'EXAM_BANNED' | 'ATTENDANCE_OPENED';
+  title: string;
+  message: string;
+  absentPeriods: number;
+  totalPeriods: number;
+  absentRate: number;
+  emailTo: string | null;
+  emailStatus: 'sent' | 'simulated' | 'failed' | 'no_email';
+  readAt: string | null;
+  createdAt: string;
 };
 
 export type StudentGradeSummary = {
@@ -145,6 +193,10 @@ export type StudentGradeSummary = {
   excusedCount: number;
   attendedCount: number;
   attendanceRate: number;
+  absentPeriods: number;
+  absentRate: number;
+  remainingSafePeriods: number;
+  warningStatus: AttendanceWarningStatus;
   attendanceScore: number;
   midtermScore: number | null;
   finalExamScore: number | null;
@@ -157,6 +209,9 @@ export type AttendanceSummary = {
   source: 'mock';
   class: { id: number; code: string; name: string };
   finalizedSessionCount: number;
+  totalPeriods: number;
+  sessionPeriods: number;
+  maxAllowedAbsentPeriods: number;
   weights: { attendance: number; midterm: number; finalExam: number };
   students: StudentGradeSummary[];
 };

@@ -1,5 +1,8 @@
 import type { CourseService } from "../courses/course.service.ts";
 import type { ILmsRepository, LmsClassGrade } from "../database/lms.repository.ts";
+import { evaluateAbsenceRisk } from "../notifications/notification.service.ts";
+
+export type AttendanceWarningStatus = "safe" | "warning" | "exam_banned";
 
 const MOCK_FINALIZED_SESSION_COUNT = 12;
 
@@ -29,6 +32,10 @@ export interface StudentAttendanceSummary {
   excusedCount: number;
   attendedCount: number;
   attendanceRate: number;
+  absentPeriods: number;
+  absentRate: number;
+  remainingSafePeriods: number;
+  warningStatus: AttendanceWarningStatus;
   attendanceScore: number;
   midtermScore: number | null;
   finalExamScore: number | null;
@@ -41,6 +48,9 @@ export interface ClassAttendanceSummary {
   source: "mock";
   class: { id: number; code: string; name: string };
   finalizedSessionCount: number;
+  totalPeriods: number;
+  sessionPeriods: number;
+  maxAllowedAbsentPeriods: number;
   weights: { attendance: number; midterm: number; finalExam: number };
   students: StudentAttendanceSummary[];
 }
@@ -105,8 +115,12 @@ export class AttendanceSummaryService {
   ) {}
 
   getByClassId(classId: number): ClassAttendanceSummary | null {
-    const course = this.courses.find(classId);
+    const course = this.courses.findEnriched(classId);
     if (!course) return null;
+
+    const totalPeriods = course.totalPeriods;
+    const sessionPeriods = course.sessionPeriods;
+    const maxAllowedAbsentPeriods = Math.floor(totalPeriods * 0.2);
 
     const savedGrades = new Map<string, LmsClassGrade>(
       (this.repository?.listClassGrades(classId) ?? []).map((grade) => [
@@ -119,17 +133,28 @@ export class AttendanceSummaryService {
       source: "mock",
       class: { id: course.id, code: course.code, name: course.name },
       finalizedSessionCount: MOCK_FINALIZED_SESSION_COUNT,
+      totalPeriods,
+      sessionPeriods,
+      maxAllowedAbsentPeriods,
       weights: { attendance: 0.1, midterm: 0.3, finalExam: 0.6 },
       students: this.courses.studentDetails(classId).map((student, index) => {
-        const lateCount = 1 + index % 3;
-        const absentCount = 1 + index % 2;
+        const lateCount = index % 3;
+        const absentCount = index % 5;
         const excusedCount = index % 2;
-        const presentCount = MOCK_FINALIZED_SESSION_COUNT - lateCount -
-          absentCount - excusedCount;
+        const presentCount = Math.max(
+          0,
+          MOCK_FINALIZED_SESSION_COUNT - lateCount - absentCount - excusedCount,
+        );
         const attendedCount = presentCount + lateCount;
         const attendanceRate = Math.round(
           attendedCount / MOCK_FINALIZED_SESSION_COUNT * 1000,
         ) / 10;
+        const absentPeriods = absentCount * sessionPeriods;
+        const risk = evaluateAbsenceRisk(
+          absentPeriods,
+          totalPeriods,
+          sessionPeriods,
+        );
         const defaultAttendanceScore = round1(attendanceRate / 10);
         const saved = savedGrades.get(student.code);
         const attendanceScore = saved?.attendanceScore ??
@@ -150,6 +175,10 @@ export class AttendanceSummaryService {
           excusedCount,
           attendedCount,
           attendanceRate,
+          absentPeriods,
+          absentRate: risk.absentRate,
+          remainingSafePeriods: risk.remainingSafePeriods,
+          warningStatus: risk.warningStatus,
           attendanceScore,
           midtermScore,
           finalExamScore,

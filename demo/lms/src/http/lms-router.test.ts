@@ -12,6 +12,15 @@ import { MobileAttendanceIntegration } from "../integration/mobile-attendance.in
 import { AttendanceSummaryService } from "../attendance-summary/attendance-summary.service.ts";
 import { AdminDirectoryService } from "../admin/admin-directory.service.ts";
 import {
+  evaluateAbsenceRisk,
+  NotificationService,
+} from "../notifications/notification.service.ts";
+import {
+  type EmailMessage,
+  type EmailSender,
+  SmtpEmailSender,
+} from "../notifications/email-sender.ts";
+import {
   type AttendanceUser,
   mapLmsUserToAttendance,
 } from "../integration/lms-role.mapper.ts";
@@ -1103,8 +1112,33 @@ Deno.test("LMS academic, facilities, timetable, roster and grades work end-to-en
     );
     expect(slotRes.status === 201, "must create timetable slot for section");
 
-    const sessionFromRoom = await authed(
+    const gv2Login = await router(
+      new Request("http://lms.test/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username: "gv002", password: "demo123" }),
+      }),
+    );
+    const gv2 = await gv2Login.json() as { token: string };
+
+    const forbiddenOldLecturer = await authed(
       lecturer.token,
+      `/api/classes/${sectionId}/sessions`,
+      "POST",
+      {
+        title: "Buổi học không còn quyền",
+        roomId: roomBody.data.id,
+        radius: 120,
+        openAt: new Date().toISOString(),
+        closeAt: new Date(Date.now() + 60_000).toISOString(),
+      },
+    );
+    expect(
+      forbiddenOldLecturer.status === 403,
+      "previous lecturer must lose session creation access after reassignment",
+    );
+
+    const sessionFromRoom = await authed(
+      gv2.token,
       `/api/classes/${sectionId}/sessions`,
       "POST",
       {
@@ -1245,6 +1279,590 @@ Deno.test("mobile student can read timetable, grades and update LMS profile", as
         updateBody.data.dateOfBirth === "2005-08-15",
       "student must update LMS profile fields",
     );
+  } finally {
+    database.close();
+  }
+});
+
+
+Deno.test("absence period thresholds trigger warning (<=20% safe limit) and exam ban (>20%) via email and app", async () => {
+  // 45 tiết, 3 tiết/buổi -> tối đa 9 tiết (20%)
+  expect(
+    evaluateAbsenceRisk(6, 45, 3).warningStatus === "safe",
+    "6/45 periods still has 3 safe periods remaining",
+  );
+  expect(
+    evaluateAbsenceRisk(9, 45, 3).warningStatus === "warning",
+    "9/45 periods reaches safe limit (not >20%) -> warning",
+  );
+  expect(
+    evaluateAbsenceRisk(12, 45, 3).warningStatus === "exam_banned",
+    "12/45 periods exceeds 20% -> exam_banned",
+  );
+
+  const sentEmails: EmailMessage[] = [];
+  const fakeEmailSender: EmailSender = {
+    send(message) {
+      sentEmails.push(message);
+      return Promise.resolve("sent");
+    },
+  };
+
+  const database = createDatabase(":memory:");
+  try {
+    const courses = new CourseService(database.repository);
+    const students = new StudentService(database.repository);
+    const summaries = new AttendanceSummaryService(courses, database.repository);
+    const notifications = new NotificationService(
+      database.repository,
+      summaries,
+      fakeEmailSender,
+    );
+    const router = createLmsRouter(
+      courses,
+      new AttendanceIntegration(students, courses, new MockAttendanceGateway()),
+      new AuthService(database.repository),
+      new MobileAttendanceIntegration(
+        "http://attendance.test/v1/integration",
+        "test-secret",
+      ),
+      summaries,
+      new AdminDirectoryService(database.repository),
+      students,
+      notifications,
+    );
+
+    const loginWeb = async (username: string) => {
+      const res = await router(
+        new Request("http://lms.test/api/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ username, password: "demo123" }),
+        }),
+      );
+      return (await res.json() as { token: string }).token;
+    };
+
+    const lecturerToken = await loginWeb("gv001");
+    const dispatchRes = await router(
+      new Request("http://lms.test/api/classes/1/warnings/dispatch", {
+        method: "POST",
+        headers: { authorization: `Bearer ${lecturerToken}` },
+      }),
+    );
+    const dispatchBody = await dispatchRes.json() as {
+      success: boolean;
+      data: {
+        dispatched: Array<{
+          id: number;
+          studentCode: string;
+          type: string;
+          emailStatus: string;
+        }>;
+        skippedCount: number;
+      };
+    };
+    expect(
+      dispatchRes.status === 200 &&
+        dispatchBody.success &&
+        dispatchBody.data.dispatched.some((n) =>
+          n.studentCode === "SV004" && n.type === "ATTENDANCE_WARNING" &&
+          n.emailStatus === "sent"
+        ) &&
+        dispatchBody.data.dispatched.some((n) =>
+          n.studentCode === "SV005" && n.type === "EXAM_BANNED" &&
+          n.emailStatus === "sent"
+        ) &&
+        sentEmails.length === 2,
+      "dispatch must send warning (<=20%) and exam ban (>20%) via email and app",
+    );
+
+    // Chống gửi trùng khi bấm lần 2
+    const secondDispatch = await router(
+      new Request("http://lms.test/api/classes/1/warnings/dispatch", {
+        method: "POST",
+        headers: { authorization: `Bearer ${lecturerToken}` },
+      }),
+    );
+    const secondBody = await secondDispatch.json() as {
+      data: { dispatched: unknown[]; skippedCount: number };
+    };
+    expect(
+      secondBody.data.dispatched.length === 0 &&
+        secondBody.data.skippedCount === 2,
+      "duplicate warnings must be skipped by default",
+    );
+
+    // Sinh viên xem thông báo trên mobile và đánh dấu đã đọc
+    const svLogin = await router(
+      new Request("http://lms.test/v0/user/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username: "sv005", password: "demo123" }),
+      }),
+    );
+    const svToken =
+      (await svLogin.json() as { data: { accessToken: string } }).data
+        .accessToken;
+    const svNotifRes = await router(
+      new Request("http://lms.test/v0/lms/notifications/me", {
+        headers: { authorization: `Bearer ${svToken}` },
+      }),
+    );
+    const svNotifs =
+      (await svNotifRes.json() as {
+        data: Array<{ id: number; type: string; readAt: string | null }>;
+      }).data;
+    expect(
+      svNotifs.length === 1 && svNotifs[0].type === "EXAM_BANNED" &&
+        svNotifs[0].readAt === null,
+      "banned student must receive EXAM_BANNED notification on mobile",
+    );
+
+    const readRes = await router(
+      new Request(
+        `http://lms.test/v0/lms/notifications/${svNotifs[0].id}/read`,
+        {
+          method: "PATCH",
+          headers: { authorization: `Bearer ${svToken}` },
+        },
+      ),
+    );
+    const readBody = await readRes.json() as {
+      data: { readAt: string | null };
+    };
+    expect(
+      readRes.status === 200 && Boolean(readBody.data.readAt),
+      "student must be able to mark notification as read",
+    );
+  } finally {
+    database.close();
+  }
+});
+
+Deno.test("classes follow 1-1 Tag ownership: lecturer only sees and accesses own classes", async () => {
+  const database = createDatabase(":memory:");
+  try {
+    const courses = new CourseService(database.repository);
+    const students = new StudentService(database.repository);
+    const gateway = new MockAttendanceGateway();
+    const integration = new AttendanceIntegration(students, courses, gateway);
+    const auth = new AuthService(database.repository);
+    const mobileAttendance = new MobileAttendanceIntegration(
+      "http://attendance.test/v1/integration",
+      "test-secret",
+    );
+    const summaries = new AttendanceSummaryService(courses, database.repository);
+    const adminDirectory = new AdminDirectoryService(database.repository);
+    const router = createLmsRouter(
+      courses,
+      integration,
+      auth,
+      mobileAttendance,
+      summaries,
+      adminDirectory,
+      students,
+    );
+
+    const loginAs = async (username: string) => {
+      const res = await router(
+        new Request("http://lms.test/api/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ username, password: "demo123" }),
+        }),
+      );
+      return (await res.json() as { token: string }).token;
+    };
+
+    const gv1Token = await loginAs("gv001");
+    const adminToken = await loginAs("admin");
+
+    const allClasses = courses.list();
+    const otherClass = allClasses.find((cls) => cls.lecturerCode !== "GV001");
+    expect(Boolean(otherClass), "seed must include a class owned by another lecturer");
+
+    const gv1ListRes = await router(
+      new Request("http://lms.test/api/classes", {
+        headers: { authorization: `Bearer ${gv1Token}` },
+      }),
+    );
+    const gv1Classes = await gv1ListRes.json() as Array<{
+      id: number;
+      lecturerCode: string;
+    }>;
+    expect(
+      gv1ListRes.status === 200 &&
+        gv1Classes.length > 0 &&
+        gv1Classes.length < allClasses.length &&
+        gv1Classes.every((cls) => cls.lecturerCode === "GV001"),
+      "lecturer must only list classes they manage (1-1 Tag ownership)",
+    );
+
+    const adminListRes = await router(
+      new Request("http://lms.test/api/classes", {
+        headers: { authorization: `Bearer ${adminToken}` },
+      }),
+    );
+    const adminClasses = await adminListRes.json() as unknown[];
+    expect(
+      adminListRes.status === 200 && adminClasses.length === allClasses.length,
+      "admin must still list all classes",
+    );
+
+    const forbiddenEndpoints = [
+      { method: "GET", path: `/api/classes/${otherClass!.id}` },
+      { method: "GET", path: `/api/classes/${otherClass!.id}/roster` },
+      { method: "GET", path: `/api/classes/${otherClass!.id}/timetable` },
+      { method: "GET", path: `/api/classes/${otherClass!.id}/attendance-summary` },
+      { method: "GET", path: `/api/classes/${otherClass!.id}/notifications` },
+      { method: "GET", path: `/api/classes/${otherClass!.id}/grades` },
+      { method: "POST", path: `/api/classes/${otherClass!.id}/sessions` },
+    ];
+    for (const ep of forbiddenEndpoints) {
+      const res = await router(
+        new Request(`http://lms.test${ep.path}`, {
+          method: ep.method,
+          headers: { authorization: `Bearer ${gv1Token}` },
+          body: ep.method === "POST" ? JSON.stringify({}) : undefined,
+        }),
+      );
+      expect(
+        res.status === 403,
+        `${ep.method} ${ep.path} must return 403 for non-owner lecturer (got ${res.status})`,
+      );
+    }
+  } finally {
+    database.close();
+  }
+});
+
+Deno.test("scheduling recurring attendance from timetable auto-creates pre-scheduled sessions in Attendance using building GPS", async () => {
+  const database = createDatabase(":memory:");
+  try {
+    const courses = new CourseService(database.repository);
+    const students = new StudentService(database.repository);
+    const gateway = new MockAttendanceGateway();
+    const integration = new AttendanceIntegration(students, courses, gateway);
+    const auth = new AuthService(database.repository);
+    const mobileAttendance = new MobileAttendanceIntegration(
+      "http://attendance.test/v1/integration",
+      "test-secret",
+    );
+    const summaries = new AttendanceSummaryService(courses, database.repository);
+    const adminDirectory = new AdminDirectoryService(database.repository);
+    const router = createLmsRouter(
+      courses,
+      integration,
+      auth,
+      mobileAttendance,
+      summaries,
+      adminDirectory,
+      students,
+    );
+
+    const loginAs = async (username: string) => {
+      const res = await router(
+        new Request("http://lms.test/api/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ username, password: "demo123" }),
+        }),
+      );
+      return (await res.json() as { token: string }).token;
+    };
+
+    const gv1Token = await loginAs("gv001");
+    const gv2Token = await loginAs("gv002");
+
+    const slot = courses.listTimetable().find((s) => s.lecturerCode === "GV001");
+    expect(Boolean(slot), "seed must have a GV001 timetable slot");
+    const gv1Class = courses.find(slot!.classId);
+    expect(Boolean(gv1Class), "GV001 class must exist");
+    const expectedBuilding = courses.building(slot!.buildingId!);
+    expect(Boolean(expectedBuilding), "timetable slot must resolve to a GPS building");
+
+    // Non-owner lecturer cannot schedule
+    const forbiddenRes = await router(
+      new Request(
+        `http://lms.test/api/classes/${gv1Class!.id}/timetable/${slot.id}/schedule-sessions`,
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${gv2Token}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            startDate: "2026-12-21",
+            weeks: 3,
+            openTime: "07:30",
+            closeTime: "08:00",
+          }),
+        },
+      ),
+    );
+    expect(forbiddenRes.status === 403, "non-owner lecturer must get 403");
+
+    // Owner schedules 3 consecutive weekly sessions
+    const scheduleRes = await router(
+      new Request(
+        `http://lms.test/api/classes/${gv1Class!.id}/timetable/${slot.id}/schedule-sessions`,
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${gv1Token}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            startDate: "2026-12-21",
+            weeks: 3,
+            openTime: "07:30",
+            closeTime: "08:00",
+            timezoneOffsetMinutes: -420,
+          }),
+        },
+      ),
+    );
+    const scheduleBody = await scheduleRes.json() as {
+      success: boolean;
+      data: {
+        created: Array<{
+          session: {
+            externalId: string;
+            latitude: number;
+            longitude: number;
+            openAt: string;
+            closeAt: string;
+          };
+          attendance: { externalId: string; status: string };
+        }>;
+        skippedCount: number;
+        building: { id: number; latitude: number; longitude: number };
+      };
+    };
+    expect(
+      scheduleRes.status === 201 &&
+        scheduleBody.success &&
+        scheduleBody.data.created.length === 3 &&
+        scheduleBody.data.skippedCount === 0,
+      "must create 3 weekly pre-scheduled sessions",
+    );
+    for (const item of scheduleBody.data.created) {
+      expect(
+        item.session.latitude === expectedBuilding!.latitude &&
+          item.session.longitude === expectedBuilding!.longitude,
+        "each scheduled session must inherit building GPS coordinates",
+      );
+      expect(
+        item.attendance.externalId === item.session.externalId,
+        "each scheduled session must be pushed to Attendance",
+      );
+    }
+
+    // Re-running same schedule skips duplicates
+    const dupRes = await router(
+      new Request(
+        `http://lms.test/api/classes/${gv1Class!.id}/timetable/${slot.id}/schedule-sessions`,
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${gv1Token}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            startDate: "2026-12-21",
+            weeks: 3,
+            openTime: "07:30",
+            closeTime: "08:00",
+            timezoneOffsetMinutes: -420,
+          }),
+        },
+      ),
+    );
+    const dupBody = await dupRes.json() as {
+      data: { created: unknown[]; skippedCount: number };
+    };
+    expect(
+      dupRes.status === 200 &&
+        dupBody.data.created.length === 0 &&
+        dupBody.data.skippedCount === 3,
+      "re-scheduling the same dates must skip already created sessions",
+    );
+
+    // Owner can list scheduled sessions for the class
+    const listRes = await router(
+      new Request(`http://lms.test/api/classes/${gv1Class!.id}/sessions`, {
+        headers: { authorization: `Bearer ${gv1Token}` },
+      }),
+    );
+    const listBody = await listRes.json() as {
+      success: boolean;
+      data: Array<{ externalId: string }>;
+    };
+    expect(
+      listRes.status === 200 && listBody.success && listBody.data.length >= 3,
+      "owner must be able to list scheduled sessions for class",
+    );
+  } finally {
+    database.close();
+  }
+});
+
+Deno.test("notifications push in real time via Long Polling and SSE, and SmtpEmailSender talks SMTP (MailHog)", async () => {
+  // 1. Test SmtpEmailSender với mock TCP SMTP server (giống MailHog)
+  const listener = Deno.listen({ hostname: "127.0.0.1", port: 0 });
+  const smtpPort = (listener.addr as Deno.NetAddr).port;
+  let receivedData = "";
+  const serverTask = (async () => {
+    const conn = await listener.accept();
+    const enc = new TextEncoder();
+    const dec = new TextDecoder();
+    const send = (line: string) => conn.write(enc.encode(`${line}\r\n`));
+    await send("220 mailhog.local ESMTP");
+    const buf = new Uint8Array(4096);
+    let inData = false;
+    while (true) {
+      const n = await conn.read(buf);
+      if (n === null) break;
+      const chunk = dec.decode(buf.subarray(0, n));
+      if (inData) {
+        receivedData += chunk;
+        if (receivedData.includes("\r\n.\r\n")) {
+          inData = false;
+          await send("250 Ok: queued");
+        }
+        continue;
+      }
+      if (chunk.startsWith("EHLO")) await send("250-mailhog.local\r\n250 PIPELINING");
+      else if (chunk.startsWith("MAIL FROM")) await send("250 Ok");
+      else if (chunk.startsWith("RCPT TO")) await send("250 Ok");
+      else if (chunk.startsWith("DATA")) {
+        inData = true;
+        await send("354 End data with <CR><LF>.<CR><LF>");
+      } else if (chunk.startsWith("QUIT")) {
+        await send("221 Bye");
+        break;
+      }
+    }
+    conn.close();
+    listener.close();
+  })();
+
+  const smtpSender = new SmtpEmailSender({
+    host: "127.0.0.1",
+    port: smtpPort,
+    from: "no-reply@dlu.edu.vn",
+  });
+  const delivery = await smtpSender.send({
+    to: "sv005@dlu.edu.vn",
+    subject: "[DLU LMS] Cảnh cáo chuyên cần",
+    text: "Bạn đã nghỉ quá số tiết an toàn.",
+  });
+  await serverTask;
+  expect(
+    delivery === "sent" && receivedData.includes("Subject: =?UTF-8?B?"),
+    "SmtpEmailSender must deliver UTF-8 email over SMTP",
+  );
+
+  // 2. Test Long Polling + SSE nhận thông báo tức thì khi giảng viên gửi cảnh cáo
+  const database = createDatabase(":memory:");
+  try {
+    const courses = new CourseService(database.repository);
+    const students = new StudentService(database.repository);
+    const summaries = new AttendanceSummaryService(courses, database.repository);
+    const notifications = new NotificationService(
+      database.repository,
+      summaries,
+      { send: () => Promise.resolve("sent") },
+    );
+    const router = createLmsRouter(
+      courses,
+      new AttendanceIntegration(students, courses, new MockAttendanceGateway()),
+      new AuthService(database.repository),
+      new MobileAttendanceIntegration(
+        "http://attendance.test/v1/integration",
+        "test-secret",
+      ),
+      summaries,
+      new AdminDirectoryService(database.repository),
+      students,
+      notifications,
+    );
+
+    const gvLogin = await router(
+      new Request("http://lms.test/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username: "gv001", password: "demo123" }),
+      }),
+    );
+    const gvToken = (await gvLogin.json() as { token: string }).token;
+
+    const svLogin = await router(
+      new Request("http://lms.test/v0/user/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username: "sv005", password: "demo123" }),
+      }),
+    );
+    const svToken =
+      (await svLogin.json() as { data: { accessToken: string } }).data
+        .accessToken;
+
+    // Mở Long Polling trước khi giảng viên bấm gửi cảnh cáo
+    const pollPromise = router(
+      new Request(
+        "http://lms.test/v0/lms/notifications/poll?afterId=0&timeout=5000",
+        { headers: { authorization: `Bearer ${svToken}` } },
+      ),
+    );
+
+    // Mở SSE stream song song
+    const sseAbort = new AbortController();
+    const sseRes = await router(
+      new Request("http://lms.test/v0/lms/notifications/stream", {
+        headers: { authorization: `Bearer ${svToken}` },
+        signal: sseAbort.signal,
+      }),
+    );
+    expect(
+      sseRes.status === 200 &&
+        (sseRes.headers.get("content-type") ?? "").includes("text/event-stream"),
+      "SSE endpoint must return text/event-stream",
+    );
+    const sseReader = sseRes.body!.getReader();
+    const dec = new TextDecoder();
+    const firstChunk = dec.decode((await sseReader.read()).value);
+    expect(
+      firstChunk.includes("event: connected"),
+      "SSE stream must emit connected event",
+    );
+
+    // Giảng viên bấm gửi cảnh cáo -> kích hoạt cả Long Polling & SSE
+    const dispatchRes = await router(
+      new Request("http://lms.test/api/classes/1/warnings/dispatch", {
+        method: "POST",
+        headers: { authorization: `Bearer ${gvToken}` },
+      }),
+    );
+    expect(dispatchRes.status === 200, "dispatch warnings must succeed");
+
+    const pollRes = await pollPromise;
+    const pollBody = await pollRes.json() as {
+      success: boolean;
+      data: { items: Array<{ studentCode: string; type: string }>; latestId: number };
+    };
+    expect(
+      pollRes.status === 200 &&
+        pollBody.success &&
+        pollBody.data.items.length === 1 &&
+        pollBody.data.items[0].studentCode === "SV005",
+      "Long polling must wake up immediately with the dispatched notification",
+    );
+
+    const sseEventChunk = dec.decode((await sseReader.read()).value);
+    expect(
+      sseEventChunk.includes("event: notification") &&
+        sseEventChunk.includes("SV005"),
+      "SSE stream must push the dispatched notification in real time",
+    );
+
+    sseAbort.abort();
+    await sseReader.cancel();
   } finally {
     database.close();
   }

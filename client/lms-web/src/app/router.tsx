@@ -15,7 +15,12 @@ import { useAuth } from './auth-provider';
 
 export function AppRouter() {
   const { user, loading } = useAuth();
-  if (loading) return <div className="fullscreen-state"><AsyncState kind="loading" message="Đang khôi phục phiên đăng nhập…" /></div>;
+  if (loading)
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-gray-50 p-6 dark:bg-gray-900">
+        <AsyncState kind="loading" message="Đang khôi phục phiên đăng nhập…" />
+      </div>
+    );
   return (
     <Routes>
       <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage />} />

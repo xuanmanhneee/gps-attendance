@@ -1,25 +1,27 @@
 export const colors = {
-  primary: '#7BAE7F',
-  primaryDark: '#5F9465',
-  primaryLight: '#EAF4EA',
+  primary: '#006837',
+  primaryDark: '#004D29',
+  primaryLight: '#E6F4EC',
+  accent: '#F59E0B',
+  accentLight: '#FEF3C7',
 
-  background: '#F6F9F5',
+  background: '#F3F7F4',
   surface: '#FFFFFF',
 
-  text: '#26332A',
-  textSecondary: '#6F7D72',
-  textMuted: '#9AA59D',
+  text: '#111D17',
+  textSecondary: '#54645B',
+  textMuted: '#8B9A91',
 
-  border: '#E3EAE3',
+  border: '#E0E9E3',
 
-  success: '#4F8A58',
-  successLight: '#E5F2E7',
+  success: '#15803D',
+  successLight: '#DCFCE7',
 
-  warning: '#B38A3A',
-  warningLight: '#F8F0D9',
+  warning: '#B45309',
+  warningLight: '#FEF3C7',
 
-  danger: '#C65D5D',
-  dangerLight: '#F8E5E5',
+  danger: '#DC2626',
+  dangerLight: '#FEE2E2',
 
-  disabled: '#B8C2BA',
+  disabled: '#C4D0C8',
 } as const;

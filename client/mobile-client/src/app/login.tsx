@@ -1,9 +1,10 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { isRetryableApiError } from '@gps-attendance/shared';
 import {
-  Alert,
+  Image,
   Keyboard,
   KeyboardAvoidingView,
   LayoutAnimation,
@@ -15,12 +16,17 @@ import {
   UIManager,
   View,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 
 import { useAuth } from '../context/auth-context';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { CampusFooter } from '../components/campus-footer';
+import { appAlert } from '../utils/app-alert';
 import { colors } from '../../theme';
+
+const DLU_LOGO = require('../../assets/images/logo-dlu.png');
+const REMEMBERED_USERNAME_KEY = 'dlu_attendance_remembered_username';
 
 // LayoutAnimation cần bật thủ công trên Android (old architecture)
 if (
@@ -61,17 +67,36 @@ export default function LoginScreen() {
     };
   }, []);
 
+  useEffect(() => {
+    void AsyncStorage.getItem(REMEMBERED_USERNAME_KEY)
+      .then((saved) => {
+        if (saved) {
+          setUsername(saved);
+          setRememberMe(true);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const handleLogin = async () => {
     if (!username.trim() || !password) {
-      Alert.alert('Thiếu thông tin', 'Vui lòng nhập tên đăng nhập và mật khẩu.');
+      appAlert('Thiếu thông tin', 'Vui lòng nhập tên đăng nhập và mật khẩu.');
       return;
     }
 
     try {
-      await login(username.trim(), password);
+      const normalized = username.trim();
+      await login(normalized, password);
+      if (rememberMe) {
+        await AsyncStorage.setItem(REMEMBERED_USERNAME_KEY, normalized).catch(
+          () => {},
+        );
+      } else {
+        await AsyncStorage.removeItem(REMEMBERED_USERNAME_KEY).catch(() => {});
+      }
       router.replace('/home');
     } catch (error) {
-      Alert.alert(
+      appAlert(
         'Đăng nhập thất bại',
         isRetryableApiError(error)
           ? error.message
@@ -103,13 +128,22 @@ export default function LoginScreen() {
             <View
               style={[styles.header, isKeyboardVisible && styles.headerCompact]}
             >
-              <View style={isKeyboardVisible ? styles.logoCompact : styles.logo}>
-                <MaterialCommunityIcons
-                  name="map-marker-check"
-                  size={isKeyboardVisible ? 28 : 42}
-                  color={colors.primaryDark}
+              <LinearGradient
+                colors={[colors.primary, colors.primaryDark]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={isKeyboardVisible ? styles.logoCompact : styles.logo}
+              >
+                <Image
+                  source={DLU_LOGO}
+                  style={
+                    isKeyboardVisible
+                      ? styles.logoImageCompact
+                      : styles.logoImage
+                  }
+                  resizeMode="contain"
                 />
-              </View>
+              </LinearGradient>
 
               <Text
                 style={[
@@ -117,13 +151,13 @@ export default function LoginScreen() {
                   isKeyboardVisible && styles.brandNameCompact,
                 ]}
               >
-                GPS ATTENDANCE
+                Dlu Attendance
               </Text>
 
               {!isKeyboardVisible && (
                 <>
                   <Text style={styles.subtitle}>
-                    HỆ THỐNG ĐIỂM DANH THÔNG MINH
+                    TRƯỜNG ĐẠI HỌC ĐÀ LẠT · ĐIỂM DANH GPS
                   </Text>
 
                   <View style={styles.headerRule} />
@@ -293,31 +327,46 @@ const styles = StyleSheet.create({
   },
 
   logo: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    marginBottom: 12,
+    width: 84,
+    height: 84,
+    borderRadius: 24,
+    marginBottom: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#EBF5EE',
+    padding: 12,
+    shadowColor: '#004D29',
+    shadowOpacity: 0.25,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 6,
   },
 
   logoCompact: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    marginBottom: 6,
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    marginBottom: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#EBF5EE',
+    padding: 6,
+  },
+
+  logoImage: {
+    width: 58,
+    height: 58,
+  },
+
+  logoImageCompact: {
+    width: 34,
+    height: 34,
   },
 
   brandName: {
     color: colors.primaryDark,
-    fontSize: 19,
+    fontSize: 24,
     fontWeight: '800',
     textAlign: 'center',
-    letterSpacing: 0.3,
+    letterSpacing: -0.3,
   },
 
   brandNameCompact: {

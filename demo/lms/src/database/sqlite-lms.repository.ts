@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import type {
   CreateLmsClassInput,
+  CreateLmsNotificationInput,
   CreateLmsSessionInput,
   ILmsRepository,
   LmsAcademicTerm,
@@ -11,6 +12,8 @@ import type {
   LmsClass,
   LmsClassGrade,
   LmsCourse,
+  LmsNotification,
+  LmsNotificationType,
   LmsRoom,
   LmsSession,
   LmsTimetableSlot,
@@ -92,6 +95,7 @@ export class SqliteLmsRepository implements ILmsRepository {
         code TEXT UNIQUE NOT NULL,
         name TEXT NOT NULL,
         credits INTEGER NOT NULL DEFAULT 3,
+        total_periods INTEGER NOT NULL DEFAULT 45,
         unit_code TEXT,
         active INTEGER NOT NULL DEFAULT 1
       );
@@ -117,7 +121,23 @@ export class SqliteLmsRepository implements ILmsRepository {
         scheduled_date TEXT,
         start_minute INTEGER NOT NULL,
         end_minute INTEGER NOT NULL,
+        periods INTEGER NOT NULL DEFAULT 3,
         room_id INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS lms_notifications (
+        id INTEGER PRIMARY KEY,
+        student_code TEXT NOT NULL,
+        class_id INTEGER NOT NULL,
+        type TEXT NOT NULL,
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        absent_periods INTEGER NOT NULL,
+        total_periods INTEGER NOT NULL,
+        absent_rate REAL NOT NULL,
+        email_to TEXT,
+        email_status TEXT NOT NULL,
+        read_at TEXT,
+        created_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS class_grades (
         class_id INTEGER NOT NULL,
@@ -141,6 +161,7 @@ export class SqliteLmsRepository implements ILmsRepository {
         radius REAL NOT NULL,
         open_at TEXT NOT NULL,
         close_at TEXT NOT NULL,
+        periods INTEGER NOT NULL DEFAULT 3,
         created_at TEXT NOT NULL
       );
     `);
@@ -172,6 +193,9 @@ export class SqliteLmsRepository implements ILmsRepository {
     this.ensureColumn("classes", "term_id", "INTEGER");
     this.ensureColumn("classes", "room_id", "INTEGER");
     this.ensureColumn("classes", "capacity", "INTEGER DEFAULT 60");
+    this.ensureColumn("courses", "total_periods", "INTEGER NOT NULL DEFAULT 45");
+    this.ensureColumn("timetable_slots", "periods", "INTEGER NOT NULL DEFAULT 3");
+    this.ensureColumn("lms_sessions", "periods", "INTEGER NOT NULL DEFAULT 3");
 
     this.allowGeneralSessions();
   }
@@ -222,19 +246,19 @@ export class SqliteLmsRepository implements ILmsRepository {
         (1, '2026-2027-HK1', 'Học kỳ 1 năm học 2026-2027', '2026-2027', 1, '2026-09-01', '2027-01-15'),
         (2, '2026-2027-HK2', 'Học kỳ 2 năm học 2026-2027', '2026-2027', 2, '2027-02-01', '2027-06-15');
 
-      INSERT OR IGNORE INTO courses (id, code, name, credits, unit_code, active) VALUES
-        (1, 'INT101', 'Nhập môn lập trình', 3, 'CNTT', 1),
-        (2, 'WEB201', 'Phát triển ứng dụng Web', 3, 'CNTT', 1),
-        (3, 'DBS202', 'Cơ sở dữ liệu', 3, 'CNTT', 1),
-        (4, 'MOB301', 'Phát triển ứng dụng di động', 3, 'CNTT', 1),
-        (5, 'SWE302', 'Công nghệ phần mềm', 3, 'CNTT', 1),
-        (6, 'NET203', 'Mạng máy tính', 3, 'CNTT', 1),
-        (7, 'SEC303', 'An toàn thông tin', 3, 'CNTT', 1),
-        (8, 'AI401', 'Nhập môn trí tuệ nhân tạo', 3, 'CNTT', 1),
-        (9, 'MKT201', 'Marketing căn bản', 3, 'QTKD', 1),
-        (10, 'BUS101', 'Quản trị học', 2, 'QTKD', 1),
-        (11, 'ENG101', 'Tiếng Anh học thuật', 2, 'NN', 1),
-        (12, 'ENG201', 'Kỹ năng giao tiếp', 2, 'NN', 1);
+      INSERT OR IGNORE INTO courses (id, code, name, credits, total_periods, unit_code, active) VALUES
+        (1, 'INT101', 'Nhập môn lập trình', 3, 45, 'CNTT', 1),
+        (2, 'WEB201', 'Phát triển ứng dụng Web', 3, 45, 'CNTT', 1),
+        (3, 'DBS202', 'Cơ sở dữ liệu', 3, 45, 'CNTT', 1),
+        (4, 'MOB301', 'Phát triển ứng dụng di động', 3, 45, 'CNTT', 1),
+        (5, 'SWE302', 'Công nghệ phần mềm', 3, 45, 'CNTT', 1),
+        (6, 'NET203', 'Mạng máy tính', 3, 45, 'CNTT', 1),
+        (7, 'SEC303', 'An toàn thông tin', 3, 45, 'CNTT', 1),
+        (8, 'AI401', 'Nhập môn trí tuệ nhân tạo', 3, 45, 'CNTT', 1),
+        (9, 'MKT201', 'Marketing căn bản', 3, 45, 'QTKD', 1),
+        (10, 'BUS101', 'Quản trị học', 2, 30, 'QTKD', 1),
+        (11, 'ENG101', 'Tiếng Anh học thuật', 2, 30, 'NN', 1),
+        (12, 'ENG201', 'Kỹ năng giao tiếp', 2, 30, 'NN', 1);
 
       INSERT OR IGNORE INTO users (code, fullname, role, unit_code, email, cohort, study_mode) VALUES
         ('ADMIN', 'Quản trị LMS', 'admin', 'DLU', 'admin@dlu.edu.vn', NULL, NULL),
@@ -323,13 +347,13 @@ export class SqliteLmsRepository implements ILmsRepository {
         (11, 'SV017'), (11, 'SV018'), (11, 'SV019'), (11, 'SV020'),
         (12, 'SV017'), (12, 'SV018'), (12, 'SV019'), (12, 'SV020');
 
-      INSERT OR IGNORE INTO timetable_slots (id, class_id, day_of_week, scheduled_date, start_minute, end_minute, room_id) VALUES
-        (1, 1, 1, NULL, 450, 600, 1),
-        (2, 2, 2, NULL, 450, 600, 3),
-        (3, 3, 3, NULL, 780, 930, 2),
-        (4, 4, 4, NULL, 450, 600, 3),
-        (5, 9, 2, NULL, 780, 930, 4),
-        (6, 11, 5, NULL, 450, 600, 2);
+      INSERT OR IGNORE INTO timetable_slots (id, class_id, day_of_week, scheduled_date, start_minute, end_minute, periods, room_id) VALUES
+        (1, 1, 1, NULL, 450, 600, 3, 1),
+        (2, 2, 2, NULL, 450, 600, 3, 3),
+        (3, 3, 3, NULL, 780, 930, 3, 2),
+        (4, 4, 4, NULL, 450, 600, 3, 3),
+        (5, 9, 2, NULL, 780, 930, 3, 4),
+        (6, 11, 5, NULL, 450, 600, 2, 2);
     `);
   }
 
@@ -610,13 +634,13 @@ export class SqliteLmsRepository implements ILmsRepository {
 
   listCourses(includeInactive = false): LmsCourse[] {
     return this.db.prepare(
-      "SELECT id, code, name, credits, unit_code AS unitCode, active FROM courses WHERE active = 1 OR ? ORDER BY code",
+      "SELECT id, code, name, credits, total_periods AS totalPeriods, unit_code AS unitCode, active FROM courses WHERE active = 1 OR ? ORDER BY code",
     ).all(Number(includeInactive)) as unknown as LmsCourse[];
   }
 
   findCourseByCode(code: string): LmsCourse | null {
     return (this.db.prepare(
-      "SELECT id, code, name, credits, unit_code AS unitCode, active FROM courses WHERE code = ?",
+      "SELECT id, code, name, credits, total_periods AS totalPeriods, unit_code AS unitCode, active FROM courses WHERE code = ?",
     ).get(code) as unknown as LmsCourse | undefined) ?? null;
   }
 
@@ -625,17 +649,18 @@ export class SqliteLmsRepository implements ILmsRepository {
       input.code,
       input.name,
       input.credits,
+      input.totalPeriods,
       input.unitCode,
       input.active,
     ];
     if (id === undefined) {
       const result = this.db.prepare(
-        "INSERT INTO courses (code, name, credits, unit_code, active) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO courses (code, name, credits, total_periods, unit_code, active) VALUES (?, ?, ?, ?, ?, ?)",
       ).run(...values);
       return { id: Number(result.lastInsertRowid), ...input };
     }
     this.db.prepare(
-      "UPDATE courses SET code=?, name=?, credits=?, unit_code=?, active=? WHERE id=?",
+      "UPDATE courses SET code=?, name=?, credits=?, total_periods=?, unit_code=?, active=? WHERE id=?",
     ).run(...values, id);
     return { id, ...input };
   }
@@ -796,7 +821,7 @@ export class SqliteLmsRepository implements ILmsRepository {
       return this.db.prepare(
         `SELECT id, class_id AS classId, day_of_week AS dayOfWeek,
                 scheduled_date AS scheduledDate, start_minute AS startMinute,
-                end_minute AS endMinute, room_id AS roomId
+                end_minute AS endMinute, periods, room_id AS roomId
          FROM timetable_slots
          WHERE class_id = ?
          ORDER BY COALESCE(scheduled_date, ''), day_of_week, start_minute`,
@@ -805,7 +830,7 @@ export class SqliteLmsRepository implements ILmsRepository {
     return this.db.prepare(
       `SELECT id, class_id AS classId, day_of_week AS dayOfWeek,
               scheduled_date AS scheduledDate, start_minute AS startMinute,
-              end_minute AS endMinute, room_id AS roomId
+              end_minute AS endMinute, periods, room_id AS roomId
        FROM timetable_slots
        ORDER BY day_of_week, COALESCE(scheduled_date, ''), start_minute`,
     ).all() as unknown as LmsTimetableSlot[];
@@ -815,21 +840,22 @@ export class SqliteLmsRepository implements ILmsRepository {
     return (this.db.prepare(
       `SELECT id, class_id AS classId, day_of_week AS dayOfWeek,
               scheduled_date AS scheduledDate, start_minute AS startMinute,
-              end_minute AS endMinute, room_id AS roomId
+              end_minute AS endMinute, periods, room_id AS roomId
        FROM timetable_slots WHERE id = ?`,
     ).get(id) as unknown as LmsTimetableSlot | undefined) ?? null;
   }
 
   createTimetableSlot(input: SaveLmsTimetableSlotInput): LmsTimetableSlot {
     const result = this.db.prepare(
-      `INSERT INTO timetable_slots (class_id, day_of_week, scheduled_date, start_minute, end_minute, room_id)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO timetable_slots (class_id, day_of_week, scheduled_date, start_minute, end_minute, periods, room_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       input.classId,
       input.dayOfWeek,
       input.scheduledDate,
       input.startMinute,
       input.endMinute,
+      input.periods,
       input.roomId,
     );
     return { id: Number(result.lastInsertRowid), ...input };
@@ -849,17 +875,19 @@ export class SqliteLmsRepository implements ILmsRepository {
         : existing.scheduledDate,
       startMinute: input.startMinute ?? existing.startMinute,
       endMinute: input.endMinute ?? existing.endMinute,
+      periods: input.periods ?? existing.periods,
       roomId: input.roomId !== undefined ? input.roomId : existing.roomId,
     };
     this.db.prepare(
       `UPDATE timetable_slots
-       SET day_of_week=?, scheduled_date=?, start_minute=?, end_minute=?, room_id=?
+       SET day_of_week=?, scheduled_date=?, start_minute=?, end_minute=?, periods=?, room_id=?
        WHERE id=?`,
     ).run(
       next.dayOfWeek,
       next.scheduledDate,
       next.startMinute,
       next.endMinute,
+      next.periods,
       next.roomId,
       id,
     );
@@ -913,12 +941,82 @@ export class SqliteLmsRepository implements ILmsRepository {
     return grade;
   }
 
+  // --- Notifications ---
+  private readonly notificationColumns =
+    "id, student_code AS studentCode, class_id AS classId, type, title, message, absent_periods AS absentPeriods, total_periods AS totalPeriods, absent_rate AS absentRate, email_to AS emailTo, email_status AS emailStatus, read_at AS readAt, created_at AS createdAt";
+
+  listNotificationsByClass(classId: number): LmsNotification[] {
+    return this.db.prepare(
+      `SELECT ${this.notificationColumns} FROM lms_notifications WHERE class_id = ? ORDER BY id DESC`,
+    ).all(classId) as unknown as LmsNotification[];
+  }
+
+  listNotificationsByStudent(studentCode: string): LmsNotification[] {
+    return this.db.prepare(
+      `SELECT ${this.notificationColumns} FROM lms_notifications WHERE student_code = ? ORDER BY id DESC`,
+    ).all(studentCode) as unknown as LmsNotification[];
+  }
+
+  findNotificationByStudentClassType(
+    studentCode: string,
+    classId: number,
+    type: LmsNotificationType,
+  ): LmsNotification | null {
+    return (this.db.prepare(
+      `SELECT ${this.notificationColumns} FROM lms_notifications WHERE student_code = ? AND class_id = ? AND type = ? ORDER BY id DESC LIMIT 1`,
+    ).get(studentCode, classId, type) as unknown as LmsNotification | undefined) ??
+      null;
+  }
+
+  createNotification(input: CreateLmsNotificationInput): LmsNotification {
+    const createdAt = new Date().toISOString();
+    const result = this.db.prepare(
+      `INSERT INTO lms_notifications (
+        student_code, class_id, type, title, message, absent_periods,
+        total_periods, absent_rate, email_to, email_status, read_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+    ).run(
+      input.studentCode,
+      input.classId,
+      input.type,
+      input.title,
+      input.message,
+      input.absentPeriods,
+      input.totalPeriods,
+      input.absentRate,
+      input.emailTo,
+      input.emailStatus,
+      createdAt,
+    );
+    return {
+      id: Number(result.lastInsertRowid),
+      ...input,
+      readAt: null,
+      createdAt,
+    };
+  }
+
+  markNotificationRead(
+    id: number,
+    studentCode: string,
+  ): LmsNotification | null {
+    const now = new Date().toISOString();
+    const result = this.db.prepare(
+      "UPDATE lms_notifications SET read_at = COALESCE(read_at, ?) WHERE id = ? AND student_code = ?",
+    ).run(now, id, studentCode);
+    if (Number(result.changes) === 0) return null;
+    return (this.db.prepare(
+      `SELECT ${this.notificationColumns} FROM lms_notifications WHERE id = ?`,
+    ).get(id) as unknown as LmsNotification | undefined) ?? null;
+  }
+
   // --- Sessions ---
   createSession(input: CreateLmsSessionInput): LmsSession {
     const externalId = `LMS-${crypto.randomUUID()}`;
     const createdAt = new Date().toISOString();
+    const periods = input.periods ?? 3;
     const result = this.db.prepare(
-      "INSERT INTO lms_sessions (external_id, class_id, title, latitude, longitude, radius, open_at, close_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO lms_sessions (external_id, class_id, title, latitude, longitude, radius, open_at, close_at, periods, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).run(
       externalId,
       input.classId,
@@ -928,6 +1026,7 @@ export class SqliteLmsRepository implements ILmsRepository {
       input.radius,
       input.openAt,
       input.closeAt,
+      periods,
       createdAt,
     );
     return {
@@ -935,7 +1034,19 @@ export class SqliteLmsRepository implements ILmsRepository {
       externalId,
       createdAt,
       ...input,
+      periods,
     };
+  }
+
+  listSessionsByClass(classId: number): LmsSession[] {
+    return this.db.prepare(
+      `SELECT id, external_id AS externalId, class_id AS classId, title,
+              latitude, longitude, radius, open_at AS openAt,
+              close_at AS closeAt, periods, created_at AS createdAt
+       FROM lms_sessions
+       WHERE class_id = ?
+       ORDER BY id DESC`,
+    ).all(classId) as unknown as LmsSession[];
   }
 
   close(): void {

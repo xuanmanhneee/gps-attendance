@@ -13,9 +13,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors } from '../../../theme';
 import { lmsMobileApi, type MobileLmsProfile } from '../../api/lms.api';
+
+const DLU_GREEN = '#006837';
 
 interface EditableProfile {
   fullname: string;
@@ -89,6 +92,7 @@ function toForm(profile: MobileLmsProfile): EditableProfile {
 }
 
 export default function ProfileDetailsScreen() {
+  const insets = useSafeAreaInsets();
   const [profile, setProfile] = useState<MobileLmsProfile | null>(null);
   const [form, setForm] = useState<EditableProfile>(EMPTY_FORM);
   const [loading, setLoading] = useState(true);
@@ -117,7 +121,10 @@ export default function ProfileDetailsScreen() {
   const handleSave = async () => {
     const parsedDob = parseDateInput(form.dateOfBirth);
     if (parsedDob === undefined) {
-      Alert.alert('Ngày sinh không hợp lệ', 'Vui lòng nhập theo định dạng dd/mm/yyyy.');
+      Alert.alert(
+        'Ngày sinh không hợp lệ',
+        'Vui lòng nhập theo định dạng dd/mm/yyyy.',
+      );
       return;
     }
     if (!form.fullname.trim()) {
@@ -157,7 +164,7 @@ export default function ProfileDetailsScreen() {
   if (loading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator color={colors.primary} />
+        <ActivityIndicator color={DLU_GREEN} />
       </View>
     );
   }
@@ -167,19 +174,26 @@ export default function ProfileDetailsScreen() {
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <View style={styles.topBar}>
+      <View style={[styles.topBar, { paddingTop: Math.max(insets.top, 14) + 8 }]}>
         <Pressable onPress={() => router.back()} style={styles.backBtn}>
           <Ionicons name="arrow-back" size={22} color={colors.text} />
         </Pressable>
-        <Text style={styles.title}>Thông tin cá nhân</Text>
+        <View>
+          <Text style={styles.eyebrow}>DLU LMS</Text>
+          <Text style={styles.title}>Thông tin cá nhân</Text>
+        </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
-        <View style={styles.card}>
-          <Text style={styles.readonlyMeta}>
-            MSSV: {profile?.code ?? '—'} · Đơn vị: {profile?.unitCode ?? '—'}
+        <View style={styles.identityBanner}>
+          <Text style={styles.identityCode}>{profile?.code ?? '—'}</Text>
+          <Text style={styles.identityUnit}>
+            Đơn vị: {profile?.unitCode ?? '—'}
           </Text>
+        </View>
 
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>Thông tin cơ bản</Text>
           <Field
             label="Họ và tên"
             value={form.fullname}
@@ -215,6 +229,10 @@ export default function ProfileDetailsScreen() {
             value={form.address}
             onChangeText={(v) => setField('address', v)}
           />
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>Thông tin đào tạo</Text>
           <Field
             label="Ngành học"
             value={form.programName}
@@ -278,21 +296,41 @@ function Field({
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.background,
+  },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     paddingHorizontal: 16,
-    paddingTop: 20,
     paddingBottom: 12,
     backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
   backBtn: { padding: 6 },
+  eyebrow: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1,
+    color: DLU_GREEN,
+  },
   title: { fontSize: 20, fontWeight: '700', color: colors.text },
-  content: { padding: 16, gap: 16, paddingBottom: 32 },
+  content: { padding: 16, gap: 14, paddingBottom: 36 },
+  identityBanner: {
+    backgroundColor: '#153B2A',
+    borderRadius: 14,
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  identityCode: { fontSize: 16, fontWeight: '700', color: '#FFFFFF' },
+  identityUnit: { fontSize: 13, color: '#BCD2C3' },
   card: {
     backgroundColor: colors.surface,
     borderRadius: 16,
@@ -301,7 +339,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     gap: 12,
   },
-  readonlyMeta: { fontSize: 13, fontWeight: '600', color: colors.primaryDark },
+  sectionTitle: { fontSize: 14, fontWeight: '700', color: DLU_GREEN },
   field: { gap: 4 },
   label: { fontSize: 12, fontWeight: '600', color: colors.textSecondary },
   input: {
@@ -315,7 +353,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   saveBtn: {
-    backgroundColor: colors.primary,
+    backgroundColor: DLU_GREEN,
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: 'center',

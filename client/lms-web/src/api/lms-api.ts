@@ -9,10 +9,13 @@ import type {
   Campus,
   Course,
   CourseDetail,
+  LmsNotification,
+  LmsScheduledSession,
   LmsUnit,
   LmsUser,
   Room,
   RosterImportReport,
+  ScheduleTimetableSessionsResult,
   SubjectCourse,
   TimetableSlot,
 } from '../types';
@@ -23,6 +26,7 @@ export type CreateSessionInput = {
   radius: number;
   openAt: string;
   closeAt: string;
+  periods?: number;
 };
 
 export type CreateGeneralSessionInput = CreateSessionInput & {
@@ -55,7 +59,19 @@ export type CreateTimetableSlotInput = {
   scheduledDate?: string | null;
   startMinute: number;
   endMinute: number;
+  periods?: number;
   roomId?: number | null;
+};
+
+export type ScheduleTimetableSessionsInput = {
+  startDate: string;
+  weeks: number;
+  openTime: string;
+  closeTime: string;
+  radius?: number;
+  buildingId?: number | null;
+  titlePrefix?: string;
+  timezoneOffsetMinutes?: number;
 };
 
 export type GradeEntryInput = {
@@ -179,14 +195,39 @@ export const lmsApi = {
     request<{ deleted: boolean }>(`/api/classes/${classId}/timetable/${slotId}`, {
       method: 'DELETE',
     }),
+  scheduleTimetableSessions: (
+    classId: number,
+    slotId: number,
+    input: ScheduleTimetableSessionsInput,
+  ) =>
+    request<ScheduleTimetableSessionsResult>(
+      `/api/classes/${classId}/timetable/${slotId}/schedule-sessions`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+    ),
+  classSessions: (classId: number) =>
+    request<LmsScheduledSession[]>(`/api/classes/${classId}/sessions`),
 
-  // Attendance summary & Grades (Điểm chuyên cần, điểm tổng kết)
+  // Attendance summary, Grades & Warnings (Email + App)
   attendanceSummary: (id: number) =>
     request<AttendanceSummary>(`/api/classes/${id}/attendance-summary`),
   saveGrades: (id: number, grades: GradeEntryInput[]) =>
     request<AttendanceSummary>(`/api/classes/${id}/grades`, {
       method: 'PUT',
       body: JSON.stringify({ grades }),
+    }),
+  classNotifications: (id: number) =>
+    request<LmsNotification[]>(`/api/classes/${id}/notifications`),
+  dispatchWarnings: (id: number, forceResend = false) =>
+    request<{
+      dispatched: LmsNotification[];
+      skippedCount: number;
+      notifications: LmsNotification[];
+    }>(`/api/classes/${id}/warnings/dispatch`, {
+      method: 'POST',
+      body: JSON.stringify({ forceResend }),
     }),
 
   // Attendance sessions & integration

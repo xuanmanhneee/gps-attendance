@@ -1,6 +1,7 @@
 import type { StudentService } from "../students/student.service.ts";
 import {
   type CourseService,
+  type ScheduleTimetableSessionsPayload,
   TimetableError,
   type TimetableSlotPayload,
 } from "../courses/course.service.ts";
@@ -24,6 +25,7 @@ import type {
   UpdateLmsClassInput,
   UpdateLmsUserInput,
 } from "../database/lms.repository.ts";
+import type { NotificationService } from "../notifications/notification.service.ts";
 
 const LmsSessionErrorCode = {
   FORBIDDEN: "LMS_SESSION_FORBIDDEN",
@@ -36,6 +38,7 @@ interface SessionRequestInput {
   radius: number;
   openAt: string;
   closeAt: string;
+  periods: number;
 }
 
 class LmsSessionRequestError extends Error {}
@@ -54,17 +57,19 @@ function parseSessionInput(
   const radius = Number(input?.radius);
   const openAt = typeof input?.openAt === "string" ? input.openAt : "";
   const closeAt = typeof input?.closeAt === "string" ? input.closeAt : "";
+  const periods = input?.periods === undefined ? 3 : Number(input.periods);
   if (
     !title || title.length > 255 || !Number.isInteger(buildingId) ||
     buildingId <= 0 ||
     !Number.isFinite(radius) || radius < 1 || radius > 1000 ||
+    !Number.isInteger(periods) || periods < 1 || periods > 10 ||
     !Number.isFinite(Date.parse(openAt)) ||
     !Number.isFinite(Date.parse(closeAt)) ||
     Date.parse(openAt) >= Date.parse(closeAt)
   ) {
     throw new LmsSessionRequestError("Thông tin phiên điểm danh không hợp lệ");
   }
-  return { title, buildingId, radius, openAt, closeAt };
+  return { title, buildingId, radius, openAt, closeAt, periods };
 }
 
 function parseCodes(value: unknown, field: string): string[] {
@@ -82,6 +87,7 @@ export function createLmsRouter(
   attendanceSummaries: AttendanceSummaryService,
   adminDirectory: AdminDirectoryService,
   students: StudentService,
+  notifications?: NotificationService,
 ) {
   const json = (data: unknown, status = 200) =>
     Response.json(data, {
@@ -136,10 +142,17 @@ export function createLmsRouter(
       }
 
       const mobileUser = auth.authenticateStudent(request);
+      const mobileNotificationReadPath = url.pathname.match(
+        /^\/v0\/lms\/notifications\/(\d+)\/read$/,
+      );
       if (
         url.pathname === "/v0/timetable/me" ||
         url.pathname === "/v0/lms/grades/me" ||
-        url.pathname === "/v0/lms/profile/me"
+        url.pathname === "/v0/lms/profile/me" ||
+        url.pathname === "/v0/lms/notifications/me" ||
+        url.pathname === "/v0/lms/notifications/poll" ||
+        url.pathname === "/v0/lms/notifications/stream" ||
+        Boolean(mobileNotificationReadPath)
       ) {
         if (!mobileUser) {
           return json({
@@ -147,6 +160,126 @@ export function createLmsRouter(
             code: "LMS_UNAUTHORIZED",
             message: "Bạn cần đăng nhập",
           }, 401);
+        }
+        if (
+          request.method === "GET" &&
+          url.pathname === "/v0/lms/notifications/me"
+        ) {
+          return json({
+            success: true,
+            data: notifications?.listByStudent(mobileUser.code) ?? [],
+          });
+        }
+        // Long Polling cho React Native / Expo: trả ngay nếu có thông báo mới, hoặc giữ kết nối tối đa 25s
+        if (
+          request.method === "GET" &&
+          url.pathname === "/v0/lms/notifications/poll"
+        ) {
+          const afterId = Math.max(
+            0,
+            Number(url.searchParams.get("afterId") ?? 0) || 0,
+          );
+          const requestedTimeout = Number(
+            url.searchParams.get("timeout") ?? 25_000,
+          );
+          const timeoutMs = Math.min(
+            30_000,
+            Math.max(500, Number.isFinite(requestedTimeout) ? requestedTimeout : 25_000),
+          );
+          const existing = notifications?.listByStudentAfter(
+            mobileUser.code,
+            afterId,
+          ) ?? [];
+          if (existing.length > 0) {
+            const latestId = Math.max(afterId, ...existing.map((i) => i.id));
+            return json({
+              success: true,
+              data: { items: existing, latestId },
+            });
+          }
+          const incoming = notifications
+            ? await notifications.hub.waitForNew(
+              mobileUser.code,
+              timeoutMs,
+              request.signal,
+            )
+            : [];
+          const fresh = incoming.filter((item) => item.id > afterId);
+          const latestId = fresh.length > 0
+            ? Math.max(afterId, ...fresh.map((i) => i.id))
+            : afterId;
+          return json({
+            success: true,
+            data: { items: fresh, latestId },
+          });
+        }
+        // SSE stream cho client hỗ trợ Server-Sent Events
+        if (
+          request.method === "GET" &&
+          url.pathname === "/v0/lms/notifications/stream"
+        ) {
+          const encoder = new TextEncoder();
+          let cleanup = () => {};
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              const sendEvent = (event: string, data: unknown) => {
+                controller.enqueue(
+                  encoder.encode(
+                    `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
+                  ),
+                );
+              };
+              sendEvent("connected", {
+                studentCode: mobileUser.code,
+                at: new Date().toISOString(),
+              });
+              const unsub = notifications?.hub.subscribe(
+                mobileUser.code,
+                (item) => sendEvent("notification", item),
+              ) ?? (() => {});
+              const heartbeat = setInterval(() => {
+                try {
+                  controller.enqueue(encoder.encode(": keepalive\n\n"));
+                } catch {
+                  // stream closed
+                }
+              }, 20_000);
+              cleanup = () => {
+                clearInterval(heartbeat);
+                unsub();
+              };
+              request.signal.addEventListener("abort", () => {
+                cleanup();
+                try {
+                  controller.close();
+                } catch {
+                  // already closed
+                }
+              }, { once: true });
+            },
+            cancel() {
+              cleanup();
+            },
+          });
+          return new Response(stream, {
+            headers: {
+              "content-type": "text/event-stream; charset=utf-8",
+              "cache-control": "no-cache, no-transform",
+              "connection": "keep-alive",
+              "access-control-allow-origin": "*",
+            },
+          });
+        }
+        if (request.method === "PATCH" && mobileNotificationReadPath) {
+          const updated = notifications?.markRead(
+            Number(mobileNotificationReadPath[1]),
+            mobileUser.code,
+          );
+          return updated ? json({ success: true, data: updated }) : json({
+            success: false,
+            code: "LMS_NOTIFICATION_NOT_FOUND",
+            message: "Không tìm thấy thông báo",
+          }, 404);
         }
         if (request.method === "GET" && url.pathname === "/v0/timetable/me") {
           const enrolledClassIds = new Set(
@@ -178,11 +311,18 @@ export function createLmsRouter(
               lecturerCode: cls.lecturerCode,
               roomName: cls.roomName,
               finalizedSessionCount: summary.finalizedSessionCount,
+              totalPeriods: summary.totalPeriods,
+              sessionPeriods: summary.sessionPeriods,
+              maxAllowedAbsentPeriods: summary.maxAllowedAbsentPeriods,
               presentCount: row.presentCount,
               lateCount: row.lateCount,
               absentCount: row.absentCount,
               excusedCount: row.excusedCount,
               attendanceRate: row.attendanceRate,
+              absentPeriods: row.absentPeriods,
+              absentRate: row.absentRate,
+              remainingSafePeriods: row.remainingSafePeriods,
+              warningStatus: row.warningStatus,
               attendanceScore: row.attendanceScore,
               midtermScore: row.midtermScore,
               finalExamScore: row.finalExamScore,
@@ -431,6 +571,15 @@ export function createLmsRouter(
         });
       }
 
+      const canAccessClass = (cls: { lecturerCode: string }) =>
+        user.role === "admin" || cls.lecturerCode === user.code;
+      const forbiddenClassResponse = () =>
+        json({
+          success: false,
+          code: AdminDirectoryErrorCode.FORBIDDEN,
+          message: "Bạn không có quyền truy cập lớp học phần này",
+        }, 403);
+
       // --- Authenticated read & lecturer routes ---
       if (request.method === "GET" && url.pathname === "/api/auth/me") {
         return json(user);
@@ -440,7 +589,12 @@ export function createLmsRouter(
         return json({ loggedOut: true });
       }
       if (request.method === "GET" && url.pathname === "/api/classes") {
-        return json(courses.listEnriched());
+        const allClasses = courses.listEnriched();
+        return json(
+          user.role === "admin"
+            ? allClasses
+            : allClasses.filter((cls) => cls.lecturerCode === user.code),
+        );
       }
       if (request.method === "GET" && url.pathname === "/api/buildings") {
         return json(courses.buildings());
@@ -523,11 +677,32 @@ export function createLmsRouter(
           user.code,
           participants,
         );
+        notifications?.notifyAttendanceOpened({
+          classId: null,
+          sessionTitle: session.title,
+          buildingName: building.name,
+          openAt: session.openAt,
+          closeAt: session.closeAt,
+          studentCodes: participants,
+        });
         return json({ session, ...result }, 201);
       }
       if (
         request.method === "POST" && url.pathname === "/api/integration/sync"
       ) return json(await integration.sync());
+      if (
+        request.method === "POST" &&
+        url.pathname === "/api/integration/webhooks/session-finalized"
+      ) {
+        const body = await request.json() as { classId?: number };
+        const classIds = body?.classId
+          ? [Number(body.classId)]
+          : courses.list().map((cls) => cls.id);
+        const dispatchedCount = notifications
+          ? await notifications.dispatchAllClasses(classIds)
+          : 0;
+        return json({ success: true, data: { dispatchedCount } });
+      }
       if (
         request.method === "GET" && url.pathname === "/api/integration/report"
       ) return json(integration.report());
@@ -537,14 +712,82 @@ export function createLmsRouter(
         /^\/api\/classes\/(\d+)\/attendance-summary$/,
       );
       if (request.method === "GET" && attendanceSummaryPath) {
-        const summary = attendanceSummaries.getByClassId(
-          Number(attendanceSummaryPath[1]),
-        );
+        const classId = Number(attendanceSummaryPath[1]);
+        const cls = courses.find(classId);
+        if (!cls) {
+          return json({
+            success: false,
+            code: AttendanceSummaryErrorCode.NOT_FOUND,
+            message: "Không tìm thấy lớp học",
+          }, 404);
+        }
+        if (!canAccessClass(cls)) return forbiddenClassResponse();
+        const summary = attendanceSummaries.getByClassId(classId);
         return summary ? json({ success: true, data: summary }) : json({
           success: false,
           code: AttendanceSummaryErrorCode.NOT_FOUND,
           message: "Không tìm thấy lớp học",
         }, 404);
+      }
+
+      const classNotificationsPath = url.pathname.match(
+        /^\/api\/classes\/(\d+)\/notifications$/,
+      );
+      if (request.method === "GET" && classNotificationsPath) {
+        const classId = Number(classNotificationsPath[1]);
+        const cls = courses.find(classId);
+        if (!cls) {
+          return json({
+            success: false,
+            code: AttendanceSummaryErrorCode.NOT_FOUND,
+            message: "Không tìm thấy lớp học phần",
+          }, 404);
+        }
+        if (!canAccessClass(cls)) return forbiddenClassResponse();
+        return json({
+          success: true,
+          data: notifications?.listByClass(classId) ?? [],
+        });
+      }
+
+      const dispatchWarningsPath = url.pathname.match(
+        /^\/api\/classes\/(\d+)\/warnings\/dispatch$/,
+      );
+      if (request.method === "POST" && dispatchWarningsPath) {
+        const classId = Number(dispatchWarningsPath[1]);
+        const cls = courses.find(classId);
+        if (!cls) {
+          return json({
+            success: false,
+            code: AttendanceSummaryErrorCode.NOT_FOUND,
+            message: "Không tìm thấy lớp học phần",
+          }, 404);
+        }
+        if (user.role !== "admin" && cls.lecturerCode !== user.code) {
+          return json({
+            success: false,
+            code: AdminDirectoryErrorCode.FORBIDDEN,
+            message: "Chỉ giảng viên phụ trách hoặc admin được gửi cảnh báo",
+          }, 403);
+        }
+        if (!notifications) {
+          return json({
+            success: false,
+            code: "LMS_NOTIFICATION_UNAVAILABLE",
+            message: "Dịch vụ thông báo chưa sẵn sàng",
+          }, 500);
+        }
+        let forceResend = false;
+        try {
+          const body = await request.json() as { forceResend?: boolean };
+          forceResend = Boolean(body?.forceResend);
+        } catch {
+          // Body trống là hợp lệ
+        }
+        const result = await notifications.dispatchClassWarnings(classId, {
+          forceResend,
+        });
+        return json({ success: true, data: result });
       }
 
       const gradesPath = url.pathname.match(/^\/api\/classes\/(\d+)\/grades$/);
@@ -559,6 +802,7 @@ export function createLmsRouter(
           }, 404);
         }
         if (request.method === "GET") {
+          if (!canAccessClass(cls)) return forbiddenClassResponse();
           const summary = attendanceSummaries.getByClassId(classId);
           return json({ success: true, data: summary });
         }
@@ -572,8 +816,91 @@ export function createLmsRouter(
           }
           const body = await request.json() as { grades?: unknown };
           const updated = attendanceSummaries.saveGrades(classId, body.grades);
+          // Tự động trigger cảnh báo/cấm thi nếu sinh viên vượt ngưỡng số tiết
+          if (notifications) {
+            void notifications.dispatchClassWarnings(classId, {
+              forceResend: false,
+            });
+          }
           return json({ success: true, data: updated });
         }
+      }
+
+      const scheduleSlotPath = url.pathname.match(
+        /^\/api\/classes\/(\d+)\/timetable\/(\d+)\/schedule-sessions$/,
+      );
+      if (request.method === "POST" && scheduleSlotPath) {
+        const classId = Number(scheduleSlotPath[1]);
+        const slotId = Number(scheduleSlotPath[2]);
+        const cls = courses.find(classId);
+        if (!cls) {
+          return json({
+            success: false,
+            code: "LMS_TIMETABLE_CLASS_NOT_FOUND",
+            message: "Không tìm thấy lớp học phần",
+          }, 404);
+        }
+        if (!canAccessClass(cls)) return forbiddenClassResponse();
+        const payload = await request.json() as ScheduleTimetableSessionsPayload;
+        const planned = courses.planScheduledSessions(classId, slotId, payload);
+        const existingOpenAt = new Set(
+          courses.listSessions(classId).map((item) => item.openAt),
+        );
+        const created: Array<{
+          session: ReturnType<CourseService["createSession"]>;
+          attendance: Awaited<
+            ReturnType<AttendanceIntegration["createAttendanceSession"]>
+          >;
+        }> = [];
+        let skippedCount = 0;
+
+        for (const item of planned) {
+          if (existingOpenAt.has(item.openAt)) {
+            skippedCount++;
+            continue;
+          }
+          const session = courses.createSession({
+            classId,
+            title: item.title,
+            buildingId: item.building.id,
+            latitude: item.building.latitude,
+            longitude: item.building.longitude,
+            radius: item.radius,
+            openAt: item.openAt,
+            closeAt: item.closeAt,
+            periods: item.periods,
+          });
+          // Tự động gọi sang Attendance để tạo phiên hẹn giờ trước với GPS tòa nhà
+          const attendance = await integration.createAttendanceSession(session);
+          created.push({ session, attendance });
+          existingOpenAt.add(item.openAt);
+          // Nếu phiên mở ngay bây giờ (trong vòng 2 phút), đẩy thông báo mở điểm danh tới app sinh viên
+          const openMs = Date.parse(session.openAt);
+          if (Number.isFinite(openMs) && openMs <= Date.now() + 120_000) {
+            notifications?.notifyAttendanceOpened({
+              classId,
+              classCode: cls.code,
+              sessionTitle: session.title,
+              buildingName: item.building.name,
+              roomName: item.room?.name ?? null,
+              openAt: session.openAt,
+              closeAt: session.closeAt,
+              studentCodes: courses.students(classId),
+            });
+          }
+        }
+
+        const first = planned[0];
+        return json({
+          success: true,
+          data: {
+            created,
+            skippedCount,
+            building: first?.building ?? null,
+            room: first?.room ?? null,
+            sessions: courses.listSessions(classId),
+          },
+        }, created.length > 0 ? 201 : 200);
       }
 
       const timetableItemPath = url.pathname.match(
@@ -625,6 +952,7 @@ export function createLmsRouter(
           }, 404);
         }
         if (request.method === "GET") {
+          if (!canAccessClass(cls)) return forbiddenClassResponse();
           return json({ success: true, data: courses.listTimetable(classId) });
         }
         if (request.method === "POST") {
@@ -656,6 +984,7 @@ export function createLmsRouter(
             message: "Không tìm thấy lớp học phần",
           }, 404);
         }
+        if (!canAccessClass(course)) return forbiddenClassResponse();
         return json({
           success: true,
           data: { course, students: courses.studentDetails(classId) },
@@ -665,21 +994,36 @@ export function createLmsRouter(
       const classDetailPath = url.pathname.match(/^\/api\/classes\/(\d+)$/);
       if (request.method === "GET" && classDetailPath) {
         const course = courses.findEnriched(Number(classDetailPath[1]));
-        return course
-          ? json({
-            course,
-            students: courses.studentDetails(course.id),
-            timetable: courses.listTimetable(course.id),
-          })
-          : json({ message: "Không tìm thấy lớp học" }, 404);
+        if (!course) return json({ message: "Không tìm thấy lớp học" }, 404);
+        if (!canAccessClass(course)) return forbiddenClassResponse();
+        return json({
+          course,
+          students: courses.studentDetails(course.id),
+          timetable: courses.listTimetable(course.id),
+        });
       }
 
       const classPath = url.pathname.match(/^\/api\/classes\/(\d+)\/sessions$/);
+      if (request.method === "GET" && classPath) {
+        const classId = Number(classPath[1]);
+        const cls = courses.find(classId);
+        if (!cls) {
+          return json({
+            success: false,
+            code: AdminDirectoryErrorCode.NOT_FOUND,
+            message: "Không tìm thấy lớp học phần",
+          }, 404);
+        }
+        if (!canAccessClass(cls)) return forbiddenClassResponse();
+        return json({ success: true, data: courses.listSessions(classId) });
+      }
       if (request.method === "POST" && classPath) {
         const classId = Number(classPath[1]);
-        if (!courses.find(classId)) {
+        const cls = courses.find(classId);
+        if (!cls) {
           return json({ message: "Không tìm thấy lớp học" }, 404);
         }
+        if (!canAccessClass(cls)) return forbiddenClassResponse();
         const input = parseSessionInput(await request.json(), courses);
         const building = courses.building(input.buildingId);
         if (!building) return json({ message: "Không tìm thấy tòa nhà" }, 404);
@@ -689,9 +1033,21 @@ export function createLmsRouter(
           latitude: building.latitude,
           longitude: building.longitude,
         });
+        const attendance = await integration.createAttendanceSession(session);
+        const enriched = courses.findEnriched(classId);
+        notifications?.notifyAttendanceOpened({
+          classId,
+          classCode: cls.code,
+          sessionTitle: session.title,
+          buildingName: building.name,
+          roomName: enriched?.roomName ?? null,
+          openAt: session.openAt,
+          closeAt: session.closeAt,
+          studentCodes: courses.students(classId),
+        });
         return json({
           session,
-          attendance: await integration.createAttendanceSession(session),
+          attendance,
         }, 201);
       }
       const resultPath = url.pathname.match(

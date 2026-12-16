@@ -26,16 +26,39 @@ export interface MobileCourseGrade {
   lecturerCode: string;
   roomName: string | null;
   finalizedSessionCount: number;
+  totalPeriods: number;
+  sessionPeriods: number;
+  maxAllowedAbsentPeriods: number;
   presentCount: number;
   lateCount: number;
   absentCount: number;
   excusedCount: number;
   attendanceRate: number;
+  absentPeriods: number;
+  absentRate: number;
+  remainingSafePeriods: number;
+  warningStatus: 'safe' | 'warning' | 'exam_banned';
   attendanceScore: number;
   midtermScore: number | null;
   finalExamScore: number | null;
   finalScore: number | null;
   letterGrade: string | null;
+}
+
+export interface MobileLmsNotification {
+  id: number;
+  studentCode: string;
+  classId: number;
+  type: 'ATTENDANCE_WARNING' | 'EXAM_BANNED' | 'ATTENDANCE_OPENED';
+  title: string;
+  message: string;
+  absentPeriods: number;
+  totalPeriods: number;
+  absentRate: number;
+  emailTo: string | null;
+  emailStatus: 'sent' | 'simulated' | 'failed' | 'no_email';
+  readAt: string | null;
+  createdAt: string;
 }
 
 export interface MobileLmsProfile {
@@ -77,5 +100,22 @@ export const lmsMobileApi = {
   },
   updateMyProfile(input: UpdateMobileLmsProfileInput): Promise<MobileLmsProfile> {
     return httpClient.patch<MobileLmsProfile>('/v0/lms/profile/me', input);
+  },
+  getMyNotifications(): Promise<MobileLmsNotification[]> {
+    return httpClient.get<MobileLmsNotification[]>('/v0/lms/notifications/me');
+  },
+  pollMyNotifications(
+    afterId: number,
+    timeoutMs = 25_000,
+  ): Promise<{ items: MobileLmsNotification[]; latestId: number }> {
+    return httpClient.get<{ items: MobileLmsNotification[]; latestId: number }>(
+      `/v0/lms/notifications/poll?afterId=${afterId}&timeout=${timeoutMs}`,
+    );
+  },
+  markNotificationRead(id: number): Promise<MobileLmsNotification> {
+    return httpClient.patch<MobileLmsNotification>(
+      `/v0/lms/notifications/${id}/read`,
+      {},
+    );
   },
 };

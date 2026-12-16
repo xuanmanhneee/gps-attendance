@@ -282,14 +282,20 @@ export class AdminDirectoryService {
       : "";
     const name = typeof input?.name === "string" ? input.name.trim() : "";
     const credits = Number(input?.credits);
+    const totalPeriods =
+      input?.totalPeriods === undefined || input?.totalPeriods === null
+        ? credits * 15
+        : Number(input.totalPeriods);
     const unitCode = optionalText(input?.unitCode, 100) ?? null;
     const active = input?.active === undefined ? 1 : Number(input.active);
     if (
       !code || code.length > 30 || !name || name.length > 180 ||
       !Number.isInteger(credits) || credits < 1 || credits > 20 ||
+      !Number.isInteger(totalPeriods) || totalPeriods < 1 ||
+      totalPeriods > 300 ||
       (active !== 0 && active !== 1)
     ) {
-      throw this.invalid("Thông tin môn học hoặc số tín chỉ không hợp lệ");
+      throw this.invalid("Thông tin môn học, tín chỉ hoặc số tiết không hợp lệ");
     }
     if (unitCode && !this.repository.findUnit(unitCode)) {
       throw new AdminDirectoryError(
@@ -310,6 +316,7 @@ export class AdminDirectoryService {
       code,
       name,
       credits,
+      totalPeriods,
       unitCode,
       active,
     }, id);

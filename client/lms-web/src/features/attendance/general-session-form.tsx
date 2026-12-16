@@ -9,6 +9,7 @@ import {
 } from 'react-icons/fi';
 import { useNavigate } from 'react-router-dom';
 import { lmsApi } from '../../api/lms-api';
+import { Badge } from '../../components/ui/badge';
 import type { AttendanceOptions, Building } from '../../types';
 import { buildUnitTree, type LmsUnitTreeNode } from './unit-tree';
 
@@ -45,29 +46,35 @@ function UnitTreeChoice({
 
   return (
     <li>
-      <div className="unit-tree-row" style={{ paddingLeft: depth * 22 + 10 }}>
+      <div
+        className="flex min-h-[48px] items-center gap-2 border-b border-gray-100 py-2 pr-3 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-white/[0.03] transition-colors"
+        style={{ paddingLeft: depth * 22 + 12 }}
+      >
         {hasChildren ? (
           <button
             type="button"
-            className="unit-tree-toggle"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-200/70 dark:text-gray-400 dark:hover:bg-gray-800"
             aria-label={`${isExpanded ? 'Thu gọn' : 'Mở rộng'} ${node.name}`}
             aria-expanded={isExpanded}
             onClick={() => onToggleExpanded(node.code)}
           >
-            <Chevron />
+            <Chevron className="h-4 w-4" />
           </button>
         ) : (
-          <span className="unit-tree-toggle" aria-hidden="true" />
+          <span className="h-6 w-6 shrink-0" aria-hidden="true" />
         )}
-        <label>
+        <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
           <input
             type="checkbox"
+            className="h-4 w-4 rounded border-gray-300 text-brand-500 focus:ring-brand-500 accent-brand-500"
             checked={selectedCodes.includes(node.code)}
             onChange={() => onToggleSelected(node.code)}
           />
-          <span>
-            <b>{node.name}</b>
-            <small>
+          <span className="min-w-0 flex-1">
+            <b className="block truncate text-sm font-medium text-gray-800 dark:text-white/90">
+              {node.name}
+            </b>
+            <small className="block truncate text-xs text-gray-500 dark:text-gray-400">
               {node.code}
               {hasChildren ? ` · ${node.children.length} Unit con` : ''}
             </small>
@@ -208,12 +215,14 @@ export function GeneralSessionForm({ buildings, options }: Props) {
   }
 
   const building = buildings.find((item) => item.id === buildingId);
+
   return (
     <form
-      className="general-session-workspace"
+      className="grid grid-cols-1 gap-6 lg:grid-cols-12"
       onSubmit={(event) => void submit(event)}
     >
-      <section className="form-panel">
+      {/* Left: Session Info */}
+      <section className="form-panel lg:col-span-5 content-start">
         <header>
           <FiClock />
           <div>
@@ -274,36 +283,58 @@ export function GeneralSessionForm({ buildings, options }: Props) {
             onChange={(event) => setRadius(Number(event.target.value))}
           />
         </label>
-        <div className="location-summary field--full">
-          <FiMapPin />
+        <div className="field--full flex items-center gap-2.5 rounded-xl border border-brand-200 bg-brand-50/70 px-4 py-3 text-sm font-medium text-brand-700 dark:border-brand-500/20 dark:bg-brand-500/10 dark:text-brand-300">
+          <FiMapPin className="h-4 w-4 shrink-0" />
           <span>
             {building
-              ? `${building.name} · ${radius} m`
+              ? `${building.name} · Bán kính ${radius} m`
               : 'Chưa có tòa nhà để chọn'}
           </span>
         </div>
       </section>
 
-      <section className="participant-panel">
-        <header>
-          <FiUsers />
-          <div>
-            <h2>Người tham gia</h2>
-            <span>Chọn một nguồn, có thể chuyển tab mà không mất lựa chọn.</span>
+      {/* Right: Participant Selection */}
+      <section className="flex flex-col gap-5 rounded-2xl border border-gray-200 bg-white p-5 sm:p-6 dark:border-gray-800 dark:bg-white/[0.03] lg:col-span-7">
+        <header className="flex items-center justify-between gap-3 border-b border-gray-100 pb-4 dark:border-gray-800">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-500 dark:bg-brand-500/15 dark:text-brand-400">
+              <FiUsers className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold text-gray-800 dark:text-white/90">
+                Người tham gia
+              </h2>
+              <span className="block truncate text-xs text-gray-500 dark:text-gray-400">
+                Chọn theo Unit hoặc sinh viên, chuyển tab không mất lựa chọn.
+              </span>
+            </div>
           </div>
-          <b>{selectedStudents.length}</b>
+          <Badge color="primary">{selectedStudents.length} SV</Badge>
         </header>
-        <div className="participant-tabs" role="tablist" aria-label="Cách chọn người tham gia">
+
+        {/* Segmented Tabs */}
+        <div
+          className="grid grid-cols-2 gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-800"
+          role="tablist"
+          aria-label="Cách chọn người tham gia"
+        >
           <button
             type="button"
             role="tab"
             id="participant-tab-units"
             aria-selected={participantTab === 'units'}
             aria-controls="participant-panel-units"
-            className={participantTab === 'units' ? 'active' : ''}
+            className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-all ${
+              participantTab === 'units'
+                ? 'bg-white text-gray-900 shadow-theme-xs dark:bg-gray-900 dark:text-white'
+                : 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-white'
+            }`}
             onClick={() => setParticipantTab('units')}
           >
-            Theo Unit <span>{unitCodes.length}</span>
+            Theo Unit
+            <Badge color={participantTab === 'units' ? 'primary' : 'light'}>
+              {unitCodes.length}
+            </Badge>
           </button>
           <button
             type="button"
@@ -311,23 +342,34 @@ export function GeneralSessionForm({ buildings, options }: Props) {
             id="participant-tab-students"
             aria-selected={participantTab === 'students'}
             aria-controls="participant-panel-students"
-            className={participantTab === 'students' ? 'active' : ''}
+            className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-all ${
+              participantTab === 'students'
+                ? 'bg-white text-gray-900 shadow-theme-xs dark:bg-gray-900 dark:text-white'
+                : 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-white'
+            }`}
             onClick={() => setParticipantTab('students')}
           >
-            Theo mã sinh viên <span>{studentCodes.length}</span>
+            Theo mã sinh viên
+            <Badge color={participantTab === 'students' ? 'primary' : 'light'}>
+              {studentCodes.length}
+            </Badge>
           </button>
         </div>
+
         {participantTab === 'units' ? (
           <fieldset
             role="tabpanel"
             id="participant-panel-units"
             aria-labelledby="participant-tab-units"
+            className="min-w-0"
           >
-            <legend>
+            <legend className="mb-2.5 text-xs font-semibold text-gray-700 dark:text-gray-300">
               Danh sách Unit
-              <small>Chọn Unit cha sẽ gồm toàn bộ Unit con bên dưới.</small>
+              <small className="mt-0.5 block font-normal text-gray-500 dark:text-gray-400">
+                Chọn Unit cha sẽ gồm toàn bộ Unit con bên dưới.
+              </small>
             </legend>
-            <ul className="choice-grid unit-tree">
+            <ul className="h-[290px] overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-800">
               {unitTree.map((unit) => (
                 <UnitTreeChoice
                   key={unit.code}
@@ -348,30 +390,40 @@ export function GeneralSessionForm({ buildings, options }: Props) {
             role="tabpanel"
             id="participant-panel-students"
             aria-labelledby="participant-tab-students"
+            className="min-w-0 space-y-3"
           >
-            <legend>Danh sách sinh viên</legend>
-            <label className="student-search">
-              <FiSearch />
+            <legend className="text-xs font-semibold text-gray-700 dark:text-gray-300">
+              Danh sách sinh viên
+            </legend>
+            <div className="relative">
+              <FiSearch className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-gray-400" />
               <input
                 aria-label="Tìm mã số sinh viên"
-                placeholder="Tìm mã số hoặc tên sinh viên"
+                placeholder="Tìm mã số hoặc tên sinh viên…"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
+                className="h-10 w-full rounded-lg border border-gray-300 bg-transparent py-2 pr-4 pl-10 text-sm text-gray-800 placeholder:text-gray-400 focus:border-brand-300 focus:outline-none focus:ring-3 focus:ring-brand-500/15 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
               />
-            </label>
-            <div className="choice-grid">
+            </div>
+            <div className="h-[245px] overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-800">
               {visibleStudents.map((student) => (
-                <label className="choice-row" key={student.code}>
+                <label
+                  key={student.code}
+                  className="flex min-h-[50px] cursor-pointer items-center gap-3 border-b border-gray-100 px-3.5 py-2 last:border-b-0 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-white/[0.03]"
+                >
                   <input
                     type="checkbox"
+                    className="h-4 w-4 rounded border-gray-300 text-brand-500 accent-brand-500"
                     checked={studentCodes.includes(student.code)}
                     onChange={() =>
                       toggle(student.code, studentCodes, setStudentCodes)
                     }
                   />
-                  <span>
-                    <b>{student.code}</b>
-                    <small>
+                  <span className="min-w-0">
+                    <b className="block text-sm font-medium text-gray-800 dark:text-white/90">
+                      {student.code}
+                    </b>
+                    <small className="block truncate text-xs text-gray-500 dark:text-gray-400">
                       {student.fullname} · {student.unitCode}
                     </small>
                   </span>
@@ -380,12 +432,14 @@ export function GeneralSessionForm({ buildings, options }: Props) {
             </div>
           </fieldset>
         )}
+
         {error && (
           <div className="alert alert--error" role="alert">
             {error}
           </div>
         )}
-        <div className="form-actions">
+
+        <div className="form-actions mt-auto pt-2">
           <button
             type="button"
             className="button button--secondary"
@@ -397,6 +451,7 @@ export function GeneralSessionForm({ buildings, options }: Props) {
             Xóa lựa chọn
           </button>
           <button
+            type="submit"
             className="button button--primary"
             disabled={submitting || !building || selectedStudents.length === 0}
           >

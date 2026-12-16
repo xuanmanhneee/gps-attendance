@@ -80,6 +80,13 @@ services:
       timeout: 3s
       retries: 20
 
+  mailhog:
+    image: mailhog/mailhog:latest
+    ports:
+      - "${MAILHOG_SMTP_PORT:-1025}:1025"
+      - "${MAILHOG_UI_PORT:-8025}:8025"
+    restart: unless-stopped
+
   lms:
     build:
       context: ./demo/lms
@@ -91,6 +98,11 @@ services:
       ATTENDANCE_INTEGRATION_URL: http://attendance:3000/v1/integration
       INTEGRATION_API_KEY: "${INTEGRATION_API_KEY:-demo-integration-key}"
       LMS_DATABASE_PATH: /data/lms.sqlite
+      SMTP_HOST: "${SMTP_HOST:-mailhog}"
+      SMTP_PORT: "${SMTP_PORT:-1025}"
+      SMTP_FROM: "${SMTP_FROM:-no-reply@dlu.edu.vn}"
+      SMTP_USER: "${SMTP_USER:-}"
+      SMTP_PASS: "${SMTP_PASS:-}"
       PORT: "3100"
     volumes:
       - lms_data:/data
