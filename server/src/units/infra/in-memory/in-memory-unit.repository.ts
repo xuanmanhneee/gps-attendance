@@ -10,6 +10,14 @@ export class InMemoryUnitRepository implements IUnitRepository {
 
   private nextId = Math.max(...this.units.map((unit) => unit.id)) + 1;
 
+  async lockTree(): Promise<void> {}
+
+  async setLevel(ids: number[], level: number) {
+    const selected = new Set(ids);
+    for (const unit of this.units)
+      if (selected.has(unit.id)) unit.level = level;
+  }
+
   findById(id: number): Promise<Unit | null> {
     const unit = this.units.find((unit) => unit.id === id);
 

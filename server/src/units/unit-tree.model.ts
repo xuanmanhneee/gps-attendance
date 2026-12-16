@@ -34,13 +34,6 @@ export class UnitNode implements Unit {
     return null;
   }
 
-  /** Lấy tất cả leaf id trong nhánh, cho phép loại trừ 1 node (và con cháu) */
-  getLeafIds(excludeId?: number): number[] {
-    if (excludeId !== undefined && this.id === excludeId) return [];
-    if (this.isLeaf()) return [this.id];
-    return this.children.flatMap((child) => child.getLeafIds(excludeId));
-  }
-
   /** Kiểm tra node này có phải tổ tiên của node kia không */
   isAncestorOf(node: UnitNode): boolean {
     let current = node.parent;
@@ -134,6 +127,18 @@ export class UnitForest {
   /** Tra cứu node theo id, xuyên suốt mọi cây trong forest, O(1) */
   find(id: number): UnitNode | null {
     return this.nodeMap.get(id) ?? null;
+  }
+
+  subtreeIds(ids: number[]): number[] {
+    const selected = new Set<number>();
+    const pending = [...ids];
+    while (pending.length) {
+      const node = this.find(pending.pop()!);
+      if (!node || selected.has(node.id)) continue;
+      selected.add(node.id);
+      for (const child of node.children) pending.push(child.id);
+    }
+    return [...selected];
   }
 
   /** Có bao nhiêu cây độc lập trong forest này */

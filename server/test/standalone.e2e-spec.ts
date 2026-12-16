@@ -160,9 +160,23 @@ integration(
           .expect(201);
         const id: number = created.body.data.id;
         const session = base + '/' + id;
-        const temporary = await db.unit.create({
-          data: { name: prefix + '-new', level: 0 },
-        });
+        const temporary = (
+          await http
+            .post('/units')
+            .set(admin)
+            .send({ name: prefix + '-new', parentId: unit.id, level: 9 })
+            .expect(201)
+        ).body.data;
+        expect(temporary).toMatchObject({ parentId: unit.id, level: 1 });
+        const childPath = '/units/' + temporary.id;
+        const filter = async (exclude: number[] = []) =>
+          (
+            await http
+              .post('/v0/users/test-filter')
+              .set(organizer)
+              .send({ unitFilter: { include: [unit.id], exclude } })
+              .expect(201)
+          ).body.data;
         const changeUnit = (unitId: number) =>
           http
             .patch('/v0/users/' + students[0].id + '/unit/' + unitId)
@@ -171,6 +185,44 @@ integration(
         try {
           await changeUnit(temporary.id);
           await changeUnit(temporary.id);
+          expect(await filter()).toHaveLength(people.length);
+          expect(await filter([temporary.id])).not.toContain(students[0].id);
+          await http
+            .patch(childPath)
+            .set(organizer)
+            .send({ parentId: null })
+            .expect(403);
+          await http
+            .patch('/units/' + unit.id)
+            .set(admin)
+            .send({ parentId: temporary.id })
+            .expect(400);
+          await http
+            .patch(childPath)
+            .set(admin)
+            .send({ name: '   ' })
+            .expect(400);
+          const renamed = await http
+            .patch(childPath)
+            .set(admin)
+            .send({ name: 'Team', level: 99 })
+            .expect(200);
+          expect(renamed.body.data).toMatchObject({
+            parentId: unit.id,
+            level: 1,
+            name: 'Team',
+          });
+          const moved = await http
+            .patch(childPath)
+            .set(admin)
+            .send({ parentId: null })
+            .expect(200);
+          expect(moved.body.data).toMatchObject({
+            parentId: null,
+            level: 0,
+            name: 'Team',
+          });
+          expect(await filter()).not.toContain(students[0].id);
           expect(
             (await http.get(session).set(organizer).expect(200)).body.data
               .participants,

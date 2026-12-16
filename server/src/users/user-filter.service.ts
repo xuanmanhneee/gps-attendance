@@ -1,7 +1,10 @@
 // users/user-filter.service.ts
 
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { AttendanceSessionErrorCode, type UserFilterCriteria } from '@gps-attendance/shared';
+import {
+  AttendanceSessionErrorCode,
+  type UserFilterCriteria,
+} from '@gps-attendance/shared';
 
 import { UsersService } from './users.service';
 import { TagService } from '../tags/tag.service';
@@ -51,9 +54,11 @@ export class UserFilterService {
   async resolveUserIds(criteria: UserFilterCriteria): Promise<number[]> {
     const result = new Set<number>();
 
-    // Include: Unit
-    if (criteria.unitFilter) {
-      const unitIds = await this.resolveUnitFilter(criteria.unitFilter);
+    const forest = criteria.unitFilter
+      ? await this.unitService.getForest()
+      : null;
+    if (forest && criteria.unitFilter?.include.length) {
+      const unitIds = forest.subtreeIds(criteria.unitFilter.include);
       const users = await this.usersService.findByUnitIds(unitIds);
 
       users.forEach((user) => result.add(user.id));
@@ -74,10 +79,8 @@ export class UserFilterService {
     }
 
     // Exclude: Unit
-    if (criteria.unitFilter?.exclude.length) {
-      const unitIds = await this.resolveUnitLeafIds(
-        criteria.unitFilter.exclude,
-      );
+    if (forest && criteria.unitFilter?.exclude.length) {
+      const unitIds = forest.subtreeIds(criteria.unitFilter.exclude);
 
       const users = await this.usersService.findByUnitIds(unitIds);
 
@@ -117,40 +120,5 @@ export class UserFilterService {
     return users
       .filter((user): user is NonNullable<typeof user> => user != null)
       .map((user) => user.id);
-  }
-
-  private async resolveUnitFilter(
-    unitFilter: NonNullable<UserFilterCriteria['unitFilter']>,
-  ): Promise<number[]> {
-    const includedLeafIds = new Set(
-      await this.resolveUnitLeafIds(unitFilter.include),
-    );
-
-    const excludedLeafIds = await this.resolveUnitLeafIds(unitFilter.exclude);
-
-    excludedLeafIds.forEach((id) => includedLeafIds.delete(id));
-
-    return Array.from(includedLeafIds);
-  }
-
-  private async resolveUnitLeafIds(unitIds: number[]): Promise<number[]> {
-    if (!unitIds.length) {
-      return [];
-    }
-
-    const forest = await this.unitService.getForest();
-    const leafIds = new Set<number>();
-
-    for (const unitId of unitIds) {
-      const node = forest.find(unitId);
-
-      if (!node) {
-        continue;
-      }
-
-      node.getLeafIds().forEach((id) => leafIds.add(id));
-    }
-
-    return Array.from(leafIds);
   }
 }

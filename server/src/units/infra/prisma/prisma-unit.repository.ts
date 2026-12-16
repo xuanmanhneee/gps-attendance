@@ -18,6 +18,19 @@ export class PrismaUnitRepository implements IUnitRepository {
     return this.prisma;
   }
 
+  async lockTree(ctx: ITransactionContext) {
+    // Tuần tự hóa tạo và chuyển nhánh trước khi đọc cha, vẫn cho phép đọc cây.
+    await this.client(ctx)
+      .$executeRaw`LOCK TABLE "units" IN SHARE ROW EXCLUSIVE MODE`;
+  }
+
+  async setLevel(ids: number[], level: number, ctx: ITransactionContext) {
+    await this.client(ctx).unit.updateMany({
+      where: { id: { in: ids } },
+      data: { level },
+    });
+  }
+
   findById(id: number, ctx?: ITransactionContext): Promise<Unit | null> {
     return this.client(ctx).unit.findUnique({ where: { id } });
   }

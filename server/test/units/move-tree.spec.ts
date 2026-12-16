@@ -31,15 +31,22 @@ integration(
             async (id) => (await repo.findById(id))?.level,
           ),
         );
+      const sibling = await create(branch);
+      const other = await create();
+      await service.update(branch, { parentId: root });
+      expect((await repo.findById(sibling))?.level).toBe(2);
+      await service.update(branch, { parentId: other, name: 'Đổi nhánh' });
+      expect((await repo.findById(branch))?.parentId).toBe(other);
+      expect(await levels()).toEqual([1, 2, 3]);
       await service.update(branch, { parentId: root });
       expect(await levels()).toEqual([1, 2, 3]);
       await expect(
         service.update(branch, { parentId: leaf }),
       ).rejects.toThrow();
-      const update = repo.update.bind(repo);
+      const setLevel = repo.setLevel.bind(repo);
       jest
-        .spyOn(repo, 'update')
-        .mockImplementationOnce(update)
+        .spyOn(repo, 'setLevel')
+        .mockImplementationOnce(setLevel)
         .mockRejectedValueOnce(new Error('rollback'));
       await expect(service.update(branch, { parentId: null })).rejects.toThrow(
         'rollback',
@@ -48,6 +55,24 @@ integration(
       expect((await repo.findById(branch))?.parentId).toBe(root);
       await service.update(branch, { parentId: null });
       expect(await levels()).toEqual([0, 1, 2]);
+      await expect(
+        service.update(branch, { parentId: branch }),
+      ).rejects.toThrow();
+      await expect(
+        service.update(branch, { parentId: 2147483647 }),
+      ).rejects.toThrow();
+      const moves = await Promise.allSettled([
+        service.update(root, { parentId: branch }),
+        service.update(branch, { parentId: root }),
+      ]);
+      expect(moves.filter((move) => move.status === 'fulfilled')).toHaveLength(
+        1,
+      );
+      const forest = await service.getForest();
+      for (const id of ids) {
+        const node = forest.find(id)!;
+        expect(node.level).toBe(node.getAncestorPath().length - 1);
+      }
     } finally {
       await db.unit.deleteMany({ where: { id: { in: ids } } });
       await db.$disconnect();

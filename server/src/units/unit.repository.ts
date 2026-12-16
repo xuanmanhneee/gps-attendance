@@ -3,6 +3,12 @@ import { Unit } from './unit.model';
 import { ITransactionContext } from '#common/unit-of-work/unit-of-work.interface';
 
 interface IUnitRepository {
+  lockTree(ctx: ITransactionContext): Promise<void>;
+  setLevel(
+    ids: number[],
+    level: number,
+    ctx: ITransactionContext,
+  ): Promise<void>;
   findById(id: number, ctx?: ITransactionContext): Promise<Unit | null>;
   findByIds(ids: number[], ctx?: ITransactionContext): Promise<Unit[]>;
   findAll(ctx?: ITransactionContext): Promise<Unit[]>;

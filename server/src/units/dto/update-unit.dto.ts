@@ -4,15 +4,16 @@ import {
   IsPositive,
   IsString,
   MaxLength,
-  MinLength,
+  Matches,
+  Max,
   ValidateIf,
 } from 'class-validator';
 import { UpdateUnitRequest } from '@gps-attendance/shared';
 
 export class UpdateUnitDto implements UpdateUnitRequest {
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsString()
-  @MinLength(1)
+  @Matches(/\S/)
   @MaxLength(150)
   name?: string;
 
@@ -22,5 +23,6 @@ export class UpdateUnitDto implements UpdateUnitRequest {
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(2147483647)
   parentId?: number | null;
 }

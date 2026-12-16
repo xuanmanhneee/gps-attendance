@@ -436,6 +436,14 @@ Base path là `/units`. Đọc yêu cầu JWT `admin` hoặc `organizer`; tạo/
 | `POST`  | `/units`      | JWT, `admin`                  | `{ name, parentId? }`  | `Unit`               |
 | `PATCH` | `/units/:id`  | JWT, `admin`                  | `{ name?, parentId? }` | `Unit`               |
 
+### Chuyển nhánh đơn vị
+
+Admin gửi `PATCH /units/:id` với `{"parentId": 42}` để chuyển cả nhánh hoặc `{"parentId": null}` để đưa lên gốc. Khi chỉ đổi tên, gửi riêng `name`. Có thể gửi `name` và `parentId` cùng lúc. Máy chủ tự tính `level` của gốc là 0 và của con bằng cấp của cha cộng 1. Client không gửi `level`.
+
+Tạo và chuyển nhánh được tuần tự hóa trong PostgreSQL. Nếu ghi một cấp thất bại, toàn bộ thay đổi được hoàn tác. Không cho chọn chính mình, hậu duệ hoặc cha không tồn tại. Dùng GET /units/tree để đọc lại cả cây sau khi lưu.
+
+Bộ lọc đơn vị lấy cả người trực thuộc nút được chọn và các nút con. Loại trừ áp dụng cho cả nhánh sau khi hợp các tiêu chí. Chuyển nhánh giữ nguyên unitId của thành viên và danh sách phiên đã chốt. Phiên chưa chốt sẽ dùng cây mới.
+
 ## Health
 
 | Method | Path      | Quyền  | Data trả về                                                                 |
