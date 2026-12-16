@@ -1,0 +1,9 @@
+{
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "android": { "buildType": "apk" },
+      "env": { "EXPO_PUBLIC_MOCK_INTEGRITY": "false" }
+    }
+  }
+}

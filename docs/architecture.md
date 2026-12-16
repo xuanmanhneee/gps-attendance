@@ -246,8 +246,8 @@ bằng dữ liệu thật → nhận kết quả → cập nhật trạng thái.
 ```bash
 pnpm install
 pnpm build:shared
-pnpm dev:server     # http://localhost:3000 (cần docker compose up -d cho Postgres/Redis)
-pnpm dev:mobile     # quét QR bằng Expo Go (dùng thiết bị thật cho GPS)
+pnpm dev:attendance # http://localhost:3000 (cần docker compose up -d cho Postgres/Redis)
+pnpm dev:mobile     # dùng bản Android có module ký native để kiểm tra GPS và QR
 ```
 
 - Cấu hình `EXPO_PUBLIC_API_URL` trong `client/mobile-client/.env`
@@ -257,8 +257,8 @@ pnpm dev:mobile     # quét QR bằng Expo Go (dùng thiết bị thật cho GPS
 
 ## 8. Server: đường nóng và chịu tải
 
-Dữ liệu điểm danh của phiên đang mở nằm trong Redis, chỉ xuống PostgreSQL khi
-phiên đóng. Các key chính:
+PostgreSQL giữ danh sách ID đã chốt. Kết quả đang xử lý nằm trong Redis
+đến hết hạn duyệt sau khi đóng 10 phút. Xem [quy trình phục hồi](standalone-recovery.md).
 
 | Key | Kiểu | Nội dung |
 | --- | --- | --- |
@@ -279,8 +279,12 @@ phiên đóng. Các key chính:
   của sinh viên ở mọi buffer bằng một script Lua, gộp với các phiên đã flush
   trong PostgreSQL. Khi khởi động, server quét buffer có sẵn để nạp lại tập
   chỉ mục (phòng buffer do phiên bản cũ tạo).
-- **Cache phiên**: phiên điểm danh được cache trong Redis (read-through,
-  write-through, TTL 1 giờ).
+- Giờ mở, đóng và trạng thái hủy được đọc trực tiếp từ PostgreSQL. Cờ
+  schedule_pending cho phép khôi phục lịch nếu Redis lỗi sau khi đã lưu phiên.
+- Với `GET /me?scope=current` và `scope=history`, PostgreSQL lọc phiên theo
+  người dùng trước khi đọc kết quả. Lịch dự kiến dùng tiêu chí đến khi chốt.
+- Cache thiết bị tắt mặc định. Khi thử với một tiến trình, Redis giữ thời điểm
+  sử dụng mới nhất để ghi gộp vào PostgreSQL mỗi 5 giây.
 - **Kết nối**: pool PostgreSQL mỗi instance giới hạn bởi `DB_POOL_MAX` (mặc
   định 15); HTTP backlog `HTTP_BACKLOG` (mặc định 4096).
 - **Health**: `GET /health` kiểm tra PostgreSQL và Redis (xem `docs/api.md`).

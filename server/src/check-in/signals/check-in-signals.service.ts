@@ -80,7 +80,12 @@ export class CheckInSignalsService {
     track({ integrity: verdict });
     if (verdict === 'invalid') return { ok: false, reason: 'INTEGRITY_FAILED' };
     // Điểm danh có chữ ký cũng đăng ký lại nếu lúc đăng nhập bị mất mạng.
-    const registered = await this.devices.register(userId, device, key);
+    const registered = await this.devices.register(
+      userId,
+      device,
+      key,
+      sessionId,
+    );
     if (!registered) return { ok: false, reason: 'INVALID_DEVICE_PROOF' };
     const { trustStatus, id: registeredDeviceId } = registered;
     if (trustStatus === 'BLOCKED')

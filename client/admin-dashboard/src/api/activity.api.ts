@@ -2,6 +2,7 @@ import type { ActivityPage } from '@gps-attendance/shared';
 import { httpClient } from './http';
 
 export interface ActivityFilters {
+  participantId?: string;
   account: string;
   device: string;
   sessionId: string;

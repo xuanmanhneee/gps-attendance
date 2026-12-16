@@ -10,6 +10,22 @@ export class InMemoryUserRepository implements IUserRepository {
   private users = [...mockUsers];
   private nextId = Math.max(...this.users.map((user) => user.id)) + 1;
 
+  async assignUnit(id: number, unitId: number) {
+    const index = this.users.findIndex((user) => user.id === id);
+    if (index < 0) return false;
+    this.users[index] = { ...this.users[index], unitId };
+    return true;
+  }
+  async updateName(id: number, fullname: string) {
+    const i = this.users.findIndex((user) => user.id === id);
+    if (i === -1) throw new Error('User not found');
+    return (this.users[i] = {
+      ...this.users[i],
+      fullname,
+      updatedAt: new Date(),
+    });
+  }
+
   async findById(
     id: number,
     _ctx?: ITransactionContext,

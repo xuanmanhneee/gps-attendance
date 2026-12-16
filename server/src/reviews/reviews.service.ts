@@ -98,6 +98,7 @@ export class ReviewsService {
     decision: 'approve' | 'reject',
     resolverId: number,
     trustDeviceReviewId?: string,
+    reason?: string,
   ): Promise<ResolveAttendanceReviewResult> {
     const candidate = await this.attendanceReviewRepository.find(
       sessionId,
@@ -120,6 +121,7 @@ export class ReviewsService {
       resolverId,
       candidate.createdAt,
       candidate.device,
+      { reasons: candidate.reasons, reason },
     );
     if (result.status !== 'resolved') return result;
 

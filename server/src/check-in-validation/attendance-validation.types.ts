@@ -20,6 +20,7 @@ export type Coefficient = number;
 // -----------------------------------------------------------------------------
 
 export interface AttendanceValidationInput {
+  qrVerified?: boolean;
   // Server-resolved data
   session: AttendanceSession;
   userId: number;

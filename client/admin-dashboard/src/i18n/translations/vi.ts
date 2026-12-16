@@ -94,6 +94,7 @@ export const vi = {
   'activity.CHECK_IN_VALID': 'Điểm danh hợp lệ',
   'activity.CHECK_IN_REVIEW': 'Chờ xét duyệt',
   'activity.CHECK_IN_REJECTED': 'Từ chối điểm danh',
+  'activity.RECORD_CORRECTED': 'Đã hiệu chỉnh',
   'activity.REVIEW_RESOLVED': 'Đã xét duyệt',
   'activity.sessionLabel': 'Phiên #{id}',
   'activity.deviceLabel': 'Thiết bị #{id}',
@@ -302,6 +303,7 @@ export const vi = {
   'attendanceReview.reason.outOfRange': 'Ngoài phạm vi cho phép',
   'attendanceReview.reason.invalidTimestamp':
     'Thời điểm lấy vị trí không hợp lệ',
+  'attendanceReview.reason.boundary': 'GPS ở vùng biên',
   'attendanceReview.reason.lowAccuracy': 'Độ chính xác GPS thấp hoặc bất thường',
   'attendanceReview.reason.deviceShared':
     'Thiết bị từng được tài khoản khác dùng để điểm danh',

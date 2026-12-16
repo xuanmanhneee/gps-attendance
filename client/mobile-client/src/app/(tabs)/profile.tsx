@@ -8,11 +8,14 @@ import {
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 
 import type { Role } from '@gps-attendance/shared';
 
+import { getRefreshToken } from '../../services/token';
+import { userApi } from '../../api/user.api';
 import { DeviceTrustCard } from '../../components/device-trust-card';
 import { RiskCard } from '../../components/risk-card';
 import { useAuth } from '../../context/auth-context';
@@ -26,7 +29,9 @@ const ROLE_LABELS: Record<Role, string> = {
 };
 
 export default function Profile() {
-  const { user, logout } = useAuth();
+  const { user, logout, setUser } = useAuth();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [devModeEnabled, setDevModeEnabled] = useState(false);
 
   const fullname = user?.fullname ?? 'Người dùng';
@@ -87,6 +92,51 @@ export default function Profile() {
         </View>
       </View>
 
+      {draft === null ? (
+        <Pressable onPress={() => setDraft(fullname)}>
+          <Text style={{ color: colors.primary, fontWeight: '700' }}>
+            Sửa họ tên
+          </Text>
+        </Pressable>
+      ) : (
+        <View style={{ gap: 12 }}>
+          <TextInput
+            accessibilityLabel="Họ tên"
+            style={{ backgroundColor: 'white', padding: 14, borderRadius: 10 }}
+            maxLength={100}
+            value={draft}
+            onChangeText={setDraft}
+          />
+          <View style={{ flexDirection: 'row', gap: 24 }}>
+            <Pressable
+              disabled={saving || !draft.trim()}
+              onPress={async () => {
+                setSaving(true);
+                const token = getRefreshToken();
+                try {
+                  const profile = await userApi.updateProfile(draft.trim());
+                  if (token && getRefreshToken() === token) setUser(profile);
+                  setDraft(null);
+                } catch {
+                  Alert.alert(
+                    'Không lưu được họ tên',
+                    'Hãy kiểm tra kết nối và thử lại.',
+                  );
+                } finally {
+                  setSaving(false);
+                }
+              }}
+            >
+              <Text style={{ color: colors.primary, fontWeight: '700' }}>
+                {saving ? 'Đang lưu…' : 'Lưu'}
+              </Text>
+            </Pressable>
+            <Pressable disabled={saving} onPress={() => setDraft(null)}>
+              <Text>Hủy</Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
       {user?.role === 'participant' && <DeviceTrustCard key={user.code} />}
       {user?.role === 'participant' && <RiskCard key={'risk-' + user.code} />}
 
@@ -282,4 +332,3 @@ const styles = StyleSheet.create({
     color: colors.primaryDark,
   },
 });
-

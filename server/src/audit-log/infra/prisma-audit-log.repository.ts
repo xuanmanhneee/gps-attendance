@@ -26,7 +26,11 @@ export class PrismaAuditLogRepository implements IAuditLogRepository {
     if (!admin)
       where.push(Prisma.sql`s.created_by=${ownerId} AND (
       (l.entity_type='AttendanceSession' AND l.metadata->>'member'='true' AND l.action IN ('CHECK_IN_VALID','CHECK_IN_REVIEW','CHECK_IN_REJECTED','DEVICE_SHARED'))
-      OR (l.entity_type='AttendanceRecord' AND l.action='REVIEW_RESOLVED'))`);
+      OR (l.entity_type='AttendanceRecord' AND l.action IN ('REVIEW_RESOLVED','RECORD_CORRECTED')))`);
+    if (query.participantId)
+      where.push(
+        Prisma.sql`((l.entity_type='AttendanceSession' AND l.actor_id=${query.participantId}) OR (l.entity_type='AttendanceRecord' AND split_part(l.entity_id,':',2)=${String(query.participantId)}))`,
+      );
     if (account)
       where.push(Prisma.sql`strpos(lower(a.username),lower(${account})) > 0`);
     if (action) where.push(Prisma.sql`l.action=${action}`);
@@ -54,7 +58,7 @@ export class PrismaAuditLogRepository implements IAuditLogRepository {
         AND s.id::text=split_part(l.entity_id,':',1)
       LEFT JOIN registered_devices d ON l.entity_type='RegisteredDevice' AND d.id::text=l.entity_id
       ${where.length ? Prisma.sql`WHERE ${Prisma.join(where, ' AND ')}` : Prisma.empty}
-      ORDER BY l.id DESC LIMIT ${limit + 1} OFFSET ${(page - 1) * limit}
+      ORDER BY l.created_at DESC,l.id DESC LIMIT ${limit + 1} OFFSET ${(page - 1) * limit}
     `);
     return {
       items: rows
@@ -78,6 +82,8 @@ export class PrismaAuditLogRepository implements IAuditLogRepository {
               },
             }
           : undefined,
+        reviewKey: entry.reviewKey,
+        createdAt: entry.createdAt,
         entityType: entry.entityType,
         entityId: entry.entityId,
         action: entry.action,

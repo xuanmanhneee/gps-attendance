@@ -1,3 +1,4 @@
+import { serverNow } from '@gps-attendance/shared';
 import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 
@@ -6,11 +7,11 @@ import { AppState } from 'react-native';
  * trôi qua và khi app quay về foreground.
  */
 export function useNow(boundaries: string[]): number {
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => serverNow());
   const key = boundaries.join('|');
 
   useEffect(() => {
-    const t = Date.now();
+    const t = serverNow();
     const next = key
       .split('|')
       .map((b) => Date.parse(b))
@@ -20,7 +21,7 @@ export function useNow(boundaries: string[]): number {
     if (next === undefined) return;
 
     const id = setTimeout(
-      () => setNow(Date.now()),
+      () => setNow(serverNow()),
       Math.min(next - t, 2 ** 31 - 1) + 50,
     );
     return () => clearTimeout(id);
@@ -28,7 +29,7 @@ export function useNow(boundaries: string[]): number {
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') setNow(Date.now());
+      if (s === 'active') setNow(serverNow());
     });
     return () => sub.remove();
   }, []);

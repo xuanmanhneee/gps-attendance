@@ -33,6 +33,7 @@ describe('DeviceTrustModule', () => {
     lastSeenAt: new Date(),
   };
   const devices = {
+    updateManyAndReturn: jest.fn(),
     findUnique: jest.fn(),
     update: jest.fn(),
     delete: jest.fn(),
@@ -78,6 +79,7 @@ describe('DeviceTrustModule', () => {
   beforeEach(() => {
     role = 'admin';
     jest.resetAllMocks();
+    devices.updateManyAndReturn.mockResolvedValue([]);
     devices.findUnique.mockResolvedValue(row);
     devices.update.mockImplementation(({ data }) =>
       Promise.resolve({ ...row, ...data }),
@@ -133,8 +135,9 @@ describe('DeviceTrustModule', () => {
   });
 
   it('không ghi đè trạng thái khi thiết bị đã chặn điểm danh lại', async () => {
-    devices.findFirst.mockResolvedValue({ ...row, trustStatus: 'BLOCKED' });
-    devices.update.mockResolvedValueOnce({ id: 1, trustStatus: 'BLOCKED' });
+    devices.updateManyAndReturn.mockResolvedValue([
+      { id: 1, trustStatus: 'BLOCKED' },
+    ]);
     await expect(
       app
         .get(DeviceTrustService)
@@ -144,9 +147,31 @@ describe('DeviceTrustModule', () => {
           { fingerprint: row.fingerprint, publicKey: 'pk' },
         ),
     ).resolves.toEqual(expect.objectContaining({ trustStatus: 'BLOCKED' }));
-    expect(devices.update.mock.calls[0][0].data).not.toHaveProperty(
-      'trustStatus',
-    );
+    expect(devices.updateManyAndReturn).toHaveBeenCalledWith({
+      where: {
+        userId: 7,
+        deviceId: 'old',
+        fingerprint: row.fingerprint,
+        publicKey: 'pk',
+        resetAt: null,
+      },
+      data: { platform: 'android', model: 'Pixel', lastSeenAt: expect.any(Date) },
+      select: { id: true, trustStatus: true },
+    });
+    expect(devices.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('từ chối khi khóa đang liên kết có mã máy khác', async () => {
+    devices.findFirst.mockResolvedValue(row);
+    await expect(
+      app.get(DeviceTrustService).register(
+        7,
+        { deviceId: 'other', platform: 'android', model: 'Pixel' },
+        { fingerprint: row.fingerprint, publicKey: 'pk' },
+      ),
+    ).resolves.toBeNull();
+    expect(devices.update).not.toHaveBeenCalled();
+    expect(devices.create).not.toHaveBeenCalled();
   });
 
   it('đọc lại lịch sử TOFU khi adapter-pg trả lỗi serialization lúc commit', async () => {

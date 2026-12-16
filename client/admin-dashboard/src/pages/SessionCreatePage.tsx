@@ -1,3 +1,5 @@
+import { Places } from '../components/sessions/Places';
+import { occurrences } from '../utils/attendance-sessions/recurrence';
 import { useCallback, useEffect, useState } from 'react';
 import { useForm, useWatch, type FieldPath } from 'react-hook-form';
 import {
@@ -72,6 +74,10 @@ const SessionCreatePage = () => {
   const { locale, t } = useTranslation();
   const navigate = useNavigate();
 
+  const [days, setDays] = useState<number[]>([]);
+  const [until, setUntil] = useState('');
+  const [seriesId] = useState(() => crypto.randomUUID?.());
+  const vi = locale === 'vi';
   const [currentStep, setCurrentStep] = useState(DETAILS_STEP_INDEX);
   const [isMapOpen, setIsMapOpen] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
@@ -236,11 +242,55 @@ const SessionCreatePage = () => {
     }
 
     try {
-      const created: unknown = await attendanceSessionsApi.create(
-        buildCreateSessionRequest(values),
-      );
-      if (!isAttendanceSession(created)) {
-        throw new Error('Unexpected attendance session response');
+      const body = buildCreateSessionRequest(values);
+      const dates = days.length
+        ? occurrences(body.openAt, body.closeAt, until, days)
+        : [body];
+      if (days.length) {
+        if (!seriesId) {
+          toast.error(
+            vi
+              ? 'Dùng HTTPS để tạo lịch lặp'
+              : 'HTTPS is required for recurring sessions',
+          );
+          return;
+        }
+        if (!dates.length || dates.length > 366) {
+          toast.error(vi ? 'Chọn từ 1 đến 366 lần' : 'Choose 1–366 dates');
+          return;
+        }
+        const other = await attendanceSessionsApi.getCreatedByMe(true);
+        const preview = dates.map((date, i) => {
+          const conflict =
+            other.some(
+              (row) =>
+                row.status !== 'cancelled' &&
+                Date.parse(row.openAt) < Date.parse(date.closeAt) &&
+                Date.parse(row.closeAt) > Date.parse(date.openAt),
+            ) ||
+            (i > 0 && dates[i - 1].closeAt > date.openAt);
+          return (
+            new Date(date.openAt).toLocaleString() +
+            (conflict ? (vi ? ' ⚠ Trùng giờ' : ' ⚠ Overlap') : '')
+          );
+        });
+        if (
+          !window.confirm(
+            (vi ? 'Tạo chuỗi phiên?' : 'Create series?') +
+              '\n' +
+              preview.join('\n'),
+          )
+        )
+          return;
+      }
+      for (const date of dates) {
+        const created = await attendanceSessionsApi.create({
+          ...body,
+          ...date,
+          ...(days.length ? { seriesId } : {}),
+        });
+        if (!isAttendanceSession(created) || created.status === 'cancelled')
+          throw new Error('Session unavailable');
       }
       toast.success(t('sessions.createSuccess'));
       navigate(ROUTE_PATHS.attendanceSessions);
@@ -342,6 +392,67 @@ const SessionCreatePage = () => {
                       )}
                     </div>
 
+                    <Places
+                      latitude={latitude}
+                      longitude={longitude}
+                      radius={radius}
+                      apply={(place) => {
+                        for (const field of [
+                          'latitude',
+                          'longitude',
+                          'radius',
+                        ] as const)
+                          setValue(field, place[field], {
+                            shouldValidate: true,
+                          });
+                      }}
+                    />
+                    <fieldset className="flex flex-wrap items-center gap-3 text-sm">
+                      <legend>
+                        {vi
+                          ? 'Lặp hàng tuần (tùy chọn)'
+                          : 'Repeat weekly (optional)'}
+                      </legend>
+                      {[1, 2, 3, 4, 5, 6, 0].map((day) => (
+                        <label key={day}>
+                          <input
+                            type="checkbox"
+                            checked={days.includes(day)}
+                            onChange={(event) =>
+                              setDays(
+                                event.target.checked
+                                  ? [...days, day]
+                                  : days.filter((d) => d !== day),
+                              )
+                            }
+                          />{' '}
+                          {
+                            (vi
+                              ? ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7']
+                              : [
+                                  'Sun',
+                                  'Mon',
+                                  'Tue',
+                                  'Wed',
+                                  'Thu',
+                                  'Fri',
+                                  'Sat',
+                                ])[day]
+                          }
+                        </label>
+                      ))}
+                      {!!days.length && (
+                        <label>
+                          {vi ? 'Đến hết' : 'Through'}{' '}
+                          <input
+                            type="date"
+                            min={openDate}
+                            value={until}
+                            onChange={(event) => setUntil(event.target.value)}
+                          />
+                        </label>
+                      )}
+                    </fieldset>
                     {/* Vị trí GPS gọn */}
                     <SessionLocationFields
                       latitude={latitude}

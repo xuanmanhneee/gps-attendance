@@ -39,6 +39,7 @@ export type ResolveAttendanceReviewResult =
     };
 
 export interface AttendanceReviewHistoryEntry {
+  resolvedAt: Date;
   sessionId: number;
   userId: number;
   resolverId: number;
@@ -51,5 +52,4 @@ export interface AttendanceReviewHistoryEntry {
 
 export interface AttendanceReviewHistoryRecord extends AttendanceReviewHistoryEntry {
   id: string;
-  resolvedAt: Date;
 }

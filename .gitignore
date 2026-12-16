@@ -9,6 +9,9 @@ build/
 .expo-shared/
 .vscode
 .github/*
+!.github/workflows/
+.github/workflows/*
+!.github/workflows/standalone.yml
 .clinerules
 .clinerules/*
 .agents/*

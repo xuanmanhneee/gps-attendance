@@ -1,4 +1,5 @@
-import { AuthenticatedRequest } from '../auth/types/authenticated-request';
+import { UpdateMyProfileDto } from './dto/update-my-profile.dto';
+import type { AuthenticatedRequest } from '../auth/types/authenticated-request';
 import {
   Body,
   Controller,
@@ -7,6 +8,8 @@ import {
   Param,
   ParseIntPipe,
   Post,
+  Patch,
+  ValidationPipe,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -38,6 +41,20 @@ export class UserController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Patch('me')
+  async updateMe(
+    @Req() req: AuthenticatedRequest,
+    @Body(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
+    dto: UpdateMyProfileDto,
+  ): Promise<UserProfileResponse> {
+    const { code, role, fullname } = await this.usersService.updateName(
+      req.user.userId,
+      dto.fullname.trim(),
+    );
+    return { code, role, fullname };
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Get('me')
   async getMe(@Req() req: AuthenticatedRequest): Promise<UserProfileResponse> {
     const user = await this.usersService.findById(req.user.userId);
@@ -51,6 +68,16 @@ export class UserController {
       role: user.role,
       fullname: user?.fullname,
     };
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Patch(':id/unit/:unitId')
+  assignUnit(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('unitId', ParseIntPipe) unitId: number,
+  ) {
+    return this.usersService.assignUnit(id, unitId);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

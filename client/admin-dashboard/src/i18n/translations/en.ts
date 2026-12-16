@@ -96,6 +96,7 @@ export const en: Record<TranslationKey, string> = {
   'activity.CHECK_IN_VALID': 'Checked in',
   'activity.CHECK_IN_REVIEW': 'Review required',
   'activity.CHECK_IN_REJECTED': 'Check-in rejected',
+  'activity.RECORD_CORRECTED': 'Record corrected',
   'activity.REVIEW_RESOLVED': 'Review resolved',
   'activity.sessionLabel': 'Session #{id}',
   'activity.deviceLabel': 'Device #{id}',
@@ -305,6 +306,7 @@ export const en: Record<TranslationKey, string> = {
   'attendanceReview.reason.mockLocation': 'Suspected mock location',
   'attendanceReview.reason.outOfRange': 'Outside the allowed radius',
   'attendanceReview.reason.invalidTimestamp': 'Invalid location timestamp',
+  'attendanceReview.reason.boundary': 'GPS near boundary',
   'attendanceReview.reason.lowAccuracy': 'Low or implausible GPS accuracy',
   'attendanceReview.reason.deviceShared':
     'Device previously used by another account',

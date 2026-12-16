@@ -7,7 +7,9 @@ import {
 } from '@nestjs/common';
 import { UnitErrorCode } from '@gps-attendance/shared';
 
-import IUnitRepository from './unit.repository';
+import type { IUnitOfWork } from '#common/unit-of-work/unit-of-work.interface';
+import { UNIT_OF_WORK } from '#common/unit-of-work/unit-of-work.token';
+import type IUnitRepository from './unit.repository';
 import { CreateUnitInput, Unit, UpdateUnitInput } from './unit.model';
 import { UNIT_REPOSITORY } from './unit.repository.token';
 import { UnitForest } from './unit-tree.model';
@@ -17,6 +19,7 @@ export class UnitService {
   constructor(
     @Inject(UNIT_REPOSITORY)
     private readonly unitRepository: IUnitRepository,
+    @Inject(UNIT_OF_WORK) private readonly uow: IUnitOfWork,
   ) {}
 
   findById(id: number): Promise<Unit | null> {
@@ -63,55 +66,74 @@ export class UnitService {
   }
 
   async update(id: number, input: UpdateUnitInput): Promise<Unit> {
-    const unit = await this.unitRepository.findById(id);
-
-    if (!unit) {
-      throw new NotFoundException({
-        code: UnitErrorCode.NOT_FOUND,
-        message: 'Unit not found',
-      });
-    }
-
-    let level = unit.level;
-
-    if (input.parentId !== undefined) {
-      if (input.parentId === null) {
-        level = 0;
-      } else {
-        if (input.parentId === id) {
-          throw new BadRequestException({
-            code: UnitErrorCode.SELF_REFERENCE,
-            message: 'Unit cannot be its own parent',
-          });
-        }
-
-        const parent = await this.unitRepository.findById(input.parentId);
-
-        if (!parent) {
-          throw new NotFoundException({
-            code: UnitErrorCode.PARENT_NOT_FOUND,
-            message: 'Parent unit not found',
-          });
-        }
-
-        await this.assertNoCycle(id, input.parentId);
-
-        // TODO: Khi hỗ trợ move subtree, cần cập nhật level của descendants.
-        level = parent.level + 1;
+    return this.uow.runInTransaction(async (ctx) => {
+      const forest = new UnitForest(await this.unitRepository.findAll(ctx));
+      const unit = forest.find(id);
+      if (!unit) {
+        throw new NotFoundException({
+          code: UnitErrorCode.NOT_FOUND,
+          message: 'Unit not found',
+        });
       }
-    }
 
-    return this.unitRepository.update(id, {
-      ...(input.name !== undefined && { name: input.name }),
-      ...(input.parentId !== undefined && { parentId: input.parentId }),
-      level,
+      let level = unit.level;
+
+      if (input.parentId !== undefined) {
+        if (input.parentId === null) {
+          level = 0;
+        } else {
+          if (input.parentId === id) {
+            throw new BadRequestException({
+              code: UnitErrorCode.SELF_REFERENCE,
+              message: 'Unit cannot be its own parent',
+            });
+          }
+
+          const parent = forest.find(input.parentId);
+
+          if (!parent) {
+            throw new NotFoundException({
+              code: UnitErrorCode.PARENT_NOT_FOUND,
+              message: 'Parent unit not found',
+            });
+          }
+
+          this.assertNoCycle(id, input.parentId, forest);
+          level = parent.level + 1;
+        }
+      }
+
+      const updated = await this.unitRepository.update(
+        id,
+        {
+          ...(input.name !== undefined && { name: input.name }),
+          ...(input.parentId !== undefined && { parentId: input.parentId }),
+          level,
+        },
+        ctx,
+      );
+      if (input.parentId !== undefined && unit.parentId !== input.parentId) {
+        unit.level = level;
+        const queue = [...unit.children];
+        for (const child of queue) {
+          child.level = child.parent!.level + 1;
+          await this.unitRepository.update(
+            child.id,
+            { level: child.level },
+            ctx,
+          );
+          queue.push(...child.children);
+        }
+      }
+      return updated;
     });
   }
 
-  private async assertNoCycle(
+  private assertNoCycle(
     movingId: number,
     candidateParentId: number,
-  ): Promise<void> {
+    forest: UnitForest,
+  ): void {
     let currentId: number | null = candidateParentId;
     const visited = new Set<number>();
 
@@ -132,7 +154,7 @@ export class UnitService {
 
       visited.add(currentId);
 
-      const current = await this.unitRepository.findById(currentId);
+      const current = forest.find(currentId);
       currentId = current?.parentId ?? null;
     }
   }

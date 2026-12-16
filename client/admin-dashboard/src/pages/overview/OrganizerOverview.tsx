@@ -1,3 +1,4 @@
+import { serverNow } from '@gps-attendance/shared';
 import SessionTable from '../../components/SessionTable';
 import { useAttendanceSessions } from '../../hooks/useAttendanceSessions';
 import { useTranslation } from '../../hooks/useTranslation';
@@ -64,7 +65,7 @@ export const OrganizerOverview = () => {
     RECENT_SESSION_LIMIT,
   );
   const hasSummaryData = !isLoading && !error;
-  const todayCount = countSessionsOpenedOn(sessions, new Date());
+  const todayCount = countSessionsOpenedOn(sessions, new Date(serverNow()));
 
   return (
     <div className="h-full overflow-hidden">

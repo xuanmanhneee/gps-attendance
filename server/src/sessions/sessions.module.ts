@@ -1,3 +1,4 @@
+import { DeviceTrustModule } from '../device-trust/device-trust.module';
 import { Module } from '@nestjs/common';
 import { SessionsService } from './sessions.service';
 import { SessionsController } from './sessions.controller';
@@ -14,6 +15,7 @@ import { ReviewsModule } from '../reviews/reviews.module';
 
 @Module({
   imports: [
+    DeviceTrustModule,
     RedisModule,
     JobSchedulerModule,
     UsersModule,

@@ -63,12 +63,15 @@ export default function LoginScreen() {
 
   const handleLogin = async () => {
     if (!username.trim() || !password) {
-      Alert.alert('Thiếu thông tin', 'Vui lòng nhập tên đăng nhập và mật khẩu.');
+      Alert.alert(
+        'Thiếu thông tin',
+        'Vui lòng nhập tên đăng nhập và mật khẩu.',
+      );
       return;
     }
 
     try {
-      await login(username.trim(), password);
+      await login(username.trim(), password, rememberMe);
       router.replace('/home');
     } catch (error) {
       Alert.alert(
@@ -103,7 +106,9 @@ export default function LoginScreen() {
             <View
               style={[styles.header, isKeyboardVisible && styles.headerCompact]}
             >
-              <View style={isKeyboardVisible ? styles.logoCompact : styles.logo}>
+              <View
+                style={isKeyboardVisible ? styles.logoCompact : styles.logo}
+              >
                 <MaterialCommunityIcons
                   name="map-marker-check"
                   size={isKeyboardVisible ? 28 : 42}

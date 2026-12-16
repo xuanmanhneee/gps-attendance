@@ -7,6 +7,7 @@ export function toAttendanceSessionResponse(
 ): AttendanceSessionResponse {
   return {
     id: session.id,
+    seriesId: session.seriesId,
     title: session.title,
     latitude: session.latitude,
     longitude: session.longitude,

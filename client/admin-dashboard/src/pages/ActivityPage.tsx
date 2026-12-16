@@ -34,6 +34,7 @@ const organizerActions = [
   'CHECK_IN_REJECTED',
   'CHECK_IN_REVIEW',
   'DEVICE_SHARED',
+  'RECORD_CORRECTED',
   'REVIEW_RESOLVED',
 ];
 function tone(action: string) {

@@ -1,5 +1,7 @@
 import type {
   AttendanceSessionDetailResponse,
+  CorrectAttendanceRequest,
+  attendanceSummary,
   AttendanceSessionResponse,
   CreateAttendanceSessionRequest,
   UpdateAttendanceSessionRequest,
@@ -22,6 +24,30 @@ const assertSessionId = (id: number): number => {
 };
 
 export const attendanceSessionsApi = {
+  correct(id: number, userId: number, body: CorrectAttendanceRequest) {
+    return httpClient.patch(
+      `/v0/attendance-sessions/${assertSessionId(id)}/records/${userId}`,
+      body,
+    );
+  },
+  statistics(query: URLSearchParams) {
+    return httpClient.getFresh<
+      ReturnType<typeof attendanceSummary> & {
+        provisional: boolean;
+        absences: import('@gps-attendance/shared').AbsenceReport[];
+      }
+    >(`/v0/attendance-sessions/statistics?${query}`);
+  },
+  qr(id: number) {
+    return httpClient.getFresh<{ token: string; expiresAt: string }>(
+      `/v0/attendance-sessions/${assertSessionId(id)}/qr`,
+    );
+  },
+  close(id: number) {
+    return httpClient.patch<AttendanceSessionResponse>(
+      `/v0/attendance-sessions/${assertSessionId(id)}/close`,
+    );
+  },
   create(request: CreateAttendanceSessionRequest) {
     return httpClient.post<AttendanceSessionResponse>(
       '/v0/attendance-sessions',
@@ -66,16 +92,22 @@ export const attendanceSessionsApi = {
     );
   },
 
-  update(id: number, request: UpdateAttendanceSessionRequest) {
+  update(
+    id: number,
+    request: UpdateAttendanceSessionRequest,
+    pendingOnly = false,
+  ) {
     return httpClient.patch<AttendanceSessionResponse>(
-      `/v0/attendance-sessions/${assertSessionId(id)}`,
+      `/v0/attendance-sessions/${assertSessionId(id)}` +
+        (pendingOnly ? '?pendingOnly=true' : ''),
       request,
     );
   },
 
-  cancel(id: number) {
+  cancel(id: number, pendingOnly = false) {
     return httpClient.patch<AttendanceSessionResponse>(
-      `/v0/attendance-sessions/${assertSessionId(id)}/cancel`,
+      `/v0/attendance-sessions/${assertSessionId(id)}/cancel` +
+        (pendingOnly ? '?pendingOnly=true' : ''),
     );
   },
 

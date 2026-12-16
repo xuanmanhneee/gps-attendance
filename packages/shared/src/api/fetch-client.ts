@@ -1,6 +1,10 @@
 import type { HttpClient, TokenProvider } from './http-client';
 import { ApiError, CommonErrorCode, type ApiResponse } from './response';
 
+let synced: number | undefined;
+export const serverNow = () =>
+  synced === undefined ? Date.now() : Math.round(synced + performance.now());
+
 const API_TIMEOUT = 30000;
 
 export class FetchHttpClient implements HttpClient {
@@ -55,11 +59,21 @@ export class FetchHttpClient implements HttpClient {
     try {
       let response: Response;
       try {
+        const start = performance.now();
         response = await fetch(`${this.baseUrl}${path}`, {
           ...options,
           headers,
           signal: controller.signal,
         });
+        const timestamp = Number(response.headers?.get?.('X-Server-Time'));
+        const end = performance.now();
+        if (
+          timestamp > 0 &&
+          Number.isFinite(timestamp) &&
+          end >= start &&
+          end - start < 5000
+        )
+          synced = timestamp - (start + end) / 2;
       } catch {
         // fetch chỉ reject khi không nhận được response: bị huỷ do timeout
         // hoặc lỗi mạng. Đổi thành ApiError để UI hiển thị thông báo thử lại.

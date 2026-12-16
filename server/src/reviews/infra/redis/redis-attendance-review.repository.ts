@@ -1,4 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { closedKeyFor } from '../../../sessions/attendance-session-keys';
+import { AttendanceSessionErrorCode } from '@gps-attendance/shared';
+import { BadRequestException, Injectable } from '@nestjs/common';
 
 import { RedisService } from '../../../redis/redis.service';
 import type { AttendanceReviewCandidate } from '../../attendance-review.model';
@@ -7,6 +9,7 @@ import type { IAttendanceReviewRepository } from '../../attendance-review.reposi
 const reviewKeyFor = (sessionId: number) => `attendance:review:${sessionId}`;
 
 const UPSERT_WITH_TTL_SCRIPT = `
+if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
 redis.call('EXPIRE', KEYS[1], ARGV[3])
 return 1
@@ -20,9 +23,9 @@ export class RedisAttendanceReviewRepository implements IAttendanceReviewReposit
     candidate: AttendanceReviewCandidate,
     expiresAt: Date,
   ): Promise<void> {
-    await this.redisService.eval(
+    const saved = await this.redisService.eval(
       UPSERT_WITH_TTL_SCRIPT,
-      [reviewKeyFor(candidate.sessionId)],
+      [reviewKeyFor(candidate.sessionId), closedKeyFor(candidate.sessionId)],
       [
         String(candidate.userId),
         JSON.stringify(candidate),
@@ -31,6 +34,11 @@ export class RedisAttendanceReviewRepository implements IAttendanceReviewReposit
         ),
       ],
     );
+    if (!saved)
+      throw new BadRequestException({
+        code: AttendanceSessionErrorCode.INVALID_TIME_RANGE,
+        message: 'Phiên đã đóng',
+      });
   }
 
   async find(

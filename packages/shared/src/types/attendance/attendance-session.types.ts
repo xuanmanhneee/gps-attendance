@@ -8,6 +8,7 @@ import type {
 export type SessionStatus = 'pending' | 'open' | 'closed' | 'cancelled';
 
 export interface AttendanceSessionResponse {
+  seriesId?: string;
   id: number;
   title: string;
   latitude: number;
@@ -19,6 +20,7 @@ export interface AttendanceSessionResponse {
 }
 
 export interface AttendanceSessionDetailResponse extends AttendanceSessionResponse {
+  provisional?: boolean;
   participants: AttendanceParticipantResponse[];
   /** Danh sách tạm từ criteria; null sau khi roster đã khởi tạo. */
   plannedParticipants: UserResponse[] | null;
@@ -29,8 +31,11 @@ export interface AttendanceSessionDetailResponse extends AttendanceSessionRespon
  * quyết định hợp lệ, còn trả vị trí phiên cho client thì ai cũng gửi được
  * check-in giả đúng tọa độ mà không cần giả GPS.
  */
-export interface MyAttendanceSessionResponse
-  extends Omit<AttendanceSessionResponse, 'latitude' | 'longitude' | 'radius'> {
+export interface MyAttendanceSessionResponse extends Omit<
+  AttendanceSessionResponse,
+  'latitude' | 'longitude' | 'radius'
+> {
+  provisional?: boolean;
   myAttendance: {
     status: AttendanceStatus;
     /** Khi vẫn vắng, phân biệt yêu cầu đang chờ với kết quả đã chốt. */
@@ -40,6 +45,7 @@ export interface MyAttendanceSessionResponse
 }
 
 export interface CreateAttendanceSessionRequest {
+  seriesId?: string;
   title: string;
 
   latitude: number;
@@ -70,4 +76,46 @@ export interface UpdateAttendanceSessionRequest {
   closeAt?: string;
 
   participantCriteria?: UserFilterCriteria;
+}
+
+export interface AttendanceOperations {
+  requests: number;
+  meanMs: number;
+  attempts: number;
+  rejected: Record<string, number>;
+  overdue: number[];
+  scheduler: {
+    queued: number;
+    due: number;
+    failures: number;
+    retrying: string[];
+  } | null;
+}
+
+export interface AbsenceReport {
+  code: string;
+  total: number;
+  absent: number[];
+  excused: number;
+  pending: number;
+  unmarked: number;
+  provisional: number;
+}
+
+export interface AttendancePlace {
+  id: number;
+  name: string;
+  address: string;
+  notes: string;
+  active: boolean;
+  latitude: number;
+  longitude: number;
+  radius: number;
+}
+
+export interface AttendanceNotice {
+  session: MyAttendanceSessionResponse;
+  kind: 'new' | 'soon' | 'changed' | 'cancelled' | 'review' | 'correction';
+  version: string;
+  read: boolean;
 }

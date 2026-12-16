@@ -17,11 +17,30 @@ docker compose -f docker-compose.perf.yml run --rm verify
 docker compose -f docker-compose.perf.yml stats
 ```
 
-`prepare` reuses the prefixed `LOAD` users/accounts, creates a new open
-session, writes its 1,000 absent records to Redis, schedules the normal flush
-job, and saves test tokens in a private Docker volume. It bypasses session
-creation and roster initialization so the k6 result measures the check-in hot
-path. Run separate functional tests for those two setup steps.
+`prepare` reuses the prefixed `LOAD` accounts, rotates their test device
+keys and opens a new session through the API. The reported `initializationMs`
+includes the HTTP request, roster initialization and optional device preload.
+The private Docker volume holds tokens and test keys. Only run this stack
+with isolated test databases. Rebuild the API when scripts change.
+
+For a mixed run set `LOAD_BCRYPT_COST=10` before preparing and
+`LOAD_MIXED=true` before running k6. Three additional VUs log in and read
+the dashboard and current sessions. Every tenth participant repeats the
+signed request with a fresh nonce and should receive HTTP 409.
+Compare `first_accepted`, `first_check_in_ms`, `my_sessions_ms` and `http_reqs`.
+To compare the cache, set `ATTENDANCE_DEVICE_CACHE=single-process` before
+starting a single API replica. Restart nginx after replacing the API container.
+
+To exercise overlapping sessions with up to 50 participants, run this
+after `prepare`. The script creates additional sessions and measures signed
+check-ins, current sessions and history. Reuse the fixture until all runs
+finish because preparing again rotates keys. The standard `verify` command
+only checks the original session.
+
+```powershell
+docker compose -f docker-compose.perf.yml run --rm --entrypoint k6 -e SESSIONS=4 load run /scripts/multi-session.js
+docker compose -f docker-compose.perf.yml run --rm --entrypoint k6 -e SESSIONS=5 -e LOAD_MODE=burst load run /scripts/multi-session.js
+```
 
 The default test starts one check-in per user over one minute. To send the
 same 1,000 requests over ten seconds, set `LOAD_TIME_UNIT=10s` before running
@@ -41,8 +60,9 @@ docker compose -f docker-compose.perf.yml run --rm load
 Remove-Item Env:LOAD_MODE
 ```
 
-The default session closes ten minutes after `prepare`. Once it closes and
-the scheduler has run (it polls every ten seconds), verify PostgreSQL:
+The default session closes ten minutes after `prepare`. After the
+additional ten-minute review window and the next scheduler tick, verify
+PostgreSQL:
 
 ```powershell
 $env:VERIFY_PHASE = 'after-flush'

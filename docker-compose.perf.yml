@@ -63,6 +63,7 @@ services:
       # Số thread libuv cho bcrypt; mặc định Node là 4. Nên xấp xỉ số CPU của
       # container (PERF_API_CPUS), lớn hơn nữa không tăng thông lượng.
       UV_THREADPOOL_SIZE: "${PERF_UV_THREADPOOL_SIZE:-4}"
+      ATTENDANCE_DEVICE_CACHE: "${ATTENDANCE_DEVICE_CACHE:-}"
       DB_POOL_MAX: "${PERF_DB_POOL_MAX:-15}"
     scale: ${PERF_API_REPLICAS:-1}
     cpus: "${PERF_API_CPUS:-2.0}"
@@ -117,6 +118,7 @@ services:
     environment:
       <<: *api_environment
       LOAD_USERS: "${LOAD_USERS:-1000}"
+      API_URL: http://api:3000
       LOAD_BCRYPT_COST: "${LOAD_BCRYPT_COST:-4}"
       LOAD_SESSION_MINUTES: "${LOAD_SESSION_MINUTES:-10}"
       LOAD_DATA_PATH: /perf-data/load-data.json
@@ -161,6 +163,7 @@ services:
       API_URL: http://load-balancer
       LOAD_TIME_UNIT: "${LOAD_TIME_UNIT:-1m}"
       LOAD_VUS: "${LOAD_VUS:-100}"
+      LOAD_MIXED: "${LOAD_MIXED:-false}"
       LOAD_MODE: "${LOAD_MODE:-rate}"
       P95_MS: "${PERF_P95_MS:-1000}"
     volumes:

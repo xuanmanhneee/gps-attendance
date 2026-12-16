@@ -26,15 +26,25 @@ const redis = new Redis({
 });
 
 async function main(): Promise<void> {
-  const buffered = await redis.hgetall(`attendance:buffer:${fixture.sessionId}`);
+  const buffered = await redis.hgetall(
+    `attendance:buffer:${fixture.sessionId}`,
+  );
   const bufferRecords = Object.values(buffered).map(
-    (raw) => JSON.parse(raw) as { status: string },
+    (raw) => JSON.parse(raw) as { userId: number; status: string },
   );
   const persisted = await prisma.attendanceRecord.findMany({
     where: { sessionId: fixture.sessionId },
-    select: { status: true },
+    select: { userId: true, status: true },
   });
   const expected = fixture.users.length;
+  const actual = phase === 'before-flush' ? bufferRecords : persisted;
+  const ids = new Set(actual.map((record) => record.userId));
+  if (
+    ids.size !== expected ||
+    fixture.users.some(({ userId }) => !ids.has(userId))
+  ) {
+    throw new Error('Participant IDs do not match the fixture');
+  }
   const counts = {
     sessionId: fixture.sessionId,
     phase,
@@ -61,7 +71,9 @@ async function main(): Promise<void> {
     counts.postgres !== expected ||
     counts.postgresPresent !== expected
   ) {
-    throw new Error('PostgreSQL flush result does not match the expected roster');
+    throw new Error(
+      'PostgreSQL flush result does not match the expected roster',
+    );
   }
 }
 

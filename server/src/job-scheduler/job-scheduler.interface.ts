@@ -1,5 +1,12 @@
 // job-scheduler.interface.ts
 export interface IJobScheduler {
+  metrics(): Promise<{
+    queued: number;
+    due: number;
+    failures: number;
+    retrying: string[];
+  }>;
+
   /**
    * Đăng ký handler xử lý cho 1 loại job. Gọi trong onModuleInit của module sở hữu domain logic.
    */
@@ -14,6 +21,7 @@ export interface IJobScheduler {
     runAt: Date,
     payload: T,
     id?: string,
+    onlyMissing?: boolean,
   ): Promise<void>;
 
   /**

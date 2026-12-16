@@ -1,3 +1,4 @@
+import { createHttpClient, serverNow } from '@gps-attendance/shared';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -55,6 +56,15 @@ test('owns session and check-in requests', async () => {
   assert.equal(submitted?.sessionId, 7);
   assert.equal(submitted?.integrity.integrityToken, 'token-7');
   assert.equal(submitted?.device.deviceId, 'device-1');
+  assert.equal(submitted?.qrToken, undefined);
+
+  await client.getSessions({ scope: 'history', before: 55, limit: 21 });
+  assert.equal(
+    getPath,
+    '/v0/attendance-sessions/me?scope=history&before=55&limit=21',
+  );
+  await client.checkIn(7, 'shared-qr');
+  assert.equal(submitted?.qrToken, 'shared-qr');
 });
 
 test('xin challenge trước khi dựng bằng chứng và gửi nonce kèm check-in', async () => {
@@ -227,5 +237,21 @@ test('derives participant status before deciding check-in eligibility', () => {
       }),
       'present',
     );
+  }
+});
+
+test('đồng bộ lại sau khi đồng hồ lệch nhanh hoặc chậm', async (t) => {
+  const client = createHttpClient('https://example.invalid');
+  for (const shift of [-3600000, 3600000, 0]) {
+    const time = Date.now() + shift;
+    t.mock.method(globalThis, 'fetch', async () =>
+      Response.json(
+        { success: true, data: [] },
+        { headers: { 'X-Server-Time': String(time) } },
+      ),
+    );
+    await client.get('/time');
+    assert.ok(Math.abs(serverNow() - time) < 1000);
+    t.mock.restoreAll();
   }
 });

@@ -8,6 +8,7 @@ import {
 import {
   getAccessToken,
   getRefreshToken,
+  getSessionVersion,
   removeTokens,
   saveTokens,
 } from '../services/token';
@@ -26,14 +27,16 @@ function isUnauthorized(error: unknown): boolean {
 async function refreshSession(): Promise<void> {
   if (refreshPromise) return refreshPromise;
 
+  const refreshToken = getRefreshToken();
   refreshPromise = (async () => {
-    const refreshToken = getRefreshToken();
     if (!refreshToken) throw new Error('Missing refresh token');
 
     const nextTokens = await unauthenticatedHttpClient.post<LoginResponse>(
       '/v0/user/auth/refresh',
       { refreshToken },
     );
+    if (getRefreshToken() !== refreshToken)
+      throw new Error('Phiên đã thay đổi');
     await saveTokens(nextTokens);
   })();
 
@@ -42,7 +45,11 @@ async function refreshSession(): Promise<void> {
   } catch (error) {
     // Chỉ xoá token khi refresh token bị từ chối (401) hoặc không còn. Lỗi
     // mạng / 5xx / timeout thì giữ token để lần sau còn thử lại được.
-    if (isUnauthorized(error) || !getRefreshToken()) await removeTokens();
+    if (
+      getRefreshToken() === refreshToken &&
+      (isUnauthorized(error) || !getRefreshToken())
+    )
+      await removeTokens();
     throw error;
   } finally {
     refreshPromise = null;
@@ -50,12 +57,18 @@ async function refreshSession(): Promise<void> {
 }
 
 async function requestWithRefresh<T>(request: () => Promise<T>): Promise<T> {
+  const version = getSessionVersion();
   const attemptedAccessToken = getAccessToken();
 
+  const assertCurrent = () => {
+    if (version !== getSessionVersion()) throw new Error('Phiên đã thay đổi');
+  };
   try {
-    return await request();
+    const result = await request();
+    assertCurrent();
+    return result;
   } catch (error) {
-    if (!isUnauthorized(error)) throw error;
+    if (version !== getSessionVersion() || !isUnauthorized(error)) throw error;
 
     try {
       // Một request khác có thể đã refresh trong khi request này còn đang bay.
@@ -64,9 +77,13 @@ async function requestWithRefresh<T>(request: () => Promise<T>): Promise<T> {
         await refreshSession();
       }
 
-      return await request();
+      assertCurrent();
+      const result = await request();
+      assertCurrent();
+      return result;
     } catch (retryError) {
-      if (isUnauthorized(retryError)) await removeTokens();
+      if (version === getSessionVersion() && isUnauthorized(retryError))
+        await removeTokens();
       throw retryError;
     }
   }

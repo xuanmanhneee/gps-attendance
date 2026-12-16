@@ -1,6 +1,7 @@
 import { SessionStatus } from '@gps-attendance/shared';
 
 export interface AttendanceSession {
+  seriesId?: string;
   id: number;
   title: string;
   latitude: number;
@@ -15,6 +16,7 @@ export interface AttendanceSession {
 }
 
 export interface CreateAttendanceSessionRecord {
+  seriesId?: string;
   title: string;
   latitude: number;
   longitude: number;
@@ -22,7 +24,6 @@ export interface CreateAttendanceSessionRecord {
   openAt: Date;
   closeAt: Date;
   createdBy: number;
-
 }
 
 export type UpdateAttendanceSessionRecord = Partial<

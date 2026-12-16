@@ -41,7 +41,11 @@ interface AuthContextType {
   /** Còn token nhưng chưa tải được profile (lỗi tạm thời): hiện màn hình thử lại. */
   profileUnavailable: boolean;
   retryProfile: () => Promise<void>;
-  login: (username: string, password: string) => Promise<void>;
+  login: (
+    username: string,
+    password: string,
+    rememberMe: boolean,
+  ) => Promise<void>;
   logout: () => Promise<void>;
   setUser: (user: UserProfileResponse | null) => void;
 }
@@ -166,13 +170,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const login = async (username: string, password: string) => {
+  const login = async (
+    username: string,
+    password: string,
+    rememberMe: boolean,
+  ) => {
     try {
       setIsLoading(true);
 
       const response = await authApi.login(username, password);
 
-      await saveTokens(response);
+      await saveTokens(response, rememberMe);
 
       const profile = await userApi.getProfile();
       setUser(profile);

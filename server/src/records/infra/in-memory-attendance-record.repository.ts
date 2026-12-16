@@ -1,5 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import { AttendanceRecord, MarkPresentInput } from '../attendance-record.model';
+import {
+  Correction,
+  AttendanceRecord,
+  MarkPresentInput,
+} from '../attendance-record.model';
 import {
   IAttendanceRecordBuffer,
   MarkPresentResult,
@@ -106,8 +110,9 @@ export class InMemoryAttendanceRecordStore implements IAttendanceRecordBuffer {
       return { status: 'locked' };
     }
     if (decision === 'approve' && device) {
-      const used = this.usedDevicesBySession.get(sessionId) ?? new Set<string>();
-      if (used.has(device.fingerprint)) return {status:'locked'};
+      const used =
+        this.usedDevicesBySession.get(sessionId) ?? new Set<string>();
+      if (used.has(device.fingerprint)) return { status: 'locked' };
       used.add(device.fingerprint);
       this.usedDevicesBySession.set(sessionId, used);
     }
@@ -127,6 +132,21 @@ export class InMemoryAttendanceRecordStore implements IAttendanceRecordBuffer {
       previousStatus,
       record: { ...record },
     };
+  }
+
+  async correct(change: Correction) {
+    if (this.flushingSessions.has(change.sessionId)) return 'locked' as const;
+    const record = this.recordsBySession
+      .get(change.sessionId)
+      ?.get(change.userId);
+    if (!record) return 'missing' as const;
+    (record.changes ??= []).push({ ...change, previous: record.status });
+    Object.assign(record, {
+      status: change.status,
+      updateBy: change.actorId,
+      updatedAt: new Date(change.at),
+    });
+    return 'saved' as const;
   }
 
   async beginSessionFlush(sessionId: number): Promise<AttendanceRecord[]> {

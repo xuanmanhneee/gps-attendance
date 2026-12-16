@@ -65,11 +65,51 @@ export class PrismaDeviceTrustRepository implements IDeviceTrustRepository {
     }
   }
 
-  register(
+  trustedDevices(userIds: number[]) {
+    return this.prisma.registeredDevice.findMany({
+      where: {
+        userId: { in: userIds },
+        trustStatus: 'TRUSTED',
+        resetAt: null,
+        blockedAt: null,
+      },
+      select: {
+        id: true,
+        userId: true,
+        deviceId: true,
+        fingerprint: true,
+        publicKey: true,
+      },
+    });
+  }
+
+  async recordSeen(rows: { id: number; fingerprint: string; seen: number }[]) {
+    await this.prisma.$executeRaw`
+      UPDATE registered_devices d SET last_seen_at=GREATEST(d.last_seen_at,to_timestamp(r.seen/1000.0) AT TIME ZONE 'UTC')
+      FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS r(id integer, fingerprint text, seen bigint)
+      WHERE d.id=r.id AND d.fingerprint=r.fingerprint AND d.reset_at IS NULL AND d.trust_status='TRUSTED'`;
+  }
+
+  async register(
     userId: number,
     { deviceId, platform, model }: Device,
     key: VerifiedKey,
   ) {
+    // Chỉ cần Serializable khi phải xét lịch sử đăng ký. Máy đã liên kết
+    // được kiểm tra và cập nhật trong cùng một lệnh, kể cả khi vừa bị chặn.
+    const [matched] = await this.prisma.registeredDevice.updateManyAndReturn({
+      where: {
+        userId,
+        deviceId,
+        fingerprint: key.fingerprint,
+        publicKey: key.publicKey,
+        resetAt: null,
+      },
+      data: { platform, model, lastSeenAt: new Date() },
+      select: { id: true, trustStatus: true },
+    });
+    if (matched) return matched;
+
     return this.serialize(async (tx) => {
       const devices = tx.registeredDevice;
       const { fingerprint } = key;

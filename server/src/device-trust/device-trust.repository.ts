@@ -29,7 +29,18 @@ export type DeviceChange = (
   | { action: 'DEVICE_RESET'; data: { note?: string } }
 ) & { review?: DeviceReview };
 
+export interface RosterDevice {
+  id: number;
+  userId: number;
+  deviceId: string;
+  fingerprint: string | null;
+  publicKey: string | null;
+}
 export interface IDeviceTrustRepository {
+  trustedDevices(userIds: number[]): Promise<RosterDevice[]>;
+  recordSeen(
+    rows: { id: number; fingerprint: string; seen: number }[],
+  ): Promise<void>;
   register(
     userId: number,
     device: Device,

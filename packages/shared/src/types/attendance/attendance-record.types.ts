@@ -5,10 +5,48 @@ import type { AttendanceValidationReason } from './attendance-check-in.types';
 export type AttendanceStatus = 'present' | 'absent' | 'late' | 'excused';
 
 export interface AttendanceParticipantResponse {
-  user: UserResponse;
+  user: UserResponse & { id?: number };
+  reviewState?: 'pending' | 'unmarked' | 'locked';
   status: AttendanceStatus;
   checkedInAt: string | null;
   updatedAt: string;
+}
+
+export interface CorrectAttendanceRequest {
+  status: AttendanceStatus;
+  reason: string;
+}
+
+export function attendanceBucket(
+  row: Pick<AttendanceParticipantResponse, 'status' | 'reviewState'>,
+) {
+  return row.status === 'absent' &&
+    (row.reviewState === 'pending' || row.reviewState === 'unmarked')
+    ? row.reviewState
+    : row.status;
+}
+
+export function attendanceSummary(
+  rows: Pick<AttendanceParticipantResponse, 'status' | 'reviewState'>[],
+) {
+  const counts = {
+    total: rows.length,
+    present: 0,
+    late: 0,
+    absent: 0,
+    excused: 0,
+    pending: 0,
+    unmarked: 0,
+  };
+  for (const row of rows) counts[attendanceBucket(row)]++;
+  const attended = counts.present + counts.late;
+  return {
+    ...counts,
+    attendanceRate: counts.total ? attended / counts.total : null,
+    completionRate: counts.total
+      ? (attended + counts.excused) / counts.total
+      : null,
+  };
 }
 
 export type AttendanceReviewDecision = 'approve' | 'reject';

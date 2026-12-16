@@ -9,7 +9,7 @@ import { PrismaClient } from '../src/prisma/generated/client';
 // Đo thời gian tạo phiên kèm khởi tạo roster qua API. openAt = hiện tại nên
 // roster được khởi tạo ngay trong request POST, thời gian request bao gồm
 // toàn bộ việc ghi bản ghi `absent` vào Redis. Cần chạy `prepare` trước để
-// có PERF_TEST_UNIT, LOAD_LECTURER và các sinh viên LOAD.
+// xác định nhóm của lần chuẩn bị gần nhất qua người đầu tiên.
 
 const apiUrl = process.env.API_URL ?? 'http://load-balancer';
 const runs = Number(process.env.ROSTER_RUNS ?? 5);
@@ -29,8 +29,8 @@ const redis = new Redis({
 });
 
 async function main(): Promise<void> {
-  const unit = await prisma.unit.findFirstOrThrow({
-    where: { name: 'PERF_TEST_UNIT' },
+  const student = await prisma.user.findUniqueOrThrow({
+    where: { code: 'LOAD000001' },
   });
   const lecturer = await prisma.user.findUniqueOrThrow({
     where: { code: 'LOAD_LECTURER' },
@@ -59,7 +59,7 @@ async function main(): Promise<void> {
         openAt: new Date(now).toISOString(),
         closeAt: new Date(now + 10 * 60_000).toISOString(),
         participantCriteria: {
-          unitFilter: { include: [unit.id], exclude: [] },
+          unitFilter: { include: [student.unitId], exclude: [] },
         },
       }),
     });

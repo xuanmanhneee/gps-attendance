@@ -26,6 +26,35 @@ describe('SessionQueryService.getMySessions', () => {
     reviews as never,
   );
 
+  it('lịch dùng criteria trước khi chốt, đổi thành viên không tạo record và không lộ GPS', async () => {
+    const resolveUserIds = jest
+      .fn()
+      .mockResolvedValueOnce([3])
+      .mockResolvedValue([]);
+    const query = new SessionQueryService(
+      {
+        participantSessions: jest
+          .fn()
+          .mockResolvedValue([{ ...session, status: 'pending' }]),
+        getPendingCriteria: jest.fn().mockResolvedValue({}),
+      } as never,
+      { getBySessionAndUser: jest.fn().mockResolvedValue(null) } as never,
+      {} as never,
+      { resolveUserIds } as never,
+      reviews as never,
+    );
+    const opts = {
+      scope: 'calendar' as const,
+      from: '2026-10-24',
+      until: '2026-10-25',
+    };
+    const [row] = await query.getMySessions(3, opts);
+    expect(row.id).toBe(7);
+    for (const key of ['latitude', 'longitude', 'radius'])
+      expect(row).not.toHaveProperty(key);
+    expect(await query.getMySessions(3, opts)).toEqual([]);
+  });
+
   it('chỉ lấy trạng thái chờ duyệt của chính người dùng trong thời gian còn duyệt được', async () => {
     sessions.findByIds.mockResolvedValue([
       { ...session, closeAt: new Date(Date.now() + 60000) },

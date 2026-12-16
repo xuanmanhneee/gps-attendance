@@ -110,6 +110,8 @@ model Unit {
 }
 
 model User {
+  notices AttendanceNotice[]
+  places AttendancePlace[]
   id        Int      @id @default(autoincrement()) @map("id")
   code      String   @unique @map("code")
   role      UserRole @map("role")
@@ -134,7 +136,29 @@ model User {
   @@map("users")
 }
 
+model AttendancePlace {
+ id Int @id @default(autoincrement())
+ ownerId Int @map("owner_id")
+ owner User @relation(fields:[ownerId], references:[id],onDelete:Cascade,onUpdate:NoAction)
+ name String
+ address String
+ notes String
+ active Boolean
+ latitude Float
+ longitude Float
+ radius Float
+ @@index([ownerId])
+ @@map("attendance_places")
+}
+
 model AttendanceSession {
+    notices AttendanceNotice[]
+    seriesId String? @map("series_id")
+    occurrence DateTime?
+    @@unique([createdBy, seriesId, occurrence])
+  rosterUserIds Json? @map("roster_user_ids")
+  flushedAt DateTime? @map("flushed_at")
+  schedulePending Boolean @default(false) @map("schedule_pending")
   id        Int           @id @default(autoincrement())
   title     String        @db.VarChar(255)
   latitude  Decimal       @db.Decimal(10, 7)
@@ -212,6 +236,7 @@ model RegisteredDevice {
 }
 
 model AuditLog {
+  reviewKey String? @unique @map("review_key")
   id         BigInt   @id @default(autoincrement())
   entityType String   @map("entity_type") @db.VarChar(100)
   entityId   String   @map("entity_id") @db.VarChar(255)
@@ -251,4 +276,16 @@ model RiskFlag {
   @@index([device,createdAt])
   @@index([sessionId])
   @@map("risk_flags")
+}
+
+model AttendanceNotice {
+ userId Int @map("user_id")
+ sessionId Int @map("session_id")
+ user User @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:NoAction)
+ session AttendanceSession @relation(fields:[sessionId],references:[id],onDelete:Cascade,onUpdate:NoAction)
+ version String
+ kind String
+ seen Boolean @default(false)
+ @@id([userId,sessionId])
+ @@map("attendance_notices")
 }

@@ -1,3 +1,5 @@
+import { SessionAttempts } from '../components/sessions/SessionAttempts';
+import { httpClient } from '../api/http';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MdArrowBack, MdEdit, MdRefresh } from 'react-icons/md';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -5,6 +7,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import type { AttendanceSessionDetailResponse } from '@gps-attendance/shared';
 
 import { attendanceSessionsApi } from '../api/attendance-sessions.api';
+import { SessionQr } from '../components/sessions/SessionQr';
 import { AttendanceRecordsTable } from '../components/attendance-records/AttendanceRecordsTable';
 import {
   ATTENDANCE_STATUS_LABEL_KEYS,
@@ -38,6 +41,8 @@ import {
 
 const statusOptions: AttendanceRecordStatusFilter[] = [
   'all',
+  'pending',
+  'unmarked',
   'present',
   'absent',
   'late',
@@ -76,15 +81,18 @@ const SessionDetailPage = () => {
   const [errorKey, setErrorKey] = useState<TranslationKey | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasRefreshError, setHasRefreshError] = useState(false);
-  const [isAutoRefreshEnabled, setIsAutoRefreshEnabled] = useState(false);
+  const [isAutoRefreshEnabled, setIsAutoRefreshEnabled] = useState(
+    role === 'organizer',
+  );
   const [autoRefreshMinutesInput, setAutoRefreshMinutesInput] = useState('1');
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] =
     useState<AttendanceRecordStatusFilter>('all');
   const refreshInFlightRef = useRef(false);
 
+  const sessionId = session?.id;
   const handleRefreshParticipants = useCallback(async () => {
-    if (!session || refreshInFlightRef.current) return;
+    if (!sessionId || refreshInFlightRef.current) return;
 
     refreshInFlightRef.current = true;
     setIsRefreshing(true);
@@ -92,7 +100,7 @@ const SessionDetailPage = () => {
 
     try {
       const data: unknown = await attendanceSessionsApi.getDetail(
-        session.id,
+        sessionId,
         true,
       );
 
@@ -109,7 +117,43 @@ const SessionDetailPage = () => {
       refreshInFlightRef.current = false;
       setIsRefreshing(false);
     }
-  }, [session]);
+  }, [sessionId]);
+
+  const live = role === 'organizer' && session?.status === 'open';
+  useEffect(() => {
+    if (!live || !sessionId || !isAutoRefreshEnabled) return;
+    let active = true,
+      version = '',
+      busy = false;
+    async function poll() {
+      if (busy || document.hidden || refreshInFlightRef.current) return;
+      busy = true;
+      try {
+        const result = await httpClient.getFresh<{
+          version: string;
+          detail: AttendanceSessionDetailResponse | null;
+        }>('/v0/attendance-sessions/' + sessionId + '/live?version=' + version);
+        if (!active || refreshInFlightRef.current) return;
+        version = result.version;
+        if (result.detail && isAttendanceSessionDetail(result.detail))
+          setSession(result.detail);
+        setHasRefreshError(false);
+      } catch {
+        if (active) setHasRefreshError(true);
+      } finally {
+        busy = false;
+      }
+    }
+    const timer = setInterval(poll, 5000);
+    window.addEventListener('online', poll);
+    window.addEventListener('focus', poll);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener('online', poll);
+      window.removeEventListener('focus', poll);
+    };
+  }, [sessionId, live, isAutoRefreshEnabled]);
 
   const autoRefreshMinutes = Math.min(
     60,
@@ -117,7 +161,12 @@ const SessionDetailPage = () => {
   );
 
   useEffect(() => {
-    if (!isAutoRefreshEnabled || !session || session.status !== 'open') {
+    if (
+      role === 'organizer' ||
+      !isAutoRefreshEnabled ||
+      !session ||
+      session.status !== 'open'
+    ) {
       return;
     }
 
@@ -128,6 +177,7 @@ const SessionDetailPage = () => {
     return () => window.clearInterval(interval);
   }, [
     autoRefreshMinutes,
+    role,
     handleRefreshParticipants,
     isAutoRefreshEnabled,
     session,
@@ -235,7 +285,13 @@ const SessionDetailPage = () => {
     statusFilter,
   );
   const summary = summarizeAttendanceRecords(session.participants);
+  const labels = {
+    pending: locale === 'vi' ? 'Chờ duyệt' : 'Pending review',
+    unmarked: locale === 'vi' ? 'Chưa điểm danh' : 'Not checked in',
+  };
   const summaryItems = [
+    { key: 'pending', value: summary.pending, label: labels.pending },
+    { key: 'unmarked', value: summary.unmarked, label: labels.unmarked },
     {
       key: 'total',
       value: summary.total,
@@ -288,7 +344,9 @@ const SessionDetailPage = () => {
         </button>
       </div>
 
-      {isAutoRefreshEnabled ? (
+      {isAutoRefreshEnabled && live ? (
+        <span>5 s</span>
+      ) : isAutoRefreshEnabled ? (
         <label className="flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-[11px] font-semibold text-muted">
           <MdRefresh
             aria-hidden="true"
@@ -356,6 +414,26 @@ const SessionDetailPage = () => {
           </dl>
 
           <div className="flex shrink-0 items-center gap-2">
+            {!isPlanned &&
+              session.status !== 'cancelled' &&
+              session.status !== 'pending' && (
+                <button
+                  type="button"
+                  className="rounded-lg border border-line px-3 py-2 text-xs font-bold"
+                  onClick={async () => {
+                    const { exportSession } =
+                      await import('../utils/export-session-records-to-excel');
+                    exportSession(session);
+                  }}
+                >
+                  Excel{' '}
+                  {session.provisional
+                    ? locale === 'vi'
+                      ? '· Tạm tính'
+                      : '· Provisional'
+                    : ''}
+                </button>
+              )}
             <StatusBadge status={session.status} />
             {canEdit && (
               <button
@@ -370,9 +448,23 @@ const SessionDetailPage = () => {
           </div>
         </div>
 
+        {role === 'organizer' && (
+          <SessionQr
+            open={session.status === 'open'}
+            key={session.id}
+            id={session.id}
+            onShow={() => setIsAutoRefreshEnabled(true)}
+            summary={summary}
+            closeAt={session.closeAt}
+            refresh={handleRefreshParticipants}
+          />
+        )}
+        {role === 'organizer' && !isPlanned && (
+          <SessionAttempts key={session.id} session={session} />
+        )}
         {!isPlanned && (
           <div className="overflow-x-auto border-b border-line">
-            <div className="grid min-w-[620px] grid-cols-5 gap-px bg-line">
+            <div className="grid min-w-[620px] grid-cols-7 gap-px bg-line">
               {summaryItems.map(({ key, value, label }) => (
                 <div key={key} className="bg-surface-subtle px-4 py-2">
                   <p className="text-[10px] text-muted">{label}</p>
@@ -443,7 +535,9 @@ const SessionDetailPage = () => {
                   <option key={status} value={status}>
                     {status === 'all'
                       ? t('attendanceRecords.allStatuses')
-                      : t(ATTENDANCE_STATUS_LABEL_KEYS[status])}
+                      : status === 'pending' || status === 'unmarked'
+                        ? labels[status]
+                        : t(ATTENDANCE_STATUS_LABEL_KEYS[status])}
                   </option>
                 ))}
               </select>
@@ -501,6 +595,12 @@ const SessionDetailPage = () => {
             />
           ) : (
             <AttendanceRecordsTable
+              correctionSession={
+                role === 'organizer' && session.status === 'closed'
+                  ? session.id
+                  : undefined
+              }
+              refresh={handleRefreshParticipants}
               participants={filteredParticipants}
               localeTag={localeTag}
             />

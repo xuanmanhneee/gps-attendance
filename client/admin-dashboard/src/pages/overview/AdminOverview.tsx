@@ -1,3 +1,7 @@
+import { useEffect, useState } from 'react';
+import type { AttendanceOperations } from '@gps-attendance/shared';
+import { httpClient } from '../../api/http';
+import { useLocale } from '../../hooks/useLocale';
 import {
   MdEventBusy,
   MdEventNote,
@@ -50,6 +54,7 @@ export const AdminOverview = () => {
         description={t('dashboard.admin.description')}
       />
 
+      <Operations />
       <section
         aria-label={t('dashboard.admin.eyebrow')}
         className="mb-7 grid grid-cols-2 gap-3.5 lg:grid-cols-4"
@@ -128,10 +133,7 @@ export const AdminOverview = () => {
             />
 
             <UnavailableMetricsPanel
-              itemLabelKeys={[
-                'summary.totalUsers',
-                'summary.units',
-              ]}
+              itemLabelKeys={['summary.totalUsers', 'summary.units']}
             />
           </Panel>
         </div>
@@ -139,3 +141,81 @@ export const AdminOverview = () => {
     </>
   );
 };
+
+function Operations() {
+  const [data, setData] = useState<AttendanceOperations | null>();
+  const vi = useLocale().locale === 'vi';
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      const value = await httpClient
+        .getFresh<AttendanceOperations>('/v0/attendance-sessions/operations')
+        .catch(() => null);
+      if (active) setData(value);
+    }
+    void load();
+    const timer = setInterval(load, 30000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
+  if (data === undefined) return null;
+  if (!data)
+    return (
+      <p role="alert">
+        {vi ? 'Không lấy được số liệu vận hành' : 'Monitoring unavailable'}
+      </p>
+    );
+  const { scheduler, attempts } = data;
+  return (
+    <section className="mb-5 rounded-xl border border-line bg-surface p-4 text-sm">
+      <h2 className="font-bold">
+        {vi ? 'Vận hành từ khi khởi động' : 'Operations since startup'}
+      </h2>
+      <p>
+        API · {data.requests} {vi ? 'yêu cầu, trung bình' : 'requests, average'}{' '}
+        {data.meanMs} ms
+      </p>
+      <p>
+        Redis ·{' '}
+        {scheduler ? (
+          <>
+            {scheduler.queued} {vi ? 'tác vụ, đến hạn' : 'jobs, due'}{' '}
+            {scheduler.due} · {vi ? 'Lần chạy lỗi' : 'Failed runs'}{' '}
+            {scheduler.failures}
+          </>
+        ) : vi ? (
+          'Kiểm tra kết nối Redis'
+        ) : (
+          'Check Redis connection'
+        )}
+      </p>
+      <p>
+        {vi ? 'Từ chối theo lý do trên' : 'Rejections by reason across'}{' '}
+        {attempts} {vi ? 'lượt' : 'attempts'} ·{' '}
+        {Object.entries(data.rejected)
+          .map(
+            ([key, n]) => key + ' ' + ((100 * n) / attempts).toFixed(1) + '%',
+          )
+          .join(' · ') || '0%'}
+      </p>
+      {!!scheduler?.retrying.length && (
+        <p role="alert">
+          {vi
+            ? 'Kiểm tra Redis, PostgreSQL và nhật ký tác vụ đang thử lại'
+            : 'Check Redis, PostgreSQL and retry logs'}{' '}
+          · {scheduler.retrying.join(', ')}
+        </p>
+      )}
+      {data.overdue.length > 0 && (
+        <p role="alert" className="font-bold text-amber-700">
+          {vi
+            ? 'Quá hạn ghi kết quả. Kiểm tra Redis và đối soát danh sách phiên '
+            : 'Overdue flush. Check Redis and reconcile rosters for sessions '}
+          {data.overdue.join(', ')}
+        </p>
+      )}
+    </section>
+  );
+}

@@ -1,3 +1,4 @@
+import { RosterImport } from '../components/users/RosterImport';
 import { ScrollArea } from '../components/layout/ScrollArea';
 import { toast } from 'react-toastify';
 
@@ -11,6 +12,12 @@ const TagsPage = () => {
 
   return (
     <ScrollArea className="px-4 py-5 sm:px-6">
+      <RosterImport
+        tags={tagsState.tags}
+        reload={
+          assignmentState.selectedTag ? assignmentState.reload : undefined
+        }
+      />
       <TagsPanel
         tagsState={tagsState}
         assignmentState={assignmentState}

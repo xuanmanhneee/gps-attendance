@@ -24,7 +24,7 @@ describe('RedisAttendanceReviewRepository', () => {
 
     expect(redis.eval).toHaveBeenCalledWith(
       expect.stringContaining("redis.call('EXPIRE', KEYS[1], ARGV[3])"),
-      ['attendance:review:4'],
+      ['attendance:review:4', 'attendance:session:4:closed'],
       ['9', expect.stringContaining('LOW_CONFIDENCE_SCORE'), '600'],
     );
   });

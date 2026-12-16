@@ -1,20 +1,22 @@
 import { Inject, Injectable } from '@nestjs/common';
 
-import { AttendanceRecord, MarkPresentInput } from './attendance-record.model';
+import {
+  Correction,
+  AttendanceRecord,
+  MarkPresentInput,
+} from './attendance-record.model';
 import { LOGGER_FACTORY } from '../common/logging/logger.token';
 import { ILogger } from '../common/logging/logger.interface';
-import { ILoggerFactory } from '../common/logging/logger.factory';
-import { IAttendanceRecordRepository } from './attendance-record.repository';
+import type { ILoggerFactory } from '../common/logging/logger.factory';
+import type { IAttendanceRecordRepository } from './attendance-record.repository';
 import {
   ATTENDANCE_RECORD_BUFFER,
   ATTENDANCE_RECORD_REPOSITORY,
 } from './attendance-record.token';
-import {
+import type {
   IAttendanceRecordBuffer,
   MarkPresentResult,
 } from './attendance-record.buffer';
-import { RedisService } from '../redis/redis.service';
-import { rosterInitializedKeyFor } from '../sessions/attendance-session-keys';
 
 @Injectable()
 export class RecordsService {
@@ -28,7 +30,6 @@ export class RecordsService {
 
     @Inject(LOGGER_FACTORY)
     loggerFactory: ILoggerFactory,
-    private readonly redisService: RedisService,
   ) {
     this.logger = loggerFactory.create(RecordsService.name);
   }
@@ -44,15 +45,10 @@ export class RecordsService {
     const records =
       await this.attendanceRecordBuffer.beginSessionFlush(sessionId);
 
-    if (records.length === 0) {
-      await this.attendanceRecordBuffer.completeSessionFlush(sessionId);
-      this.logger.warn(
-        `Flush session ${sessionId}: không có record nào trong buffer`,
-      );
-      return 'persisted';
-    }
-
-    const result = await this.attendanceRecordRepository.bulkUpsert(records);
+    const result = await this.attendanceRecordRepository.bulkUpsert(
+      records,
+      sessionId,
+    );
     if (result === 'cancelled') return result;
     await this.attendanceRecordBuffer.completeSessionFlush(sessionId);
 
@@ -66,8 +62,13 @@ export class RecordsService {
   // giữa lúc đang mở, để tránh dữ liệu check-in dở dang bị lẫn vào lần flush
   // kế nếu job flush trót chạy trước khi bị cancel kịp.
   async clearSessionBuffer(sessionId: number): Promise<void> {
+    // Không xóa quyết định chưa ghi được lịch sử khi hủy phiên.
+    const records =
+      await this.attendanceRecordBuffer.beginSessionFlush(sessionId);
+    if (records.some((record) => record.review)) {
+      await this.attendanceRecordRepository.saveReviews(records);
+    }
     await this.attendanceRecordBuffer.clearSession(sessionId);
-    await this.redisService.del(rosterInitializedKeyFor(sessionId));
     this.logger.warn(
       `Đã xoá buffer của session ${sessionId} do session bị huỷ`,
     );
@@ -81,6 +82,7 @@ export class RecordsService {
     sessionId: number,
     userIds: number[],
   ): Promise<void> {
+    await this.attendanceRecordRepository.saveRoster(sessionId, userIds);
     await this.attendanceRecordBuffer.insertRecordsIfAbsent(
       userIds.map((userId) => ({
         sessionId,
@@ -97,6 +99,13 @@ export class RecordsService {
     this.logger.log(
       `Attendance records ensured: sessionId=${sessionId}, users=${userIds.length}, status=absent`,
     );
+  }
+
+  async correct(change: Correction) {
+    const result = await this.attendanceRecordBuffer.correct(change);
+    if (result === 'missing')
+      return this.attendanceRecordRepository.correct(change);
+    return result === 'saved';
   }
 
   async markPresent(
@@ -118,6 +127,7 @@ export class RecordsService {
     resolverId: number,
     candidateCreatedAt: Date,
     device?: { fingerprint: string; reviewId: string },
+    review?: AttendanceRecord['review'],
   ) {
     return this.attendanceRecordBuffer.resolveReviewRecord(
       sessionId,
@@ -126,6 +136,7 @@ export class RecordsService {
       resolverId,
       candidateCreatedAt,
       device,
+      review,
     );
   }
 

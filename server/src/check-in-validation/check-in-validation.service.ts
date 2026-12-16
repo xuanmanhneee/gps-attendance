@@ -55,7 +55,14 @@ export class CheckInValidationService {
         input.location,
         input.session,
       );
-      if (location.coefficient === 0) rejected.push('OUT_OF_RANGE');
+      if (location.coefficient === 0) {
+        if (
+          this.accuracyCheck.evaluate(input.location).isSuspicious ||
+          location.distance - input.location.accuracy > input.session.radius
+        )
+          rejected.push('OUT_OF_RANGE');
+        else if (!input.qrVerified) review.push('UNCERTAIN_BOUNDARY');
+      }
     }
 
     if (input.signals.integrity === 'invalid') {

@@ -23,5 +23,11 @@ export class ListActivityDto {
   @Min(1)
   @Max(2147483647)
   sessionId?: number;
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(2147483647)
+  participantId?: number;
   @Type(() => Number) @IsInt() @Min(1) @Max(1000000) page = 1;
 }

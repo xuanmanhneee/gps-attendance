@@ -53,8 +53,14 @@ export interface AttendanceCheckInContext {
 export interface AttendanceClient {
   collectCheckInContext(sessionId?: number): Promise<AttendanceCheckInContext>;
   buildCheckInPayload(sessionId: number): Promise<CheckInRequest>;
-  getSessions(): Promise<MyAttendanceSessionResponse[]>;
-  checkIn(sessionId: number): Promise<CheckInResponse>;
+  getSessions(query?: {
+    scope: 'current' | 'history' | 'calendar' | 'report';
+    from?: string;
+    until?: string;
+    before?: number;
+    limit?: number;
+  }): Promise<MyAttendanceSessionResponse[]>;
+  checkIn(sessionId: number, qrToken?: string): Promise<CheckInResponse>;
 }
 
 export type ParticipantSessionStatus =
@@ -131,14 +137,22 @@ export function createAttendanceClient(
   return {
     collectCheckInContext,
     buildCheckInPayload,
-    getSessions: () =>
+    getSessions: (query) =>
       httpClient.get<MyAttendanceSessionResponse[]>(
-        '/v0/attendance-sessions/me',
+        '/v0/attendance-sessions/me' +
+          (query
+            ? '?' +
+              new URLSearchParams(
+                Object.entries(query)
+                  .filter(([, value]) => value !== undefined)
+                  .map(([key, value]) => [key, String(value)]),
+              ).toString()
+            : ''),
       ),
-    checkIn: async (sessionId: number) =>
-      httpClient.post<CheckInResponse>(
-        '/v0/attendance/check-in',
-        await buildCheckInPayload(sessionId),
-      ),
+    checkIn: async (sessionId: number, qrToken?: string) =>
+      httpClient.post<CheckInResponse>('/v0/attendance/check-in', {
+        ...(await buildCheckInPayload(sessionId)),
+        ...(qrToken !== undefined && { qrToken }),
+      }),
   };
 }

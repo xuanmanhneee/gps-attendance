@@ -17,7 +17,7 @@ import {
   CheckInRequestDto,
 } from './attendance-check-in.dto';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import { AuthenticatedUser } from '../auth/types/authenticated-user.type';
+import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -33,7 +33,7 @@ import type {
 export class CheckInController {
   constructor(
     private readonly checkInService: CheckInService,
-    private readonly audit:AuditLogService,
+    private readonly audit: AuditLogService,
   ) {}
 
   @ApiBearerAuth()
@@ -88,8 +88,7 @@ export class CheckInController {
 
   @ApiBearerAuth()
   @ApiOperation({
-    summary:
-      'Liá»‡t kÃª lá»‹ch sá»­ review do organizer hiá»‡n táº¡i Ä‘Ã£ xá»­ lÃ½',
+    summary: 'Lịch sử duyệt của người tổ chức hiện tại',
   })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('organizer')

@@ -1,3 +1,12 @@
+import * as Location from 'expo-location';
+import { httpClient } from '../../api/http';
+import {
+  serverNow,
+  attendanceSummary,
+  attendanceBucket,
+  type AttendanceNotice,
+} from '@gps-attendance/shared';
+import { CameraView, Camera } from 'expo-camera';
 import { DeviceKeyUnavailable } from '../../services/device-proof';
 import React, {
   useCallback,
@@ -8,8 +17,12 @@ import React, {
 } from 'react';
 import {
   ActivityIndicator,
+  AppState,
+  Linking,
+  TextInput,
   Alert,
   FlatList,
+  Modal,
   Platform,
   RefreshControl,
   StyleSheet,
@@ -36,7 +49,10 @@ import { useAuth } from '../../context/auth-context';
 
 import { attendanceApi } from '../../api/attendance.api';
 import { useNow } from '../../hooks/use-now';
-import { LocationPermissionError } from '../../services/location';
+import {
+  getCurrentLocation,
+  LocationPermissionError,
+} from '../../services/location';
 import { colors } from '../../../theme';
 
 function getParticipantSessionStatusLabel(
@@ -103,6 +119,10 @@ function getCheckInFailureMessage(reasons: AttendanceCheckInReason[]): string {
   return reasons
     .map((reason) => {
       switch (reason) {
+        case 'INVALID_QR':
+          return 'Mã QR sai hoặc đã hết hạn. Hãy quét mã mới của phiên này.';
+        case 'UNCERTAIN_BOUNDARY':
+          return 'GPS ở vùng biên. Bạn có thể quét QR hoặc chờ duyệt.';
         case 'OUT_OF_RANGE':
           return 'Bạn đang ở ngoài phạm vi điểm danh.';
 
@@ -216,7 +236,39 @@ function getStatusStyle(status: ParticipantSessionStatus) {
 }
 
 export default function HomeScreen() {
+  const { user } = useAuth();
+  return <SessionList key={user?.code} />;
+}
+
+function SessionList() {
+  const [mode, setMode] = useState<
+    'current' | 'day' | 'week' | 'history' | 'report'
+  >('current');
+  const [day, setDay] = useState(() => new Date(serverNow()));
+  const [notices, setNotices] = useState<AttendanceNotice[]>([]);
+  const [inbox, showInbox] = useState(false);
+  const [syncVersion, resync] = useState(0);
+  const [noticeError, setNoticeError] = useState(false);
+  const [selected, setSelected] = useState<MyAttendanceSessionResponse | null>(
+    null,
+  );
+  const [reportReady, setReportReady] = useState(false);
+  const [network, setNetwork] = useState('Đang kiểm tra kết nối…');
+  const [permission, setPermission] = useState('');
+  const [range, setRange] = useState<{ from?: string; until?: string }>({});
+  const [fromInput, setFromInput] = useState('');
+  const [untilInput, setUntilInput] = useState('');
+  const [filter, setFilter] = useState('');
+  const [more, setMore] = useState(false);
+  const [paging, setPaging] = useState(false);
+  const request = useRef(0);
+  const [expanded, setExpanded] = useState<number | null>(null);
+  const [gps, setGps] = useState('');
+
   const { registration, retryRegistration } = useAuth();
+
+  const [scanId, setScanId] = useState<number | null>(null);
+  const scanned = useRef(false);
   const [sessions, setSessions] = useState<MyAttendanceSessionResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -231,14 +283,166 @@ export default function HomeScreen() {
   const now = useNow(boundaries);
   const syncedAtRef = useRef(now);
 
+  useEffect(() => {
+    let active = true,
+      busy = false;
+    async function sync() {
+      if (busy || AppState.currentState === 'background') return;
+      busy = true;
+      try {
+        const rows = await httpClient.get<AttendanceNotice[]>(
+          '/v0/attendance-sessions/notices',
+        );
+        if (active) {
+          setNotices(rows);
+          setNoticeError(false);
+          setNetwork('Đã kết nối máy chủ');
+          setSelected((item) =>
+            item
+              ? (rows.find((row) => row.session.id === item.id)?.session ??
+                null)
+              : null,
+          );
+        }
+      } catch {
+        if (active) {
+          setNoticeError(true);
+          setNetwork(
+            'Không tải được thông báo. Kiểm tra mạng và kéo xuống thử lại.',
+          );
+        }
+      } finally {
+        busy = false;
+      }
+    }
+    void sync();
+    const timer = setInterval(sync, 60000);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void sync();
+    });
+    return () => {
+      active = false;
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, [syncVersion]);
+  useEffect(() => {
+    let active = true;
+    async function check() {
+      try {
+        const [permissions, enabled] = await Promise.all([
+          Location.getForegroundPermissionsAsync(),
+          Location.hasServicesEnabledAsync(),
+        ]);
+        if (active)
+          setPermission(
+            !enabled
+              ? 'Hãy bật định vị GPS'
+              : permissions.granted
+                ? 'Đã cấp quyền vị trí'
+                : 'Cấp quyền vị trí chính xác để điểm danh',
+          );
+      } catch {
+        if (active) setPermission('Không kiểm tra được quyền vị trí');
+      }
+    }
+    void check();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void check();
+    });
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, [expanded, gps]);
   const fetchSessions = useCallback(async () => {
-    setSessions(await attendanceApi.getSessions());
-  }, []);
+    const version = ++request.current;
+    if (mode === 'report') {
+      const rows: MyAttendanceSessionResponse[] = [];
+      let before: number | undefined;
+      while (version === request.current) {
+        const page = await attendanceApi.getSessions({
+          scope: 'report',
+          limit: 100,
+          before,
+          ...range,
+        });
+        if (version !== request.current) return;
+        if (before !== undefined && page.some((item) => item.id >= before!))
+          throw new Error('Trang dữ liệu không hợp lệ');
+        rows.push(...page);
+        if (page.length < 100) break;
+        before = page[page.length - 1].id;
+      }
+      if (version === request.current) {
+        setReportReady(true);
+        setSessions(rows);
+        setNetwork('Đã kết nối máy chủ');
+      }
+      return;
+    }
+    const from = new Date(day);
+    from.setHours(0, 0, 0, 0);
+    if (mode === 'week')
+      from.setDate(from.getDate() - ((from.getDay() + 6) % 7));
+    const until = new Date(from);
+    until.setDate(from.getDate() + (mode === 'week' ? 7 : 1));
+    const rows = await attendanceApi.getSessions(
+      mode === 'history'
+        ? { scope: 'history', limit: 21 }
+        : mode === 'current'
+          ? { scope: 'current' }
+          : {
+              scope: 'calendar',
+              from: from.toISOString(),
+              until: until.toISOString(),
+            },
+    );
+    if (version !== request.current) return;
+    setNetwork('Đã kết nối máy chủ');
+    setMore(mode === 'history' && rows.length > 20);
+    setSessions(
+      mode === 'history'
+        ? rows.slice(0, 20)
+        : rows.sort((a, b) => Date.parse(a.openAt) - Date.parse(b.openAt)),
+    );
+  }, [mode, day, range]);
+
+  async function nextPage() {
+    if (paging || !sessions.length) return;
+    const version = request.current;
+    setPaging(true);
+    try {
+      const rows = await attendanceApi.getSessions({
+        scope: 'history',
+        before: sessions[sessions.length - 1].id,
+        limit: 21,
+      });
+      if (version === request.current) {
+        setSessions((old) => [...old, ...rows.slice(0, 20)]);
+        setMore(rows.length > 20);
+      }
+    } catch {
+      showAlert('Chưa tải được lịch sử', 'Hãy kiểm tra kết nối và thử lại.');
+    } finally {
+      setPaging(false);
+    }
+  }
+
+  useEffect(() => {
+    if (mode !== 'current') return;
+    const timer = setInterval(
+      () => void fetchSessions().catch(() => {}),
+      60000,
+    );
+    return () => clearInterval(timer);
+  }, [mode, fetchSessions]);
 
   const loadSessions = useCallback(async () => {
     try {
       await fetchSessions();
     } catch (error) {
+      setNetwork('Không tải được dữ liệu. Kiểm tra kết nối và thử lại.');
       Alert.alert(
         'Lỗi',
         isRetryableApiError(error)
@@ -249,10 +453,23 @@ export default function HomeScreen() {
   }, [fetchSessions]);
 
   useEffect(() => {
+    setSelected(null);
+    if (mode === 'report') {
+      setReportReady(false);
+      setLoading(true);
+    }
+    setSessions([]);
+    setMore(false);
+    setExpanded(null);
+    setScanId(null);
+    let active = true;
     loadSessions().finally(() => {
-      setLoading(false);
+      if (active) setLoading(false);
     });
-  }, [loadSessions]);
+    return () => {
+      active = false;
+    };
+  }, [loadSessions, mode]);
 
   // Trạng thái phiên (pending/open/closed) do server tính theo giờ của server,
   // nên khi qua mốc openAt/closeAt phải hỏi lại server — không tự tính ở client
@@ -270,6 +487,7 @@ export default function HomeScreen() {
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
+    resync((v) => v + 1);
 
     try {
       await loadSessions();
@@ -279,7 +497,7 @@ export default function HomeScreen() {
   }, [loadSessions]);
 
   const handleCheckIn = useCallback(
-    async (sessionId: number) => {
+    async (sessionId: number, qrToken?: string) => {
       if (checkingInId !== null) {
         return;
       }
@@ -287,10 +505,11 @@ export default function HomeScreen() {
       setCheckingInId(sessionId);
 
       try {
-        const result = await attendanceApi.checkIn(sessionId);
+        const result = await attendanceApi.checkIn(sessionId, qrToken);
         if (registration?.error && result.status !== 'REJECTED')
           retryRegistration();
 
+        resync((v) => v + 1);
         if (result.status === 'VALID') {
           setSessions((current) =>
             current.map((session) => {
@@ -302,7 +521,7 @@ export default function HomeScreen() {
                 ...session,
                 myAttendance: {
                   status: 'present',
-                  checkedInAt: new Date().toISOString(),
+                  checkedInAt: new Date(serverNow()).toISOString(),
                 },
               };
             }),
@@ -368,6 +587,38 @@ export default function HomeScreen() {
     [checkingInId, registration, retryRegistration, loadSessions],
   );
 
+  const bucket = (item: MyAttendanceSessionResponse) =>
+    item.status === 'open' &&
+    item.myAttendance.status === 'absent' &&
+    !item.myAttendance.reviewState
+      ? 'unmarked'
+      : attendanceBucket(item.myAttendance);
+  const filtered =
+    mode === 'report' && filter
+      ? sessions.filter((item) => bucket(item) === filter)
+      : sessions;
+  const totals = (temporary: boolean) => {
+    const rows = filtered.filter((item) => !!item.provisional === temporary);
+    const result = attendanceSummary(
+      rows.map((item) =>
+        bucket(item) === 'unmarked'
+          ? { ...item.myAttendance, reviewState: 'unmarked' as const }
+          : item.myAttendance,
+      ),
+    );
+    const rate = (n: number | null) =>
+      n === null ? '—' : (n * 100).toFixed(1) + '%';
+    return (
+      <Text>
+        {temporary ? 'Tạm tính' : 'Đã chốt'} · {result.total} phiên · Có mặt{' '}
+        {result.present} · Muộn {result.late} · Vắng {result.absent} · Có phép{' '}
+        {result.excused} · Chờ duyệt {result.pending} · Chưa điểm danh{' '}
+        {result.unmarked}
+        {'\n'}Tham dự {rate(result.attendanceRate)} · Hoàn thành{' '}
+        {rate(result.completionRate)}
+      </Text>
+    );
+  };
   if (loading) {
     return (
       <View style={styles.loadingContainer}>
@@ -386,8 +637,35 @@ export default function HomeScreen() {
 
   return (
     <View style={styles.container}>
+      {scanId !== null && (
+        <Modal visible onRequestClose={() => setScanId(null)}>
+          <CameraView
+            style={{ flex: 1 }}
+            barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+            onMountError={() => {
+              setScanId(null);
+              Alert.alert(
+                'Không mở được camera',
+                'Bạn vẫn có thể điểm danh bằng GPS.',
+              );
+            }}
+            onBarcodeScanned={({ data }) => {
+              if (scanned.current) return;
+              scanned.current = true;
+              setScanId(null);
+              void handleCheckIn(scanId, data);
+            }}
+          />
+          <TouchableOpacity
+            style={styles.button}
+            onPress={() => setScanId(null)}
+          >
+            <Text style={styles.buttonText}>Hủy quét QR</Text>
+          </TouchableOpacity>
+        </Modal>
+      )}
       <FlatList
-        data={sessions}
+        data={selected ? [selected] : filtered}
         keyExtractor={(session) => String(session.id)}
         contentContainerStyle={styles.list}
         showsVerticalScrollIndicator={false}
@@ -398,13 +676,222 @@ export default function HomeScreen() {
             tintColor={colors.primary}
           />
         }
+        ListFooterComponent={
+          more && !selected ? (
+            <TouchableOpacity
+              style={styles.button}
+              onPress={nextPage}
+              disabled={paging}
+            >
+              <Text style={styles.buttonText}>
+                {paging ? 'Đang tải…' : 'Xem thêm'}
+              </Text>
+            </TouchableOpacity>
+          ) : null
+        }
         ListHeaderComponent={
           <View style={styles.header}>
             <Text style={styles.headerTitle}>Điểm danh</Text>
 
-            <Text style={styles.headerSubtitle}>
-              Các phiên điểm danh của bạn
-            </Text>
+            <TouchableOpacity onPress={() => showInbox(!inbox)}>
+              <Text style={{ paddingVertical: 10, color: colors.primary }}>
+                Thông báo · {notices.filter((n) => !n.read).length} chưa đọc{' '}
+                {noticeError ? '· Chưa đồng bộ' : ''}
+              </Text>
+            </TouchableOpacity>
+            {inbox &&
+              notices.map((n) => (
+                <TouchableOpacity
+                  key={n.session.id}
+                  onPress={async () => {
+                    setSelected(n.session);
+                    setExpanded(n.session.id);
+                    showInbox(false);
+                    setGps('');
+                    try {
+                      await httpClient.patch(
+                        '/v0/attendance-sessions/notices/' + n.session.id,
+                        { version: n.version },
+                      );
+                      setNotices((old) =>
+                        old.map((row) =>
+                          row.session.id === n.session.id &&
+                          row.version === n.version
+                            ? { ...row, read: true }
+                            : row,
+                        ),
+                      );
+                    } catch {
+                      Alert.alert('Chưa đánh dấu đã đọc');
+                    }
+                  }}
+                >
+                  <Text
+                    style={{
+                      paddingVertical: 8,
+                      fontWeight: n.read ? '400' : '700',
+                    }}
+                  >
+                    {
+                      {
+                        new: 'Phiên mới',
+                        soon: 'Sắp mở',
+                        changed: 'Đổi lịch',
+                        cancelled: 'Đã hủy',
+                        review: 'Kết quả duyệt',
+                        correction: 'Hiệu chỉnh',
+                      }[n.kind]
+                    }{' '}
+                    · {n.session.title} ·{' '}
+                    {new Date(n.session.openAt).toLocaleString('vi-VN')} ·{' '}
+                    {getParticipantSessionStatusLabel(
+                      getParticipantSessionStatus(n.session),
+                    )}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            {selected && (
+              <TouchableOpacity onPress={() => setSelected(null)}>
+                <Text>‹ Quay lại danh sách</Text>
+              </TouchableOpacity>
+            )}
+            <View
+              style={{
+                flexDirection: 'row',
+                flexWrap: 'wrap',
+                gap: 12,
+                marginTop: 14,
+              }}
+            >
+              {(['current', 'day', 'week', 'history', 'report'] as const).map(
+                (tab, i) => (
+                  <TouchableOpacity
+                    key={tab}
+                    accessibilityState={{ selected: mode === tab }}
+                    onPress={() => {
+                      setSelected(null);
+                      setMode(tab);
+                      setDay(new Date(serverNow()));
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: mode === tab ? colors.primary : '#526178',
+                        fontWeight: '700',
+                        paddingVertical: 8,
+                      }}
+                    >
+                      {['Đang mở', 'Ngày', 'Tuần', 'Lịch sử', 'Thống kê'][i]}
+                    </Text>
+                  </TouchableOpacity>
+                ),
+              )}
+            </View>
+            {mode === 'report' && !selected && (
+              <View style={{ gap: 10 }}>
+                <Text>{network}</Text>
+                <TextInput
+                  placeholder="Từ ngày YYYY-MM-DD"
+                  value={fromInput}
+                  onChangeText={setFromInput}
+                />
+                <TextInput
+                  placeholder="Đến hết YYYY-MM-DD"
+                  value={untilInput}
+                  onChangeText={setUntilInput}
+                />
+                <TouchableOpacity
+                  onPress={() => {
+                    const start = new Date(fromInput + 'T00:00:00'),
+                      end = new Date(untilInput + 'T00:00:00');
+                    if (
+                      (fromInput && !Number.isFinite(+start)) ||
+                      (untilInput && !Number.isFinite(+end)) ||
+                      start > end
+                    ) {
+                      Alert.alert('Khoảng ngày không hợp lệ');
+                      return;
+                    }
+                    end.setDate(end.getDate() + 1);
+                    setRange({
+                      from: fromInput ? start.toISOString() : undefined,
+                      until: untilInput ? end.toISOString() : undefined,
+                    });
+                  }}
+                >
+                  <Text style={{ color: colors.primary }}>
+                    Áp dụng khoảng ngày
+                  </Text>
+                </TouchableOpacity>
+                <View
+                  style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}
+                >
+                  {[
+                    '',
+                    'present',
+                    'late',
+                    'absent',
+                    'excused',
+                    'pending',
+                    'unmarked',
+                  ].map((value, i) => (
+                    <TouchableOpacity
+                      key={value}
+                      onPress={() => setFilter(value)}
+                    >
+                      <Text
+                        style={{
+                          fontWeight: filter === value ? 'bold' : 'normal',
+                        }}
+                      >
+                        {
+                          [
+                            'Tất cả',
+                            'Có mặt',
+                            'Muộn',
+                            'Vắng',
+                            'Có phép',
+                            'Chờ duyệt',
+                            'Chưa điểm danh',
+                          ][i]
+                        }
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                {reportReady && (
+                  <>
+                    {totals(false)}
+                    {totals(true)}
+                  </>
+                )}
+              </View>
+            )}
+            {(mode === 'day' || mode === 'week') && (
+              <View
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 18 }}
+              >
+                {[-1, 0, 1].map((n) => (
+                  <TouchableOpacity
+                    key={n}
+                    onPress={() => {
+                      const d = new Date(day);
+                      d.setDate(d.getDate() + n * (mode === 'week' ? 7 : 1));
+                      setDay(n ? d : new Date(serverNow()));
+                    }}
+                  >
+                    <Text style={{ paddingVertical: 10, fontWeight: '600' }}>
+                      {n < 0
+                        ? '‹ Trước'
+                        : n > 0
+                          ? 'Sau ›'
+                          : (mode === 'week' ? 'Tuần của ' : '') +
+                            day.toLocaleDateString('vi-VN')}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
           </View>
         }
         ListEmptyComponent={
@@ -443,6 +930,89 @@ export default function HomeScreen() {
                 </View>
               </View>
 
+              <Text style={styles.headerSubtitle}>
+                {new Date(item.openAt).toLocaleDateString('vi-VN')}{' '}
+                {item.myAttendance.checkedInAt
+                  ? ' · Ghi nhận ' +
+                    new Date(item.myAttendance.checkedInAt).toLocaleString(
+                      'vi-VN',
+                    )
+                  : status === 'closed'
+                    ? ' · Vắng'
+                    : ''}
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  setGps('');
+                  setExpanded(expanded === item.id ? null : item.id);
+                }}
+              >
+                <Text
+                  style={{
+                    paddingVertical: 10,
+                    color: colors.primary,
+                    fontWeight: '600',
+                  }}
+                >
+                  {expanded === item.id ? 'Thu gọn' : 'Chi tiết phiên'}
+                </Text>
+              </TouchableOpacity>
+              {expanded === item.id && (
+                <View style={{ gap: 8 }}>
+                  <Text>
+                    {new Date(item.openAt).toLocaleString('vi-VN')} –{' '}
+                    {new Date(item.closeAt).toLocaleString('vi-VN')}
+                  </Text>
+                  <Text>
+                    {status === 'review'
+                      ? 'Đang chờ duyệt. Kéo xuống để cập nhật.'
+                      : status === 'closed'
+                        ? 'Vắng mặt. Liên hệ người tổ chức nếu cần hiệu chỉnh.'
+                        : getParticipantSessionStatusLabel(status)}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={async () => {
+                      setGps('Đang lấy mẫu GPS…');
+                      try {
+                        const loc = await getCurrentLocation();
+                        setGps(
+                          'Sai số GPS khoảng ' +
+                            Math.round(loc.accuracy) +
+                            ' m. Nếu sai số lớn, hãy ra nơi thoáng và thử lại.',
+                        );
+                      } catch {
+                        setGps(
+                          'Bật định vị và cho phép ứng dụng truy cập vị trí chính xác rồi thử lại.',
+                        );
+                      }
+                    }}
+                  >
+                    <Text style={{ color: colors.primary }}>
+                      Kiểm tra chất lượng GPS
+                    </Text>
+                  </TouchableOpacity>
+                  <Text>
+                    {network} · {permission}
+                  </Text>
+                  <Text>
+                    {registration?.error ??
+                      (registration?.device
+                        ? 'Đã đăng ký thiết bị'
+                        : 'Đang đăng ký thiết bị…')}
+                  </Text>
+                  {registration?.error && (
+                    <TouchableOpacity onPress={retryRegistration}>
+                      <Text>Thử đăng ký lại</Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity onPress={() => void Linking.openSettings()}>
+                    <Text style={{ color: colors.primary }}>
+                      Mở cài đặt ứng dụng
+                    </Text>
+                  </TouchableOpacity>
+                  {!!gps && <Text>{gps}</Text>}
+                </View>
+              )}
               <View style={styles.divider} />
 
               <View style={styles.timeRow}>
@@ -467,6 +1037,37 @@ export default function HomeScreen() {
                 </View>
               </View>
 
+              {Platform.OS === 'android' && isCheckInAllowed && (
+                <TouchableOpacity
+                  style={{ paddingVertical: 12 }}
+                  disabled={checkingInId !== null}
+                  onPress={async () => {
+                    try {
+                      if (
+                        !(await Camera.requestCameraPermissionsAsync()).granted
+                      )
+                        throw new Error();
+                      scanned.current = false;
+                      setScanId(item.id);
+                    } catch {
+                      Alert.alert(
+                        'Camera chưa sẵn sàng',
+                        'Bạn vẫn có thể điểm danh bằng GPS.',
+                      );
+                    }
+                  }}
+                >
+                  <Text
+                    style={{
+                      textAlign: 'center',
+                      fontWeight: '700',
+                      color: colors.primary,
+                    }}
+                  >
+                    Quét QR và điểm danh
+                  </Text>
+                </TouchableOpacity>
+              )}
               {status === 'review' && (
                 <Text style={styles.reviewHint}>
                   {retryReview

@@ -21,6 +21,12 @@ const getTtlMs = (path: string) =>
 export const clearGetCache = () => getCache.clear();
 
 const get = <T>(path: string, fresh = false): Promise<T> => {
+  if (
+    path.endsWith('/qr') ||
+    path.includes('/live?') ||
+    path.endsWith('/operations')
+  )
+    return withRefresh(path, () => authenticatedClient.get<T>(path));
   getCache.setScope(tokenService.get());
   return getCache.get(
     path,

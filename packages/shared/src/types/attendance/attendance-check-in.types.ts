@@ -73,6 +73,7 @@ export type AttendanceValidationReason =
   | 'LOW_CONFIDENCE_SCORE'
   | 'MOCK_LOCATION'
   | 'OUT_OF_RANGE'
+  | 'UNCERTAIN_BOUNDARY'
   | 'INVALID_LOCATION_TIMESTAMP'
   // Độ chính xác GPS quá thấp hoặc vô lý (<= 0): chuyển organizer duyệt.
   | 'LOW_ACCURACY'
@@ -91,6 +92,7 @@ export type AttendanceValidationReason =
 
 export type AttendanceCheckInReason =
   | AttendanceValidationReason
+  | 'INVALID_QR'
   | 'TOO_MANY_ATTEMPTS'
   | 'DUPLICATE_DEVICE'
   | 'DEVICE_BLOCKED'
@@ -99,6 +101,7 @@ export type AttendanceCheckInReason =
   | 'INVALID_CHALLENGE';
 
 export interface CheckInRequest {
+  qrToken?: string;
   /** Phiên điểm danh */
   sessionId: number;
 

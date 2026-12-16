@@ -182,6 +182,11 @@ export class CheckInRequestDto
   @Min(1)
   sessionId!: number;
 
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  qrToken?: string;
+
   @ApiProperty({ type: LocationDto })
   @IsObject()
   @ValidateNested()

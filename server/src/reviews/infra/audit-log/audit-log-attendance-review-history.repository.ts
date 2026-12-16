@@ -6,6 +6,7 @@ import {
   AuditEntityType,
 } from '@gps-attendance/shared';
 
+import { reviewAuditEntry } from '../../review-audit-entry';
 import { AuditLogService } from '../../../audit-log/audit-log.service';
 import type { IAttendanceReviewHistoryRepository } from '../../attendance-review-history.repository';
 import type {
@@ -17,6 +18,7 @@ const REVIEW_REASONS = new Set<AttendanceValidationReason>([
   'LOW_CONFIDENCE_SCORE',
   'MOCK_LOCATION',
   'OUT_OF_RANGE',
+  'UNCERTAIN_BOUNDARY',
   'INVALID_LOCATION_TIMESTAMP',
   'LOW_ACCURACY',
   'RISK_REVIEW',
@@ -80,19 +82,7 @@ export class AuditLogAttendanceReviewHistoryRepository implements IAttendanceRev
   constructor(private readonly auditLogService: AuditLogService) {}
 
   record(entry: AttendanceReviewHistoryEntry): Promise<void> {
-    return this.auditLogService.record({
-      entityType: AuditEntityType.ATTENDANCE_RECORD,
-      entityId: `${entry.sessionId}:${entry.userId}`,
-      action: AuditAction.REVIEW_RESOLVED,
-      actorId: entry.resolverId,
-      reason: entry.reason,
-      oldValue: { status: entry.previousStatus },
-      newValue: { status: entry.resolvedStatus },
-      metadata: {
-        decision: entry.decision,
-        reasons: entry.reasons,
-      },
-    });
+    return this.auditLogService.record(reviewAuditEntry(entry));
   }
 
   async findByResolver(

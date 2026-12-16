@@ -1,3 +1,4 @@
+import { serverNow } from '@gps-attendance/shared';
 import type { AttendanceValidationReason } from '@gps-attendance/shared';
 
 import type { TranslationKey } from '../i18n/translation-keys';
@@ -8,6 +9,7 @@ export const ATTENDANCE_REVIEW_REASON_LABEL_KEYS: Record<
 > = {
   LOW_CONFIDENCE_SCORE: 'attendanceReview.reason.lowConfidence',
   MOCK_LOCATION: 'attendanceReview.reason.mockLocation',
+  UNCERTAIN_BOUNDARY: 'attendanceReview.reason.boundary',
   OUT_OF_RANGE: 'attendanceReview.reason.outOfRange',
   INVALID_LOCATION_TIMESTAMP: 'attendanceReview.reason.invalidTimestamp',
   LOW_ACCURACY: 'attendanceReview.reason.lowAccuracy',
@@ -25,7 +27,7 @@ const REVIEW_RESOLUTION_GRACE_MS = 10 * 60 * 1000;
 export const getReviewResolutionState = (
   openAt: string,
   closeAt: string,
-  nowMs = Date.now(),
+  nowMs = serverNow(),
 ): ReviewResolutionState => {
   const openAtMs = new Date(openAt).getTime();
   const closeAtMs = new Date(closeAt).getTime();

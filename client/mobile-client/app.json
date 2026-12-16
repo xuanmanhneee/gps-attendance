@@ -21,6 +21,7 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
+      "blockedPermissions": ["android.permission.RECORD_AUDIO"],
       "permissions": ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"]
     },
     "web": {
@@ -29,6 +30,7 @@
     },
     "plugins": [
       "expo-router",
+      ["expo-camera", { "recordAudioAndroid": false, "microphonePermission": false }],
       [
         "expo-splash-screen",
         {

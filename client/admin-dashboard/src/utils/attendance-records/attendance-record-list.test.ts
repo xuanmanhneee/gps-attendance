@@ -33,6 +33,10 @@ describe('attendance record list', () => {
   it('tổng hợp số lượng theo từng trạng thái', () => {
     assert.deepEqual(summarizeAttendanceRecords(participants), {
       total: 3,
+      pending: 0,
+      unmarked: 0,
+      attendanceRate: 2 / 3,
+      completionRate: 2 / 3,
       present: 1,
       absent: 1,
       late: 1,

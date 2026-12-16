@@ -2,6 +2,8 @@ import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsDateString,
+  IsOptional,
+  IsUUID,
   IsLatitude,
   IsLongitude,
   IsNotEmpty,
@@ -14,6 +16,7 @@ import {
 import { UserFilterCriteriaDto } from './user-filter-criteria.dto';
 
 export class CreateAttendanceSessionDto {
+  @IsOptional() @IsUUID() seriesId?: string;
   @ApiProperty({ example: 'Điểm danh buổi sáng - Lớp CNTT K20' })
   @IsString()
   @IsNotEmpty()

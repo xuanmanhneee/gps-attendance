@@ -1,3 +1,4 @@
+import { verifyQr } from '../sessions/dynamic-qr.service';
 import { randomUUID } from 'node:crypto';
 import { DeviceTrustService } from '../device-trust/device-trust.service';
 import {
@@ -107,6 +108,9 @@ export class CheckInService {
       });
     }
     track({ member: true });
+    if (dto.qrToken !== undefined && !verifyQr(dto.qrToken, dto.sessionId)) {
+      return { status: 'REJECTED', reasons: ['INVALID_QR'] };
+    }
     if (record.status === 'present') {
       throw new ConflictException({
         code: AttendanceReviewErrorCode.ALREADY_CHECKED_IN,
@@ -146,6 +150,7 @@ export class CheckInService {
       location: dto.location,
       device: dto.device,
       signals: collected.signals,
+      qrVerified: !!dto.qrToken,
     });
     if (validation.status === 'REJECTED') {
       return { status: 'REJECTED', reasons: validation.reasons };
@@ -154,7 +159,10 @@ export class CheckInService {
     if ((await this.risk.score(userId)) >= 40) {
       validation = {
         status: 'REVIEW',
-        reasons: ['RISK_REVIEW', ...(validation.status === 'REVIEW' ? validation.reasons : [])],
+        reasons: [
+          'RISK_REVIEW',
+          ...(validation.status === 'REVIEW' ? validation.reasons : []),
+        ],
       };
     }
 
@@ -169,6 +177,13 @@ export class CheckInService {
       );
     }
 
+    // Phiên có thể vừa bị đóng trong lúc chờ xác thực thiết bị.
+    const current = await this.sessionsService.findById(dto.sessionId);
+    if (current.status !== 'open')
+      throw new BadRequestException({
+        code: AttendanceSessionErrorCode.INVALID_TIME_RANGE,
+        message: 'Phiên đã đóng',
+      });
     if (validation.status === 'REVIEW') {
       const reviewResult = await this.reviewsService.requestReview({
         sessionId: dto.sessionId,
@@ -182,7 +197,7 @@ export class CheckInService {
         },
         createdAt: checkedInAt,
         expiresAt: new Date(
-          session.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS,
+          current.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS,
         ),
       });
 
@@ -210,7 +225,7 @@ export class CheckInService {
 
     const deviceTtlSeconds = Math.max(
       3600,
-      Math.ceil((session.closeAt.getTime() - Date.now()) / 1000) + 600,
+      Math.ceil((current.closeAt.getTime() - Date.now()) / 1000) + 600,
     );
     const commit = await this.recordsService.markPresent(
       {
@@ -381,6 +396,7 @@ export class CheckInService {
       decision,
       resolverId,
       trustDeviceReviewId,
+      reason,
     );
     if (result.status !== 'resolved') {
       this.throwForReviewMutationFailure(result.status);
@@ -394,6 +410,7 @@ export class CheckInService {
       decision,
       reasons: result.candidate.reasons,
       reason,
+      resolvedAt: result.record.updatedAt,
       previousStatus: result.previousStatus,
       resolvedStatus: result.record.status,
     };
@@ -401,10 +418,9 @@ export class CheckInService {
     try {
       await this.reviewsService.recordHistory(historyEntry);
     } catch (error) {
-      // Redis là quyết định thật và không có transaction chung với Postgres.
-      // Không hoàn tác quyết định; log đủ entry để có thể truy ngược thủ công.
+      // Flush sẽ ghi lại quyết định từ snapshot Redis.
       this.logger.error(
-        `Ghi history review thất bại: ${JSON.stringify(historyEntry)}`,
+        `Chưa ghi được lịch sử duyệt phiên ${sessionId}, người dùng ${userId}`,
         error instanceof Error ? error.stack : String(error),
       );
     }

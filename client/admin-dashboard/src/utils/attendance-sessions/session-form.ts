@@ -1,3 +1,4 @@
+import { serverNow } from '@gps-attendance/shared';
 /**
  * Logic thuần cho form tạo phiên điểm danh.
  *
@@ -67,7 +68,7 @@ export const toLocalDateTimeInput = (date: Date): string => {
  * trong state.
  */
 export const createDefaultSessionFormValues = (
-  now: Date = new Date(),
+  now: Date = new Date(serverNow()),
 ): SessionFormValues => {
   const closeAt = new Date(now.getTime() + 2 * 60 * 60 * 1000);
   const [openDate, openTime] = toLocalDateTimeInput(now).split('T');

@@ -35,6 +35,15 @@ testWithRedis(
       try {
         await buffer.insertRecordsIfAbsent([record]);
         await expect(buffer.beginSessionFlush(4)).rejects.toThrow('roster');
+        await client.set('attendance:session:4:closed', '1');
+        expect(
+          await buffer.tryMarkPresentAndClaimDevice(
+            markPresentInput,
+            'test',
+            60,
+          ),
+        ).toBe('session-flushing');
+        await client.del('attendance:session:4:closed');
         expect(
           await buffer.tryMarkPresentAndClaimDevice(
             markPresentInput,
@@ -48,13 +57,18 @@ testWithRedis(
           { userId: 9, status: 'present' },
         ]);
         await buffer.completeSessionFlush(4);
-        await client.del(criteria, flag);
+        expect(await client.exists(criteria, flag)).toBe(0);
         await buffer.insertRecordsIfAbsent([record]);
         expect(await buffer.findBySession(4)).toEqual([]);
         expect(await client.smembers('attendance:open-buffers')).toEqual([]);
       } finally {
         await buffer.clearSession(4);
-        await client.del(criteria, flag, 'attendance:device:4:test');
+        await client.del(
+          criteria,
+          flag,
+          'attendance:session:4:closed',
+          'attendance:device:4:test',
+        );
       }
     } finally {
       await client.quit();
@@ -79,6 +93,7 @@ describe('RedisAttendanceRecordBuffer session flush', () => {
         'attendance:buffer:4',
         'attendance:device:4:device-9',
         'attendance:buffer-flushing:4',
+        'attendance:session:4:closed',
       ],
       expect.any(Array),
     );
@@ -100,6 +115,7 @@ describe('RedisAttendanceRecordBuffer session flush', () => {
         'attendance:buffer:4',
         'attendance:device:4:device-9',
         'attendance:buffer-flushing:4',
+        'attendance:session:4:closed',
       ],
       expect.any(Array),
     );
@@ -195,7 +211,7 @@ describe('RedisAttendanceRecordBuffer session flush', () => {
     ]);
   });
 
-  it('deletes only the record buffer and flush lock after persistence', async () => {
+  it('clears the buffer, lock and roster keys after persistence', async () => {
     const redisService = {
       eval: jest.fn().mockResolvedValue(2),
     } as unknown as RedisService;
@@ -204,11 +220,15 @@ describe('RedisAttendanceRecordBuffer session flush', () => {
     await buffer.completeSessionFlush(4);
 
     expect(redisService.eval).toHaveBeenCalledWith(
-      expect.stringContaining("redis.call('DEL', KEYS[1], KEYS[2])"),
+      expect.stringContaining(
+        "redis.call('DEL', KEYS[1], KEYS[2], KEYS[4], KEYS[5])",
+      ),
       [
         'attendance:buffer:4',
         'attendance:buffer-flushing:4',
         'attendance:open-buffers',
+        'attendance:session:4:roster-initialized',
+        'attendance:session:4:criteria',
       ],
       ['4'],
     );

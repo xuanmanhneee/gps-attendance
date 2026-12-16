@@ -10,6 +10,7 @@ import type {
 const REVIEW_REASONS: readonly AttendanceValidationReason[] = [
   'LOW_CONFIDENCE_SCORE',
   'MOCK_LOCATION',
+  'UNCERTAIN_BOUNDARY',
   'OUT_OF_RANGE',
   'INVALID_LOCATION_TIMESTAMP',
   'LOW_ACCURACY',

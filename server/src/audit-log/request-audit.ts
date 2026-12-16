@@ -59,6 +59,19 @@ export function requestEntries(
     : [entry];
 }
 
+let requests = 0,
+  elapsed = 0,
+  attempts = 0;
+const rejected: Record<string, number> = Object.create(null);
+export function requestMetrics() {
+  return {
+    requests,
+    meanMs: requests ? Math.round(elapsed / requests) : 0,
+    attempts,
+    rejected: { ...rejected },
+  };
+}
+
 export function requestAudit(audit: AuditLogService) {
   return (req: Request, res: Response, next: NextFunction) => {
     const ctx: RequestActivity = {};
@@ -77,6 +90,18 @@ export function requestAudit(audit: AuditLogService) {
         actions: events.map((event) => event.action),
         ...ctx,
       };
+      requests++;
+      elapsed += line.ms;
+      if (events[0]?.action.startsWith('CHECK_IN_')) {
+        attempts++;
+        if (events[0].action === AuditAction.CHECK_IN_REJECTED) {
+          for (const reason of new Set(
+            ctx.reasons?.length ? ctx.reasons : [ctx.code ?? 'UNKNOWN'],
+          )) {
+            rejected[reason] = (rejected[reason] ?? 0) + 1;
+          }
+        }
+      }
       void writeRequest(line).catch(() =>
         console.error('Request log write failed'),
       );

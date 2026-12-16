@@ -5,8 +5,13 @@ import { SharedArray } from 'k6/data';
 import { Counter, Trend } from 'k6/metrics';
 import exec from 'k6/execution';
 
-const fixture = JSON.parse(open('/data/load-data.json'));
-const users = new SharedArray('load users', () => fixture.users);
+// Không nhân toàn bộ khóa và JWT của 10.000 người cho từng VU.
+const loadData = () => JSON.parse(open('/data/load-data.json'));
+const users = new SharedArray('load users', () => loadData().users);
+const fixture = new SharedArray('session', () => {
+  const { sessionId, latitude, longitude, organizer } = loadData();
+  return [{ sessionId, latitude, longitude, organizer }];
+})[0];
 const timeUnit = __ENV.LOAD_TIME_UNIT || '1m';
 // rate: rải đều mọi check-in trong LOAD_TIME_UNIT.
 // burst: mỗi sinh viên một VU, tất cả gửi cùng lúc (giống cả lớp bấm điểm
@@ -37,16 +42,63 @@ if (!scenarios[mode]) {
   throw new Error(`LOAD_MODE must be one of: ${Object.keys(scenarios)}`);
 }
 
+const mixed = __ENV.LOAD_MIXED === 'true';
+const firstDuration = new Trend('first_check_in_ms', true);
+const reads = new Trend('my_sessions_ms', true);
+const firstAccepted = new Counter('first_accepted');
+const repeatCount = new Counter('repeated_check_ins');
+
 export const options = {
-  scenarios: { check_in: scenarios[mode] },
+  scenarios: {
+    check_in: scenarios[mode],
+    ...(mixed && {
+      background: {
+        executor: 'constant-vus',
+        vus: 3,
+        duration: timeUnit,
+        exec: 'background',
+      },
+    }),
+  },
   thresholds: {
     'http_req_duration{endpoint:check-in}': [`p(95)<${p95Ms}`],
     'http_req_failed{endpoint:check-in}': ['rate<0.01'],
     checks: ['rate>0.99'],
     dropped_iterations: ['count==0'],
     check_in_sent: [`count==${users.length}`],
+    first_accepted: [`count==${users.length}`],
   },
 };
+
+export function background() {
+  const index = exec.scenario.iterationInTest % users.length;
+  const api = __ENV.API_URL + '/v0/';
+  const auth = (token) => ({ headers: { Authorization: 'Bearer ' + token } });
+  const start = Date.now();
+  const me = http.get(
+    api + 'attendance-sessions/me?scope=current',
+    auth(users[index].token),
+  );
+  reads.add(Date.now() - start);
+  const detail = http.get(
+    api + 'attendance-sessions/' + fixture.sessionId,
+    auth(fixture.organizer.token),
+  );
+  const login = http.post(
+    api + 'user/auth/login',
+    JSON.stringify({
+      username: 'load-student-' + String(index + 1).padStart(6, '0'),
+      password: 'performance-test-only',
+    }),
+    { headers: { 'Content-Type': 'application/json' } },
+  );
+  check(me, { 'me available': (r) => r.status === 200 });
+  check(detail, { 'dashboard available': (r) => r.status === 200 });
+  check(login, {
+    'login available': (r) => r.status === 200 || r.status === 201,
+  });
+  sleep(1);
+}
 
 // Header do nginx (perf/nginx.conf) gắn, đơn vị giây.
 function recordProxyTimings(response) {
@@ -69,7 +121,19 @@ export default async function () {
   // duration; chỉ gửi đúng một request cho mỗi sinh viên trong fixture.
   if (index >= users.length) return;
   const user = users[index];
+  const start = Date.now();
   const response = http.request(...(await signedRequest(fixture, user)));
+  firstDuration.add(Date.now() - start);
+  if (response.status === 201 && response.json('data.status') === 'VALID')
+    firstAccepted.add(1);
+  if (mixed && index % 10 === 0) {
+    const request = await signedRequest(fixture, user);
+    request[3].tags = { endpoint: 'repeat' };
+    request[3].responseCallback = http.expectedStatuses(409);
+    const repeat = http.request(...request);
+    repeatCount.add(1);
+    check(repeat, { 'repeat blocked': (r) => r.status === 409 });
+  }
   sent.add(1);
   recordProxyTimings(response);
 

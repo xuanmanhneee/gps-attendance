@@ -185,10 +185,15 @@ describe('CheckInSignalsService', () => {
       ok: true,
       signals: { trustStatus: 'UNVERIFIED' },
     });
-    expect(devices.register).toHaveBeenCalledWith(7, device, {
-      publicKey,
-      fingerprint,
-    });
+    expect(devices.register).toHaveBeenCalledWith(
+      7,
+      device,
+      {
+        publicKey,
+        fingerprint,
+      },
+      1,
+    );
   });
 
   it('từ chối thiết bị bị chặn ngay cả khi tắt integrity', async () => {

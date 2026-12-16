@@ -4,7 +4,6 @@ import 'dotenv/config';
 import bcrypt from 'bcrypt';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaPg } from '@prisma/adapter-pg';
-import Redis from 'ioredis';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
@@ -28,11 +27,6 @@ if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required');
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
 });
-const redis = new Redis({
-  host: process.env.REDIS_HOST ?? 'localhost',
-  port: Number(process.env.REDIS_PORT ?? 6370),
-});
-
 const codeFor = (index: number) => `LOAD${String(index).padStart(6, '0')}`;
 const usernameFor = (index: number) =>
   `load-student-${String(index).padStart(6, '0')}`;
@@ -114,20 +108,13 @@ async function main(): Promise<void> {
     });
   }
 
-  // Phiên đã mở và roster được chuẩn bị trực tiếp: đo riêng hot path check-in.
-  // Job flush vẫn được lên lịch để kiểm tra dữ liệu sau khi phiên đóng.
-  const now = Date.now();
-  const closeAt = new Date(now + sessionMinutes * 60_000);
-  const session = await prisma.attendanceSession.create({
-    data: {
-      title: `PERF_TEST_${now}`,
-      latitude: 10,
-      longitude: 106,
-      radius: 100,
-      openAt: new Date(now - 60_000),
-      closeAt,
-      createdBy: lecturer.id,
-    },
+  const groupName = `PERF_TEST_STUDENTS_${count}`;
+  const group =
+    (await prisma.unit.findFirst({ where: { name: groupName } })) ??
+    (await prisma.unit.create({ data: { name: groupName, level: 0 } }));
+  await prisma.user.updateMany({
+    where: { code: { in: codes } },
+    data: { unitId: group.id },
   });
 
   // Chỉ dùng khóa tạm cho tài khoản LOAD của môi trường perf.
@@ -162,61 +149,49 @@ async function main(): Promise<void> {
     }),
   ]);
 
-  const bufferKey = `attendance:buffer:${session.id}`;
-  const pipeline = redis.pipeline();
-  const updatedAt = new Date();
-  for (const student of students) {
-    pipeline.hset(
-      bufferKey,
-      String(student.id),
-      JSON.stringify({
-        sessionId: session.id,
-        userId: student.id,
-        status: 'absent',
-        checkedInAt: null,
-        latitude: null,
-        longitude: null,
-        accuracy: null,
-        updateBy: null,
-        updatedAt,
-      }),
-    );
-  }
-  // Giống RedisAttendanceRecordBuffer: tập chỉ mục cho findByUser.
-  pipeline.sadd('attendance:open-buffers', String(session.id));
-  const results = await pipeline.exec();
-  if (!results || results.some(([error]) => error)) {
-    throw new Error('Failed to populate Redis attendance buffer');
-  }
-
-  const flushId = `flush:${session.id}`;
-  await redis.hset(
-    'scheduler:data',
-    flushId,
-    JSON.stringify({
-      id: flushId,
-      type: 'attendance:flush',
-      payload: { sessionId: session.id },
-      attempts: 0,
-    }),
-  );
-  await redis.zadd('scheduler:index', closeAt.getTime(), flushId);
-
   const jwt = new JwtService({ secret, signOptions: { expiresIn: '1h' } });
+  const organizer = {
+    userId: lecturer.id,
+    token: jwt.sign({
+      sub: lecturer.id,
+      username: 'load-lecturer',
+      role: 'organizer',
+    }),
+  };
+  // Dùng đúng luồng chốt danh sách, nạp thiết bị và đặt lịch như phiên thật.
+  const now = Date.now();
+  const closeAt = new Date(now + sessionMinutes * 60_000);
+  const response = await fetch(
+    `${process.env.API_URL ?? 'http://localhost:3000'}/v0/attendance-sessions`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${organizer.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        title: `PERF_TEST_${now}`,
+        latitude: 10,
+        longitude: 106,
+        radius: 100,
+        openAt: new Date(now - 60_000),
+        closeAt,
+        participantCriteria: {
+          unitFilter: { include: [group.id], exclude: [] },
+        },
+      }),
+    },
+  );
+  if (!response.ok)
+    throw new Error(`Cannot create load session (HTTP ${response.status})`);
+  const { data: session } = (await response.json()) as { data: { id: number } };
+  const initializationMs = Date.now() - now;
   const fixture = {
     sessionId: session.id,
     latitude: 10,
     longitude: 106,
     closeAt: closeAt.toISOString(),
-    // Giảng viên tạo phiên, dùng cho k6 đo các API đọc phía giảng viên.
-    organizer: {
-      userId: lecturer.id,
-      token: jwt.sign({
-        sub: lecturer.id,
-        username: 'load-lecturer',
-        role: 'organizer',
-      }),
-    },
+    organizer,
     users: students.map((student, index) => ({
       userId: student.id,
       deviceId: devices[index].deviceId,
@@ -235,6 +210,7 @@ async function main(): Promise<void> {
     JSON.stringify({
       sessionId: session.id,
       students: students.length,
+      initializationMs,
       closeAt: fixture.closeAt,
       dataPath,
     }),
@@ -247,5 +223,5 @@ main()
     process.exitCode = 1;
   })
   .finally(async () => {
-    await Promise.all([prisma.$disconnect(), redis.quit()]);
+    await prisma.$disconnect();
   });

@@ -1,3 +1,4 @@
+import { RosterImport } from '../components/users/RosterImport';
 import { useSearchParams } from 'react-router-dom';
 import { ScrollArea } from '../components/layout/ScrollArea';
 import { ErrorState } from '../components/ui/DataState';
@@ -60,6 +61,7 @@ const AdminManagementPage = () => {
               onRetry={() => void unitsState.reload()}
             />
           )}
+          <RosterImport units={unitsState.units} reload={usersState.reload} />
           <UsersPanel usersState={usersState} units={unitsState.units} />
         </>
       )}

@@ -60,14 +60,43 @@ describe('CheckInValidationService (luật, không chấm điểm)', () => {
   };
 
   it('đưa máy mới vào hàng chờ và giữ các lý do khác', () => {
-    expect(run({ signals: { trustStatus: 'UNVERIFIED', deviceShared: true } })).toEqual({
+    expect(
+      run({ signals: { trustStatus: 'UNVERIFIED', deviceShared: true } }),
+    ).toEqual({
       status: 'REVIEW',
       reasons: ['DEVICE_UNVERIFIED', 'DEVICE_SHARED'],
     });
-    expect(run({ signals: { trustStatus: 'UNVERIFIED', integrity: 'invalid' } })).toEqual({
+    expect(
+      run({ signals: { trustStatus: 'UNVERIFIED', integrity: 'invalid' } }),
+    ).toEqual({
       status: 'REJECTED',
       reasons: ['INTEGRITY_FAILED'],
     });
+  });
+
+  it.each([
+    [95, false, 'VALID'],
+    [105, false, 'REVIEW'],
+    [105, true, 'VALID'],
+    [106, true, 'REJECTED'],
+  ] as const)('d=%i, QR=%s → %s', (distance, qrVerified, status) => {
+    const geo = new GeoService();
+    jest.spyOn(geo, 'getDistanceInMeters').mockReturnValue(distance);
+    const validation = new CheckInValidationService(
+      new MockLocationCheck(),
+      new LocationCheck(geo),
+      new LocationTimestampCheck(),
+      new AccuracyCheck(),
+    );
+    expect(validation.validate({ ...baseInput(), qrVerified }).status).toBe(
+      status,
+    );
+    const result = validation.validate({
+      ...baseInput(),
+      qrVerified,
+      signals: { ...baseInput().signals, trustStatus: 'UNVERIFIED' },
+    });
+    expect(result.status).not.toBe('VALID');
   });
 
   it('VALID khi không có tín hiệu nào', () => {
@@ -84,7 +113,10 @@ describe('CheckInValidationService (luật, không chấm điểm)', () => {
   it('REJECTED vì dữ liệu vị trí cũ, và không tính khoảng cách', () => {
     expect(
       run({
-        location: { timestamp: checkedInAt.getTime() - 10 * 60_000, latitude: 50 },
+        location: {
+          timestamp: checkedInAt.getTime() - 10 * 60_000,
+          latitude: 50,
+        },
       }),
     ).toEqual({
       status: 'REJECTED',

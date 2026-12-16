@@ -83,6 +83,7 @@ async function bootstrap() {
       res: { setHeader: (name: string, value: string) => void },
       next: () => void,
     ) => {
+      res.setHeader('X-Server-Time', String(Date.now()));
       res.setHeader('X-Content-Type-Options', 'nosniff');
       next();
     },
@@ -90,7 +91,7 @@ async function bootstrap() {
 
   app.useGlobalInterceptors(new ResponseInterceptor());
   const cors = corsOptions();
-  if (cors) app.enableCors(cors);
+  if (cors) app.enableCors({ ...cors, exposedHeaders: ['X-Server-Time'] });
 
   app.useGlobalPipes(
     new ValidationPipe({
@@ -112,7 +113,8 @@ async function bootstrap() {
       // Giữ operationId cho các client sinh từ OpenAPI sau khi rút gọn tên controller.
       operationIdFactory: (controller, method, version) => {
         const prefix =
-          controller === 'SessionsController' || controller === 'CheckInController'
+          controller === 'SessionsController' ||
+          controller === 'CheckInController'
             ? 'Attendance'
             : '';
         return [prefix + controller, method, version].filter(Boolean).join('_');

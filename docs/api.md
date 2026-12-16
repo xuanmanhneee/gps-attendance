@@ -71,7 +71,7 @@ hạn bị bỏ qua (fail-open) để không chặn đăng nhập.
 | `GET`   | `/v0/attendance-sessions`                       | JWT, `admin` hoặc `organizer` | Không có                         | `AttendanceSessionResponse[]`              |
 | `GET`   | `/v0/attendance-sessions/created-by-me`         | JWT, `organizer`              | Không có                         | `AttendanceSessionResponse[]`              |
 | `GET`   | `/v0/attendance-sessions/created-by?userId=:id` | JWT, `admin`                  | Query `userId`                   | `AttendanceSessionResponse[]`              |
-| `GET`   | `/v0/attendance-sessions/me`                    | JWT                           | Không có                         | `MyAttendanceSessionResponse[]`            |
+| `GET`   | `/v0/attendance-sessions/me`                    | JWT                           | [Bộ lọc](#standalone-android)    | `MyAttendanceSessionResponse[]`            |
 | `GET`   | `/v0/attendance-sessions/:id`                   | JWT, `admin` hoặc `organizer` | Không có                         | `AttendanceSessionDetailResponse`          |
 | `GET`   | `/v0/attendance-sessions/:id/criteria`          | JWT, organizer tạo phiên      | Không có                         | `{ criteria: UserFilterCriteria \| null }` |
 
@@ -262,7 +262,8 @@ Với `INTEGRITY_MODE=play`, chọn `PLAY_INTEGRITY_POLICY` trong `server/.env`:
 
 ## Attendance review
 
-Review chỉ tồn tại trong Redis đến hết cửa sổ chốt 10 phút sau `closeAt`.
+Yêu cầu chờ duyệt tồn tại trong Redis đến hết cửa sổ chốt 10 phút sau `closeAt`.
+Quyết định được lưu cùng kết quả để có thể ghi lại lịch sử vào PostgreSQL nếu lần đầu lỗi.
 Client không được gửi `reasons`.
 
 ### Danh sách review candidate
@@ -465,3 +466,45 @@ Hai code trong `CommonErrorCode` chỉ do client (`FetchHttpClient`) tự sinh v
 `ApiResponse` (ví dụ trang 502 của nginx) thành `UNKNOWN_ERROR` với HTTP status
 gốc. `isRetryableApiError()` trả `true` cho hai code trên và cho status 429,
 502, 503, 504.
+
+## Standalone Android
+
+Các đường dẫn dưới đây dùng JWT và trả dữ liệu trong `ApiResponse.data`. Thời điểm là ISO 8601. Khoảng lọc tính từ `from` đến trước `until`, theo giờ mở phiên.
+
+| API | Quyền và dữ liệu |
+| --- | --- |
+| GET /v0/attendance-sessions/:id/qr | Chủ phiên đang mở nhận `{token, expiresAt}`, không cache. Mã có hiệu lực 30 giây theo giờ server. |
+| POST /v0/attendance/check-in | Thêm `qrToken` tùy chọn cùng GPS mới và chứng thực thiết bị như cũ. Mã sai trả `REJECTED` với `INVALID_QR`, giữ yêu cầu duyệt hiện có. Mã đúng chỉ xử lý trường hợp vùng biên GPS, có thể dùng chung trong một phiên. |
+| PATCH /v0/attendance-sessions/:id/close | Chủ phiên đang mở đóng ngay, giữ kết quả. Hạn duyệt và lịch ghi PostgreSQL chuyển về thời điểm đóng cộng 10 phút. |
+| PATCH /v0/attendance-sessions/:id/records/:userId | Chủ phiên đã đóng gửi `{status, reason}`. Chấp nhận present, late, absent, excused và lý do có nội dung tối đa 500 ký tự. Từ chối khi đang chờ duyệt hoặc đang flush. |
+| GET /v0/attendance-sessions/me | Không truyền scope giữ cách đọc cũ. `scope=current` lấy phiên mở. `scope=history&limit=20&before=123` lấy phiên đóng theo ID giảm dần, bỏ before ở trang đầu, trang sau dùng ID cuối trang trước, limit 1–100. `scope=calendar` yêu cầu from và until cách nhau tối đa 8 ngày. Lịch dự kiến có thể đổi đến khi chốt danh sách. |
+| GET /v0/attendance-sessions/statistics | Admin xem toàn bộ, organizer chỉ xem phiên mình tạo. Bộ lọc tùy chọn gồm from, until, sessionId và code của người dùng. |
+| PATCH /v0/users/me | Chỉ đổi `fullname` của người đăng nhập, tối đa 100 ký tự, không được toàn khoảng trắng. |
+
+Báo cáo bỏ phiên chưa mở và phiên hủy. Mỗi cặp người và phiên tính một lần. Trên chi tiết, khi status là absent, dùng reviewState để tách pending (đang chờ duyệt), unmarked (chưa điểm danh) và locked (đã chốt). Hai nhóm đầu vẫn thuộc mẫu số nhưng chưa tính vắng. `attendanceRate` bằng (present + late) / total. `completionRate` cộng thêm excused vào tử số. Cả hai trả null khi total bằng 0. Cờ `provisional` cho biết số liệu còn tạm thời. Excel dùng cùng quy tắc.
+
+## Standalone Android 7A–7D
+
+Các đường dẫn dưới đây dùng tiền tố `/v0/attendance-sessions` trừ khi đã ghi đầy đủ. Tất cả yêu cầu JWT, giữ cấu trúc `ApiResponse<T>`. Header `X-Server-Time` là mili giây Unix khi API nhận yêu cầu. Client ước lượng giờ máy chủ tại trung điểm chuyến đi bằng đồng hồ đơn điệu. Bỏ qua mẫu mất từ 5 giây. Không dùng giờ hiển thị để xác thực GPS hoặc QR.
+
+| API | Quyền và dữ liệu |
+| --- | --- |
+| GET /operations | Admin. `requests`, `meanMs`, `attempts`, `rejected` theo mã lý do, `overdue` gồm ID phiên quá hạn, `scheduler` gồm queued, due, failures, retrying. Scheduler trả null nếu không đọc được Redis. Số liệu yêu cầu và lỗi tính từ lúc khởi động tiến trình. Mỗi lý do được tính một lần mỗi lượt, một lượt có thể có nhiều lý do. |
+| GET, POST /places và PATCH /places/:id | Organizer quản lý danh mục riêng. Khi thêm hoặc thay thế, gửi đầy đủ name, address, notes, active, latitude, longitude, radius (mét). Chọn địa điểm sẽ sao chép tọa độ và bán kính vào yêu cầu tạo phiên. |
+| POST / | Có thể thêm `seriesId` dạng UUID. Một lần lặp có khóa duy nhất theo chủ phiên, seriesId và openAt gốc. Gửi lại sau khi tạo trả phiên cũ. Yêu cầu tạo đồng thời có thể trả 409. Đổi giờ không thay khóa lần lặp. |
+| PATCH /:id và PATCH /:id/cancel | Thêm `?pendingOnly=true` khi xử lý chuỗi để từ chối nếu phiên đã mở. Mỗi lần lặp có lịch và khóa danh sách riêng. |
+| GET /:id/live?version=… | Chủ phiên nhận version và detail. Nếu nội dung trùng phiên bản gửi lên, detail bằng null. Server vẫn đọc chi tiết và tính băm. Dashboard kiểm tra mỗi 5 giây khi tab hiển thị và tự làm mới đang bật. |
+| GET /v0/audit-logs?sessionId=…&participantId=… | Lọc lượt gửi theo User.id của người gửi và các quyết định theo người được duyệt hoặc hiệu chỉnh. Giữ giới hạn chủ phiên của organizer. |
+| GET /notices | Participant nhận thông báo mới nhất mỗi phiên, gồm session đã ẩn vị trí đích, kind, version và read. Lần đồng bộ tìm lịch từ 24 giờ trước đến 7 ngày tới, kiểm tra lại phiên đã theo dõi và quyết định trong 30 ngày. Nhắc trước 15 phút. Chỉ báo hủy cho người từng thấy phiên. Không gửi push. |
+| PATCH /notices/:id | Gửi `{ "version": "…" }` để đánh dấu đọc theo User.id và ID phiên. Bản cũ không ghi đè trạng thái thông báo mới. |
+| GET /me?scope=report | Lọc openAt từ from đến trước until. Phân trang giảm theo ID bằng before và limit (tối đa 100). Bao gồm phiên đã mở có tên trong danh sách, loại phiên hủy. provisional phân biệt kết quả chưa flush. Mobile tải hết các trang trước khi tính hai tỷ lệ theo mục 6. |
+| GET /statistics | Thêm absences theo mã người dùng. total là số phiên đã flush phải tham gia, gồm cả có phép. absent là mảng ID các phiên đã chốt vắng. excused, pending, unmarked, provisional đếm riêng. Lọc theo số lần vắng trên dashboard. |
+| PATCH /v0/users/:id/unit/:unitId | Chỉ admin. Đặt đơn vị của User.id, trả id và unitId. Không sửa danh sách đã chốt. |
+
+### Nhập danh sách
+
+Tải mẫu CSV trong Quản lý người dùng hoặc Tags. Dùng UTF-8 hoặc trang tính đầu tiên của XLSX. Giữ mã có số 0 ở đầu dưới dạng văn bản. Bảo vệ tệp chứa mật khẩu và xóa bản tạm sau khi sử dụng.
+
+- Người dùng dùng các cột `code,unitId,fullname,username,password,role`. Tạo tài khoản cần đủ dữ liệu và role participant hoặc organizer. Chuyển đơn vị chỉ điền hai cột đầu.
+- Gán tag dùng `code,tagId`. Chỉ dùng tag hiện có thuộc quyền quản lý.
+- Xem trước lỗi từng dòng. Nút xác nhận thực hiện tuần tự các dòng hợp lệ qua API hiện có. Nếu mất kết nối, tải lại tệp để đối chiếu các dòng đã thành công trước khi xác nhận tiếp. Lịch lặp cũng được xử lý từng phiên, không có giao dịch chung cho cả chuỗi.

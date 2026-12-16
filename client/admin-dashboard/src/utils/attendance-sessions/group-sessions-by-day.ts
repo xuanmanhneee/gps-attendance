@@ -1,3 +1,4 @@
+import { serverNow } from '@gps-attendance/shared';
 import type { AttendanceSessionResponse } from '@gps-attendance/shared';
 
 export type SessionDayGroup = {
@@ -29,7 +30,7 @@ const startOfDay = (d: Date): Date =>
 export const groupSessionsByOpenDay = <T extends AttendanceSessionResponse>(
   sessions: T[],
 ): (Omit<SessionDayGroup, 'sessions'> & { sessions: T[] })[] => {
-  const todayKey = toDateKey(new Date());
+  const todayKey = toDateKey(new Date(serverNow()));
   const map = new Map<
     string,
     Omit<SessionDayGroup, 'sessions'> & { sessions: T[] }
@@ -78,7 +79,7 @@ export const findAnchorGroupIndex = (
   const todayIdx = groups.findIndex((g) => g.isToday);
   if (todayIdx >= 0) return todayIdx;
 
-  const now = Date.now();
+  const now = serverNow();
   const futureIdx = groups.findIndex((g) => g.date.getTime() > now);
   if (futureIdx >= 0) return futureIdx;
 

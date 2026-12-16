@@ -1,6 +1,22 @@
-import { AttendanceStatus } from '@gps-attendance/shared';
+import {
+  AttendanceStatus,
+  AttendanceValidationReason,
+} from '@gps-attendance/shared';
+
+export interface Correction {
+  sessionId: number;
+  userId: number;
+  actorId: number;
+  reason: string;
+  status: AttendanceStatus;
+  at: string;
+  key: string;
+}
 
 export interface AttendanceRecord {
+  changes?: (Correction & { previous: AttendanceStatus })[];
+  reviewed?: { actorId: number; at: string; status: AttendanceStatus };
+  review?: { reasons: AttendanceValidationReason[]; reason?: string };
   sessionId: number;
   userId: number;
   status: AttendanceStatus;

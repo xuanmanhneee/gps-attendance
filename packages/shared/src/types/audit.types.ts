@@ -1,5 +1,5 @@
 export const AuditEntityType = {
-  RISK_FLAG:'RiskFlag',
+  RISK_FLAG: 'RiskFlag',
   AUTH: 'Auth',
   ATTENDANCE_SESSION: 'AttendanceSession',
   REGISTERED_DEVICE: 'RegisteredDevice',
@@ -7,7 +7,7 @@ export const AuditEntityType = {
 } as const;
 
 export const AuditAction = {
-  RISK_UPDATED:'RISK_UPDATED',
+  RISK_UPDATED: 'RISK_UPDATED',
   LOGIN_SUCCESS: 'LOGIN_SUCCESS',
   LOGIN_FAILED: 'LOGIN_FAILED',
   LOGOUT: 'LOGOUT',
@@ -20,6 +20,7 @@ export const AuditAction = {
   DEVICE_TRUST_UPDATED: 'DEVICE_TRUST_UPDATED',
   DEVICE_REPLACED: 'DEVICE_REPLACED',
   DEVICE_RESET: 'DEVICE_RESET',
+  RECORD_CORRECTED: 'RECORD_CORRECTED',
   REVIEW_RESOLVED: 'REVIEW_RESOLVED',
 } as const;
 
