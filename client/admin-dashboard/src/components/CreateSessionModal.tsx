@@ -96,7 +96,7 @@ export const CreateSessionModal = ({
       closeDate: formatDateTimeLocal(twoHoursLater).split('T')[0],
       closeTime: formatDateTimeLocal(twoHoursLater).split('T')[1],
       bleVerificationMode: 'OPTIONAL',
-      bleRssiThreshold: -80,
+      bleRssiThreshold: -75,
     },
   });
 
@@ -528,7 +528,7 @@ export const CreateSessionModal = ({
               </label>
             </div>
             <p className="mt-2 text-xs text-gray-600">
-              RSSI chỉ là tín hiệu gần đúng, không chứng minh chắc chắn tầng. Khi BLE không đạt, lượt điểm danh được chuyển sang REVIEW/QR.
+              Mặc định -75 dBm; RSSI được lấy trung bình trong 4 giây. RSSI chỉ là tín hiệu gần đúng, không chứng minh tuyệt đối tầng. Khi BLE không đạt, lượt điểm danh được chuyển sang REVIEW/QR.
             </p>
             {bleVerificationMode === 'REQUIRED' &&
               !selectedFloorSupportsBle && (

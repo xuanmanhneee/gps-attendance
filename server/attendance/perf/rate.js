@@ -12,6 +12,9 @@ const ratePerSecond = Number(__ENV.RATE_PER_SEC || 100);
 const durationSeconds = Number(__ENV.RATE_DURATION_SECONDS || 10);
 const expectedRequests = ratePerSecond * durationSeconds;
 const p95Ms = Number(__ENV.P95_MS || 250);
+const preAllocatedVUs = Number(
+  __ENV.PRE_ALLOCATED_VUS || Math.min(users.length, ratePerSecond),
+);
 const sent = new Counter('check_in_sent');
 const completed = new Counter('check_in_completed');
 const accepted = new Counter('check_in_accepted');
@@ -39,6 +42,15 @@ if (!Number.isSafeInteger(ratePerSecond) || ratePerSecond < 1) {
 if (!Number.isSafeInteger(durationSeconds) || durationSeconds < 1) {
   throw new Error('RATE_DURATION_SECONDS must be a positive integer');
 }
+if (
+  !Number.isSafeInteger(preAllocatedVUs) ||
+  preAllocatedVUs < ratePerSecond ||
+  preAllocatedVUs > users.length
+) {
+  throw new Error(
+    `PRE_ALLOCATED_VUS must be an integer between RATE_PER_SEC (${ratePerSecond}) and fixture users (${users.length})`,
+  );
+}
 if (users.length < expectedRequests) {
   throw new Error(
     `Rate scenario needs ${expectedRequests} unique users; fixture has ${users.length}`,
@@ -52,7 +64,7 @@ export const options = {
       rate: ratePerSecond,
       timeUnit: '1s',
       duration: `${durationSeconds}s`,
-      preAllocatedVUs: Math.min(users.length, ratePerSecond),
+      preAllocatedVUs,
       maxVUs: users.length,
     },
   },

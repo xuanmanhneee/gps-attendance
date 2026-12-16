@@ -12,7 +12,7 @@ describe('DynamicBleBeaconService', () => {
     radius: 50,
     room: { id: 1, code: 'A302', name: 'Room A302', floor: '3' },
     bleVerificationMode: 'REQUIRED',
-    bleRssiThreshold: -80,
+    bleRssiThreshold: -75,
     openAt: new Date('2026-01-01T00:00:00.000Z'),
     closeAt: new Date('2026-01-01T01:00:00.000Z'),
     status: 'open',
@@ -103,6 +103,31 @@ describe('DynamicBleBeaconService', () => {
       passed: false,
       reason: 'BLE_WRONG_FLOOR',
       rollingTokenValid: true,
+    });
+  });
+
+  it('reports the floor of a stronger beacon from a different session', () => {
+    const assessment = service.assess(
+      session,
+      {
+        bluetoothEnabled: true,
+        detected: true,
+        sessionShortId: '0000002b',
+        floor: 2,
+        rollingToken: '0000000000',
+        rssi: -65,
+      },
+      new Date('2026-01-01T00:00:05.000Z'),
+    );
+
+    expect(assessment).toMatchObject({
+      passed: false,
+      status: 'INVALID',
+      reason: 'BLE_WRONG_FLOOR',
+      sessionShortIdValid: false,
+      rollingTokenValid: false,
+      detectedFloor: 2,
+      expectedFloor: 3,
     });
   });
 });

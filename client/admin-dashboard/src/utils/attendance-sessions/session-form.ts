@@ -94,7 +94,7 @@ export const createDefaultSessionFormValues = (
     codeExcludeText: '',
     cohortInclude: [],
     bleVerificationMode: 'OPTIONAL',
-    bleRssiThreshold: -80,
+    bleRssiThreshold: -75,
   };
 };
 

@@ -312,7 +312,7 @@ model AttendanceSession {
   timetableSlotId          Int?                  @map("timetable_slot_id")
   locationSource           SessionLocationSource @default(MANUAL) @map("location_source")
   bleVerificationMode      String                @default("OPTIONAL") @map("ble_verification_mode") @db.VarChar(16)
-  bleRssiThreshold         Int                   @default(-80) @map("ble_rssi_threshold")
+  bleRssiThreshold         Int                   @default(-75) @map("ble_rssi_threshold")
   createdAt                DateTime              @default(now()) @map("created_at")
   updatedAt                DateTime              @updatedAt @map("updated_at")
 
@@ -644,6 +644,7 @@ model RegisteredDevice {
   id          Int               @id @default(autoincrement())
   userId      Int               @map("user_id")
   deviceId    String            @map("device_id") @db.VarChar(255)
+  isActive    Boolean           @default(true) @map("is_active")
   platform    String            @db.VarChar(20)
   model       String?           @db.VarChar(150)
   trustStatus DeviceTrustStatus @default(UNVERIFIED) @map("trust_status")

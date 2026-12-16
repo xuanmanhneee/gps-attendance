@@ -23,9 +23,24 @@ import android.os.ParcelUuid
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import java.util.UUID
+import kotlin.math.roundToInt
+
+private const val MAX_UNIQUE_SCAN_RESULTS = 128
 
 class BleAttendanceModule : Module() {
+  private data class ScanSample(
+    val serviceUuid: String,
+    var totalRssi: Long = 0,
+    var sampleCount: Int = 0,
+  ) {
+    fun add(rssi: Int) {
+      totalRssi += rssi
+      sampleCount += 1
+    }
+
+    fun averageRssi(): Int = (totalRssi.toDouble() / sampleCount).roundToInt()
+  }
+
   private val handler = Handler(Looper.getMainLooper())
   private var advertiser: BluetoothLeAdvertiser? = null
   private var advertisingCallback: AdvertiseCallback? = null
@@ -33,7 +48,7 @@ class BleAttendanceModule : Module() {
   private var scanPromise: Promise? = null
   private var scanTimeout: Runnable? = null
   private var stateReceiver: BroadcastReceiver? = null
-  private val scanResults = linkedMapOf<String, Map<String, Any>>()
+  private val scanResults = linkedMapOf<String, ScanSample>()
 
   override fun definition() = ModuleDefinition {
     Name("BleAttendance")
@@ -205,11 +220,16 @@ class BleAttendanceModule : Module() {
     val callback = object : ScanCallback() {
       override fun onScanResult(callbackType: Int, result: ScanResult) {
         val serviceData = result.scanRecord?.getServiceData(uuid) ?: return
-        scanResults[serviceData.toHex()] = mapOf(
-          "serviceUuid" to serviceUuid,
-          "serviceDataHex" to serviceData.toHex(),
-          "rssi" to result.rssi,
-        )
+        val serviceDataHex = serviceData.toHex()
+        if (
+          serviceDataHex !in scanResults &&
+          scanResults.size >= MAX_UNIQUE_SCAN_RESULTS
+        ) {
+          return
+        }
+        scanResults
+          .getOrPut(serviceDataHex) { ScanSample(serviceUuid) }
+          .add(result.rssi)
       }
 
       override fun onScanFailed(errorCode: Int) {
@@ -243,7 +263,15 @@ class BleAttendanceModule : Module() {
     if (errorCode != null) {
       promise.reject("BLE_SCAN_FAILED", message ?: "BLE scan failed", null)
     } else {
-      promise.resolve(scanResults.values.toList())
+      promise.resolve(
+        scanResults.map { (serviceDataHex, sample) ->
+          mapOf(
+            "serviceUuid" to sample.serviceUuid,
+            "serviceDataHex" to serviceDataHex,
+            "rssi" to sample.averageRssi(),
+          )
+        },
+      )
     }
     scanPromise = null
   }

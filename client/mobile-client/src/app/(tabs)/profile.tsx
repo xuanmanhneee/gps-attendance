@@ -21,7 +21,7 @@ import * as Location from 'expo-location';
 import * as Network from 'expo-network';
 import type { StudentAttendanceSummary, UserProfileResponse } from '@gps-attendance/shared';
 
-import { AttendanceAPI } from '../../api/attendance.api';
+import { AttendanceAPI, type MyDevice } from '../../api/attendance.api';
 import { DluLogo } from '../../components/dlu-logo';
 import { ConfirmDialog } from '../../components/confirm-dialog';
 import { COLORS } from '../../constants/theme';
@@ -39,6 +39,10 @@ import { appAlert } from '../../utils/app-alert';
 
 type PermissionState = 'granted' | 'denied' | 'disabled' | 'unknown';
 type SettingsTarget = 'gps' | 'wifi' | 'bluetooth' | 'app';
+type MyDeviceState =
+  | { status: 'loading' }
+  | { status: 'error' }
+  | { status: 'loaded'; device: MyDevice | null };
 
 function StatusRow({
   icon,
@@ -91,9 +95,12 @@ function StatisticCard({ label, value, color }: { label: string; value: string |
 export default function ProfileScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { user, token, logout } = useAuth();
+  const { user, token, logout, isLoading: isAuthLoading } = useAuth();
   const [profile, setProfile] = useState<UserProfileResponse | null>(null);
   const [attendanceSummary, setAttendanceSummary] = useState<StudentAttendanceSummary | null>(null);
+  const [myDeviceState, setMyDeviceState] = useState<MyDeviceState>({
+    status: 'loading',
+  });
   const [gpsState, setGpsState] = useState<PermissionState>('unknown');
   const [bluetoothState, setBluetoothState] =
     useState<BluetoothState>('Unknown');
@@ -179,9 +186,29 @@ export default function ProfileScreen() {
     }
   }, [token]);
 
+  const loadMyDevice = useCallback(async () => {
+    if (!token) {
+      setMyDeviceState({ status: 'error' });
+      return;
+    }
+    setMyDeviceState({ status: 'loading' });
+    try {
+      const response = await AttendanceAPI.getMyDevice(token);
+      setMyDeviceState(
+        response.success
+          ? { status: 'loaded', device: response.data }
+          : { status: 'error' },
+      );
+    } catch (error) {
+      console.warn('Unable to load account-bound device:', error);
+      setMyDeviceState({ status: 'error' });
+    }
+  }, [token]);
+
   useEffect(() => {
     void loadProfile();
     void loadAttendanceSummary();
+    void loadMyDevice();
     void refreshDeviceStatus();
 
     const networkSubscription = Platform.OS === 'web'
@@ -200,7 +227,7 @@ export default function ProfileScreen() {
       networkSubscription?.remove();
       appStateSubscription.remove();
     };
-  }, [loadAttendanceSummary, loadProfile, refreshDeviceStatus]);
+  }, [loadAttendanceSummary, loadMyDevice, loadProfile, refreshDeviceStatus]);
 
   useEffect(() => {
     void refreshBluetoothStatus();
@@ -470,10 +497,26 @@ export default function ProfileScreen() {
       : red;
   const appVersion = Application.nativeApplicationVersion ?? '1.0.0';
 
-  if (!user) {
+  if (isAuthLoading) {
     return (
       <View style={[styles.loadingScreen, { paddingTop: insets.top }]}>
         <ActivityIndicator size="large" color={COLORS.primary} />
+      </View>
+    );
+  }
+
+  if (!token) {
+    return (
+      <View style={[styles.loadingScreen, { paddingTop: insets.top }]}>
+        <Text style={styles.authStateMessage}>
+          Phiên đăng nhập không còn hiệu lực.
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => router.replace('/login')}
+        >
+          <Text style={styles.authStateAction}>Đăng nhập lại</Text>
+        </Pressable>
       </View>
     );
   }
@@ -577,6 +620,59 @@ export default function ProfileScreen() {
 
         <Text style={styles.sectionTitle}>Thông tin thiết bị</Text>
         <View style={styles.sectionCard}>
+          <View style={styles.deviceBindingHeader}>
+            <MaterialCommunityIcons
+              name="shield-link-variant"
+              size={15}
+              color="#176B45"
+            />
+            <Text style={styles.deviceBindingTitle}>Thiết bị gắn với tài khoản</Text>
+          </View>
+          {myDeviceState.status === 'loading' ? (
+            <ActivityIndicator
+              style={styles.deviceBindingLoading}
+              size="small"
+              color={COLORS.primary}
+            />
+          ) : myDeviceState.status === 'error' ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void loadMyDevice()}
+              style={styles.deviceBindingMessage}
+            >
+              <Text style={styles.deviceBindingError}>
+                Không tải được trạng thái thiết bị. Chạm để thử lại.
+              </Text>
+            </Pressable>
+          ) : myDeviceState.device ? (
+            <>
+              <DeviceRow
+                icon="cellphone"
+                label="Model"
+                value={myDeviceState.device.model ?? myDeviceState.device.platform}
+              />
+              <DeviceRow
+                icon="identifier"
+                label="Mã thiết bị"
+                value={myDeviceState.device.deviceId}
+              />
+              <DeviceRow
+                icon="shield-check"
+                label="Trạng thái"
+                value={
+                  myDeviceState.device.trustStatus === 'TRUSTED'
+                    ? 'Đã tin cậy'
+                    : myDeviceState.device.trustStatus === 'BLOCKED'
+                      ? 'Đã chặn'
+                      : 'Chờ xác minh'
+                }
+              />
+            </>
+          ) : (
+            <Text style={styles.deviceBindingMessage}>
+              Chưa có thiết bị được gắn với tài khoản.
+            </Text>
+          )}
           <DeviceRow icon="cellphone" label="Thiết bị" value={Device.modelName ?? 'Không xác định'} />
           <View style={styles.divider} />
           <DeviceRow icon="application-outline" label="Phiên bản app" value={appVersion} />
@@ -620,6 +716,8 @@ export default function ProfileScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#F6FAF7' },
   loadingScreen: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F6FAF7' },
+  authStateMessage: { color: '#18382A', fontSize: 14, marginBottom: 12 },
+  authStateAction: { color: COLORS.primary, fontSize: 14, fontWeight: '700' },
   content: { paddingHorizontal: 14, gap: 8 },
   header: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
   headerTitle: { color: '#18382A', fontSize: 18, fontWeight: '800' },
@@ -638,6 +736,11 @@ const styles = StyleSheet.create({
   statisticValue: { marginTop: 2, fontSize: 15, lineHeight: 18, fontWeight: '800' },
   sectionTitle: { marginTop: 7, marginBottom: 2, color: '#18382A', fontSize: 12, fontWeight: '800' },
   sectionCard: { paddingHorizontal: 11, borderRadius: 13, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#DDE9E0' },
+  deviceBindingHeader: { minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 7, borderBottomWidth: 1, borderBottomColor: '#E8EFEA' },
+  deviceBindingTitle: { color: '#18382A', fontSize: 10, fontWeight: '700' },
+  deviceBindingLoading: { marginVertical: 12 },
+  deviceBindingMessage: { paddingVertical: 10 },
+  deviceBindingError: { color: '#C2413A', fontSize: 10, fontWeight: '600' },
   statusRow: { minHeight: 39, flexDirection: 'row', alignItems: 'center', gap: 9 },
   rowPressed: { opacity: 0.65 },
   statusLabel: { flex: 1, color: '#34443A', fontSize: 10, fontWeight: '600' },

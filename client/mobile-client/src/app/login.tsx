@@ -37,36 +37,97 @@ interface GoogleLoginButtonProps {
 
 function GoogleLoginButton({ disabled, onLogin }: GoogleLoginButtonProps) {
   const webClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
-  const redirectUri = Platform.OS === 'android'
+  const androidClientId = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID?.trim();
+  const androidClientIdPrefix = androidClientId?.match(
+    /^(.+)\.apps\.googleusercontent\.com$/,
+  )?.[1];
+  const redirectUri = Platform.OS === 'android' && androidClientIdPrefix
     ? AuthSession.makeRedirectUri({
-        native: 'com.bee_max_05.mobileclient:/oauthredirect',
+        native: `com.googleusercontent.apps.${androidClientIdPrefix}:/oauthredirect`,
       })
     : undefined;
   const [googleRequest, , promptGoogleAsync] = Google.useIdTokenAuthRequest({
-    clientId: webClientId,
     webClientId,
-    androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID,
+    androidClientId,
     iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID,
     redirectUri,
+    shouldAutoExchangeCode: false,
   });
 
   const handlePress = async () => {
-    if (!googleRequest) return;
+    if (!googleRequest) {
+      console.warn('[GoogleAuth] Login pressed before the auth request was ready.');
+      Alert.alert('Chưa sẵn sàng', 'Vui lòng đợi một chút rồi thử lại.');
+      return;
+    }
 
+    let stage = 'Google authorization';
     try {
+      console.info('[GoogleAuth] Starting authorization:', {
+        clientId: googleRequest.clientId,
+        redirectUri: googleRequest.redirectUri,
+        responseType: googleRequest.responseType,
+      });
       const result = await promptGoogleAsync();
-      if (result.type !== 'success') return;
+      if (result.type === 'error') {
+        const code = result.params.error ?? 'unknown_error';
+        const description =
+          result.error?.description ??
+          result.params.error_description ??
+          'Google không cung cấp thêm chi tiết.';
+        console.error('[GoogleAuth] Authorization rejected:', {
+          code,
+          description,
+        });
+        Alert.alert(
+          'Google từ chối đăng nhập',
+          `${code}: ${description}`,
+        );
+        return;
+      }
 
-      const idToken = result.params.id_token;
+      if (result.type !== 'success') {
+        console.info(`[GoogleAuth] Authorization ended with "${result.type}".`);
+        return;
+      }
+
+      let idToken: string | undefined = result.params.id_token;
+      if (Platform.OS !== 'web') {
+        stage = 'Authorization code exchange';
+        const code = result.params.code;
+        if (!code) {
+          throw new Error('Google không trả về authorization code.');
+        }
+        if (!googleRequest.codeVerifier) {
+          throw new Error('Thiếu PKCE code verifier cho yêu cầu đăng nhập.');
+        }
+
+        console.info('[GoogleAuth] Authorization succeeded; exchanging code.');
+        const tokenResponse = await AuthSession.exchangeCodeAsync(
+          {
+            clientId: googleRequest.clientId,
+            code,
+            redirectUri: googleRequest.redirectUri,
+            extraParams: {
+              code_verifier: googleRequest.codeVerifier,
+            },
+          },
+          Google.discovery,
+        );
+        idToken = tokenResponse.idToken;
+      }
+
       if (!idToken) {
         throw new Error('Google không trả về ID token.');
       }
 
+      stage = 'Attendance server login';
       await onLogin(idToken);
     } catch (error) {
       const message = error instanceof Error
         ? error.message
         : 'Không thể đăng nhập bằng Google.';
+      console.error(`[GoogleAuth] ${stage} failed:`, message);
       Alert.alert('Đăng nhập thất bại', message);
     }
   };

@@ -111,6 +111,8 @@ export type AttendanceCheckInReason =
   | 'DUPLICATE_DEVICE'
   | 'DEVICE_UNVERIFIED'
   | 'DEVICE_BLOCKED'
+  | 'DEVICE_ASSIGNED_TO_ANOTHER_ACCOUNT'
+  | 'ACCOUNT_DEVICE_CHANGE_REQUIRES_ADMIN'
   | 'DEVICE_ATTESTATION_FAILED'
   | 'DEVICE_ATTESTATION_WAIVED_BY_ADMIN'
   | 'EXPO_GO_DEMO_ATTESTATION_BYPASSED'
@@ -133,6 +135,7 @@ export interface BleEvidence {
   detected: boolean;
   sessionShortId?: string;
   floor?: number;
+  /** RSSI trung bình của các mẫu beacon trong cửa sổ quét. */
   rssi?: number;
   rollingToken?: string;
   scanDurationMs?: number;

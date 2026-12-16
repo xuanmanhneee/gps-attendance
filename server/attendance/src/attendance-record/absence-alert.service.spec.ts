@@ -128,6 +128,27 @@ describe('AbsenceAlertService.sendManualWarnings', () => {
     );
   });
 
+  it('sends the student email after verification without resending admin notices', async () => {
+    users.findByIds
+      .mockResolvedValueOnce([{ ...eligibleUser, emailVerified: false }])
+      .mockResolvedValueOnce([{ ...eligibleUser, emailVerified: true }]);
+
+    await service.sendManualWarnings([1]);
+    const result = await service.sendManualWarnings([1]);
+
+    expect(result).toMatchObject({
+      sentStudentEmailCount: 1,
+      sentAdminEmailCount: 0,
+      skippedStudentEmailCount: 0,
+      alreadySentCount: 2,
+    });
+    expect(emailSender.sendAbsenceWarning).toHaveBeenCalledTimes(3);
+    expect(emailSender.sendAbsenceWarning).toHaveBeenLastCalledWith(
+      eligibleUser.email,
+      expect.objectContaining({ recipientType: 'student', absenceCount: 2 }),
+    );
+  });
+
   it('does not send duplicate emails for the same absence count', async () => {
     await service.sendManualWarnings([1]);
     const repeatedResult = await service.sendManualWarnings([1]);

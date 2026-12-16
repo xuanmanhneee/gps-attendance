@@ -52,8 +52,10 @@ import {
 } from '../attendance-sessions/attendance-session-cache';
 import {
   deviceTrustCacheKey,
+  deviceBindingCacheKey,
   deviceTrustWarmCacheKey,
 } from '../device-trust/device-trust-cache';
+import { DeviceBindingService } from '../device-trust/device-binding.service';
 
 @Injectable()
 export class AttendanceCheckInService {
@@ -82,6 +84,8 @@ export class AttendanceCheckInService {
     private readonly appAttestRegistrationService?: AppAttestRegistrationService,
     @Optional()
     private readonly dynamicBleBeaconService?: DynamicBleBeaconService,
+    @Optional()
+    private readonly deviceBindingService?: DeviceBindingService,
   ) {}
 
   async checkIn(
@@ -209,6 +213,32 @@ export class AttendanceCheckInService {
       return {
         status: 'REJECTED',
         reasons: ['TOO_MANY_ATTEMPTS'],
+      };
+    }
+
+    if (!this.deviceBindingService) {
+      throw new Error('DeviceBindingService is required for check-in');
+    }
+    const binding = await this.deviceBindingService.ensureBinding({
+      userId,
+      deviceId: dto.device.deviceId,
+      platform: dto.device.platform,
+      model: dto.device.model,
+      cachedBindingDeviceId: preloadedCache?.bindingDeviceId,
+      cachedTrustStatus: preloadedCache?.deviceTrust,
+    });
+    if (binding.databaseRead) {
+      await this.attendanceSessionsService.recordCheckInDatabaseRead();
+    }
+    if (!binding.allowed) {
+      await this.attemptRepository.completeAttempt(
+        attempt.attemptId,
+        'REJECTED',
+        [binding.reason],
+      );
+      return {
+        status: 'REJECTED',
+        reasons: [binding.reason],
       };
     }
 
@@ -525,6 +555,7 @@ export class AttendanceCheckInService {
     lecturerAnchor: string | null;
     deviceTrust: string | null;
     rosterWarmed: boolean;
+    bindingDeviceId: string | null;
     appAttestKey: CachedAppAttestKey | null;
   }> {
     const commands: RedisPipelineReadCommand[] = [
@@ -532,6 +563,7 @@ export class AttendanceCheckInService {
       { type: 'get', key: lecturerVerificationCacheKey(sessionId) },
       { type: 'get', key: deviceTrustCacheKey(userId, deviceId) },
       { type: 'get', key: deviceTrustWarmCacheKey(userId) },
+      { type: 'get', key: deviceBindingCacheKey(userId) },
     ];
     const values = await this.redisService!.pipelineRead(
       platform === 'ios'
@@ -553,8 +585,9 @@ export class AttendanceCheckInService {
       lecturerAnchor: strings[1],
       deviceTrust: strings[2],
       rosterWarmed: strings[3] !== null,
+      bindingDeviceId: strings[4],
       appAttestKey:
-        platform === 'ios' ? this.parseCachedAppAttestKey(strings[4]) : null,
+        platform === 'ios' ? this.parseCachedAppAttestKey(strings[5]) : null,
     };
   }
 

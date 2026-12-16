@@ -4,12 +4,14 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { AttendanceCheckInErrorCode } from '@gps-attendance/shared';
+import { DeviceTrustErrorCode } from '@gps-attendance/shared';
 import { PrismaService } from '../database/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { deviceTrustCacheKey } from '../../device-trust/device-trust-cache';
 import { DeviceAttestationService } from './device-attestation.service';
 import { appAttestCacheKey, CachedAppAttestKey } from './app-attest-cache';
 import { DeviceAttestationChallengeService } from '../../attendance-check-in/device-attestation-challenge.service';
+import { DeviceBindingService } from '../../device-trust/device-binding.service';
 import { AppAttestRegistrationRequest } from '@gps-attendance/shared';
 
 const CONSUME_APP_ATTEST_COUNTER_SCRIPT = `
@@ -38,6 +40,7 @@ export class AppAttestRegistrationService {
     private readonly challengeService: DeviceAttestationChallengeService,
     private readonly prisma: PrismaService,
     private readonly redisService: RedisService,
+    private readonly deviceBindingService: DeviceBindingService,
   ) {}
 
   async register(
@@ -73,6 +76,25 @@ export class AppAttestRegistrationService {
       });
     }
 
+    const binding = await this.deviceBindingService.ensureBinding({
+      userId,
+      deviceId: dto.deviceId,
+      platform: 'ios',
+      model: dto.model,
+    });
+    if (!binding.allowed) {
+      throw new ConflictException({
+        code:
+          binding.reason === 'DEVICE_ASSIGNED_TO_ANOTHER_ACCOUNT'
+            ? DeviceTrustErrorCode.DEVICE_ASSIGNED_TO_ANOTHER_ACCOUNT
+            : DeviceTrustErrorCode.ACCOUNT_DEVICE_CHANGE_REQUIRES_ADMIN,
+        message:
+          binding.reason === 'DEVICE_ASSIGNED_TO_ANOTHER_ACCOUNT'
+            ? 'This device is assigned to another account'
+            : 'This account is already bound to another device',
+      });
+    }
+
     const key: CachedAppAttestKey = {
       keyId: verification.keyId ?? dto.keyId,
       publicKeyPem: verification.publicKeyPem,
@@ -99,6 +121,7 @@ export class AppAttestRegistrationService {
         where: {
           userId,
           deviceId: dto.deviceId,
+          isActive: true,
           appAttestKeyId: null,
         },
         data: {
@@ -143,7 +166,7 @@ export class AppAttestRegistrationService {
       ),
       this.redisService.set(
         deviceTrustCacheKey(userId, dto.deviceId),
-        'UNVERIFIED',
+        binding.trustStatus,
         { ttlSec: 2 * 60 * 60 },
       ),
     ]);
@@ -161,6 +184,7 @@ export class AppAttestRegistrationService {
       where: {
         userId,
         deviceId,
+        isActive: true,
         appAttestKeyId: keyId,
         appAttestCounter: { lt: BigInt(counter) },
       },

@@ -1,11 +1,17 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { DeviceTrustStatus, Prisma } from '@prisma/client';
+import { DeviceTrustErrorCode } from '@gps-attendance/shared';
 import { PrismaService } from '../common/database/prisma.service';
 import { UpdateDeviceTrustDto } from './dto/update-device-trust.dto';
 import { ReplaceDeviceDto } from './dto/replace-device.dto';
 import { RedisService } from '../redis/redis.service';
 import {
   DEVICE_TRUST_CACHE_TTL_SECONDS,
+  deviceBindingCacheKey,
   deviceTrustCacheKey,
 } from './device-trust-cache';
 
@@ -65,6 +71,7 @@ export class DeviceTrustService {
         userFullname: item.user.fullname,
         userEmail: item.user.email,
         deviceId: item.deviceId,
+        isActive: item.isActive,
         platform: item.platform,
         model: item.model,
         trustStatus: item.trustStatus,
@@ -79,6 +86,29 @@ export class DeviceTrustService {
     };
   }
 
+  async getMyDevice(userId: number) {
+    const device = await this.prisma.registeredDevice.findFirst({
+      where: { userId, isActive: true },
+      orderBy: { lastSeenAt: 'desc' },
+      select: {
+        deviceId: true,
+        platform: true,
+        model: true,
+        trustStatus: true,
+        firstSeenAt: true,
+        lastSeenAt: true,
+      },
+    });
+
+    return device
+      ? {
+          ...device,
+          firstSeenAt: device.firstSeenAt.toISOString(),
+          lastSeenAt: device.lastSeenAt.toISOString(),
+        }
+      : null;
+  }
+
   async updateTrust(deviceId: number, actorUserId: number, dto: UpdateDeviceTrustDto) {
     const existing = await this.prisma.registeredDevice.findUnique({
       where: { id: deviceId },
@@ -87,7 +117,16 @@ export class DeviceTrustService {
     if (!existing) {
       throw new NotFoundException('Không tìm thấy thiết bị đã đăng ký');
     }
+    if (!existing.isActive) {
+      throw new ConflictException({
+        code: DeviceTrustErrorCode.ACCOUNT_DEVICE_CHANGE_REQUIRES_ADMIN,
+        message: 'Thiết bị này không còn được gắn với tài khoản',
+      });
+    }
 
+    await this.redisService.del(
+      deviceTrustCacheKey(existing.userId, existing.deviceId),
+    );
     const result = await this.prisma.$transaction(async (transaction) => {
       const updated = await transaction.registeredDevice.update({
         where: { id: deviceId },
@@ -142,37 +181,96 @@ export class DeviceTrustService {
     if (!existing) {
       throw new NotFoundException('Không tìm thấy thiết bị để cập nhật');
     }
+    if (!existing.isActive) {
+      throw new ConflictException({
+        code: DeviceTrustErrorCode.ACCOUNT_DEVICE_CHANGE_REQUIRES_ADMIN,
+        message: 'Chỉ có thể thay thế thiết bị đang được gắn với tài khoản',
+      });
+    }
 
     const newTrustStatus = dto.trustStatus ?? DeviceTrustStatus.TRUSTED;
+    const newDeviceId = dto.newDeviceId?.trim() || existing.deviceId;
+    const newModel = dto.newModel?.trim() || existing.model;
+    const newPlatform = dto.newPlatform?.trim() || existing.platform;
 
+    if (newDeviceId !== existing.deviceId) {
+      await this.redisService.del(deviceBindingCacheKey(existing.userId));
+    } else {
+      await this.redisService.del(
+        deviceTrustCacheKey(existing.userId, existing.deviceId),
+      );
+    }
     const result = await this.prisma.$transaction(async (transaction) => {
-      // Nếu có truyền deviceId mới, kiểm tra xem đã bị trùng với deviceId khác của cùng user chưa
-      if (dto.newDeviceId && dto.newDeviceId !== existing.deviceId) {
-        const conflict = await transaction.registeredDevice.findUnique({
+      let updated;
+      if (newDeviceId !== existing.deviceId) {
+        const owner = await transaction.registeredDevice.findFirst({
+          where: { deviceId: newDeviceId, isActive: true },
+        });
+        if (owner && owner.id !== deviceId) {
+          throw new ConflictException({
+            code: DeviceTrustErrorCode.DEVICE_ASSIGNED_TO_ANOTHER_ACCOUNT,
+            message: 'Thiết bị mới đang được gắn với một tài khoản khác',
+          });
+        }
+
+        const now = new Date();
+        await transaction.registeredDevice.update({
+          where: { id: deviceId },
+          data: {
+            isActive: false,
+            trustStatus: DeviceTrustStatus.BLOCKED,
+            blockedAt: now,
+          },
+        });
+
+        const historical = await transaction.registeredDevice.findUnique({
           where: {
             userId_deviceId: {
               userId: existing.userId,
-              deviceId: dto.newDeviceId,
+              deviceId: newDeviceId,
             },
           },
         });
-        if (conflict && conflict.id !== deviceId) {
-          // Xóa bản ghi cũ để gộp vào bản ghi mới
-          await transaction.registeredDevice.delete({ where: { id: conflict.id } });
-        }
+        updated = historical
+          ? await transaction.registeredDevice.update({
+              where: { id: historical.id },
+              data: {
+                isActive: true,
+                deviceId: newDeviceId,
+                model: newModel,
+                platform: newPlatform,
+                trustStatus: newTrustStatus,
+                blockedAt:
+                  newTrustStatus === DeviceTrustStatus.BLOCKED ? now : null,
+                lastSeenAt: now,
+              },
+            })
+          : await transaction.registeredDevice.create({
+              data: {
+                userId: existing.userId,
+                deviceId: newDeviceId,
+                model: newModel,
+                platform: newPlatform,
+                trustStatus: newTrustStatus,
+                blockedAt:
+                  newTrustStatus === DeviceTrustStatus.BLOCKED ? now : null,
+                lastSeenAt: now,
+                isActive: true,
+              },
+            });
+      } else {
+        updated = await transaction.registeredDevice.update({
+          where: { id: deviceId },
+          data: {
+            model: newModel,
+            platform: newPlatform,
+            trustStatus: newTrustStatus,
+            blockedAt:
+              newTrustStatus === DeviceTrustStatus.BLOCKED ? new Date() : null,
+            lastSeenAt: new Date(),
+          },
+        });
       }
-
-      const updated = await transaction.registeredDevice.update({
-        where: { id: deviceId },
-        data: {
-          deviceId: dto.newDeviceId?.trim() || existing.deviceId,
-          model: dto.newModel?.trim() || existing.model,
-          platform: dto.newPlatform?.trim() || existing.platform,
-          trustStatus: newTrustStatus,
-          blockedAt: newTrustStatus === DeviceTrustStatus.BLOCKED ? new Date() : null,
-          lastSeenAt: new Date(),
-        },
-      });
 
       await transaction.auditLog.create({
         data: {
@@ -197,19 +295,37 @@ export class DeviceTrustService {
         userCode: existing.user.code,
         userFullname: existing.user.fullname,
         deviceId: updated.deviceId,
+        isActive: updated.isActive,
         platform: updated.platform,
         model: updated.model,
         trustStatus: updated.trustStatus,
         blockedAt: updated.blockedAt?.toISOString() ?? null,
       };
+    }).catch((error: unknown) => {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException({
+          code: DeviceTrustErrorCode.DEVICE_ASSIGNED_TO_ANOTHER_ACCOUNT,
+          message: 'Thiết bị mới đang được gắn với một tài khoản khác',
+        });
+      }
+      throw error;
     });
-    const newDeviceId = dto.newDeviceId?.trim() || existing.deviceId;
     if (newDeviceId !== existing.deviceId) {
-      await this.redisService.set(
-        deviceTrustCacheKey(existing.userId, existing.deviceId),
-        DeviceTrustStatus.UNVERIFIED,
-        { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
-      );
+      await Promise.all([
+        this.redisService.set(
+          deviceTrustCacheKey(existing.userId, existing.deviceId),
+          DeviceTrustStatus.BLOCKED,
+          { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
+        ),
+        this.redisService.set(
+          deviceBindingCacheKey(existing.userId),
+          newDeviceId,
+          { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
+        ),
+      ]);
     }
     await this.redisService.set(
       deviceTrustCacheKey(existing.userId, newDeviceId),
@@ -230,10 +346,25 @@ export class DeviceTrustService {
     if (!existing) {
       throw new NotFoundException('Không tìm thấy thiết bị cần đặt lại');
     }
+    if (!existing.isActive) {
+      throw new ConflictException({
+        code: DeviceTrustErrorCode.ACCOUNT_DEVICE_CHANGE_REQUIRES_ADMIN,
+        message: 'Thiết bị này đã được gỡ khỏi tài khoản',
+      });
+    }
 
+    await this.redisService.del(deviceBindingCacheKey(existing.userId));
+    await this.redisService.del(
+      deviceTrustCacheKey(existing.userId, existing.deviceId),
+    );
     const result = await this.prisma.$transaction(async (transaction) => {
-      await transaction.registeredDevice.delete({
+      await transaction.registeredDevice.update({
         where: { id: deviceId },
+        data: {
+          isActive: false,
+          trustStatus: DeviceTrustStatus.BLOCKED,
+          blockedAt: new Date(),
+        },
       });
 
       await transaction.auditLog.create({
@@ -253,16 +384,23 @@ export class DeviceTrustService {
       });
 
       return {
-        message: 'Đã đặt lại thiết bị thành công. Sinh viên có thể liên kết điện thoại mới trong lần điểm danh tới.',
+        message: 'Đã gỡ thiết bị khỏi tài khoản. Sinh viên có thể liên kết điện thoại mới trong lần điểm danh tới.',
         userCode: existing.user.code,
         userFullname: existing.user.fullname,
       };
     });
-    await this.redisService.set(
-      deviceTrustCacheKey(existing.userId, existing.deviceId),
-      DeviceTrustStatus.UNVERIFIED,
-      { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
-    );
+    await Promise.all([
+      this.redisService.set(
+        deviceTrustCacheKey(existing.userId, existing.deviceId),
+        DeviceTrustStatus.BLOCKED,
+        { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
+      ),
+      this.redisService.set(
+        deviceBindingCacheKey(existing.userId),
+        'NONE',
+        { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
+      ),
+    ]);
     return result;
   }
 }

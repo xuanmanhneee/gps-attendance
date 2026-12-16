@@ -84,7 +84,7 @@ export class DynamicBleBeaconService {
   ): BleAssessment {
     const mode = session.bleVerificationMode ?? 'OPTIONAL';
     const expectedFloor = parseRoomFloor(session.room?.floor ?? null);
-    const rssiThreshold = session.bleRssiThreshold ?? -80;
+    const rssiThreshold = session.bleRssiThreshold ?? -75;
     const base: BleAssessment = {
       mode,
       passed: false,
@@ -129,6 +129,14 @@ export class DynamicBleBeaconService {
       rollingTokenValid,
     };
 
+    const detectedFloorIsValid = typeof evidence.floor === 'number';
+    if (detectedFloorIsValid && evidence.floor !== expectedFloor) {
+      return {
+        ...common,
+        status: 'INVALID',
+        reason: 'BLE_WRONG_FLOOR',
+      };
+    }
     if (!sessionShortIdValid) {
       return {
         ...common,
@@ -136,18 +144,11 @@ export class DynamicBleBeaconService {
         reason: 'BLE_SESSION_MISMATCH',
       };
     }
-    if (!rollingTokenValid) {
+    if (!rollingTokenValid || !detectedFloorIsValid) {
       return {
         ...common,
         status: 'INVALID',
         reason: 'BLE_INVALID_TOKEN',
-      };
-    }
-    if (evidence.floor !== expectedFloor) {
-      return {
-        ...common,
-        status: 'INVALID',
-        reason: 'BLE_WRONG_FLOOR',
       };
     }
     if (typeof evidence.rssi !== 'number' || evidence.rssi < rssiThreshold) {

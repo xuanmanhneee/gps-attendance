@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "dgSpecHash": "5/PYkEIh9Eg=",
+  "success": true,
+  "projectFilePath": "D:\\Do-An-Chuyen-Nganh\\gps-attendance-main\\client\\windows-ble-broadcaster\\windows-ble-broadcaster.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\ADMIN\\.nuget\\packages\\microsoft.windows.sdk.net.ref\\10.0.19041.57\\microsoft.windows.sdk.net.ref.10.0.19041.57.nupkg.sha512"
+  ],
+  "logs": []
+}

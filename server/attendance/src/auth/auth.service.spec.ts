@@ -60,6 +60,16 @@ describe('AuthService', () => {
       }),
       findByCode: jest.fn().mockResolvedValue(undefined),
       findAllByEmail: jest.fn().mockResolvedValue([]),
+      updateProfile: jest.fn().mockImplementation(
+        async (id: number, data: { emailVerified?: boolean }) => ({
+          id,
+          code: '2312686',
+          role: 'participant',
+          fullname: 'Nguyen Van A',
+          email: 'student@example.edu',
+          emailVerified: data.emailVerified,
+        }),
+      ),
     };
     jwtService = {
       sign: jest.fn().mockImplementation(() => `mock-token-${++tokenCounter}`),
@@ -285,6 +295,7 @@ describe('AuthService', () => {
           role: 'participant',
           fullname: 'Nguyen Van A',
           email: 'student@example.edu',
+          emailVerified: false,
         },
       ]);
       usersService.findAllByEmail = findAllByEmail;
@@ -302,6 +313,9 @@ describe('AuthService', () => {
         audience: ['web-client-id'],
       });
       expect(linkGoogleIdentity.mock.calls).toEqual([[1, 'google-sub']]);
+      expect(usersService.updateProfile).toHaveBeenCalledWith(1, {
+        emailVerified: true,
+      });
       expect(tokens.accessToken).toBeDefined();
       expect(tokens.refreshToken).toBeDefined();
       expect(refreshSessionRepository.create.mock.calls).toHaveLength(1);

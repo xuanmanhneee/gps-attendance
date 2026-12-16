@@ -1400,6 +1400,7 @@ export class AttendanceSessionQueryService {
           where: {
             userId: { in: batch.userIds },
             deviceId: { in: batch.deviceIds },
+            isActive: true,
           },
           select: { id: true, userId: true, deviceId: true, trustStatus: true },
         })),
@@ -2066,7 +2067,7 @@ export class AttendanceSessionQueryService {
       timetableSlotId: session.timetableSlotId ?? null,
       locationSource: session.locationSource ?? 'MANUAL',
       bleVerificationMode: session.bleVerificationMode ?? 'OPTIONAL',
-      bleRssiThreshold: session.bleRssiThreshold ?? -80,
+      bleRssiThreshold: session.bleRssiThreshold ?? -75,
       openAt: session.openAt.toISOString(),
       closeAt: session.closeAt.toISOString(),
       status: session.status,

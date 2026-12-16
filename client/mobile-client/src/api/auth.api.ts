@@ -68,9 +68,15 @@ export const AuthAPI = {
   /**
    * Làm mới token (refresh token)
    */
-  async refreshToken(token: string): Promise<ApiResponse<{ accessToken: string; refreshToken: string }>> {
-    return http.post<ApiResponse<{ accessToken: string; refreshToken: string }>>(
-      '/v0/user/auth/refresh',
+  async refreshToken(
+    token: string,
+    isLecturer = false,
+  ): Promise<ApiResponse<LoginResponse>> {
+    const endpoint = isLecturer
+      ? '/v0/admin/auth/refresh'
+      : '/v0/user/auth/refresh';
+    return http.post<ApiResponse<LoginResponse>>(
+      endpoint,
       { refreshToken: token },
     );
   },

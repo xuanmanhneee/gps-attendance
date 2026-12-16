@@ -6,12 +6,14 @@ import React, {
   type ReactNode,
 } from 'react';
 import { AuthAPI } from '../api/auth.api';
+import { ApiRequestError } from '../api/api';
 import {
   getSession,
   removeToken,
   saveSession,
 } from '../services/token-storage';
 import {
+  getToken as getInMemoryToken,
   removeToken as removeInMemoryToken,
   saveToken as saveInMemoryToken,
 } from '../services/token';
@@ -90,19 +92,55 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const restoreToken = async () => {
     try {
       const session = await getSession();
-      const savedToken = session.accessToken;
-      const savedRefreshToken = session.refreshToken;
+      let accessToken = session.accessToken;
+      let savedRefreshToken = session.refreshToken;
       const savedUser = session.user as User | null;
       const savedLastLoginAt = session.lastLoginAt;
 
-      if (session.rememberLogin && savedToken && savedUser && !isTokenExpired(savedToken)) {
-        setToken(savedToken);
+      if (
+        session.rememberLogin &&
+        savedUser &&
+        (accessToken || savedRefreshToken)
+      ) {
+        if (!accessToken || isTokenExpired(accessToken)) {
+          if (!savedRefreshToken) {
+            await removeToken();
+            return;
+          }
+
+          const response = await AuthAPI.refreshToken(
+            savedRefreshToken,
+            savedUser.role === 'organizer' || savedUser.role === 'admin',
+          );
+          if (!response.success) {
+            await removeToken();
+            return;
+          }
+
+          accessToken = response.data.accessToken;
+          savedRefreshToken = response.data.refreshToken;
+          await saveSession(
+            accessToken,
+            savedRefreshToken,
+            savedUser,
+            savedLastLoginAt ?? new Date().toISOString(),
+            true,
+          );
+        }
+
+        if (!accessToken) {
+          await removeToken();
+          return;
+        }
+
+        setToken(accessToken);
         setRefreshToken(savedRefreshToken);
         setUser(savedUser);
-        await saveInMemoryToken(savedToken);
-      } else if (savedToken || savedUser) {
+        await saveInMemoryToken(accessToken);
+      } else if (accessToken || savedRefreshToken || savedUser) {
         setRefreshToken(null);
         await removeToken();
+        await removeInMemoryToken();
       }
 
       if (savedLastLoginAt) {
@@ -110,6 +148,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       }
     } catch (error) {
       console.error('Failed to restore token:', error);
+      if (error instanceof ApiRequestError && error.status === 401) {
+        try {
+          await removeToken();
+          await removeInMemoryToken();
+        } catch (cleanupError) {
+          console.error('Failed to clear the invalid session:', cleanupError);
+        }
+      }
     } finally {
       setIsLoading(false);
     }
@@ -226,7 +272,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const value: AuthContextType = {
     user,
-    token,
+    token: token ?? getInMemoryToken(),
     lastLoginAt,
     isLoading,
     isSignedIn: !!user,

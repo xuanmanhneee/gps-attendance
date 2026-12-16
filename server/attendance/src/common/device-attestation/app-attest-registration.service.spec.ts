@@ -11,11 +11,15 @@ describe('AppAttestRegistrationService', () => {
     },
   };
   const redis = { set: jest.fn(), eval: jest.fn() };
+  const binding = {
+    ensureBinding: jest.fn(),
+  };
   const service = new AppAttestRegistrationService(
     attestation as never,
     challenge as never,
     prisma as never,
     redis as never,
+    binding as never,
   );
   const request = {
     sessionId: 5,
@@ -37,6 +41,11 @@ describe('AppAttestRegistrationService', () => {
       counter: 0,
     });
     challenge.consume.mockResolvedValue(true);
+    binding.ensureBinding.mockResolvedValue({
+      allowed: true,
+      trustStatus: 'UNVERIFIED',
+      databaseRead: false,
+    });
     prisma.registeredDevice.createMany.mockResolvedValue({ count: 1 });
     prisma.registeredDevice.updateMany.mockResolvedValue({ count: 1 });
     prisma.registeredDevice.findUnique.mockResolvedValue({
@@ -110,6 +119,7 @@ describe('AppAttestRegistrationService', () => {
       where: {
         userId: 17,
         deviceId: 'ios-device',
+        isActive: true,
         appAttestKeyId: 'app-attest-key',
         appAttestCounter: { lt: 12n },
       },

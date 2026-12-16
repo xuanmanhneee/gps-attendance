@@ -409,6 +409,11 @@ thêm mất gói. Có thể đặt `NETWORK_LOSS_PERCENT` lớn hơn 0 nếu c�
 `NETWORK_JITTER_MS` và `NETWORK_LOSS_PERCENT`. Chỉ container k6 bị giới hạn
 mạng; API, Redis và PostgreSQL không bị shaping:
 
+Với `rate.js`, `PRE_ALLOCATED_VUS` có thể tăng số VU được chuẩn bị trước để tránh
+bỏ iteration khi response chậm; giá trị phải ít nhất bằng `RATE_PER_SEC` và
+không vượt số user trong fixture. Mặc định, số VU chuẩn bị trước bằng
+`RATE_PER_SEC`.
+
 ```powershell
 docker compose -f docker-compose.perf.yml build load-mobile-network
 docker compose -f docker-compose.perf.yml run --rm `

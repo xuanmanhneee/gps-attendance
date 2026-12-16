@@ -230,7 +230,7 @@ export class PrismaAttendanceSessionRepository implements IAttendanceSessionRepo
       locationSource: session.locationSource as AttendanceSession['locationSource'],
       bleVerificationMode:
         (session.bleVerificationMode ?? 'OPTIONAL') as AttendanceSession['bleVerificationMode'],
-      bleRssiThreshold: session.bleRssiThreshold ?? -80,
+      bleRssiThreshold: session.bleRssiThreshold ?? -75,
       building: session.building,
       room: session.room,
       status: (session.status === 'cancelled' ? 'cancelled' : 'pending') as SessionStatus,

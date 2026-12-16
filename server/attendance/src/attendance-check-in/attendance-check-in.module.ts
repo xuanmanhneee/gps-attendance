@@ -20,6 +20,7 @@ import { LocationTimestampCheck } from '../attendance-validation/checks/location
 import { RedisModule } from '../redis/redis.module';
 import { DeviceAttestationChallengeService } from './device-attestation-challenge.service';
 import { AppAttestRegistrationService } from '../common/device-attestation/app-attest-registration.service';
+import { DeviceTrustModule } from '../device-trust/device-trust.module';
 
 @Module({
   imports: [
@@ -28,6 +29,7 @@ import { AppAttestRegistrationService } from '../common/device-attestation/app-a
     AttendanceRecordModule,
     HealthModule,
     RedisModule,
+    DeviceTrustModule,
   ],
   controllers: [AttendanceCheckInController],
   providers: [

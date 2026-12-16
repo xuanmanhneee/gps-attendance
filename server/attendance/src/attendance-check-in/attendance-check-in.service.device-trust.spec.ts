@@ -75,6 +75,13 @@ describe('AttendanceCheckInService device trust', () => {
   const dynamicQr = {
     verify: jest.fn().mockReturnValue(false),
   };
+  const deviceBinding = {
+    ensureBinding: jest.fn().mockResolvedValue({
+      allowed: true,
+      trustStatus: 'UNVERIFIED',
+      databaseRead: false,
+    }),
+  };
 
   const makeService = (withRedis = false, withQr = false) => new AttendanceCheckInService(
       sessions as never,
@@ -91,6 +98,9 @@ describe('AttendanceCheckInService device trust', () => {
       challengeService as never,
       withRedis ? redis as never : undefined,
       withQr ? dynamicQr as never : undefined,
+      undefined,
+      undefined,
+      deviceBinding as never,
     );
 
   beforeEach(() => {
@@ -113,11 +123,17 @@ describe('AttendanceCheckInService device trust', () => {
     attestation.isAuthorizedLoadTestToken.mockReturnValue(false);
     challengeService.consume.mockResolvedValue(true);
     dynamicQr.verify.mockReturnValue(false);
+    deviceBinding.ensureBinding.mockResolvedValue({
+      allowed: true,
+      trustStatus: 'UNVERIFIED',
+      databaseRead: false,
+    });
     redis.pipelineRead.mockResolvedValue([
       JSON.stringify(openSession),
       '-',
       'TRUSTED',
       '1',
+      'install-1',
     ]);
   });
 
@@ -130,6 +146,7 @@ describe('AttendanceCheckInService device trust', () => {
       { type: 'get', key: 'attendance:session:3:lecturer-anchor' },
       { type: 'get', key: 'attendance:device-trust:31:install-1' },
       { type: 'get', key: 'attendance:device-trust:31:warmed' },
+      { type: 'get', key: 'attendance:device-binding:31' },
     ]);
     expect(sessions.findCachedByIdForCheckIn).toHaveBeenCalledWith(
       3,
@@ -144,6 +161,29 @@ describe('AttendanceCheckInService device trust', () => {
     expect(sessions.findLatestLecturerVerification).toHaveBeenCalledWith(3, {
       raw: '-',
     });
+  });
+
+  it('rejects a device binding conflict before attestation or attendance writes', async () => {
+    deviceBinding.ensureBinding.mockResolvedValue({
+      allowed: false,
+      reason: 'DEVICE_ASSIGNED_TO_ANOTHER_ACCOUNT',
+      databaseRead: true,
+    });
+
+    await expect(
+      makeService().checkIn(request as never, 31),
+    ).resolves.toEqual({
+      status: 'REJECTED',
+      reasons: ['DEVICE_ASSIGNED_TO_ANOTHER_ACCOUNT'],
+    });
+
+    expect(attemptRepository.completeAttempt).toHaveBeenCalledWith(
+      'attempt-10',
+      'REJECTED',
+      ['DEVICE_ASSIGNED_TO_ANOTHER_ACCOUNT'],
+    );
+    expect(attestation.verify).not.toHaveBeenCalled();
+    expect(records.markPresent).not.toHaveBeenCalled();
   });
 
   it('queues platform attestation evidence for an unverified device', async () => {

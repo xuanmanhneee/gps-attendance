@@ -5,3 +5,6 @@ export const deviceTrustCacheKey = (userId: number, deviceId: string) =>
 
 export const deviceTrustWarmCacheKey = (userId: number) =>
   `attendance:device-trust:${userId}:warmed`;
+
+export const deviceBindingCacheKey = (userId: number) =>
+  `attendance:device-binding:${userId}`;

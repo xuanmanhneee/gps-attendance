@@ -50,6 +50,14 @@ const reasonLabels: Record<string, string> = {
   DEVICE_ATTESTATION_FAILED: 'Attestation thiết bị không hợp lệ',
   DEVICE_ATTESTATION_WAIVED_BY_ADMIN:
     'Admin đã miễn attestation cho thiết bị đã tin cậy',
+  BLE_REQUIRED: 'Phiên này yêu cầu tín hiệu BLE',
+  BLE_NOT_DETECTED: 'Không phát hiện beacon BLE',
+  BLE_UNAVAILABLE: 'Bluetooth không khả dụng',
+  BLE_INVALID_TOKEN: 'Token beacon BLE không hợp lệ hoặc đã hết hạn',
+  BLE_WRONG_FLOOR: 'Beacon ở sai tầng',
+  BLE_WEAK_SIGNAL: 'Tín hiệu BLE dưới ngưỡng',
+  BLE_SESSION_MISMATCH: 'Beacon không thuộc phiên điểm danh',
+  BLE_VERIFIED: 'Đã xác minh beacon của đúng phiên',
 };
 
 const reviewReasonLabels: Record<AttendanceReviewReason, string> = {
@@ -91,7 +99,10 @@ const getBleEvidenceSummary = (metadata?: Record<string, unknown> | null) => {
     PASS: 'Đạt',
   };
   const details = [
-    typeof ble.rssi === 'number' ? `${ble.rssi} dBm` : null,
+    typeof ble.rssi === 'number' ? `RSSI TB ${ble.rssi} dBm` : null,
+    typeof ble.rssiThreshold === 'number'
+      ? `ngưỡng ${ble.rssiThreshold} dBm`
+      : null,
     typeof ble.detectedFloor === 'number' &&
     typeof ble.expectedFloor === 'number'
       ? `tầng ${ble.detectedFloor}/${ble.expectedFloor}`
@@ -104,7 +115,8 @@ const getBleEvidenceSummary = (metadata?: Record<string, unknown> | null) => {
         ? (statusLabels[ble.status] ?? ble.status)
         : 'Chưa có dữ liệu',
     details: details.join(' · '),
-    reason: typeof ble.reason === 'string' ? ble.reason : null,
+    reason:
+      typeof ble.reason === 'string' ? formatReason(ble.reason) : null,
   };
 };
 
@@ -1193,6 +1205,11 @@ const SessionDetailPage = () => {
                                 {ble.details && (
                                   <span className="block text-slate-500">
                                     {ble.details}
+                                  </span>
+                                )}
+                                {ble.reason && (
+                                  <span className="block text-rose-700">
+                                    {ble.reason}
                                   </span>
                                 )}
                               </span>

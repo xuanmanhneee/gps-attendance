@@ -112,11 +112,9 @@ export default function AttendanceOverviewScreen() {
 
     if (refresh) {
       setIsRefreshing(true);
-    } else {
-      setIsLoading(true);
     }
     try {
-      const response = await AttendanceAPI.getSessions(token);
+      const response = await AttendanceAPI.getSessions(token, refresh);
       if (!response.success) {
         throw new Error(response.message || 'Không thể tải danh sách lớp');
       }

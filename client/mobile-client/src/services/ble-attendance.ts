@@ -15,6 +15,28 @@ export type BluetoothState =
   | 'NativeModuleUnavailable'
   | 'Unknown';
 
+export type BleScanStatus =
+  | 'idle'
+  | 'scanning'
+  | 'detected'
+  | 'wrong_floor'
+  | 'session_mismatch'
+  | 'weak_signal'
+  | 'powered_off'
+  | 'permission_denied'
+  | 'beacon_not_found'
+  | 'unavailable'
+  | 'unsupported'
+  | 'scan_failed'
+  | 'disabled';
+
+export interface BleScanResult {
+  status: BleScanStatus;
+  evidence: BleEvidence;
+}
+
+export const BLE_SCAN_DURATION_MS = 4000;
+
 type NativeResult = {
   serviceUuid: string;
   serviceDataHex?: string;
@@ -106,49 +128,117 @@ export function subscribeBluetoothState(
 
 export async function scanAttendanceBeacon(
   sessionId: number,
-  durationMs = 2500,
-): Promise<BleEvidence> {
-  const startedAt = Date.now();
-  if (!BleAttendanceNative) return EMPTY_EVIDENCE(false, 0);
-
-  const permissionsGranted = await requestBluetoothPermissions();
-  if (!permissionsGranted) return EMPTY_EVIDENCE(false, 0);
-
-  const state = await getBluetoothState();
-  if (
-    state !== 'PoweredOn' &&
-    state !== 'Unknown'
-  ) {
-    return EMPTY_EVIDENCE(false, 0);
+  durationMs = BLE_SCAN_DURATION_MS,
+  rssiThreshold = -75,
+  expectedFloor?: number,
+): Promise<BleScanResult> {
+  if (!BleAttendanceNative) {
+    return {
+      status: 'unavailable',
+      evidence: EMPTY_EVIDENCE(false, 0),
+    };
   }
 
-  const results: NativeResult[] = await BleAttendanceNative.scanAsync(
-    BLE_SERVICE_UUID,
-    BLE_IOS_UUID_PREFIX_HEX,
-    durationMs,
-  );
-  const expectedSessionShortId = sessionShortIdHex(sessionId);
+  const permissionsGranted = await requestBluetoothPermissions();
+  if (!permissionsGranted) {
+    return {
+      status: 'permission_denied',
+      evidence: EMPTY_EVIDENCE(false, 0),
+    };
+  }
+
+  const state = await getBluetoothState();
+  if (state === 'PoweredOff') {
+    return {
+      status: 'powered_off',
+      evidence: EMPTY_EVIDENCE(false, 0),
+    };
+  }
+  if (state === 'Unauthorized') {
+    return {
+      status: 'permission_denied',
+      evidence: EMPTY_EVIDENCE(false, 0),
+    };
+  }
+  if (state === 'Unsupported') {
+    return {
+      status: 'unsupported',
+      evidence: EMPTY_EVIDENCE(false, 0),
+    };
+  }
+  if (state === 'NativeModuleUnavailable') {
+    return {
+      status: 'unavailable',
+      evidence: EMPTY_EVIDENCE(false, 0),
+    };
+  }
+
+  const scanStartedAt = Date.now();
+  let results: NativeResult[];
+  try {
+    results = await BleAttendanceNative.scanAsync(
+      BLE_SERVICE_UUID,
+      BLE_IOS_UUID_PREFIX_HEX,
+      durationMs,
+    );
+  } catch (error) {
+    const code = getNativeErrorCode(error);
+    const status =
+      code === 'BLE_POWERED_OFF'
+        ? 'powered_off'
+        : code === 'BLE_PERMISSION_DENIED'
+          ? 'permission_denied'
+          : code === 'BLE_UNSUPPORTED' || code === 'BLE_SCAN_UNSUPPORTED'
+            ? 'unsupported'
+            : code === 'BLE_SCAN_FAILED'
+              ? 'scan_failed'
+              : null;
+    if (!status) throw error;
+    return {
+      status,
+      evidence: EMPTY_EVIDENCE(
+        status !== 'powered_off',
+        Date.now() - scanStartedAt,
+      ),
+    };
+  }
+
+  const expectedSessionShortId = toBleSessionShortId(sessionId);
   const candidates = results
     .map(parseAdvertisement)
     .filter(
-      (candidate): candidate is ParsedAdvertisement =>
-        candidate !== null &&
-        candidate.sessionShortId === expectedSessionShortId,
+      (candidate): candidate is ParsedAdvertisement => candidate !== null,
     )
     .sort((left, right) => right.rssi - left.rssi);
   const best = candidates[0];
-  const elapsedMs = Math.max(0, Date.now() - startedAt);
-  if (!best) return EMPTY_EVIDENCE(true, elapsedMs);
+  const elapsedMs = Math.max(0, Date.now() - scanStartedAt);
+  if (!best) {
+    return {
+      status: 'beacon_not_found',
+      evidence: EMPTY_EVIDENCE(true, elapsedMs),
+    };
+  }
 
+  const status =
+    expectedFloor !== undefined && best.floor !== expectedFloor
+      ? 'wrong_floor'
+      : best.sessionShortId !== expectedSessionShortId
+        ? 'session_mismatch'
+        : best.rssi < rssiThreshold
+          ? 'weak_signal'
+          : 'detected';
   return {
-    bluetoothEnabled: true,
-    detected: true,
-    sessionShortId: best.sessionShortId,
-    floor: best.floor,
-    rssi: best.rssi,
-    rollingToken: best.rollingToken,
-    scanDurationMs: elapsedMs,
-    advertisementType: best.advertisementType,
+    status,
+    evidence: {
+      bluetoothEnabled: true,
+      detected: true,
+      sessionShortId: best.sessionShortId,
+      floor: best.floor,
+      rssi: best.rssi,
+      rollingToken: best.rollingToken,
+      scanDurationMs: elapsedMs,
+      advertisementType: best.advertisementType,
+    },
   };
 }
 
@@ -218,8 +308,20 @@ function parseSignedFloor(hex: string): number {
   return value > 127 ? value - 256 : value;
 }
 
-function sessionShortIdHex(sessionId: number): string {
+export function toBleSessionShortId(sessionId: number): string {
   return (sessionId >>> 0).toString(16).padStart(8, '0').slice(-8);
+}
+
+function getNativeErrorCode(error: unknown): string | null {
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    typeof error.code === 'string'
+  ) {
+    return error.code;
+  }
+  return null;
 }
 
 async function hasRequiredAndroidPermissions(): Promise<boolean> {

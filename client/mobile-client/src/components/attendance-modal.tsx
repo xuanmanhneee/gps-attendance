@@ -5,17 +5,32 @@ import { Card } from './ui/card';
 import { Button } from './ui/button';
 import { COLORS } from '../constants/theme';
 import type { ValidationResult } from '../api/attendance.api';
+import type { BleScanStatus } from '../services/ble-attendance';
 
 interface AttendanceModalProps {
   visible: boolean;
   result: ValidationResult | null;
   onClose: () => void;
+  bleScanStatus: BleScanStatus;
+  onOpenBluetoothSettings: () => void;
+  onOpenAppSettings: () => void;
+  onRetryBleScan: () => void;
+  bleDetectedFloor: number | null;
+  bleExpectedArea: string;
+  bleDetectedArea: string | null;
 }
 
 export const AttendanceModal = ({
   visible,
   result,
   onClose,
+  bleScanStatus,
+  onOpenBluetoothSettings,
+  onOpenAppSettings,
+  onRetryBleScan,
+  bleDetectedFloor,
+  bleExpectedArea,
+  bleDetectedArea,
 }: AttendanceModalProps) => {
   if (!result) {
     return null;
@@ -27,6 +42,67 @@ export const AttendanceModal = ({
   const resultReasons = 'reasons' in result ? result.reasons : undefined;
   const reasons: string[] = Array.isArray(resultReasons) ? resultReasons : [];
 
+  const getBleAction = () => {
+    if (bleScanStatus === 'powered_off') {
+      return { title: 'Mở cài đặt Bluetooth', onPress: onOpenBluetoothSettings };
+    }
+    if (bleScanStatus === 'permission_denied') {
+      return { title: 'Cấp quyền ngay', onPress: onOpenAppSettings };
+    }
+    if (bleScanStatus === 'unavailable' || bleScanStatus === 'unsupported') {
+      return null;
+    }
+    return { title: 'Quét lại tín hiệu', onPress: onRetryBleScan };
+  };
+
+  const getBleReasonMessage = (reason: string) => {
+    if (reason === 'BLE_VERIFIED') {
+      return 'Đã nhận diện đúng tín hiệu Bluetooth của phòng học.';
+    }
+    if (reason === 'BLE_WEAK_SIGNAL') {
+      return 'Tín hiệu Bluetooth còn yếu. Hãy di chuyển lại gần thiết bị phát của giảng viên rồi thử lại.';
+    }
+    if (reason === 'BLE_INVALID_TOKEN') {
+      return 'Tín hiệu điểm danh đã hết hạn hoặc không hợp lệ. Hãy quét lại tín hiệu trong lớp.';
+    }
+    if (reason === 'BLE_WRONG_FLOOR') {
+      const detectedArea = bleDetectedArea ??
+        (bleDetectedFloor === null ? 'tầng khác' : `Tầng ${bleDetectedFloor}`);
+      return `Tín hiệu gần nhất ở ${detectedArea}, nhưng buổi học diễn ra tại ${bleExpectedArea}. Hãy di chuyển đến đúng tầng/phòng rồi quét lại.`;
+    }
+    if (reason === 'BLE_SESSION_MISMATCH') {
+      const detectedArea = bleDetectedArea ?? 'khu vực chưa xác định';
+      return `Beacon gần nhất ở ${detectedArea} không thuộc phiên này. Buổi học cần điểm danh tại ${bleExpectedArea}.`;
+    }
+    if (bleScanStatus === 'wrong_floor') {
+      const detectedArea = bleDetectedArea ??
+        (bleDetectedFloor === null ? 'tầng khác' : `Tầng ${bleDetectedFloor}`);
+      return `Tín hiệu gần nhất ở ${detectedArea}, nhưng buổi học diễn ra tại ${bleExpectedArea}. Hãy di chuyển đến đúng tầng/phòng rồi quét lại.`;
+    }
+    if (bleScanStatus === 'session_mismatch') {
+      return `Beacon gần nhất không thuộc phiên này. Buổi học cần điểm danh tại ${bleExpectedArea}.`;
+    }
+    if (bleScanStatus === 'powered_off') {
+      return 'Bluetooth đang tắt. Bật Bluetooth để xác nhận tín hiệu điểm danh trong lớp.';
+    }
+    if (bleScanStatus === 'permission_denied') {
+      return 'Ứng dụng chưa được cấp quyền Thiết bị ở gần/Bluetooth. Cấp quyền để quét tín hiệu lớp học.';
+    }
+    if (bleScanStatus === 'weak_signal') {
+      return 'Bắt được tín hiệu nhưng cường độ chưa đủ. Hãy di chuyển lại gần thiết bị phát của giảng viên.';
+    }
+    if (bleScanStatus === 'unavailable') {
+      return 'Bản ứng dụng hiện tại chưa có mô-đun BLE. Hãy cài bản ứng dụng Android có hỗ trợ BLE hoặc quét mã QR của lớp.';
+    }
+    if (bleScanStatus === 'unsupported') {
+      return 'Thiết bị không hỗ trợ quét BLE. Hãy dùng thiết bị có Bluetooth Low Energy hoặc quét mã QR của lớp.';
+    }
+    if (bleScanStatus === 'scan_failed') {
+      return 'Không thể quét Bluetooth. Thử quét lại hoặc dùng mã QR của lớp học.';
+    }
+    return 'Không tìm thấy tín hiệu điểm danh của giảng viên. Hãy di chuyển lại gần thiết bị phát trong lớp rồi quét lại.';
+  };
+
   const getReasonMessage = (reason: string) => {
     const mapped: Record<string, string> = {
       TOO_MANY_ATTEMPTS: 'Bạn đã vượt quá 3 lần thử cho phiên điểm danh này. Không thể tiếp tục điểm danh phiên này.',
@@ -34,13 +110,39 @@ export const AttendanceModal = ({
       LOW_LOCATION_ACCURACY: 'Sai số GPS lớn nên vị trí chưa chắc chắn nằm gọn trong phạm vi lớp. Điểm danh đã ghi nhận, giảng viên có thể xem xét.',
       MOCK_LOCATION: 'Hệ thống phát hiện vị trí giả mạo. Vui lòng tắt vị trí giả hoặc dùng GPS thật.',
       DUPLICATE_DEVICE: 'Thiết bị này đã được dùng để điểm danh cho buổi học này.',
+      DEVICE_ASSIGNED_TO_ANOTHER_ACCOUNT: 'Thiết bị này đang được gắn với tài khoản sinh viên khác. Vui lòng liên hệ quản trị viên.',
+      ACCOUNT_DEVICE_CHANGE_REQUIRES_ADMIN: 'Tài khoản này đã gắn với điện thoại khác. Quản trị viên cần đặt lại hoặc thay thế thiết bị trước khi bạn dùng điện thoại mới.',
       OUT_OF_RANGE: 'Vị trí nằm ngoài phạm vi điểm danh ngay cả khi đã tính đến sai số GPS.',
       DEVICE_ATTESTATION_FAILED: 'Không xác minh được attestation của thiết bị.',
       DEVICE_ATTESTATION_WAIVED_BY_ADMIN: 'Admin đã duyệt thiết bị; lỗi attestation được miễn.',
     };
 
+    if (
+      reason === 'BLE_REQUIRED' ||
+      reason === 'BLE_NOT_DETECTED' ||
+      reason === 'BLE_UNAVAILABLE' ||
+      reason === 'BLE_VERIFIED' ||
+      reason === 'BLE_INVALID_TOKEN' ||
+      reason === 'BLE_WRONG_FLOOR' ||
+      reason === 'BLE_WEAK_SIGNAL' ||
+      reason === 'BLE_SESSION_MISMATCH'
+    ) {
+      return getBleReasonMessage(reason);
+    }
     return mapped[reason] ?? reason;
   };
+  const bleReason = reasons.find((reason) =>
+    [
+      'BLE_REQUIRED',
+      'BLE_NOT_DETECTED',
+      'BLE_UNAVAILABLE',
+      'BLE_INVALID_TOKEN',
+      'BLE_WRONG_FLOOR',
+      'BLE_WEAK_SIGNAL',
+      'BLE_SESSION_MISMATCH',
+    ].includes(reason),
+  );
+  const bleAction = bleReason ? getBleAction() : null;
 
   const getStatusIcon = () => {
     if (isApproved) return 'check-decagram-outline';
@@ -175,6 +277,17 @@ export const AttendanceModal = ({
             )}
           </ScrollView>
 
+          {bleAction && (
+            <Button
+              title={bleAction.title}
+              onPress={() => {
+                onClose();
+                bleAction.onPress();
+              }}
+              variant="primary"
+              size="medium"
+            />
+          )}
           <Button
             title="Đóng"
             onPress={onClose}

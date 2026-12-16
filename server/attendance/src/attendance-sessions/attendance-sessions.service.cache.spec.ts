@@ -143,7 +143,7 @@ describe('AttendanceSessionsService Redis cache', () => {
       );
 
       expect(prisma.registeredDevice.findMany).toHaveBeenCalledWith({
-        where: { userId: { in: [81, 82] } },
+        where: { userId: { in: [81, 82] }, isActive: true },
         select: { userId: true, deviceId: true, trustStatus: true },
       });
       expect(redis.setMany).toHaveBeenCalledWith(
@@ -152,6 +152,8 @@ describe('AttendanceSessionsService Redis cache', () => {
             key: 'attendance:device-trust:81:device-81',
             value: 'TRUSTED',
           },
+          { key: 'attendance:device-binding:81', value: 'device-81' },
+          { key: 'attendance:device-binding:82', value: 'NONE' },
           { key: 'attendance:device-trust:81:warmed', value: '1' },
           { key: 'attendance:device-trust:82:warmed', value: '1' },
         ],

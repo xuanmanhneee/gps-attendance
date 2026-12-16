@@ -181,6 +181,7 @@ describe('RedisAttendanceCheckInStore', () => {
     expect(prisma.registeredDevice.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
+          isActive: true,
           OR: [{ userId: 24, deviceId: 'device-24' }],
         },
         data: expect.objectContaining({
@@ -189,6 +190,7 @@ describe('RedisAttendanceCheckInStore', () => {
         }),
       }),
     );
+    expect(prisma.registeredDevice.createMany).not.toHaveBeenCalled();
     expect(prisma.attendanceHistoryEvent.createMany).toHaveBeenCalled();
     expect(prisma.deviceIntegrityCheck.createMany).toHaveBeenCalled();
     expect(prisma.auditLog.createMany).toHaveBeenCalledWith(

@@ -33,7 +33,15 @@ import { COLORS } from '../../constants/theme';
 import { useAuth } from '../../context/auth-context';
 import { checkDeviceSecurity } from '../../services/integrity';
 import { buildCheckInPayload } from '../../services/attendance';
-import { scanAttendanceBeacon } from '../../services/ble-attendance';
+import {
+  BLE_SCAN_DURATION_MS,
+  requestBluetoothPermissions,
+  scanAttendanceBeacon,
+  subscribeBluetoothState,
+  toBleSessionShortId,
+  type BleScanResult,
+  type BleScanStatus,
+} from '../../services/ble-attendance';
 import { useNow } from '../../hooks/use-now';
 import {
   LocationAccuracyError,
@@ -78,6 +86,164 @@ function formatTime(value: string | null): string {
     second: '2-digit',
     hour12: false,
   });
+}
+
+function parseFloorNumber(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const normalized = value.trim();
+  const match =
+    /^(-?\d+)$/.exec(normalized) ??
+    /^floor\s*(-?\d+)$/i.exec(normalized) ??
+    /^tầng\s*(-?\d+)$/i.exec(normalized);
+  if (!match) return null;
+  const floor = Number(match[1]);
+  return Number.isInteger(floor) && floor >= -5 && floor <= 120
+    ? floor
+    : null;
+}
+
+function formatSessionArea(
+  session: Session | null,
+  floorOverride?: number | null,
+): string | null {
+  if (!session) return null;
+  const parts: string[] = [];
+  const building = session.location?.building;
+  const room = session.location?.room;
+  if (building) parts.push(`Tòa ${building.code || building.name}`);
+
+  const floorValue =
+    floorOverride === undefined ? room?.floor : floorOverride?.toString();
+  if (floorValue) {
+    const floorLabel = /^tầng\s*/i.test(floorValue)
+      ? floorValue
+      : /^floor\s*/i.test(floorValue)
+        ? `Tầng ${floorValue.replace(/^floor\s*/i, '')}`
+        : `Tầng ${floorValue}`;
+    parts.push(floorLabel);
+  }
+  if (room) parts.push(`Phòng ${room.code || room.name}`);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+function getBleStatusPresentation(
+  status: BleScanStatus,
+  rssi: number | null,
+  detectedFloor: number | null,
+  expectedSession: Session,
+  observedSession: Session | null,
+) {
+  const expectedArea = formatSessionArea(expectedSession) ?? 'phòng học đã chọn';
+  const detectedArea = formatSessionArea(observedSession, detectedFloor) ??
+    (detectedFloor === null ? 'khu vực khác' : `Tầng ${detectedFloor}`);
+
+  switch (status) {
+    case 'scanning':
+      return {
+        icon: 'bluetooth-audio' as const,
+        message: 'Đang tìm tín hiệu lớp học...',
+        detail: null,
+        action: null,
+        tone: 'warning' as const,
+      };
+    case 'detected':
+      return {
+        icon: 'bluetooth-connect' as const,
+        message: `Đang nhận tín hiệu: ${detectedArea}`,
+        detail: rssi === null ? 'Tín hiệu đạt ngưỡng' : `Tín hiệu mạnh · RSSI trung bình ${rssi} dBm`,
+        action: null,
+        tone: 'success' as const,
+      };
+    case 'wrong_floor':
+      return {
+        icon: 'map-marker-alert-outline' as const,
+        message: `Tín hiệu BLE gần nhất ở ${detectedArea}`,
+        detail: `Buổi học ở ${expectedArea}. Vui lòng di chuyển đến đúng tầng/phòng.`,
+        action: 'Quét lại',
+        tone: 'error' as const,
+      };
+    case 'session_mismatch':
+      return {
+        icon: 'map-marker-question-outline' as const,
+        message: 'Tìm thấy beacon không thuộc phiên này',
+        detail: `Beacon gần nhất: ${detectedArea}. Phiên cần điểm danh: ${expectedArea}.`,
+        action: 'Quét lại',
+        tone: 'warning' as const,
+      };
+    case 'weak_signal':
+      return {
+        icon: 'bluetooth-audio' as const,
+        message: `Tín hiệu Bluetooth yếu tại ${detectedArea}`,
+        detail: `Di chuyển lại gần beacon của ${expectedArea}.`,
+        action: 'Quét lại',
+        tone: 'warning' as const,
+      };
+    case 'powered_off':
+      return {
+        icon: 'bluetooth-off' as const,
+        message: 'Bluetooth đang tắt',
+        detail: 'Bật Bluetooth để nhận tín hiệu điểm danh trong lớp.',
+        action: 'Mở cài đặt',
+        tone: 'error' as const,
+      };
+    case 'permission_denied':
+      return {
+        icon: 'shield-alert-outline' as const,
+        message: 'Ứng dụng thiếu quyền quét thiết bị ở gần',
+        detail: 'Cấp quyền Bluetooth/Nearby devices để tìm tín hiệu lớp học.',
+        action: 'Cấp quyền ngay',
+        tone: 'error' as const,
+      };
+    case 'beacon_not_found':
+      return {
+        icon: 'bluetooth-audio' as const,
+        message: 'Chưa tìm thấy tín hiệu điểm danh',
+        detail: 'Hãy đến gần thiết bị phát của giảng viên rồi quét lại.',
+        action: 'Quét lại',
+        tone: 'warning' as const,
+      };
+    case 'unsupported':
+      return {
+        icon: 'bluetooth-off' as const,
+        message: 'Thiết bị không hỗ trợ quét BLE',
+        detail: 'Hãy dùng thiết bị có Bluetooth Low Energy.',
+        action: null,
+        tone: 'error' as const,
+      };
+    case 'unavailable':
+      return {
+        icon: 'alert-circle-outline' as const,
+        message: 'BLE không khả dụng trong bản ứng dụng này',
+        detail: 'Hãy cài bản ứng dụng Android có tích hợp mô-đun BLE.',
+        action: null,
+        tone: 'error' as const,
+      };
+    case 'scan_failed':
+      return {
+        icon: 'alert-circle-outline' as const,
+        message: 'Không thể quét tín hiệu Bluetooth',
+        detail: 'Thử quét lại hoặc dùng mã QR của lớp học.',
+        action: 'Quét lại',
+        tone: 'warning' as const,
+      };
+    case 'disabled':
+      return {
+        icon: 'bluetooth-off' as const,
+        message: 'Phiên này không yêu cầu Bluetooth',
+        detail: null,
+        action: null,
+        tone: 'neutral' as const,
+      };
+    case 'idle':
+    default:
+      return {
+        icon: 'bluetooth-audio' as const,
+        message: 'Chưa kiểm tra tín hiệu Bluetooth',
+        detail: null,
+        action: 'Quét tín hiệu',
+        tone: 'neutral' as const,
+      };
+  }
 }
 
 function formatClock(value: string): string {
@@ -139,6 +305,7 @@ export default function AttendanceSessionDetailScreen() {
   const sessionId = Number(id);
 
   const [session, setSession] = useState<Session | null>(null);
+  const [availableSessions, setAvailableSessions] = useState<Session[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [location, setLocation] = useState<Location.LocationObject | null>(null);
@@ -147,6 +314,10 @@ export default function AttendanceSessionDetailScreen() {
   const [wifiConnected, setWifiConnected] = useState<boolean | null>(null);
   const [deviceSecurity, setDeviceSecurity] = useState<Awaited<ReturnType<typeof checkDeviceSecurity>> | null>(null);
   const [isCheckingIn, setIsCheckingIn] = useState(false);
+  const [bleScanStatus, setBleScanStatus] = useState<BleScanStatus>('idle');
+  const [bleSignalRssi, setBleSignalRssi] = useState<number | null>(null);
+  const [bleDetectedFloor, setBleDetectedFloor] = useState<number | null>(null);
+  const [bleDetectedSessionShortId, setBleDetectedSessionShortId] = useState<string | null>(null);
   const [checkInState, setCheckInState] = useState<CheckInState>(null);
   const [checkInTime, setCheckInTime] = useState<string | null>(null);
   const [validationResult, setValidationResult] = useState<ValidationResult | null>(null);
@@ -155,6 +326,7 @@ export default function AttendanceSessionDetailScreen() {
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const [scannedQrToken, setScannedQrToken] = useState<string | null>(null);
   const qrScanHandled = useRef(false);
+  const bleScanPromise = useRef<Promise<BleScanResult | undefined> | null>(null);
   const serverNow = useNow(
     session ? [session.openAt, session.closeAt] : [],
   );
@@ -173,7 +345,9 @@ export default function AttendanceSessionDetailScreen() {
       if (!response.success) {
         throw new Error(response.message || 'Không thể tải thông tin điểm danh.');
       }
-      const found = (Array.isArray(response.data) ? response.data : []).find(
+      const sessions = Array.isArray(response.data) ? response.data : [];
+      setAvailableSessions(sessions);
+      const found = sessions.find(
         (item) => item.id === sessionId,
       );
       if (!found) {
@@ -242,12 +416,78 @@ export default function AttendanceSessionDetailScreen() {
     }
   }, []);
 
+  const bleSessionId = session?.id;
+  const bleVerificationMode = session?.bleVerificationMode;
+  const bleRssiThreshold = session?.bleRssiThreshold ?? -75;
+  const bleExpectedFloor = parseFloorNumber(session?.location?.room?.floor);
+
+  const refreshBleStatus = useCallback((): Promise<BleScanResult | undefined> => {
+    if (bleSessionId === undefined) return Promise.resolve(undefined);
+    if (bleVerificationMode === 'DISABLED') {
+      setBleScanStatus('disabled');
+      setBleSignalRssi(null);
+      setBleDetectedFloor(null);
+      setBleDetectedSessionShortId(null);
+      return Promise.resolve(undefined);
+    }
+    if (Platform.OS === 'web') {
+      setBleScanStatus('unsupported');
+      setBleSignalRssi(null);
+      setBleDetectedFloor(null);
+      setBleDetectedSessionShortId(null);
+      return Promise.resolve(undefined);
+    }
+    if (bleScanPromise.current) return bleScanPromise.current;
+
+    setBleScanStatus('scanning');
+    setBleSignalRssi(null);
+    setBleDetectedFloor(null);
+    setBleDetectedSessionShortId(null);
+    let scanPromise: Promise<BleScanResult | undefined> = Promise.resolve(undefined);
+    scanPromise = (async () => {
+      try {
+        const result = await scanAttendanceBeacon(
+          bleSessionId,
+          BLE_SCAN_DURATION_MS,
+          bleRssiThreshold,
+          bleExpectedFloor ?? undefined,
+        );
+        setBleScanStatus(result.status);
+        setBleSignalRssi(result.evidence.rssi ?? null);
+        setBleDetectedFloor(result.evidence.floor ?? null);
+        setBleDetectedSessionShortId(
+          result.evidence.sessionShortId ?? null,
+        );
+        return result;
+      } catch (error) {
+        console.error('BLE scan failed:', error);
+        setBleScanStatus('scan_failed');
+        setBleSignalRssi(null);
+        setBleDetectedFloor(null);
+        setBleDetectedSessionShortId(null);
+        return undefined;
+      } finally {
+        if (bleScanPromise.current === scanPromise) {
+          bleScanPromise.current = null;
+        }
+      }
+    })();
+    bleScanPromise.current = scanPromise;
+    return scanPromise;
+  }, [
+    bleExpectedFloor,
+    bleRssiThreshold,
+    bleSessionId,
+    bleVerificationMode,
+  ]);
+
   useEffect(() => {
     void loadSession();
   }, [loadSession]);
 
   useEffect(() => {
     void refreshDeviceReadiness();
+    void refreshBleStatus();
     const networkSubscription = Platform.OS === 'web'
       ? null
       : Network.addNetworkStateListener((network) => {
@@ -257,14 +497,39 @@ export default function AttendanceSessionDetailScreen() {
           );
         });
     const appStateSubscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void refreshDeviceReadiness();
+      if (state === 'active') {
+        void refreshDeviceReadiness();
+        void refreshBleStatus();
+      }
     });
 
     return () => {
       networkSubscription?.remove();
       appStateSubscription.remove();
     };
-  }, [refreshDeviceReadiness]);
+  }, [refreshBleStatus, refreshDeviceReadiness]);
+
+  useEffect(() => {
+    if (
+      bleSessionId === undefined ||
+      Platform.OS === 'web' ||
+      bleVerificationMode === 'DISABLED'
+    ) {
+      return undefined;
+    }
+    const subscription = subscribeBluetoothState((state) => {
+      if (state === 'PoweredOff') {
+        setBleScanStatus('powered_off');
+        setBleSignalRssi(null);
+      } else if (state === 'Unauthorized') {
+        setBleScanStatus('permission_denied');
+        setBleSignalRssi(null);
+      } else if (state === 'PoweredOn') {
+        void refreshBleStatus();
+      }
+    });
+    return () => subscription?.remove();
+  }, [bleSessionId, bleVerificationMode, refreshBleStatus]);
 
   const openDeviceSettings = async (setting: DeviceSetting) => {
     try {
@@ -294,6 +559,54 @@ export default function AttendanceSessionDetailScreen() {
       console.error('Unable to open settings:', error);
       appAlert('Không mở được Cài đặt', 'Vui lòng mở Cài đặt thiết bị và bật chức năng tương ứng.');
     }
+  };
+
+  const openBluetoothSettings = async () => {
+    try {
+      if (Platform.OS === 'android') {
+        await IntentLauncher.startActivityAsync('android.settings.BLUETOOTH_SETTINGS');
+        return;
+      }
+      if (Platform.OS !== 'web') {
+        await Linking.openSettings();
+        return;
+      }
+      appAlert('Bluetooth chỉ dùng trên ứng dụng mobile', 'Mở ứng dụng GPS-Attendance trên điện thoại để quét BLE.');
+    } catch (error) {
+      console.error('Unable to open Bluetooth settings:', error);
+      appAlert('Không mở được cài đặt Bluetooth', 'Vui lòng mở Cài đặt thiết bị và bật Bluetooth.');
+    }
+  };
+
+  const openAppSettings = async () => {
+    try {
+      await Linking.openSettings();
+    } catch (error) {
+      console.error('Unable to open app settings:', error);
+      appAlert('Không mở được Cài đặt ứng dụng', 'Hãy mở Cài đặt thiết bị và cấp quyền Thiết bị ở gần cho GPS-Attendance.');
+    }
+  };
+
+  const handleBleStatusAction = async () => {
+    if (bleScanStatus === 'powered_off') {
+      await openBluetoothSettings();
+      return;
+    }
+    if (bleScanStatus === 'permission_denied') {
+      try {
+        const granted = await requestBluetoothPermissions();
+        if (granted) {
+          await refreshBleStatus();
+          return;
+        }
+        await Linking.openSettings();
+      } catch (error) {
+        console.error('Unable to request Bluetooth permissions:', error);
+        appAlert('Không thể cấp quyền Bluetooth', 'Mở Cài đặt ứng dụng và cho phép quyền Thiết bị ở gần.');
+      }
+      return;
+    }
+    await refreshBleStatus();
   };
 
   const promptToEnable = (setting: DeviceSetting, title: string, message: string) => {
@@ -440,25 +753,11 @@ export default function AttendanceSessionDetailScreen() {
     }
     setIsCheckingIn(true);
     try {
-      const [currentLocation, bleEvidence] = await Promise.all([
+      const [currentLocation, bleResult] = await Promise.all([
         requestCurrentLocation(true),
         session.bleVerificationMode === 'DISABLED'
           ? Promise.resolve(undefined)
-          : scanAttendanceBeacon(session.id).catch((error: unknown) => {
-              console.warn(
-                'BLE scan failed; continuing with GPS/QR fallback:',
-                error,
-              );
-              return {
-                bluetoothEnabled: false,
-                detected: false,
-                scanDurationMs: 0,
-                advertisementType:
-                  Platform.OS === 'ios'
-                    ? ('IOS_ROTATING_UUID' as const)
-                    : ('ANDROID_SERVICE_DATA' as const),
-              };
-            }),
+          : refreshBleStatus(),
       ]);
       if (!currentLocation) return;
 
@@ -501,7 +800,7 @@ export default function AttendanceSessionDetailScreen() {
         },
         token,
       );
-      if (bleEvidence) payload.bleEvidence = bleEvidence;
+      if (bleResult) payload.bleEvidence = bleResult.evidence;
       if (qrToken) payload.qrToken = qrToken;
       const response = await AttendanceAPI.checkIn(
         payload,
@@ -667,6 +966,30 @@ export default function AttendanceSessionDetailScreen() {
         : windowStatus === 'open'
           ? '#176B45'
           : '#A56A00';
+  const bleDetectedSession =
+    availableSessions.find(
+      (candidate) =>
+        toBleSessionShortId(candidate.id) === bleDetectedSessionShortId,
+    ) ?? null;
+  const bleStatusPresentation = getBleStatusPresentation(
+    bleScanStatus,
+    bleSignalRssi,
+    bleDetectedFloor,
+    session,
+    bleDetectedSession,
+  );
+  const bleExpectedArea = formatSessionArea(session) ?? 'phòng học đã chọn';
+  const bleDetectedArea =
+    formatSessionArea(bleDetectedSession, bleDetectedFloor) ??
+    (bleDetectedFloor === null ? null : `Tầng ${bleDetectedFloor}`);
+  const bleStatusTone =
+    bleStatusPresentation.tone === 'success'
+        ? styles.bleStatusSuccess
+        : bleStatusPresentation.tone === 'error'
+          ? styles.bleStatusError
+          : bleStatusPresentation.tone === 'warning'
+            ? styles.bleStatusWarning
+            : styles.bleStatusNeutral;
 
   return (
     <View style={styles.screen}>
@@ -801,6 +1124,50 @@ export default function AttendanceSessionDetailScreen() {
           <MaterialCommunityIcons name="map-marker-radius-outline" size={18} color={COLORS.primary} />
           <Text style={styles.mapButtonText}>Xem vị trí điểm danh</Text>
         </Pressable>
+        {Platform.OS !== 'web' && session.bleVerificationMode !== 'DISABLED' && (
+          <View
+            accessibilityLiveRegion="polite"
+            style={[styles.bleStatusCard, bleStatusTone]}
+          >
+            {bleScanStatus === 'scanning' ? (
+              <ActivityIndicator size="small" color="#9A6800" />
+            ) : (
+              <MaterialCommunityIcons
+                name={bleStatusPresentation.icon}
+                size={20}
+                color={
+                  bleStatusPresentation.tone === 'success'
+                    ? '#176B45'
+                    : bleStatusPresentation.tone === 'error'
+                      ? '#C2413A'
+                      : '#9A6800'
+                }
+              />
+            )}
+            <View style={styles.bleStatusTextGroup}>
+              <Text style={styles.bleStatusMessage}>
+                {bleStatusPresentation.message}
+              </Text>
+              {bleStatusPresentation.detail && (
+                <Text style={styles.bleStatusDetail}>
+                  {bleStatusPresentation.detail}
+                </Text>
+              )}
+            </View>
+            {bleStatusPresentation.action && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void handleBleStatusAction()}
+                disabled={bleScanStatus === 'scanning'}
+                style={styles.bleStatusAction}
+              >
+                <Text style={styles.bleStatusActionText}>
+                  {bleStatusPresentation.action}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        )}
         <Pressable
           accessibilityRole="button"
           onPress={() => void openQrScanner()}
@@ -838,6 +1205,13 @@ export default function AttendanceSessionDetailScreen() {
         visible={showResultModal}
         result={validationResult}
         onClose={() => setShowResultModal(false)}
+        bleScanStatus={bleScanStatus}
+        onOpenBluetoothSettings={() => void openBluetoothSettings()}
+        onOpenAppSettings={() => void openAppSettings()}
+        onRetryBleScan={() => void refreshBleStatus()}
+        bleDetectedFloor={bleDetectedFloor}
+        bleExpectedArea={bleExpectedArea}
+        bleDetectedArea={bleDetectedArea}
       />
       <Modal
         visible={isQrScannerOpen}
@@ -909,6 +1283,16 @@ const styles = StyleSheet.create({
   badValue: { color: '#C2413A' },
   hintText: { marginHorizontal: 5, color: '#5D7063', fontSize: 11, lineHeight: 16, textAlign: 'center' },
   bottomActions: { gap: 9, paddingHorizontal: 16, paddingTop: 10, backgroundColor: '#F6FAF7', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#DDE9E0' },
+  bleStatusCard: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 11, paddingVertical: 8, borderRadius: 10, borderWidth: 1 },
+  bleStatusSuccess: { backgroundColor: '#E9F4ED', borderColor: '#A9D6BE' },
+  bleStatusWarning: { backgroundColor: '#FFF6E5', borderColor: '#E8C77F' },
+  bleStatusError: { backgroundColor: '#FFF0EE', borderColor: '#E8B4AF' },
+  bleStatusNeutral: { backgroundColor: '#F0F4F1', borderColor: '#DDE9E0' },
+  bleStatusTextGroup: { flex: 1, gap: 2 },
+  bleStatusMessage: { color: '#18382A', fontSize: 11, fontWeight: '700' },
+  bleStatusDetail: { color: '#5D7063', fontSize: 10, lineHeight: 14 },
+  bleStatusAction: { paddingHorizontal: 6, paddingVertical: 8 },
+  bleStatusActionText: { color: COLORS.primary, fontSize: 11, fontWeight: '800' },
   mapButton: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: '#A9D6BE', borderRadius: 10, backgroundColor: '#FFFFFF' },
   mapButtonText: { color: COLORS.primary, fontSize: 13, fontWeight: '700' },
   qrButton: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: '#A9D6BE', borderRadius: 10, backgroundColor: '#FFFFFF' },

@@ -577,6 +577,9 @@ const SessionCreatePage = () => {
                           />
                         </label>
                       </div>
+                      <p className="text-xs text-muted">
+                        Mặc định -75 dBm; RSSI được lấy trung bình trong 4 giây. Có thể điều chỉnh ngưỡng theo môi trường thực tế.
+                      </p>
                       {bleVerificationMode === 'REQUIRED' &&
                         !selectedFloorSupportsBle && (
                           <p role="alert" className="text-xs font-medium text-amber-800">

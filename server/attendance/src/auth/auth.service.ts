@@ -210,6 +210,22 @@ export class AuthService {
       });
     }
 
+    if (
+      user.email?.trim().toLowerCase() === email &&
+      user.emailVerified !== true
+    ) {
+      const verifiedUser = await this.usersService.updateProfile(user.id, {
+        emailVerified: true,
+      });
+      if (!verifiedUser) {
+        throw new UnauthorizedException({
+          code: AuthErrorCode.ACCOUNT_NOT_LINKED,
+          message: 'Google account could not verify the registered email',
+        });
+      }
+      user = verifiedUser;
+    }
+
     return this.login({
       userId: user.id,
       username: account.username,

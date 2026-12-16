@@ -47,6 +47,7 @@ import {
 import type { UserFilterCriteria } from '@gps-attendance/shared';
 import {
   DEVICE_TRUST_CACHE_TTL_SECONDS,
+  deviceBindingCacheKey,
   deviceTrustCacheKey,
   deviceTrustWarmCacheKey,
 } from '../device-trust/device-trust-cache';
@@ -158,7 +159,7 @@ export class AttendanceSessionsService implements OnModuleInit {
         courseSectionId: resolved.courseSectionId,
         locationSource: resolved.locationSource,
         bleVerificationMode,
-        bleRssiThreshold: dto.bleRssiThreshold ?? -80,
+        bleRssiThreshold: dto.bleRssiThreshold ?? -75,
         openAt,
         closeAt,
         createdBy,
@@ -891,9 +892,13 @@ export class AttendanceSessionsService implements OnModuleInit {
     const records = await this.prisma.registeredDevice.findMany({
       where: {
         userId: { in: rosterUserIds },
+        isActive: true,
       },
       select: { userId: true, deviceId: true, trustStatus: true },
     });
+    const bindingByUser = new Map(
+      records.map((device) => [device.userId, device.deviceId]),
+    );
     const entries: Array<{ key: string; value: string }> = records.map(
       (device) => ({
         key: deviceTrustCacheKey(device.userId, device.deviceId),
@@ -901,6 +906,10 @@ export class AttendanceSessionsService implements OnModuleInit {
       }),
     );
     entries.push(
+      ...rosterUserIds.map((userId) => ({
+        key: deviceBindingCacheKey(userId),
+        value: bindingByUser.get(userId) ?? 'NONE',
+      })),
       ...rosterUserIds.map((userId) => ({
         key: deviceTrustWarmCacheKey(userId),
         value: '1',

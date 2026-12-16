@@ -7,6 +7,7 @@ export interface RegisteredDeviceItem {
   userFullname: string;
   userEmail: string;
   deviceId: string;
+  isActive: boolean;
   platform: string;
   model: string | null;
   trustStatus: 'UNVERIFIED' | 'TRUSTED' | 'BLOCKED';

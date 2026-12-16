@@ -624,13 +624,6 @@ export class RedisAttendanceCheckInStore
         });
       }
     }
-    await this.prisma.registeredDevice.createMany({
-      data: [...devicePairs.values()].map(
-        ({ lastSeenAt: _lastSeenAt, ...device }) => device,
-      ),
-      skipDuplicates: true,
-    });
-
     const deviceUpdateGroups = new Map<string, QueuedDevice[]>();
     for (const device of devicePairs.values()) {
       const groupKey = JSON.stringify([device.platform, device.model]);
@@ -642,6 +635,7 @@ export class RedisAttendanceCheckInStore
       [...deviceUpdateGroups.values()].map((devices) =>
         this.prisma.registeredDevice.updateMany({
           where: {
+            isActive: true,
             OR: devices.map(({ userId, deviceId }) => ({ userId, deviceId })),
           },
           data: {
@@ -659,6 +653,7 @@ export class RedisAttendanceCheckInStore
 
     const devices = await this.prisma.registeredDevice.findMany({
       where: {
+        isActive: true,
         OR: [...devicePairs.values()].map(({ userId, deviceId }) => ({
           userId,
           deviceId,
@@ -721,7 +716,13 @@ export class RedisAttendanceCheckInStore
             : result === 'REVIEW'
               ? 'GPS_REVIEW'
               : queuedAttempt.reasons.includes('DUPLICATE_DEVICE') ||
-                  queuedAttempt.reasons.includes('DEVICE_BLOCKED')
+                  queuedAttempt.reasons.includes('DEVICE_BLOCKED') ||
+                  queuedAttempt.reasons.includes(
+                    'DEVICE_ASSIGNED_TO_ANOTHER_ACCOUNT',
+                  ) ||
+                  queuedAttempt.reasons.includes(
+                    'ACCOUNT_DEVICE_CHANGE_REQUIRES_ADMIN',
+                  )
                 ? 'DEVICE_REJECTED'
                 : queuedAttempt.reasons.includes('TOO_MANY_ATTEMPTS')
                   ? 'ATTEMPT_REJECTED'

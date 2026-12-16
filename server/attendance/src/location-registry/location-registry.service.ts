@@ -326,7 +326,9 @@ export class LocationRegistryService {
         where: { id: roomId },
         data: {
           ...(dto.buildingId !== undefined ? { buildingId: dto.buildingId } : {}),
-          ...(dto.floor !== undefined ? { floor: dto.floor.trim() || null } : {}),
+          ...(dto.floor !== undefined
+            ? { floor: dto.floor?.trim() || null }
+            : {}),
           ...(dto.status !== undefined || buildingStatus === 'INACTIVE'
             ? { status }
             : {}),

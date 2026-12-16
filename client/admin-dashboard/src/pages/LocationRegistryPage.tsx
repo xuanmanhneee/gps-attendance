@@ -76,6 +76,7 @@ const LocationRegistryPage = () => {
   const [roomCode, setRoomCode] = useState('');
   const [roomName, setRoomName] = useState('');
   const [roomFloor, setRoomFloor] = useState('');
+  const [roomFloorDrafts, setRoomFloorDrafts] = useState<Record<number, string>>({});
   const [roomBuildingId, setRoomBuildingId] = useState(0);
   const [roomSavingId, setRoomSavingId] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -121,6 +122,11 @@ const LocationRegistryPage = () => {
       setCampuses(campusData);
       setBuildings(data);
       setRooms(roomData);
+      setRoomFloorDrafts(
+        Object.fromEntries(
+          roomData.map((room) => [room.id, room.floor ?? '']),
+        ),
+      );
       setNewBuildingCampusId((current) =>
         current || (campusData.length === 1 ? String(campusData[0].id) : ''),
       );
@@ -288,13 +294,18 @@ const LocationRegistryPage = () => {
       toast.error('Nhập mã, tên phòng và chọn Building.');
       return;
     }
+    const floor = roomFloor.trim();
+    if (floor && !/^-?\d+$/.test(floor)) {
+      toast.error('Tầng chỉ được nhập số nguyên hoặc để trống.');
+      return;
+    }
     try {
       setRoomSavingId(-1);
       await locationRegistryApi.createRoom({
         code: roomCode.trim(),
         name: roomName.trim(),
         buildingId: roomBuildingId,
-        ...(roomFloor.trim() ? { floor: roomFloor.trim() } : {}),
+        ...(floor ? { floor } : {}),
       });
       setRoomCode('');
       setRoomName('');
@@ -303,6 +314,29 @@ const LocationRegistryPage = () => {
       toast.success('Đã tạo phòng và liên kết Building.');
     } catch (roomError) {
       toast.error(roomError instanceof Error ? roomError.message : 'Không tạo được phòng.');
+    } finally {
+      setRoomSavingId(null);
+    }
+  };
+
+  const saveRoomFloor = async (room: LocationRegistryRoom) => {
+    if (!isAdmin) return;
+    const floor = (roomFloorDrafts[room.id] ?? '').trim();
+    if (floor && !/^-?\d+$/.test(floor)) {
+      toast.error('Tầng chỉ được nhập số nguyên hoặc để trống.');
+      return;
+    }
+    if (floor === (room.floor ?? '')) return;
+
+    try {
+      setRoomSavingId(room.id);
+      await locationRegistryApi.updateRoom(room.id, {
+        floor: floor || null,
+      });
+      await loadBuildings();
+      toast.success(floor ? `Đã cập nhật tầng ${floor} cho ${room.code}.` : `Đã xóa tầng của ${room.code}.`);
+    } catch (roomError) {
+      toast.error(roomError instanceof Error ? roomError.message : 'Không cập nhật được tầng phòng.');
     } finally {
       setRoomSavingId(null);
     }
@@ -567,14 +601,14 @@ const LocationRegistryPage = () => {
           <div>
             <h2 className="text-lg font-semibold">Rooms → Buildings</h2>
             <p className="mt-1 text-sm text-slate-600">
-              Nhãn phòng theo dạng mã tòa.1–10; tầng để trống nếu chưa có dữ liệu học vụ. Tòa INACTIVE vẫn lưu được phòng nhưng phòng mới sẽ ở trạng thái INACTIVE.
+              Nhãn phòng theo dạng mã tòa.1–10; tầng chỉ nhập số và có thể để trống nếu chưa có dữ liệu học vụ. Tòa INACTIVE vẫn lưu được phòng nhưng phòng mới sẽ ở trạng thái INACTIVE.
             </p>
           </div>
           {isAdmin && (
             <form onSubmit={(event) => void createRoom(event)} className="grid gap-3 rounded-lg bg-slate-50 p-4 md:grid-cols-5">
               <input required maxLength={50} value={roomCode} onChange={(event) => setRoomCode(event.target.value)} placeholder="Mã phòng A24-202" className="rounded border bg-white px-3 py-2 text-sm" />
               <input required maxLength={100} value={roomName} onChange={(event) => setRoomName(event.target.value)} placeholder="Tên phòng" className="rounded border bg-white px-3 py-2 text-sm" />
-              <input maxLength={30} value={roomFloor} onChange={(event) => setRoomFloor(event.target.value)} placeholder="Tầng (tùy chọn)" className="rounded border bg-white px-3 py-2 text-sm" />
+              <input type="number" step="1" value={roomFloor} onChange={(event) => setRoomFloor(event.target.value)} placeholder="Tầng (tùy chọn)" aria-label="Tầng, chỉ nhập số nguyên" className="rounded border bg-white px-3 py-2 text-sm" />
               <select required value={roomBuildingId} onChange={(event) => setRoomBuildingId(Number(event.target.value))} className="rounded border bg-white px-3 py-2 text-sm">
                 <option value={0}>Chọn tòa BUILDING</option>
                 {buildings.filter((building) => building.type === 'BUILDING').map((building) => (
@@ -618,7 +652,40 @@ const LocationRegistryPage = () => {
                       <strong>{room.code}</strong>
                       {room.name !== room.code && <> · {room.name}</>}
                     </td>
-                    <td className="px-3 py-2">{room.floor ?? '—'}</td>
+                    <td className="px-3 py-2">
+                      {isAdmin ? (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            step="1"
+                            value={roomFloorDrafts[room.id] ?? ''}
+                            aria-label={`Tầng của phòng ${room.code}, chỉ nhập số nguyên`}
+                            onChange={(event) =>
+                              setRoomFloorDrafts((current) => ({
+                                ...current,
+                                [room.id]: event.target.value,
+                              }))
+                            }
+                            disabled={roomSavingId === room.id}
+                            placeholder="—"
+                            className="w-20 rounded border px-2 py-1 text-xs"
+                          />
+                          <button
+                            type="button"
+                            disabled={
+                              roomSavingId === room.id ||
+                              (roomFloorDrafts[room.id] ?? '') === (room.floor ?? '')
+                            }
+                            onClick={() => void saveRoomFloor(room)}
+                            className="rounded bg-blue-600 px-2 py-1 text-xs font-semibold text-white disabled:opacity-50"
+                          >
+                            {roomSavingId === room.id ? 'Đang lưu…' : 'Lưu'}
+                          </button>
+                        </div>
+                      ) : (
+                        room.floor ?? '—'
+                      )}
+                    </td>
                     <td className="px-3 py-2">
                       {isAdmin ? (
                         <select

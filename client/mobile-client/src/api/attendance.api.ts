@@ -21,15 +21,85 @@ export type CheckInRequest = CheckInRequestPayload;
 export type ValidationResult = CheckInResponsePayload;
 export type AttendanceSession = AttendanceSessionResponse;
 
+export type MyDevice = {
+  deviceId: string;
+  platform: string;
+  model: string | null;
+  trustStatus: 'TRUSTED' | 'UNVERIFIED' | 'BLOCKED';
+  firstSeenAt: string;
+  lastSeenAt: string;
+};
+
+const SESSIONS_CACHE_TTL_MS = 30_000;
+
+let cachedSessions:
+  | {
+      token: string;
+      fetchedAt: number;
+      response: ApiResponse<MyAttendanceSessionResponse[]>;
+    }
+  | undefined;
+let sessionsCacheGeneration = 0;
+let sessionsRequest:
+  | {
+      token: string;
+      promise: Promise<ApiResponse<MyAttendanceSessionResponse[]>>;
+    }
+  | undefined;
+
+function invalidateSessionsCache(): void {
+  sessionsCacheGeneration += 1;
+  cachedSessions = undefined;
+}
+
 export const AttendanceAPI = {
+  getMyDevice(token: string): Promise<ApiResponse<MyDevice | null>> {
+    return http.get<ApiResponse<MyDevice | null>>('/v0/devices/me', token);
+  },
+
   /**
    * Lấy các phiên mà user hiện tại được gán
    */
-  async getSessions(token: string): Promise<ApiResponse<MyAttendanceSessionResponse[]>> {
-    return http.get<ApiResponse<MyAttendanceSessionResponse[]>>(
+  getSessions(
+    token: string,
+    forceRefresh = false,
+  ): Promise<ApiResponse<MyAttendanceSessionResponse[]>> {
+    if (
+      !forceRefresh &&
+      cachedSessions?.token === token &&
+      Date.now() - cachedSessions.fetchedAt < SESSIONS_CACHE_TTL_MS
+    ) {
+      return Promise.resolve(cachedSessions.response);
+    }
+
+    if (sessionsRequest?.token === token) {
+      return sessionsRequest.promise;
+    }
+
+    const cacheGeneration = sessionsCacheGeneration;
+    const promise = http.get<ApiResponse<MyAttendanceSessionResponse[]>>(
       '/v0/attendance-sessions/me',
       token,
     );
+    const trackedPromise = promise
+      .then((response) => {
+        if (response.success && cacheGeneration === sessionsCacheGeneration) {
+          cachedSessions = {
+            token,
+            fetchedAt: Date.now(),
+            response,
+          };
+        }
+        return response;
+      })
+      .finally(() => {
+        if (sessionsRequest?.promise === trackedPromise) {
+          sessionsRequest = undefined;
+        }
+      });
+
+    sessionsRequest = { token, promise: trackedPromise };
+    return trackedPromise;
   },
 
   /**
@@ -84,11 +154,13 @@ export const AttendanceAPI = {
     payload: CheckInRequest,
     token: string,
   ): Promise<ApiResponse<ValidationResult>> {
-    return http.post<ApiResponse<ValidationResult>>(
+    const response = await http.post<ApiResponse<ValidationResult>>(
       '/v0/attendance/check-in',
       payload,
       token,
     );
+    if (response.success) invalidateSessionsCache();
+    return response;
   },
 
   async requestAttestationChallenge(

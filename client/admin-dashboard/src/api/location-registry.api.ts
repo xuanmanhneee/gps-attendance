@@ -92,7 +92,11 @@ export const locationRegistryApi = {
 
   updateRoom(
     id: number,
-    update: { buildingId?: number; floor?: string; status?: 'ACTIVE' | 'INACTIVE' },
+    update: {
+      buildingId?: number;
+      floor?: string | null;
+      status?: 'ACTIVE' | 'INACTIVE';
+    },
   ) {
     return httpClient.patch<LocationRegistryRoom>(
       `/v0/location-registry/rooms/${id}`,

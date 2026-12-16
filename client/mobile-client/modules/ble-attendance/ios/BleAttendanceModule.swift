@@ -2,6 +2,23 @@ import CoreBluetooth
 import ExpoModulesCore
 
 public final class BleAttendanceModule: Module, CBCentralManagerDelegate, CBPeripheralManagerDelegate {
+  private struct ScanSample {
+    let serviceUuid: String
+    private(set) var totalRssi = 0
+    private(set) var sampleCount = 0
+
+    mutating func add(_ rssi: Int) {
+      totalRssi += rssi
+      sampleCount += 1
+    }
+
+    var averageRssi: Int {
+      guard sampleCount > 0 else { return 0 }
+      return Int((Double(totalRssi) / Double(sampleCount)).rounded())
+    }
+  }
+
+  private let maxUniqueScanResults = 128
   private var centralManager: CBCentralManager?
   private var peripheralManager: CBPeripheralManager?
   private var scanPromise: Promise?
@@ -10,7 +27,7 @@ public final class BleAttendanceModule: Module, CBCentralManagerDelegate, CBPeri
   private var pendingServiceUuid: String?
   private var pendingScanDurationMs: Int?
   private var scanPrefixHex = ""
-  private var scanResults: [String: [String: Any]] = [:]
+  private var scanResults: [String: ScanSample] = [:]
 
   public func definition() -> ModuleDefinition {
     Name("BleAttendance")
@@ -70,7 +87,10 @@ public final class BleAttendanceModule: Module, CBCentralManagerDelegate, CBPeri
       peripheralManager?.state == .unauthorized ||
       peripheralManager?.state == .unsupported {
       advertisePromise = nil
-      promise.reject("BLE_NOT_READY", "Bluetooth is not available for advertising")
+      promise.reject(
+        bluetoothErrorCode(peripheralManager?.state ?? .unknown),
+        bluetoothErrorMessage(peripheralManager?.state ?? .unknown)
+      )
     }
   }
 
@@ -102,7 +122,7 @@ public final class BleAttendanceModule: Module, CBCentralManagerDelegate, CBPeri
       manager.state == .unauthorized ||
       manager.state == .unsupported {
       scanPromise = nil
-      promise.reject("BLE_NOT_READY", "Bluetooth is not powered on")
+      promise.reject(bluetoothErrorCode(manager.state), bluetoothErrorMessage(manager.state))
     } else {
       pendingScanDurationMs = durationMs
     }
@@ -130,7 +150,13 @@ public final class BleAttendanceModule: Module, CBCentralManagerDelegate, CBPeri
     scanTimeout = nil
     let promise = scanPromise
     scanPromise = nil
-    promise?.resolve(Array(scanResults.values))
+    let results: [[String: Any]] = scanResults.values.map { sample in
+      [
+        "serviceUuid": sample.serviceUuid,
+        "rssi": sample.averageRssi
+      ]
+    }
+    promise?.resolve(results)
   }
 
   public func centralManagerDidUpdateState(_ central: CBCentralManager) {
@@ -146,7 +172,10 @@ public final class BleAttendanceModule: Module, CBCentralManagerDelegate, CBPeri
       pendingScanDurationMs = nil
       central.stopScan()
       scanPromise = nil
-      promise.reject("BLE_NOT_READY", "Bluetooth stopped during the BLE scan")
+      promise.reject(
+        bluetoothErrorCode(central.state),
+        "Bluetooth stopped during the BLE scan"
+      )
     }
   }
 
@@ -164,10 +193,14 @@ public final class BleAttendanceModule: Module, CBCentralManagerDelegate, CBPeri
         .replacingOccurrences(of: "-", with: "")
         .lowercased()
       guard normalized.hasPrefix(scanPrefixHex) else { continue }
-      scanResults[normalized] = [
-        "serviceUuid": serviceUuid.uuidString,
-        "rssi": RSSI.intValue
-      ]
+      if scanResults[normalized] == nil && scanResults.count >= maxUniqueScanResults {
+        continue
+      }
+      var sample = scanResults[normalized] ?? ScanSample(
+        serviceUuid: serviceUuid.uuidString
+      )
+      sample.add(RSSI.intValue)
+      scanResults[normalized] = sample
     }
   }
 
@@ -178,7 +211,10 @@ public final class BleAttendanceModule: Module, CBCentralManagerDelegate, CBPeri
     } else if peripheral.state == .poweredOff ||
       peripheral.state == .unauthorized ||
       peripheral.state == .unsupported {
-      advertisePromise?.reject("BLE_NOT_READY", "Bluetooth is not powered on")
+      advertisePromise?.reject(
+        bluetoothErrorCode(peripheral.state),
+        bluetoothErrorMessage(peripheral.state)
+      )
       advertisePromise = nil
     }
   }
@@ -210,6 +246,36 @@ public final class BleAttendanceModule: Module, CBCentralManagerDelegate, CBPeri
       return "Unknown"
     @unknown default:
       return "Unknown"
+    }
+  }
+
+  private func bluetoothErrorCode(_ state: CBManagerState) -> String {
+    switch state {
+    case .poweredOff:
+      return "BLE_POWERED_OFF"
+    case .unauthorized:
+      return "BLE_PERMISSION_DENIED"
+    case .unsupported:
+      return "BLE_UNSUPPORTED"
+    case .poweredOn, .resetting, .unknown:
+      return "BLE_NOT_READY"
+    @unknown default:
+      return "BLE_NOT_READY"
+    }
+  }
+
+  private func bluetoothErrorMessage(_ state: CBManagerState) -> String {
+    switch state {
+    case .poweredOff:
+      return "Bluetooth is turned off"
+    case .unauthorized:
+      return "Bluetooth permission is not authorized"
+    case .unsupported:
+      return "Bluetooth is not supported on this device"
+    case .poweredOn, .resetting, .unknown:
+      return "Bluetooth is not ready"
+    @unknown default:
+      return "Bluetooth is not ready"
     }
   }
 }

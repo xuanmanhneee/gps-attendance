@@ -8,6 +8,25 @@ import { Platform } from 'react-native';
 
 let providerPreparation: Promise<void> | null = null;
 
+interface PlayIntegrityApi {
+  isPlayIntegrityAvailable: () => Promise<boolean>;
+  prepareStandardIntegrityTokenProvider: (
+    cloudProjectNumber?: `${number}`,
+  ) => Promise<void>;
+  requestStandardIntegrityToken: (requestHash: string) => Promise<string>;
+}
+
+function isPlayIntegrityApi(value: unknown): value is PlayIntegrityApi {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof Reflect.get(value, 'isPlayIntegrityAvailable') === 'function' &&
+    typeof Reflect.get(value, 'prepareStandardIntegrityTokenProvider') ===
+      'function' &&
+    typeof Reflect.get(value, 'requestStandardIntegrityToken') === 'function'
+  );
+}
+
 export interface DeviceSecurityCheckResult {
   isRealDevice: boolean;
   isRooted: boolean;
@@ -61,16 +80,9 @@ export async function getIntegrity(nonce?: string): Promise<DeviceIntegrity> {
     return { integrityToken: EXPO_GO_DEMO_ATTESTATION_TOKEN, nonce };
   }
 
-  const {
-    isPlayIntegrityAvailable,
-    prepareStandardIntegrityTokenProvider,
-    requestStandardIntegrityToken,
-  } = await import('react-native-google-play-integrity');
-  if (
-    typeof isPlayIntegrityAvailable !== 'function' ||
-    typeof prepareStandardIntegrityTokenProvider !== 'function' ||
-    typeof requestStandardIntegrityToken !== 'function'
-  ) {
+  const integrityModule = await import('react-native-google-play-integrity');
+  const integrityApi = Reflect.get(integrityModule, 'default');
+  if (!isPlayIntegrityApi(integrityApi)) {
     throw new Error(
       isExpoGo
         ? 'Play Integrity is unavailable in this Expo Go runtime. Use Expo Go in development mode for the demo fallback, or use a custom development build.'
@@ -84,12 +96,12 @@ export async function getIntegrity(nonce?: string): Promise<DeviceIntegrity> {
       'EXPO_PUBLIC_GOOGLE_CLOUD_PROJECT_NUMBER must be configured for Android attestation',
     );
   }
-  if (!(await isPlayIntegrityAvailable())) {
+  if (!(await integrityApi.isPlayIntegrityAvailable())) {
     throw new Error('Google Play Integrity is unavailable on this device');
   }
 
   if (!providerPreparation) {
-    providerPreparation = prepareStandardIntegrityTokenProvider(
+    providerPreparation = integrityApi.prepareStandardIntegrityTokenProvider(
       projectNumber as `${number}`,
     ).catch((error: unknown) => {
       providerPreparation = null;
@@ -98,7 +110,8 @@ export async function getIntegrity(nonce?: string): Promise<DeviceIntegrity> {
   }
 
   await providerPreparation;
-  const integrityToken = await requestStandardIntegrityToken(nonce);
+  const integrityToken =
+    await integrityApi.requestStandardIntegrityToken(nonce);
   return { integrityToken, nonce };
 }
 
