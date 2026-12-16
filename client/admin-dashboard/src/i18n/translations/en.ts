@@ -568,7 +568,7 @@ export const en: Record<TranslationKey, string> = {
     'No participants match the current criteria.',
   'sessionDetail.participantCode': 'Participant code',
   'sessionDetail.present': 'Checked in',
-  'sessionDetail.absent': 'Not checked in',
+  'sessionDetail.absent': 'Absent',
   'sessionDetail.late': 'Late',
   'sessionDetail.excused': 'Excused',
   'users.title': 'Users',

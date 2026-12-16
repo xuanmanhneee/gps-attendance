@@ -562,7 +562,7 @@ export const vi = {
     'Chưa có người tham gia phù hợp với điều kiện hiện tại.',
   'sessionDetail.participantCode': 'Mã người tham gia',
   'sessionDetail.present': 'Đã điểm danh',
-  'sessionDetail.absent': 'Chưa điểm danh',
+  'sessionDetail.absent': 'Vắng',
   'sessionDetail.late': 'Đi muộn',
   'sessionDetail.excused': 'Có phép',
   'users.title': 'Người dùng',

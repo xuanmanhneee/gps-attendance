@@ -460,7 +460,7 @@ const SessionDetailPage = () => {
         {role === 'organizer' && (
           <SessionQr
             open={session.status === 'open'}
-            key={session.id}
+            key={`qr-${session.id}`}
             id={session.id}
             onShow={() => setIsAutoRefreshEnabled(true)}
             summary={summary}
@@ -469,7 +469,7 @@ const SessionDetailPage = () => {
           />
         )}
         {role === 'organizer' && !isPlanned && (
-          <SessionAttempts key={session.id} session={session} />
+          <SessionAttempts key={`attempts-${session.id}`} session={session} />
         )}
         {!isPlanned && (
           <div className="overflow-x-auto border-b border-line">
