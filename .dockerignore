@@ -7,8 +7,8 @@
 **/.env
 **/.env.*
 !**/.env.example
-client/mobile-client
-client/lms-web
+demo/lms/mobile-client
+demo/lms/lms-web
 presentation
 docs
 *.log

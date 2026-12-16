@@ -96,7 +96,7 @@ demo/lms/
   src/integration/mobile-attendance.integration.ts
   src/main.ts
 
-client/lms-web/
+demo/lms/lms-web/
   src/App.tsx
 ```
 

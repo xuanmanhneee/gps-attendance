@@ -20,11 +20,19 @@ src/
   main.ts        # composition root
 ```
 
-## Chạy
+## Cài đặt và chạy
+
+Chạy `pnpm -C demo/lms install --frozen-lockfile` từ gốc repository để cài web và mobile.
+Lệnh này dùng lockfile riêng của LMS. Backend Deno có thể chạy độc lập.
+Expo đọc trực tiếp mã TypeScript trong `packages/shared/src` và `packages/attendance-client/src`
+qua alias trong `mobile-client/tsconfig.json`. Giữ hai thư mục đó trong checkout, không cần build SDK trước.
+
+Chạy từng lệnh dưới đây ở terminal riêng từ gốc repository.
 
 ```bash
 pnpm dev:lms
 pnpm dev:lms-web
+pnpm dev:mobile
 ```
 
 Yêu cầu Deno >= 2.2 vì SQLite dùng `node:sqlite`. Copy `.env.example` thành
@@ -33,7 +41,8 @@ Mobile xác thực hoàn toàn tại LMS. Module `integration` chỉ chuyển ti
 tác nghiệp vụ sang `ATTENDANCE_INTEGRATION_URL` bằng `INTEGRATION_API_KEY` và
 mã sinh viên đã xác thực; token LMS không được gửi sang Attendance.
 
-Web LMS chạy tại `http://localhost:5174`, Deno API chạy tại `http://localhost:3100`.
+Với tệp .env mẫu, web chạy tại `http://localhost:38082`, API tại `http://localhost:38100`.
+Đặt `EXPO_PUBLIC_API_URL` trong `mobile-client/.env` theo địa chỉ máy chạy API mà điện thoại truy cập được.
 Trên web có thể tạo phiên trực tiếp từ lớp học; LMS tự đồng bộ Unit, User và
 roster trước khi gọi Attendance. Mã ngoài của phiên
 được giữ bởi mapping trong module integration, không nằm trên AttendanceSession.

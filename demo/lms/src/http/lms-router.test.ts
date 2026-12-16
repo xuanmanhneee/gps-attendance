@@ -1572,10 +1572,10 @@ Deno.test("scheduling recurring attendance from timetable auto-creates pre-sched
     const gv2Token = await loginAs("gv002");
 
     const slot = courses.listTimetable().find((s) => s.lecturerCode === "GV001");
-    expect(Boolean(slot), "seed must have a GV001 timetable slot");
-    const gv1Class = courses.find(slot!.classId);
+    if (!slot) throw new Error("seed must have a GV001 timetable slot");
+    const gv1Class = courses.find(slot.classId);
     expect(Boolean(gv1Class), "GV001 class must exist");
-    const expectedBuilding = courses.building(slot!.buildingId!);
+    const expectedBuilding = courses.building(slot.buildingId!);
     expect(Boolean(expectedBuilding), "timetable slot must resolve to a GPS building");
 
     // Non-owner lecturer cannot schedule

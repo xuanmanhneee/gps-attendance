@@ -1,4 +1,4 @@
-import type { LmsUnit } from '../../types';
+import type { LmsUnit } from '../../types.ts';
 
 export type LmsUnitTreeNode = LmsUnit & { children: LmsUnitTreeNode[] };
 

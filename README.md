@@ -21,17 +21,18 @@ Hệ thống điểm danh tự động sử dụng định vị GPS thời gian 
 gps-attendance/
 ├── server/                        # Backend API (NestJS) — @gps-attendance/attendance
 ├── demo/
-│   └── lms/                       # LMS demo (Deno + SQLite) — server
+│   └── lms/                       # Workspace LMS demo
+│       ├── src/                   # API Deno + SQLite
+│       ├── mobile-client/         # Expo / React Native
+│       └── lms-web/               # React + Vite
 ├── client/
-│   ├── admin-dashboard/           # Web dashboard cho giảng viên/quản trị (React + Vite)
-│   ├── mobile-client/             # Ứng dụng di động cho sinh viên (Expo / React Native)
-│   └── lms-web/                   # Web client của LMS demo (React + Vite)
+│   └── admin-dashboard/           # Dashboard điểm danh
 └── packages/
     ├── attendance-client/         # Client framework-agnostic cho luồng điểm danh mobile
     └── shared/                    # Type/DTO dùng chung giữa server, admin, mobile — @gps-attendance/shared
 ```
 
-Đây là **pnpm workspace monorepo** — các project (`server`, `admin-dashboard`, `mobile-client`) và `shared` được quản lý cùng nhau qua **1** `pnpm-lock.yaml` duy nhất ở root, không cài dependency riêng lẻ từng thư mục.
+Attendance và LMS dùng hai workspace pnpm độc lập, mỗi workspace có lockfile riêng.
 
 ## Công nghệ sử dụng
 
@@ -51,19 +52,20 @@ gps-attendance/
   ```
   Repo đã pin sẵn version pnpm trong `package.json` (`packageManager`), corepack sẽ tự dùng đúng version, không cần cài thủ công.
 - App **Expo Go** trên điện thoại (Android/iOS) để chạy thử `mobile-client` mà không cần build native
-  > Dự án đang dùng **Expo SDK 54** để đảm bảo tương thích với bản Expo Go hiện có trên CH Play/App Store. Nếu bản Expo Go trên máy bạn không khớp SDK, vào store cập nhật Expo Go lên bản mới nhất hoặc kiểm tra lại version SDK của project trong `client/mobile-client/package.json`.
+  > Dự án đang dùng **Expo SDK 54** để đảm bảo tương thích với bản Expo Go hiện có trên CH Play/App Store. Nếu bản Expo Go trên máy bạn không khớp SDK, vào store cập nhật Expo Go lên bản mới nhất hoặc kiểm tra lại version SDK của project trong `demo/lms/mobile-client/package.json`.
   > Play Integrity thật cần bản Android build bằng package/signing của dự án và đã liên kết Play Console; Expo Go chỉ phù hợp để chạy các phần còn lại của app.
 - **Docker** — bắt buộc để chạy PostgreSQL cho `server`.
 
 ## Cài đặt
 
-Cài đặt duy nhất ở root bằng `pnpm install` — không cần (và không nên) chạy lại trong từng thư mục con, vì root đã cài đủ dependency cho toàn bộ workspace.
+Chạy các lệnh sau tại thư mục gốc. Chỉ cần cài workspace thứ hai khi chạy web hoặc mobile của LMS.
 
 ```bash
 git clone https://github.com/xuanmanhneee/gps-attendance.git
 cd gps-attendance
 pnpm install
 pnpm build:shared
+pnpm -C demo/lms install  # tùy chọn
 ```
 
 `pnpm install` sẽ tự động chạy `prisma generate` cho `server` (qua script `postinstall`) — không cần chạy thủ công.
@@ -149,7 +151,7 @@ Sau khi cài xong (và đã setup Database ở trên với `server`), chạy t�
 ### 1. Server (NestJS)
 
 ```bash
-pnpm dev:server
+pnpm dev:attendance
 ```
 
 Mặc định chạy tại `http://localhost:3000`. Lệnh này tự build `shared` trước khi khởi động.
@@ -164,7 +166,7 @@ Mặc định chạy tại `http://localhost:5173`.
 
 ### 3. Mobile Client (Expo)
 
-Khởi động Attendance và LMS trước; mobile gọi API qua LMS tại cổng `3100`.
+Khởi động Attendance và LMS trước; mobile gọi API qua LMS tại cổng `38100` theo `demo/lms/.env.example`.
 
 ```bash
 pnpm dev:mobile
@@ -172,7 +174,7 @@ pnpm dev:mobile
 
 Quét mã QR hiện trên terminal bằng app **Expo Go** để chạy thử trên điện thoại thật (khuyến nghị dùng thiết bị thật thay vì emulator, vì tính năng GPS/anti-spoofing cần thiết bị thật để hoạt động và kiểm thử chính xác).
 
-> Nếu điện thoại và máy tính không cùng mạng WiFi, dùng `expo start --tunnel` (chạy trong `client/mobile-client`), hoặc kết nối qua USB bằng `adb reverse tcp:8081 tcp:8081`.
+> Nếu điện thoại và máy tính không cùng mạng WiFi, dùng `expo start --tunnel` (chạy trong `demo/lms/mobile-client`), hoặc kết nối qua USB bằng `adb reverse tcp:8081 tcp:8081`.
 
 ### 4. LMS demo (integration)
 
@@ -183,7 +185,7 @@ pnpm dev:lms
 pnpm dev:lms-web
 ```
 
-API mặc định chạy tại `http://localhost:3100`, web tại `http://localhost:5174`.
+Với cấu hình mẫu, API chạy tại `http://localhost:38100`, web tại `http://localhost:38082`.
 Chi tiết luồng demo nằm trong `demo/lms/README.md`.
 
 ## Build & dọn cache

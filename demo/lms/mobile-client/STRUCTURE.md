@@ -5,7 +5,7 @@ Dự án React Native (Expo) được tổ chức theo kiến trúc modular, d�
 ## 📁 Cấu Trúc Thư Mục
 
 ```
-client/mobile-client/
+demo/lms/mobile-client/
 │
 ├── 📁 src/
 │   │
@@ -191,8 +191,7 @@ await attendanceCheckInApi.checkIn(payload)
 
 ### Installation
 ```bash
-pnpm install
-pnpm build:shared
+pnpm -C demo/lms install --frozen-lockfile
 ```
 
 ### Development

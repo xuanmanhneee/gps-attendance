@@ -24,12 +24,12 @@ Prisma client hoặc model nội bộ của nhau.
 
 | Thành phần             | Công nghệ                         | Địa chỉ mặc định        |
 | ---------------------- | --------------------------------- | ----------------------- |
-| LMS API                | Deno 2, TypeScript, `Deno.serve`  | `http://localhost:3100` |
+| LMS API                | Deno 2, TypeScript, `Deno.serve`  | `http://localhost:38100` |
 | LMS database           | SQLite qua `node:sqlite`          | `demo/lms/lms.sqlite` |
-| LMS web                | React 19, Vite                    | `http://localhost:5174` |
+| LMS web                | React 19, Vite                    | `http://localhost:38082` |
 | Attendance integration | Mock gateway trong tiến trình LMS | Không mở port riêng     |
 
-Vite proxy mọi request `/api` sang LMS API tại port `3100`.
+Vite proxy mọi request `/api` sang LMS API tại port `38100`.
 
 ## 3. Cấu trúc mã nguồn
 
@@ -48,7 +48,7 @@ demo/lms/
   deno.json
   .env.example
 
-client/lms-web/
+demo/lms/lms-web/
   src/App.tsx      # UI và API helper hiện tại
   src/style.css
   vite.config.ts
@@ -225,7 +225,8 @@ session chỉ được giữ trong `Map` theo `externalId`, nên mất khi resta
 Copy `demo/lms/.env.example` thành `.env` nếu chưa có:
 
 ```dotenv
-ATTENDANCE_INTEGRATION_URL=http://localhost:3000/v1/integration
+PORT=38100
+ATTENDANCE_INTEGRATION_URL=http://localhost:38000/v1/integration
 INTEGRATION_API_KEY=demo-integration-key
 LMS_DATABASE_PATH=./lms.sqlite
 ```
@@ -233,6 +234,7 @@ LMS_DATABASE_PATH=./lms.sqlite
 Chạy hai tiến trình:
 
 ```powershell
+pnpm -C demo/lms install --frozen-lockfile
 pnpm dev:lms
 pnpm dev:lms-web
 ```
@@ -244,7 +246,8 @@ cd demo/lms
 deno task check
 deno task test
 
-cd ../../client/lms-web
+pnpm install --frozen-lockfile
+cd lms-web
 pnpm build
 ```
 
@@ -267,7 +270,7 @@ pnpm build
 - Router chưa dùng `ApiResponse<T>` và error code namespaced.
 - Chưa có token exchange LMS → Attendance cho mobile.
 - Chưa có migration runner, webhook, retry hoặc outbox.
-- `client/lms-web/src/App.tsx` còn là một component lớn.
+- `demo/lms/lms-web/src/App.tsx` còn là một component lớn.
 - Lịch học, admin LMS và import Excel nằm ngoài vertical slice hiện tại.
 
 ## 12. Thứ tự tiếp tục khuyến nghị

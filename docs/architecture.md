@@ -1,7 +1,7 @@
 # Architecture — GPS Attendance
 
 > Tài liệu này tóm tắt bối cảnh (context) toàn dự án, tập trung vào
-> `client/mobile-client`, và ghi lại các "gap" cần xử lý để khép kín luồng
+> `demo/lms/mobile-client`, và ghi lại các "gap" cần xử lý để khép kín luồng
 > điểm danh. Đây là tài liệu kiến trúc, **không phải** quy ước code — các
 > quy ước nằm ở `docs/conventions/`.
 
@@ -17,7 +17,7 @@ Là **pnpm workspace monorepo** — dùng chung 1 `pnpm-lock.yaml` ở root.
 | ---------- | ------------------------ | -------------------------------------- | ------------------------------------------ |
 | Backend    | `server`                 | NestJS + Prisma 7 (PostgreSQL) + Redis | API, prefix `/v0`                          |
 | Admin      | `client/admin-dashboard` | React + Vite + TS                      | Giảng viên/quản trị tạo phiên, xem kết quả |
-| Mobile     | `client/mobile-client`   | Expo SDK 54 (React Native 0.81)        | Sinh viên điểm danh                        |
+| Mobile     | `demo/lms/mobile-client`   | Expo SDK 54 (React Native 0.81)        | Sinh viên điểm danh                        |
 | Shared     | `packages/shared`        | TypeScript thuần                       | Type/DTO + HTTP client dùng chung          |
 | Attendance client | `packages/attendance-client` | TypeScript thuần              | Client tái sử dụng cho luồng điểm danh mobile |
 
@@ -48,7 +48,7 @@ admin đọc trực tiếp file `.ts` nguồn (bundler); server đọc bản bui
 
 Quy ước response/error code: xem `docs/conventions/api-response.md`.
 
-## 3. Kiến trúc `client/mobile-client`
+## 3. Kiến trúc `demo/lms/mobile-client`
 
 ### 3.1 Cấu trúc `src/`
 
@@ -185,7 +185,7 @@ phải sửa khoảng 7 nơi: kiểu trong `packages/shared`
 (`attendance-check-in.types.ts`), `REVIEW_REASONS` ở
 `client/admin-dashboard/src/types/attendance-review.ts`, bảng nhãn
 `config/attendance-review.ts`, hai file i18n vi/en, `switch` trong
-`client/mobile-client/src/app/(tabs)/home.tsx`, `REVIEW_REASONS` (một `Set`) ở
+`demo/lms/mobile-client/src/app/(tabs)/home.tsx`, `REVIEW_REASONS` (một `Set`) ở
 `server/src/reviews/infra/audit-log/` và `docs/api.md`. Hai
 danh sách `REVIEW_REASONS` chỉ khai báo kiểu, không bắt buộc đủ, nên quên thêm
 thì candidate bị bỏ qua im lặng; `switch` ở mobile cũng có thể thiếu `case` mà
@@ -249,16 +249,17 @@ bằng dữ liệu thật → nhận kết quả → cập nhật trạng thái.
 
 ```bash
 pnpm install
+pnpm -C demo/lms install
 pnpm build:shared
-pnpm dev:server     # http://localhost:3000 (cần docker compose up -d cho Postgres/Redis)
-pnpm dev:lms        # http://localhost:3100, proxy mobile sang Attendance
+pnpm dev:attendance # http://localhost:3000 (cần docker compose up -d cho Postgres/Redis)
+pnpm dev:lms        # http://localhost:38100, proxy mobile sang Attendance
 pnpm dev:mobile     # quét QR bằng Expo Go (dùng thiết bị thật cho GPS)
 ```
 
-- Cấu hình `EXPO_PUBLIC_API_URL` trong `client/mobile-client/.env`
+- Cấu hình `EXPO_PUBLIC_API_URL` trong `demo/lms/mobile-client/.env`
   (mẫu: `.env.example`).
 - GPS/anti-spoofing cần thiết bị thật để kiểm thử chính xác.
-- Lint mobile: `pnpm --filter @gps-attendance/mobile-client lint`.
+- Lint mobile: `pnpm -C demo/lms/mobile-client lint`.
 
 ## 8. Server: đường nóng và chịu tải
 

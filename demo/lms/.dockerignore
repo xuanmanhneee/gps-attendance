@@ -1,0 +1,4 @@
+*
+!deno.json
+!src/
+!src/**

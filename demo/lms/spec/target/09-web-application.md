@@ -32,7 +32,7 @@ cache hiện tại thực sự không đáp ứng sau khi triển khai các màn
 ## 3. Cấu trúc source
 
 ```text
-client/lms-web/src/
+demo/lms/lms-web/src/
 ├── app/
 │   ├── router.tsx
 │   ├── auth-provider.tsx
