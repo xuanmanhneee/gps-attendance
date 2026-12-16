@@ -1,7 +1,8 @@
 // tag.module.ts
 import { Module } from '@nestjs/common';
 import { PrismaModule } from '../prisma/prisma.module';
-import { TagService, TAG_REPOSITORY } from './tag.service';
+import { TagService } from './tag.service';
+import { TAG_REPOSITORY } from './tag.repository.token';
 import { PrismaTagRepository } from './infra/prisma-tag.repository';
 import { TagController } from './tag.controller';
 
