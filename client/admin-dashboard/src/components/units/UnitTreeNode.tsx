@@ -1,6 +1,7 @@
 import {
   MdChevronRight,
   MdEdit,
+  MdDeleteOutline,
   MdExpandMore,
   MdAdd,
   MdDriveFileMoveOutline,
@@ -17,6 +18,7 @@ type Props = {
   expandedIds: Set<number>;
   onToggle: (id: number) => void;
   onAction: (action: UnitAction) => void;
+  onDelete: (node: UnitTreeItemViewModel) => void;
   onDrag: (id: number | null) => void;
   canDrop: (parentId: number | null) => boolean;
   onDrop: (parentId: number | null) => void;
@@ -30,6 +32,7 @@ export function UnitTreeNode({ node, ...props }: Props) {
   const Chevron = expanded ? MdExpandMore : MdChevronRight;
   const target = canDrop(node.id);
   const name = node.label;
+  const remove = t('units.deleteUnit', { name });
   const edit = t('units.editUnit', { name }),
     move = t('units.moveUnit', { name }),
     add = t('units.addChild', { name });
@@ -116,6 +119,12 @@ export function UnitTreeNode({ node, ...props }: Props) {
           onClick={() =>
             onAction({ mode: 'edit', unit: node, parentId: node.parentId })
           }
+        />
+        <IconButton
+          label={remove}
+          title={remove}
+          icon={MdDeleteOutline}
+          onClick={() => props.onDelete(node)}
         />
       </div>
       {hasChildren && expanded && (

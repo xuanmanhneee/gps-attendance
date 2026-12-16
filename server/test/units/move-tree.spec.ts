@@ -14,6 +14,7 @@ integration(
     else delete process.env.DATABASE_URL;
     const repo = new PrismaUnitRepository(db);
     const service = new UnitService(repo, new PrismaUnitOfWork(db));
+    const confirmation = 'xac-nhan';
     const ids: number[] = [];
     const create = async (parentId?: number) => {
       const unit = await service.create({ name: 'Kiểm thử', parentId });
@@ -33,37 +34,41 @@ integration(
         );
       const sibling = await create(branch);
       const other = await create();
-      await service.update(branch, { parentId: root });
+      await service.update(branch, { confirmation, parentId: root });
       expect((await repo.findById(sibling))?.level).toBe(2);
-      await service.update(branch, { parentId: other, name: 'Đổi nhánh' });
+      await service.update(branch, {
+        confirmation,
+        parentId: other,
+        name: 'Đổi nhánh',
+      });
       expect((await repo.findById(branch))?.parentId).toBe(other);
       expect(await levels()).toEqual([1, 2, 3]);
-      await service.update(branch, { parentId: root });
+      await service.update(branch, { confirmation, parentId: root });
       expect(await levels()).toEqual([1, 2, 3]);
       await expect(
-        service.update(branch, { parentId: leaf }),
+        service.update(branch, { confirmation, parentId: leaf }),
       ).rejects.toThrow();
       const setLevel = repo.setLevel.bind(repo);
       jest
         .spyOn(repo, 'setLevel')
         .mockImplementationOnce(setLevel)
         .mockRejectedValueOnce(new Error('rollback'));
-      await expect(service.update(branch, { parentId: null })).rejects.toThrow(
-        'rollback',
-      );
+      await expect(
+        service.update(branch, { confirmation, parentId: null }),
+      ).rejects.toThrow('rollback');
       expect(await levels()).toEqual([1, 2, 3]);
       expect((await repo.findById(branch))?.parentId).toBe(root);
-      await service.update(branch, { parentId: null });
+      await service.update(branch, { confirmation, parentId: null });
       expect(await levels()).toEqual([0, 1, 2]);
       await expect(
-        service.update(branch, { parentId: branch }),
+        service.update(branch, { confirmation, parentId: branch }),
       ).rejects.toThrow();
       await expect(
-        service.update(branch, { parentId: 2147483647 }),
+        service.update(branch, { confirmation, parentId: 2147483647 }),
       ).rejects.toThrow();
       const moves = await Promise.allSettled([
-        service.update(root, { parentId: branch }),
-        service.update(branch, { parentId: root }),
+        service.update(root, { confirmation, parentId: branch }),
+        service.update(branch, { confirmation, parentId: root }),
       ]);
       expect(moves.filter((move) => move.status === 'fulfilled')).toHaveLength(
         1,

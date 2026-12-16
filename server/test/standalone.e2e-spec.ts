@@ -183,7 +183,39 @@ integration(
             .set(admin)
             .expect(200);
         try {
+          const confirmation = 'xac-nhan';
+          const preview = childPath + '/delete-preview';
+          await http.get(preview).set(organizer).expect(403);
+          await http
+            .delete(childPath)
+            .set(organizer)
+            .send({ confirmation })
+            .expect(403);
+          await http.delete(childPath).set(admin).expect(400);
+          await http
+            .delete(childPath)
+            .set(admin)
+            .send({ confirmation: 'xac-nha' })
+            .expect(400);
+          const blocked = await http
+            .delete('/units/' + unit.id)
+            .set(admin)
+            .send({ confirmation: '  xac-nhan  ' })
+            .expect(409);
+          expect(blocked.body.code).toBe('UNIT_HAS_CHILDREN');
+          expect(
+            (await http.get(preview).set(admin).expect(200)).body.data,
+          ).toEqual({ children: 0, users: 0, participants: 0 });
           await changeUnit(temporary.id);
+          const occupied = await http
+            .delete(childPath)
+            .set(admin)
+            .send({ confirmation })
+            .expect(409);
+          expect(occupied.body.code).toBe('UNIT_HAS_USERS');
+          expect(
+            (await http.get(preview).set(admin).expect(200)).body.data,
+          ).toEqual({ children: 0, users: 1, participants: 1 });
           await changeUnit(temporary.id);
           expect(await filter()).toHaveLength(people.length);
           expect(await filter([temporary.id])).not.toContain(students[0].id);
@@ -195,7 +227,7 @@ integration(
           await http
             .patch('/units/' + unit.id)
             .set(admin)
-            .send({ parentId: temporary.id })
+            .send({ parentId: temporary.id, confirmation })
             .expect(400);
           await http
             .patch(childPath)
@@ -212,10 +244,18 @@ integration(
             level: 1,
             name: 'Team',
           });
+          for (const value of [undefined, 'xac-nha']) {
+            const rejected = await http
+              .patch(childPath)
+              .set(admin)
+              .send({ parentId: null, confirmation: value })
+              .expect(400);
+            expect(rejected.body.code).toBe('UNIT_INVALID_CONFIRMATION');
+          }
           const moved = await http
             .patch(childPath)
             .set(admin)
-            .send({ parentId: null })
+            .send({ parentId: null, confirmation })
             .expect(200);
           expect(moved.body.data).toMatchObject({
             parentId: null,
@@ -227,9 +267,20 @@ integration(
             (await http.get(session).set(organizer).expect(200)).body.data
               .participants,
           ).toHaveLength(3);
+          await changeUnit(unit.id);
+          await http
+            .delete(childPath)
+            .set(admin)
+            .send({ confirmation })
+            .expect(200);
+          await http
+            .delete(childPath)
+            .set(admin)
+            .send({ confirmation })
+            .expect(404);
         } finally {
           await changeUnit(unit.id);
-          await db.unit.delete({ where: { id: temporary.id } });
+          await db.unit.deleteMany({ where: { id: temporary.id } });
         }
         await http
           .patch(session + '/cancel?pendingOnly=true')

@@ -5,7 +5,10 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { UnitErrorCode } from '@gps-attendance/shared';
+import {
+  UnitErrorCode,
+  UNIT_ACTION_CONFIRMATION,
+} from '@gps-attendance/shared';
 
 import type {
   IUnitOfWork,
@@ -16,6 +19,14 @@ import type IUnitRepository from './unit.repository';
 import { CreateUnitInput, Unit, UpdateUnitInput } from './unit.model';
 import { UNIT_REPOSITORY } from './unit.repository.token';
 import { UnitForest } from './unit-tree.model';
+
+function requireConfirmation(value?: string) {
+  if (value?.trim() !== UNIT_ACTION_CONFIRMATION)
+    throw new BadRequestException({
+      code: UnitErrorCode.INVALID_CONFIRMATION,
+      message: 'Invalid unit action confirmation',
+    });
+}
 
 const parentNotFound = () =>
   new NotFoundException({
@@ -57,6 +68,36 @@ export class UnitService {
     return forest;
   }
 
+  async deletePreview(id: number, ctx?: ITransactionContext) {
+    const preview = await this.unitRepository.deletePreview(id, ctx);
+    if (!preview)
+      throw new NotFoundException({
+        code: UnitErrorCode.NOT_FOUND,
+        message: 'Unit not found',
+      });
+    return preview;
+  }
+
+  async delete(id: number, confirmation: string) {
+    requireConfirmation(confirmation);
+    return this.uow.runInTransaction(async (ctx) => {
+      await this.unitRepository.lockTree(ctx);
+      const { children, users } = await this.deletePreview(id, ctx);
+      if (children)
+        throw new ConflictException({
+          code: UnitErrorCode.HAS_CHILDREN,
+          message: 'Unit has child units',
+        });
+      if (users)
+        throw new ConflictException({
+          code: UnitErrorCode.HAS_USERS,
+          message: 'Unit has assigned users',
+        });
+      await this.unitRepository.delete(id, ctx);
+      return { id };
+    });
+  }
+
   async create(input: CreateUnitInput): Promise<Unit> {
     return this.uow.runInTransaction(async (ctx) => {
       await this.unitRepository.lockTree(ctx);
@@ -94,6 +135,7 @@ export class UnitService {
         return this.unitRepository.update(id, { name: input.name }, ctx);
       }
 
+      requireConfirmation(input.confirmation);
       const parentId = input.parentId;
       if (parentId === id)
         throw new BadRequestException({

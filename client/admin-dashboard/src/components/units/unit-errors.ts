@@ -12,6 +12,8 @@ export const unitErrorKeyByCode: Record<string, TranslationKey> = {
   [UnitErrorCode.SELF_REFERENCE]: 'units.error.selfReference',
   [UnitErrorCode.CYCLE_DETECTED]: 'units.error.cycleDetected',
   [UnitErrorCode.HIERARCHY_CORRUPTED]: 'units.error.hierarchyCorrupted',
+  [UnitErrorCode.HAS_USERS]: 'units.error.hasUsers',
+  [UnitErrorCode.INVALID_CONFIRMATION]: 'units.error.confirmation',
   [UnitErrorCode.HAS_CHILDREN]: 'units.error.hasChildren',
 };
 

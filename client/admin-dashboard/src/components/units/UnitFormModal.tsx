@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { UNIT_ACTION_CONFIRMATION } from '@gps-attendance/shared';
+import { UnitConfirmation } from './UnitConfirmation';
 import { IoClose } from 'react-icons/io5';
 import { useTranslation } from '../../hooks/useTranslation';
 import { Dialog } from '../ui/Dialog';
@@ -7,7 +9,11 @@ import {
   type UnitTreeItemViewModel,
 } from './unit.view-model';
 
-export type UnitFormValues = { name: string; parentId: number | null };
+export type UnitFormValues = {
+  name: string;
+  parentId: number | null;
+  confirmation?: string;
+};
 export type UnitAction = {
   mode: 'create' | 'edit' | 'move';
   unit: UnitTreeItemViewModel | null;
@@ -51,14 +57,22 @@ export function UnitFormModal({
   const trimmedName = name.trim();
   const nameLength = trimmedName.length;
   const isParentUnchanged = editingUnit?.parentId === parentId;
+  const [confirmation, setConfirmation] = useState('');
+  const changingParent = !!editingUnit && !isParentUnchanged;
   const isNameUnchanged = editingUnit
     ? editingUnit.label === trimmedName
     : trimmedName.length === 0;
   const isUnchanged =
     Boolean(editingUnit) && isNameUnchanged && isParentUnchanged;
 
+  const disabled =
+    isSubmitting ||
+    isUnchanged ||
+    (changingParent && confirmation.trim() !== UNIT_ACTION_CONFIRMATION);
+
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
+    if (disabled) return;
     if (nameLength === 0) {
       setValidationError(t('units.nameRequired'));
       return;
@@ -68,7 +82,12 @@ export function UnitFormModal({
       return;
     }
     setValidationError(null);
-    onSubmit({ name: name.trim(), parentId });
+    onSubmit({
+      name: trimmedName,
+      parentId,
+      ...(changingParent && { confirmation: confirmation.trim() }),
+    });
+    setConfirmation('');
   };
 
   return (
@@ -110,11 +129,12 @@ export function UnitFormModal({
           {t('units.parent')}
           <select
             value={parentId === null ? '' : String(parentId)}
-            onChange={(event) =>
+            onChange={(event) => {
+              setConfirmation('');
               setParentId(
                 event.target.value === '' ? null : Number(event.target.value),
-              )
-            }
+              );
+            }}
             disabled={isSubmitting}
             className="rounded-lg border border-line bg-surface px-3 py-2 text-[13px] font-normal text-ink outline-none transition focus:border-accent-strong disabled:opacity-60"
           >
@@ -148,6 +168,14 @@ export function UnitFormModal({
             </p>
           )}
         </div>
+        {changingParent && (
+          <UnitConfirmation
+            action="move"
+            value={confirmation}
+            onChange={setConfirmation}
+            disabled={isSubmitting}
+          />
+        )}
         {(validationError ?? formError) && (
           <p role="alert" className="text-[12px] font-bold text-danger">
             {validationError ?? formError}
@@ -179,7 +207,7 @@ export function UnitFormModal({
           </button>
           <button
             type="submit"
-            disabled={isSubmitting || (Boolean(editingUnit) && isUnchanged)}
+            disabled={disabled}
             className="rounded-lg border border-accent-strong bg-accent-strong px-4 py-2 text-[12px] font-bold text-white transition-opacity disabled:opacity-50"
           >
             {isSubmitting

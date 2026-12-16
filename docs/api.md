@@ -425,8 +425,7 @@ Tất cả endpoint tag yêu cầu JWT và vai trò `organizer`. Base path hiệ
 
 ## Units
 
-Base path là `/units`. Đọc yêu cầu JWT `admin` hoặc `organizer`; tạo/sửa chỉ
-`admin`. Body được kiểm tra bằng `CreateUnitDto`/`UpdateUnitDto`.
+Base path là `/units`. Đọc yêu cầu JWT `admin` hoặc `organizer`; chỉ `admin` được tạo, sửa, xem trước khi xóa và xóa đơn vị.
 
 | Method  | Path          | Quyền                         | Body                   | Data trả về          |
 | ------- | ------------- | ----------------------------- | ---------------------- | -------------------- |
@@ -434,11 +433,19 @@ Base path là `/units`. Đọc yêu cầu JWT `admin` hoặc `organizer`; tạo/
 | `GET`   | `/units/tree` | JWT, `admin` hoặc `organizer` | Không có               | `UnitTreeResponse[]` |
 | `GET`   | `/units/:id`  | JWT, `admin` hoặc `organizer` | Không có               | `Unit \| null`       |
 | `POST`  | `/units`      | JWT, `admin`                  | `{ name, parentId? }`  | `Unit`               |
-| `PATCH` | `/units/:id`  | JWT, `admin`                  | `{ name?, parentId? }` | `Unit`               |
+| `PATCH` | `/units/:id`  | JWT, `admin`                  | `{ name?, parentId?, confirmation? }` | `Unit`               |
+| `GET` | `/units/:id/delete-preview` | JWT, `admin` | Không có | `{ children, users, participants }` |
+| `DELETE` | `/units/:id` | JWT, `admin` | `{ confirmation }` | `{ id }` |
+
+### Xóa đơn vị
+
+Hộp thoại hiển thị số đơn vị con trực tiếp, tổng số người trực thuộc và số participant trong đó. Mỗi lần xóa, admin nhập `xac-nhan`. API nhận `{"confirmation":"xac-nhan"}` và bỏ qua khoảng trắng ở hai đầu. Thiếu hoặc sai xác nhận trả về HTTP 400.
+
+Máy chủ kiểm tra lại trong giao dịch và trả về HTTP 409 nếu còn đơn vị con (`UNIT_HAS_CHILDREN`) hoặc người trực thuộc ở bất kỳ vai trò nào (`UNIT_HAS_USERS`). Hệ thống chỉ xóa một đơn vị trống, không xóa đệ quy.
 
 ### Chuyển nhánh đơn vị
 
-Admin gửi `PATCH /units/:id` với `{"parentId": 42}` để chuyển cả nhánh hoặc `{"parentId": null}` để đưa lên gốc. Khi chỉ đổi tên, gửi riêng `name`. Có thể gửi `name` và `parentId` cùng lúc. Máy chủ tự tính `level` của gốc là 0 và của con bằng cấp của cha cộng 1. Client không gửi `level`.
+Admin gửi `PATCH /units/:id` với `{"parentId": 42, "confirmation": "xac-nhan"}` để chuyển cả nhánh hoặc `{"parentId": null, "confirmation": "xac-nhan"}` để đưa lên gốc. Đổi cha yêu cầu xác nhận mỗi lần, kể cả khi đổi tên cùng lúc. Khi chỉ đổi tên, gửi riêng `name`. Có thể gửi `name` và `parentId` cùng lúc. Máy chủ tự tính `level` của gốc là 0 và của con bằng cấp của cha cộng 1. Client không gửi `level`.
 
 Tạo và chuyển nhánh được tuần tự hóa trong PostgreSQL. Nếu ghi một cấp thất bại, toàn bộ thay đổi được hoàn tác. Không cho chọn chính mình, hậu duệ hoặc cha không tồn tại. Dùng GET /units/tree để đọc lại cả cây sau khi lưu.
 

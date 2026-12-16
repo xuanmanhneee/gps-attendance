@@ -18,6 +18,7 @@ import {
   type UnitAction,
   type UnitFormValues,
 } from './UnitFormModal';
+import { UnitDeleteDialog } from './UnitDeleteDialog';
 import { UnitTreeNode } from './UnitTreeNode';
 import {
   collectDescendantIds,
@@ -25,7 +26,10 @@ import {
   flattenTree,
   expandedPath,
 } from './unit-tree.utils';
-import { mapUnitForestToViewModels } from './unit.view-model';
+import {
+  mapUnitForestToViewModels,
+  type UnitTreeItemViewModel,
+} from './unit.view-model';
 
 type UnitsPanelProps = {
   unitsState: UseUnitsResult;
@@ -43,6 +47,7 @@ export const UnitsPanel = ({ unitsState }: UnitsPanelProps) => {
     unitsState;
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState<Set<number> | null>(null);
+  const [deleting, setDeleting] = useState<UnitTreeItemViewModel | null>(null);
   const [action, setAction] = useState<UnitAction | null>(null);
   const [dragging, setDragging] = useState<number | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -120,6 +125,7 @@ export const UnitsPanel = ({ unitsState }: UnitsPanelProps) => {
             values.name !== editingUnit.label && { name: values.name }),
           ...(values.parentId !== editingUnit.parentId && {
             parentId: values.parentId,
+            confirmation: values.confirmation,
           }),
         });
         toast.success(
@@ -228,6 +234,7 @@ export const UnitsPanel = ({ unitsState }: UnitsPanelProps) => {
                   expandedIds={expandedIds}
                   onToggle={toggleNode}
                   onAction={open}
+                  onDelete={setDeleting}
                   onDrag={setDragging}
                   onDrop={drop}
                   canDrop={canDrop}
@@ -238,6 +245,13 @@ export const UnitsPanel = ({ unitsState }: UnitsPanelProps) => {
           )}
         </div>
       </Panel>
+      {deleting && (
+        <UnitDeleteDialog
+          unit={deleting}
+          onDelete={unitsState.deleteUnit}
+          onClose={() => setDeleting(null)}
+        />
+      )}
       {action && (
         <UnitFormModal
           action={action}

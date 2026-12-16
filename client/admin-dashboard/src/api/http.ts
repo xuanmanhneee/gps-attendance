@@ -106,6 +106,6 @@ export const httpClient = {
     mutate(path, () => authenticatedClient.put<T>(path, body)),
   patch: <T>(path: string, body?: unknown) =>
     mutate(path, () => authenticatedClient.patch<T>(path, body)),
-  delete: <T>(path: string) =>
-    mutate(path, () => authenticatedClient.delete<T>(path)),
+  delete: <T>(path: string, body?: unknown) =>
+    mutate(path, () => authenticatedClient.delete<T>(path, body)),
 } satisfies HttpClient & { getFresh: HttpClient['get'] };

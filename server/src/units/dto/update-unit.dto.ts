@@ -17,6 +17,11 @@ export class UpdateUnitDto implements UpdateUnitRequest {
   @MaxLength(150)
   name?: string;
 
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString()
+  @MaxLength(32)
+  confirmation?: string;
+
   // null nghĩa là chuyển Unit lên làm gốc nên được phép; khác null thì phải
   // là id nguyên dương.
   @ValidateIf((_, value) => value !== null)

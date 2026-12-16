@@ -58,7 +58,23 @@ export class PrismaUnitRepository implements IUnitRepository {
     return this.client(ctx).unit.update({ where: { id }, data });
   }
 
-  delete(id: number, ctx?: ITransactionContext): Promise<void> {
+  async deletePreview(id: number, ctx?: ITransactionContext) {
+    const db = this.client(ctx);
+    // Khóa dòng trước khi đếm để không thể gán thêm người dùng trong lúc xóa.
+    if (ctx)
+      await db.$queryRaw`SELECT id FROM units WHERE id = ${id} FOR UPDATE`;
+    const unit = await db.unit.findUnique({
+      where: { id },
+      select: { _count: { select: { children: true, users: true } } },
+    });
+    if (!unit) return null;
+    const participants = await db.user.count({
+      where: { unitId: id, role: 'participant' },
+    });
+    return { ...unit._count, participants };
+  }
+
+  delete(id: number, ctx: ITransactionContext): Promise<void> {
     return this.client(ctx)
       .unit.delete({ where: { id } })
       .then(() => undefined);

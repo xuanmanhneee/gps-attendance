@@ -13,12 +13,21 @@ export interface UnitTreeResponse {
   children: UnitTreeResponse[];
 }
 
+export interface UnitDeletePreview {
+  children: number;
+  users: number;
+  participants: number;
+}
+
+export const UNIT_ACTION_CONFIRMATION = 'xac-nhan';
+
 export interface CreateUnitRequest {
   name: string;
   parentId?: number | null;
 }
 
 export interface UpdateUnitRequest {
+  confirmation?: string;
   name?: string;
   parentId?: number | null;
 }

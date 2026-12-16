@@ -100,7 +100,7 @@ model Unit {
   name     String @db.VarChar(150)
   level    Int
 
-  parent   Unit?  @relation("UnitHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  parent   Unit?  @relation("UnitHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
   children Unit[] @relation("UnitHierarchy")
   users    User[]
 

@@ -11,6 +11,7 @@ export interface CreateUnitInput {
 }
 
 export interface UpdateUnitInput {
+  confirmation?: string;
   name?: string;
   parentId?: number | null;
 }

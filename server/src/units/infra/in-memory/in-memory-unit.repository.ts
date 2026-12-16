@@ -1,5 +1,6 @@
 import IUnitRepository from '../../unit.repository';
 import { Unit } from '../../unit.model';
+import { mockUsers } from '#common/mock-data/users.mock';
 import { mockUnits } from '#common/mock-data/units.mock';
 
 export class InMemoryUnitRepository implements IUnitRepository {
@@ -81,6 +82,16 @@ export class InMemoryUnitRepository implements IUnitRepository {
     this.units[index] = updated;
 
     return Promise.resolve(this.clone(updated));
+  }
+
+  async deletePreview(id: number) {
+    if (!(await this.findById(id))) return null;
+    const users = mockUsers.filter((user) => user.unitId === id);
+    return {
+      children: this.units.filter((unit) => unit.parentId === id).length,
+      users: users.length,
+      participants: users.filter((user) => user.role === 'participant').length,
+    };
   }
 
   delete(id: number): Promise<void> {
