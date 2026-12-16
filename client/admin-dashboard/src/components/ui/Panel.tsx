@@ -19,7 +19,7 @@ export const Panel = ({
   const base = 'flex min-h-0 flex-1 flex-col bg-surface';
   const styles = {
     flush: '',
-    card: 'overflow-hidden rounded-xl border border-line',
+    card: 'overflow-hidden rounded-2xl border border-line shadow-panel',
   };
   return (
     <div className={`${base} ${styles[variant]} ${className}`}>{children}</div>
@@ -52,7 +52,7 @@ export const PanelHeader = ({
       } ${className}`}
     >
       <div className="flex min-w-0 flex-col gap-0.5">
-        <h3 className="text-[14px] font-bold text-ink">{title}</h3>
+        <h3 className="text-base font-semibold text-ink">{title}</h3>
         {subtitle !== undefined && (
           <p className="text-[12px] text-muted">{subtitle}</p>
         )}

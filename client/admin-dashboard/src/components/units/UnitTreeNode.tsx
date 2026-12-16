@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import {
+  MdMoreHoriz,
   MdChevronRight,
   MdEdit,
   MdDeleteOutline,
@@ -27,6 +29,7 @@ type Props = {
 export function UnitTreeNode({ node, ...props }: Props) {
   const { t } = useTranslation();
   const { onAction, onDrag, onDrop, canDrop, expandedIds, onToggle } = props;
+  const [showActions, setShowActions] = useState(false);
   const expanded = expandedIds.has(node.id);
   const hasChildren = node.children.length > 0;
   const Chevron = expanded ? MdExpandMore : MdChevronRight;
@@ -40,12 +43,12 @@ export function UnitTreeNode({ node, ...props }: Props) {
     <li>
       <div
         className={
-          'flex items-center gap-1 rounded-lg px-2 py-1.5 ' +
+          'flex flex-wrap items-center gap-0 rounded-lg px-1 py-1 sm:gap-1 sm:px-2 ' +
           (target
             ? 'hover:bg-accent-soft hover:ring-1 hover:ring-accent-strong'
             : 'hover:bg-surface-subtle')
         }
-        style={{ paddingLeft: node.level * 20 + 8 }}
+        style={{ paddingLeft: 'min(' + node.level * 18 + 'px, 25%)' }}
         onDragOver={(event) => {
           if (target) {
             event.preventDefault();
@@ -68,7 +71,7 @@ export function UnitTreeNode({ node, ...props }: Props) {
             }
             aria-expanded={expanded}
             disabled={props.searching}
-            className="grid h-6 w-6 shrink-0 place-items-center rounded-md border border-line text-muted"
+            className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-lg text-muted hover:bg-accent-soft"
           >
             <Chevron aria-hidden="true" />
           </button>
@@ -86,46 +89,59 @@ export function UnitTreeNode({ node, ...props }: Props) {
           }}
           onDragEnd={() => onDrag(null)}
         >
-          <MdDragIndicator aria-hidden="true" className="shrink-0 text-muted" />
-          <div className="min-w-0">
-            <p className="truncate text-[13px] font-bold text-ink">{name}</p>
-            <p className="text-[11px] text-muted">
-              #{node.id} · {t('units.level', { level: node.level })}
-              {hasChildren &&
-                ' · ' + node.children.length + ' ' + t('units.children')}
-            </p>
-          </div>
+          <MdDragIndicator
+            aria-hidden="true"
+            className="hidden shrink-0 text-muted sm:block"
+          />
+          <span className="truncate text-sm font-medium text-ink">{name}</span>
         </div>
-        <IconButton
-          label={add}
-          title={add}
-          icon={MdAdd}
-          onClick={() =>
-            onAction({ mode: 'create', unit: null, parentId: node.id })
-          }
-        />
-        <IconButton
-          label={move}
-          title={move}
-          icon={MdDriveFileMoveOutline}
-          onClick={() =>
-            onAction({ mode: 'move', unit: node, parentId: node.parentId })
-          }
-        />
-        <IconButton
-          label={edit}
-          title={edit}
-          icon={MdEdit}
-          onClick={() =>
-            onAction({ mode: 'edit', unit: node, parentId: node.parentId })
-          }
-        />
-        <IconButton
-          label={remove}
-          title={remove}
-          icon={MdDeleteOutline}
-          onClick={() => props.onDelete(node)}
-        />
+        <button
+          type="button"
+          className="grid size-9 place-items-center rounded-lg text-lg text-muted sm:hidden"
+          aria-expanded={showActions}
+          aria-label={t('units.actions', { name })}
+          onClick={() => setShowActions(!showActions)}
+        >
+          <MdMoreHoriz aria-hidden="true" />
+        </button>
+        <div
+          className={`w-full justify-end gap-1 sm:flex sm:w-auto ${showActions ? 'flex' : 'hidden'}`}
+        >
+          <IconButton
+            className="border-transparent bg-transparent"
+            label={add}
+            title={add}
+            icon={MdAdd}
+            onClick={() =>
+              onAction({ mode: 'create', unit: null, parentId: node.id })
+            }
+          />
+          <IconButton
+            className="border-transparent bg-transparent"
+            label={move}
+            title={move}
+            icon={MdDriveFileMoveOutline}
+            onClick={() =>
+              onAction({ mode: 'move', unit: node, parentId: node.parentId })
+            }
+          />
+          <IconButton
+            className="border-transparent bg-transparent"
+            label={edit}
+            title={edit}
+            icon={MdEdit}
+            onClick={() =>
+              onAction({ mode: 'edit', unit: node, parentId: node.parentId })
+            }
+          />
+          <IconButton
+            className="border-transparent bg-transparent"
+            label={remove}
+            title={remove}
+            icon={MdDeleteOutline}
+            onClick={() => props.onDelete(node)}
+          />
+        </div>
       </div>
       {hasChildren && expanded && (
         <ul className="m-0 list-none p-0">

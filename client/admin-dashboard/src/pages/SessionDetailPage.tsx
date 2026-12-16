@@ -409,9 +409,6 @@ const SessionDetailPage = () => {
             <h3 className="truncate text-[14px] font-bold text-ink">
               {session.title}
             </h3>
-            <span className="shrink-0 text-[11px] text-muted">
-              #{session.id}
-            </span>
           </div>
 
           <dl className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-1">

@@ -141,7 +141,7 @@ export function UnitFormModal({
             <option value="">{t('units.root')}</option>
             {parentOptions.map((unit) => (
               <option key={unit.id} value={unit.id}>
-                {unit.path} · #{unit.id}
+                {unit.path}
               </option>
             ))}
           </select>
@@ -153,14 +153,12 @@ export function UnitFormModal({
         >
           {editingUnit && (
             <p className="mb-1 break-words">
-              {t('units.currentPath')} · {editingUnit.path} ·{' '}
-              {t('units.level', { level: editingUnit.level })}
+              {t('units.currentPath')} · {editingUnit.path}
             </p>
           )}
           <p className="break-words font-bold text-ink">
             {t('units.newPath')} · {parent ? parent.path + ' / ' : ''}
-            {trimmedName || '…'} ·{' '}
-            {t('units.level', { level: parent ? parent.level + 1 : 0 })}
+            {trimmedName || '…'}
           </p>
           {editingUnit && !isParentUnchanged && forbiddenParentIds.size > 1 && (
             <p className="mt-2">

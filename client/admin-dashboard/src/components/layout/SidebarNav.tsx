@@ -50,7 +50,7 @@ export const SidebarNav = ({ isCollapsed }: SidebarNavProps) => {
             aria-label={t(item.labelKey)}
             title={isCollapsed ? t(item.labelKey) : undefined}
             className={({ isActive }) =>
-              `my-0.5 flex min-h-[42px] items-center justify-center gap-[11px] rounded-lg px-0 font-semibold no-underline transition-colors ${
+              `my-1.5 flex min-h-[42px] items-center justify-center gap-[11px] rounded-lg px-0 font-medium no-underline transition-colors ${
                 isCollapsed ? '' : 'md:justify-start md:px-3'
               } ${
                 isActive
@@ -59,7 +59,7 @@ export const SidebarNav = ({ isCollapsed }: SidebarNavProps) => {
               }`
             }
           >
-            <Icon aria-hidden="true" className="h-[17px] w-[17px] shrink-0" />
+            <Icon aria-hidden="true" className="size-5 shrink-0" />
             <span className={`hidden ${isCollapsed ? '' : 'md:inline'}`}>
               {t(item.labelKey)}
               {item.id === 'risk' && alerts > 0 && (

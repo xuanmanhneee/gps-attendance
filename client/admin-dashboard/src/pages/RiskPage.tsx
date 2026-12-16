@@ -179,7 +179,7 @@ export default function RiskPage() {
                           {row.username}
                         </button>
                         <div className="mt-1 text-xs text-muted">
-                          #{row.sessionId} · {row.title}
+                          {row.title}
                         </div>
                         <time className="text-xs text-muted">
                           {new Date(row.createdAt).toLocaleString(locale)}
@@ -297,7 +297,7 @@ export default function RiskPage() {
             {t(`risk.${edit.action}`)} · {edit.row.username}
           </h2>
           <p className="mt-2 text-sm text-muted">
-            #{edit.row.sessionId} · {t(`risk.${edit.row.kind}`)}
+            {edit.row.title} · {t(`risk.${edit.row.kind}`)}
           </p>
           <label className="mt-4 block text-sm">
             {t('risk.note')}

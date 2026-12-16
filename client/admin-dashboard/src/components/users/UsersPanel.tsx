@@ -62,36 +62,9 @@ export const UsersPanel = ({ usersState, units }: UsersPanelProps) => {
 
   return (
     <>
-      <div className="mb-5 grid gap-3 sm:grid-cols-3">
-        <div className="rounded-xl border border-line bg-surface p-4">
-          <p className="text-[11px] font-bold uppercase tracking-wide text-muted">
-            {t('users.total')}
-          </p>
-          <p className="mt-1 text-2xl font-extrabold text-ink">
-            {users.length}
-          </p>
-        </div>
-        <div className="rounded-xl border border-line bg-surface p-4">
-          <p className="text-[11px] font-bold uppercase tracking-wide text-muted">
-            {t('users.organizers')}
-          </p>
-          <p className="mt-1 text-2xl font-extrabold text-accent-strong">
-            {users.filter((user) => user.role === 'organizer').length}
-          </p>
-        </div>
-        <div className="rounded-xl border border-line bg-surface p-4">
-          <p className="text-[11px] font-bold uppercase tracking-wide text-muted">
-            {t('users.participants')}
-          </p>
-          <p className="mt-1 text-2xl font-extrabold text-ink">
-            {users.filter((user) => user.role === 'participant').length}
-          </p>
-        </div>
-      </div>
       <Panel variant="card">
         <PanelHeader
           title={t('users.listTitle')}
-          subtitle={t('users.listSubtitle')}
           action={
             <>
               {' '}
@@ -172,14 +145,13 @@ export const UsersPanel = ({ usersState, units }: UsersPanelProps) => {
           />
         ) : (
           <div className="min-h-0 flex-1 overflow-auto">
-            <table className="w-full min-w-[680px] text-left text-[12px]">
+            <table className="w-full min-w-[520px] text-left text-sm">
               <thead className="sticky top-0 z-10 border-b border-line bg-surface-subtle text-[11px] uppercase tracking-wide text-muted">
                 <tr>
                   <th className="px-5 py-3">{t('users.code')}</th>
                   <th className="px-5 py-3">{t('users.fullname')}</th>
                   <th className="px-5 py-3">{t('users.role')}</th>
                   <th className="px-5 py-3">{t('users.unit')}</th>
-                  <th className="px-5 py-3">{t('users.id')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -196,10 +168,7 @@ export const UsersPanel = ({ usersState, units }: UsersPanelProps) => {
                       {t(`roles.${user.role}`)}
                     </td>
                     <td className="px-5 py-3 text-muted">
-                      {unitById.get(user.unitId) ?? `#${user.unitId}`}
-                    </td>
-                    <td className="px-5 py-3 tabular-nums text-muted">
-                      {user.id}
+                      {unitById.get(user.unitId) ?? '—'}
                     </td>
                   </tr>
                 ))}

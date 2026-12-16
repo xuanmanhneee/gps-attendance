@@ -272,7 +272,7 @@ const AttendanceReviewsPage = () => {
                   >
                     {currentSessions.map((session) => (
                       <option key={session.id} value={session.id}>
-                        {session.title} (#{session.id})
+                        {session.title}
                       </option>
                     ))}
                   </select>

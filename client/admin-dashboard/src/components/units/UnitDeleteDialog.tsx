@@ -68,9 +68,7 @@ export function UnitDeleteDialog({ unit, onDelete, onClose }: Props) {
     >
       <div className="space-y-4 p-5 text-sm text-ink">
         <h2 className="font-bold">{t('units.delete')}</h2>
-        <p className="break-words">
-          {unit.path} · #{unit.id}
-        </p>
+        <p className="break-words">{unit.path}</p>
         <div aria-live="polite">
           {!preview && !error && t('units.checking')}
           {preview && (

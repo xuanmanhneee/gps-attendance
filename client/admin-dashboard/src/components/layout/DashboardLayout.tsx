@@ -9,7 +9,7 @@ import { PageActionBarProvider } from './page-action-bar';
 import { Topbar } from './Topbar';
 
 export const DashboardLayout = () => {
-  const { user, logout } = useAuth();
+  const { logout } = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() =>
@@ -35,14 +35,11 @@ export const DashboardLayout = () => {
 
   return (
     <div className="flex h-dvh overflow-hidden">
-      <DashboardSidebar
-        isCollapsed={isSidebarCollapsed}
-        user={user}
-        onLogout={handleLogout}
-      />
+      <DashboardSidebar isCollapsed={isSidebarCollapsed} />
 
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar
+          onLogout={handleLogout}
           isSidebarCollapsed={isSidebarCollapsed}
           onToggleSidebar={handleToggleSidebar}
         />

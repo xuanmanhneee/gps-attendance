@@ -154,10 +154,9 @@ export const UnitsPanel = ({ unitsState }: UnitsPanelProps) => {
 
   return (
     <div className="w-full">
-      <Panel>
+      <Panel variant="card">
         <PanelHeader
           title={t('units.treeTitle')}
-          subtitle={t('units.treeSubtitle')}
           action={
             <PrimaryButton
               label={t('units.create')}
@@ -175,7 +174,7 @@ export const UnitsPanel = ({ unitsState }: UnitsPanelProps) => {
             onChange={(event) => setSearch(event.target.value)}
             placeholder={t('units.searchPlaceholder')}
             aria-label={t('units.searchPlaceholder')}
-            className="min-w-40 flex-1 rounded-lg border border-line bg-surface-subtle px-3 py-2 text-[12px] text-ink outline-none transition focus:border-accent-strong"
+            className="min-w-0 flex-1 max-sm:basis-full rounded-lg border border-line bg-surface-subtle px-3 py-2 text-sm text-ink outline-none transition focus:border-accent-strong"
           />
           <button
             type="button"
@@ -206,7 +205,7 @@ export const UnitsPanel = ({ unitsState }: UnitsPanelProps) => {
             {t('units.dropRoot')}
           </div>
         )}
-        <div className="max-h-[560px] overflow-y-auto px-3 py-3">
+        <div className="overflow-x-auto p-1 sm:p-3">
           {isTreeLoading ? (
             <LoadingState />
           ) : treeError ? (
