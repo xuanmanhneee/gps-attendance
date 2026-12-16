@@ -3,6 +3,7 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 
 import {
   AttendanceRecord,
+  Correction,
   MarkPresentInput,
 } from '../../attendance-record.model';
 import {
@@ -12,6 +13,7 @@ import {
 } from '../../attendance-record.buffer';
 import { RedisService } from '../../../redis/redis.service'; // chỉnh path đúng theo project
 import {
+  closedKeyFor,
   criteriaKeyFor,
   rosterInitializedKeyFor,
 } from '../../../sessions/attendance-session-keys';
@@ -28,14 +30,19 @@ const deviceKeyFor = (sessionId: number, deviceId: string) =>
 // Kiểm tra record và giữ device trong cùng một thao tác Redis. Hai request
 // đồng thời không thể cùng ghi present hoặc dùng chung một device.
 const MARK_PRESENT_SCRIPT = `
-  if redis.call('EXISTS', KEYS[3]) == 1 then return 4 end
+  if ARGV[4] ~= '' then
+    local t = redis.call('TIME')
+    if t[1]*1000 + math.floor(t[2]/1000) >= tonumber(ARGV[4]) then return 4 end
+  end
+  if redis.call('EXISTS', KEYS[3]) == 1 or redis.call('EXISTS', KEYS[4]) == 1 then return 4 end
   local existing = redis.call('HGET', KEYS[1], ARGV[1])
   if not existing then return 0 end
   local rec = cjson.decode(existing)
   if rec.status == 'present' then return 1 end
   if rec.status ~= 'absent' or (rec.updateBy ~= nil and rec.updateBy ~= cjson.null) then return 5 end
-  if redis.call('EXISTS', KEYS[2]) == 1 then return 2 end
-  redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+  if redis.call('EXISTS', KEYS[2]) == 1 or redis.call('HEXISTS',KEYS[1],KEYS[2]) == 1 then return 2 end
+  -- Giữ dấu máy cùng vòng đời buffer kể cả khi gia hạn phiên.
+  redis.call('HSET', KEYS[1], ARGV[1], ARGV[2], KEYS[2], '@device')
   redis.call('SET', KEYS[2], ARGV[1], 'EX', ARGV[3])
   return 3
 `;
@@ -47,6 +54,18 @@ const RESOLVE_REVIEW_RECORD_SCRIPT = `
   local rec = cjson.decode(existing)
   if rec.updateBy ~= nil and rec.updateBy ~= cjson.null then return {1} end
   if rec.status ~= 'absent' then return {1} end
+  if ARGV[6] ~= '' then
+    local candidate = redis.call('HGET', KEYS[3], ARGV[1])
+    if not candidate then return {1} end
+    local data = cjson.decode(candidate)
+    local device = data.device
+    if (device and device.reviewId or data.createdAt) ~= ARGV[6] then return {1} end
+    if device and ARGV[2] == 'approve' then
+      local ttl = math.max(3600, redis.call('TTL', KEYS[3]))
+      if redis.call('HEXISTS',KEYS[1],KEYS[4]) == 1 or not redis.call('SET', KEYS[4], ARGV[1], 'NX', 'EX', ttl) then return {2} end
+      redis.call('HSET',KEYS[1],KEYS[4],'@device')
+    end
+  end
   local previousStatus = rec.status
   if ARGV[2] == 'approve' then rec.status = 'present' else rec.status = 'absent' end
   if ARGV[2] == 'approve' then
@@ -54,7 +73,12 @@ const RESOLVE_REVIEW_RECORD_SCRIPT = `
   end
   rec.updateBy = tonumber(ARGV[3])
   rec.updatedAt = ARGV[5]
+  if ARGV[7] ~= '' then
+    rec.review = ARGV[7]
+    rec.reviewed = {actorId=rec.updateBy, at=rec.updatedAt, status=rec.status}
+  end
   redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(rec))
+  if ARGV[6] ~= '' then redis.call('HDEL',KEYS[3],ARGV[1]) end
   return {3, previousStatus, cjson.encode(rec)}
 `;
 
@@ -92,7 +116,7 @@ const BEGIN_SESSION_FLUSH_SCRIPT = `
 
 const COMPLETE_SESSION_FLUSH_SCRIPT = `
   redis.call('SREM', KEYS[3], ARGV[1])
-  return redis.call('DEL', KEYS[1], KEYS[2])
+  return redis.call('DEL', KEYS[1], KEYS[2], KEYS[4], KEYS[5])
 `;
 
 @Injectable()
@@ -153,7 +177,9 @@ export class RedisAttendanceRecordBuffer
 
   async findBySession(sessionId: number): Promise<AttendanceRecord[]> {
     const all = await this.redisService.hgetall(keyFor(sessionId));
-    return Object.values(all).map((raw) => this.deserialize(raw));
+    return Object.values(all)
+      .filter((raw) => raw !== '@device')
+      .map((raw) => this.deserialize(raw));
   }
 
   async upsertRecord(
@@ -216,8 +242,14 @@ export class RedisAttendanceRecordBuffer
         keyFor(input.sessionId),
         deviceKeyFor(input.sessionId, deviceId),
         flushingKeyFor(input.sessionId),
+        closedKeyFor(input.sessionId),
       ],
-      [String(input.userId), JSON.stringify(record), String(deviceTtlSeconds)],
+      [
+        String(input.userId),
+        JSON.stringify(record),
+        String(deviceTtlSeconds),
+        input.closeAt?.getTime().toString() ?? '',
+      ],
     );
 
     switch (result) {
@@ -244,16 +276,27 @@ export class RedisAttendanceRecordBuffer
     decision: 'approve' | 'reject',
     resolverId: number,
     candidateCreatedAt: Date,
+    device?: { fingerprint: string; reviewId: string },
+    review?: AttendanceRecord['review'],
   ): Promise<ResolveAttendanceReviewRecordResult> {
     const result = await this.redisService.eval(
       RESOLVE_REVIEW_RECORD_SCRIPT,
-      [keyFor(sessionId), flushingKeyFor(sessionId)],
+      [
+        keyFor(sessionId),
+        flushingKeyFor(sessionId),
+        ...(device || review?.reviewId
+          ? [`attendance:review:${sessionId}`]
+          : []),
+        ...(device ? [deviceKeyFor(sessionId, device.fingerprint)] : []),
+      ],
       [
         String(userId),
         decision,
         String(resolverId),
         candidateCreatedAt.toISOString(),
         new Date().toISOString(),
+        device?.reviewId ?? review?.reviewId ?? '',
+        review ? JSON.stringify(review) : '',
       ],
     );
     if (!Array.isArray(result)) {
@@ -270,6 +313,8 @@ export class RedisAttendanceRecordBuffer
     switch (code) {
       case 0:
         return { status: 'record-missing' };
+      case 2:
+        return { status: 'device-used' };
       case 1:
         return { status: 'locked' };
       case 4:
@@ -279,6 +324,38 @@ export class RedisAttendanceRecordBuffer
           `Unexpected review resolution result: ${String(result)}`,
         );
     }
+  }
+
+  async correct(change: Correction) {
+    const result = await this.redisService.eval(
+      `
+      if redis.call('EXISTS',KEYS[2])==1 then return 2 end
+      local raw=redis.call('HGET',KEYS[1],ARGV[1])
+      if not raw then return 0 end
+      local rec=cjson.decode(raw)
+      if rec.status=='absent' and (rec.updateBy==nil or rec.updateBy==cjson.null) and redis.call('HEXISTS',KEYS[3],ARGV[1])==1 then return 2 end
+      local change=cjson.decode(ARGV[2])
+      change.previous=rec.status
+      rec.changes=rec.changes or {}
+      table.insert(rec.changes,change)
+      rec.status=change.status
+      rec.updateBy=change.actorId
+      rec.updatedAt=change.at
+      redis.call('HSET',KEYS[1],ARGV[1],cjson.encode(rec))
+      return 1
+    `,
+      [
+        keyFor(change.sessionId),
+        flushingKeyFor(change.sessionId),
+        `attendance:review:${change.sessionId}`,
+      ],
+      [String(change.userId), JSON.stringify(change)],
+    );
+    return result === 1
+      ? ('saved' as const)
+      : result === 0
+        ? ('missing' as const)
+        : ('locked' as const);
   }
 
   async beginSessionFlush(sessionId: number): Promise<AttendanceRecord[]> {
@@ -301,13 +378,21 @@ export class RedisAttendanceRecordBuffer
       );
     }
 
-    return result.map((raw) => this.deserialize(String(raw)));
+    return result
+      .filter((raw) => raw !== '@device')
+      .map((raw) => this.deserialize(String(raw), true));
   }
 
   async completeSessionFlush(sessionId: number): Promise<void> {
     await this.redisService.eval(
       COMPLETE_SESSION_FLUSH_SCRIPT,
-      [keyFor(sessionId), flushingKeyFor(sessionId), OPEN_BUFFERS_KEY],
+      [
+        keyFor(sessionId),
+        flushingKeyFor(sessionId),
+        OPEN_BUFFERS_KEY,
+        rosterInitializedKeyFor(sessionId),
+        criteriaKeyFor(sessionId),
+      ],
       [String(sessionId)],
     );
   }
@@ -316,16 +401,23 @@ export class RedisAttendanceRecordBuffer
     await this.completeSessionFlush(sessionId);
   }
 
-  private deserialize(raw: string): AttendanceRecord {
+  private deserialize(raw: string, forFlush = false): AttendanceRecord {
     const parsed = JSON.parse(raw) as Omit<
       AttendanceRecord,
-      'checkedInAt' | 'updatedAt'
+      'checkedInAt' | 'updatedAt' | 'review'
     > & {
+      review?: string;
       checkedInAt: string | null;
       updatedAt: string;
     };
     return {
       ...parsed,
+      changes: forFlush ? parsed.changes : undefined,
+      reviewed: forFlush ? parsed.reviewed : undefined,
+      review:
+        forFlush && parsed.review
+          ? (JSON.parse(parsed.review) as AttendanceRecord['review'])
+          : undefined,
       // JSON.stringify biến Date thành string ISO — parse lại để giữ
       // đúng kiểu Date như AttendanceRecord yêu cầu.
       checkedInAt: parsed.checkedInAt ? new Date(parsed.checkedInAt) : null,

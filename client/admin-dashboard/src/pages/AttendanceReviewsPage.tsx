@@ -100,15 +100,16 @@ const AttendanceReviewsPage = () => {
         )
       : 'closed';
 
-  const handleConfirmReview = async (reason: string) => {
+  const handleConfirmReview = async (reason: string, confirmedInPerson: boolean) => {
     if (!reviewIntent) return;
 
     setDecisionErrorKey(null);
 
     try {
       await resolveCandidate(
-        reviewIntent.candidate.userId,
+        reviewIntent.candidate,
         reviewIntent.decision,
+        confirmedInPerson,
         reason || undefined,
       );
 
@@ -296,7 +297,7 @@ const AttendanceReviewsPage = () => {
             setReviewIntent(null);
             setDecisionErrorKey(null);
           }}
-          onConfirm={(reason) => void handleConfirmReview(reason)}
+          onConfirm={handleConfirmReview}
         />
       )}
     </PageContainer>

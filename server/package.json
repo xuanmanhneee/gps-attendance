@@ -15,10 +15,10 @@
     "start": "node dist/main",
     "clean": "rimraf dist tsconfig.build.tsbuildinfo tsconfig.tsbuildinfo",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
-    "test": "jest",
+    "test": "node --experimental-vm-modules ../node_modules/jest/bin/jest.js",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
-    "test:e2e": "jest --config ./test/jest-e2e.json"
+    "test:e2e": "node --experimental-vm-modules ../node_modules/jest/bin/jest.js --config ./test/jest-e2e.json"
   },
   "dependencies": {
     "@gps-attendance/shared": "workspace:*",
@@ -35,7 +35,7 @@
     "bcrypt": "^6.0.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
-    "google-auth-library": "^11.3.3",
+    "googleapis": "^189.0.0",
     "ioredis": "^6.0.0",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
@@ -85,6 +85,7 @@
     "rootDir": ".",
     "testRegex": "test/.*\\.spec\\.ts$",
     "moduleNameMapper": {
+      "^\\./(enums|internal/class|internal/prismaNamespace)\\.js$": "<rootDir>/src/prisma/generated/$1",
       "^#account/(.*)$": "<rootDir>/src/account/$1",
       "^#check-in/(.*)$": "<rootDir>/src/check-in/$1",
       "^#records/(.*)$": "<rootDir>/src/records/$1",
@@ -102,7 +103,7 @@
       "^#job-scheduler/(.*)$": "<rootDir>/src/job-scheduler/$1"
     },
     "transform": {
-      "^.+\\.(t|j)s$": [
+      "^.+\\.ts$": [
         "ts-jest",
         { "tsconfig": "<rootDir>/tsconfig.test.json" }
       ]

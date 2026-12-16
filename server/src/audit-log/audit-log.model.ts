@@ -1,4 +1,13 @@
+import type { RiskKind } from '@gps-attendance/shared';
 export interface AuditEntry {
+  reviewKey?: string;
+  createdAt?: Date;
+  flags?: {
+    userId: number;
+    sessionId: number;
+    device?: string;
+    kind: RiskKind;
+  }[];
   entityType: string;
   entityId: string;
   action: string;

@@ -6,9 +6,8 @@ import {
 } from '@nestjs/common';
 
 import { ITagRepository } from './tag.repository';
+import { TAG_REPOSITORY } from './tag.repository.token';
 import { Tag } from './tag.model';
-
-export const TAG_REPOSITORY = Symbol('TAG_REPOSITORY');
 
 @Injectable()
 export class TagService {

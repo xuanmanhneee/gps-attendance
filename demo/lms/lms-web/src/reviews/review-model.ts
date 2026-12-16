@@ -1,6 +1,13 @@
 // Logic thuần cho màn duyệt review. Type khai báo cục bộ theo contract của server Attendance.
 
 export type ValidationReason =
+  | 'UNCERTAIN_BOUNDARY'
+  | 'RISK_REVIEW'
+  | 'DEVICE_UNVERIFIED'
+  | 'LOW_ACCURACY'
+  | 'DEVICE_SHARED'
+  | 'INTEGRITY_UNAVAILABLE'
+  | 'INTEGRITY_FAILED'
   | 'LOW_CONFIDENCE_SCORE'
   | 'MOCK_LOCATION'
   | 'OUT_OF_RANGE'
@@ -11,6 +18,7 @@ export type ReviewRole = 'admin' | 'organizer' | 'participant';
 export type ReviewCandidate = {
   sessionId: number;
   userId: number;
+  reviewId: string;
   student: { code: string; fullname: string; role: ReviewRole };
   reasons: ValidationReason[];
 };
@@ -36,6 +44,13 @@ export const MAX_REASON_LENGTH = 500;
 export const REVIEW_RESOLUTION_GRACE_MS = 10 * 60 * 1000;
 
 export const REASON_LABELS: Record<ValidationReason, string> = {
+  UNCERTAIN_BOUNDARY: 'GPS ở vùng biên',
+  RISK_REVIEW: 'Cần xét duyệt',
+  DEVICE_UNVERIFIED: 'Thiết bị chưa được duyệt',
+  LOW_ACCURACY: 'Độ chính xác GPS thấp',
+  DEVICE_SHARED: 'Dùng chung thiết bị',
+  INTEGRITY_UNAVAILABLE: 'Không xác minh được thiết bị',
+  INTEGRITY_FAILED: 'Xác minh thiết bị thất bại',
   LOW_CONFIDENCE_SCORE: 'Độ tin cậy thấp',
   MOCK_LOCATION: 'Nghi ngờ vị trí giả lập',
   OUT_OF_RANGE: 'Ngoài phạm vi cho phép',
@@ -61,6 +76,7 @@ export const isReviewCandidate = (v: unknown): v is ReviewCandidate =>
   isRecord(v) &&
   isPositiveId(v.sessionId) &&
   isPositiveId(v.userId) &&
+  typeof v.reviewId === 'string' && v.reviewId.length > 0 &&
   isStudent(v.student) &&
   isReasonList(v.reasons) &&
   v.reasons.length > 0;

@@ -91,8 +91,9 @@ export const useAttendanceReviews = (
 
   const resolveCandidate = useCallback(
     async (
-      userId: number,
+      {userId, reviewId}: AttendanceReviewCandidateResponse,
       decision: AttendanceReviewDecision,
+      confirmedInPerson: boolean,
       reason?: string,
     ) => {
       if (!enabled || sessionId === null || mutationInFlightRef.current) {
@@ -104,7 +105,7 @@ export const useAttendanceReviews = (
 
       try {
         await attendanceReviewsApi.resolve(sessionId, userId, {
-          decision,
+          decision, reviewId, confirmedInPerson,
           ...(reason ? { reason } : {}),
         });
 
@@ -113,7 +114,7 @@ export const useAttendanceReviews = (
             ? {
                 sessionId,
                 items: current.items.filter(
-                  (candidate) => candidate.userId !== userId,
+                  (candidate) => candidate.reviewId !== reviewId,
                 ),
               }
             : current,

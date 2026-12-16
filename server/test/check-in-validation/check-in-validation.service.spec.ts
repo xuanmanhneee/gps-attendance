@@ -35,6 +35,7 @@ const baseInput = () => ({
   device: { deviceId: 'device-1', platform: 'android' as const, model: 'x' },
   signals: {
     integrity: 'skipped',
+    trustStatus: 'TRUSTED',
     deviceShared: false,
   } as AttendanceValidationSignals,
 });
@@ -58,6 +59,91 @@ describe('CheckInValidationService (luật, không chấm điểm)', () => {
     });
   };
 
+  it.each([
+    [0, 0, 'REVIEW', false],
+    [20, 50, 'VALID', false],
+    [20, 51, 'REVIEW', true],
+    [25, 75, 'REVIEW', true],
+    [26, 75, 'REJECTED', false],
+    [10, 76, 'REVIEW', false],
+    [95, 10, 'REVIEW', false],
+  ] as const)(
+    'chỉ đo GPS ở khoảng cách %i và sai số %i',
+    (distance, accuracy, status, candidate) => {
+      const geo = new GeoService();
+      jest.spyOn(geo, 'getDistanceInMeters').mockReturnValue(distance);
+      const validator = new CheckInValidationService(
+        new MockLocationCheck(),
+        new LocationCheck(geo),
+        new LocationTimestampCheck(),
+        new AccuracyCheck(),
+      );
+      const input = baseInput();
+      input.location.accuracy = accuracy;
+      input.signals.cleanDevice = true;
+      const result = validator.validate(input);
+      expect(result.status).toBe(status);
+      expect('gpsCandidate' in result).toBe(candidate);
+      expect(validator.validate({ ...input, qrVerified: true }).status).toBe(
+        candidate || distance === 95 ? 'VALID' : status,
+      );
+      input.signals.cleanDevice = false;
+      if (candidate) {
+        expect(validator.validate(input)).toEqual({
+          status: 'REVIEW',
+          reasons: ['LOW_ACCURACY'],
+        });
+        expect(validator.validate({ ...input, qrVerified: true })).toEqual({
+          status: 'VALID',
+        });
+      }
+      input.signals.integrity = 'unavailable';
+      expect(validator.validate(input)).not.toHaveProperty('gpsCandidate');
+      expect(
+        validator.validate({ ...input, qrVerified: true }).status,
+      ).not.toBe('VALID');
+    },
+  );
+
+  it('chấp nhận máy mới và giữ các lý do khác', () => {
+    expect(
+      run({ signals: { trustStatus: 'UNVERIFIED', deviceShared: true } }),
+    ).toEqual({
+      status: 'VALID',
+    });
+    expect(
+      run({ signals: { trustStatus: 'UNVERIFIED', integrity: 'invalid' } }),
+    ).toEqual({
+      status: 'REJECTED',
+      reasons: ['INTEGRITY_FAILED'],
+    });
+  });
+
+  it.each([
+    [95, false, 'VALID'],
+    [105, false, 'REVIEW'],
+    [105, true, 'VALID'],
+    [106, true, 'REJECTED'],
+  ] as const)('d=%i, QR=%s → %s', (distance, qrVerified, status) => {
+    const geo = new GeoService();
+    jest.spyOn(geo, 'getDistanceInMeters').mockReturnValue(distance);
+    const validation = new CheckInValidationService(
+      new MockLocationCheck(),
+      new LocationCheck(geo),
+      new LocationTimestampCheck(),
+      new AccuracyCheck(),
+    );
+    expect(validation.validate({ ...baseInput(), qrVerified }).status).toBe(
+      status,
+    );
+    const result = validation.validate({
+      ...baseInput(),
+      qrVerified,
+      signals: { ...baseInput().signals, trustStatus: 'UNVERIFIED' },
+    });
+    expect(result.status).toBe(status);
+  });
+
   it('VALID khi không có tín hiệu nào', () => {
     expect(run({})).toEqual({ status: 'VALID' });
   });
@@ -72,7 +158,10 @@ describe('CheckInValidationService (luật, không chấm điểm)', () => {
   it('REJECTED vì dữ liệu vị trí cũ, và không tính khoảng cách', () => {
     expect(
       run({
-        location: { timestamp: checkedInAt.getTime() - 10 * 60_000, latitude: 50 },
+        location: {
+          timestamp: checkedInAt.getTime() - 10 * 60_000,
+          latitude: 50,
+        },
       }),
     ).toEqual({
       status: 'REJECTED',
@@ -106,6 +195,7 @@ describe('CheckInValidationService (luật, không chấm điểm)', () => {
   ])('REVIEW vì %s', (_name, location) => {
     expect(run({ location })).toEqual({
       status: 'REVIEW',
+
       reasons: ['LOW_ACCURACY'],
     });
   });
@@ -122,10 +212,9 @@ describe('CheckInValidationService (luật, không chấm điểm)', () => {
     });
   });
 
-  it('REVIEW khi thiết bị từng dùng cho tài khoản khác', () => {
+  it('VALID khi thiết bị từng dùng cho tài khoản khác', () => {
     expect(run({ signals: { deviceShared: true } })).toEqual({
-      status: 'REVIEW',
-      reasons: ['DEVICE_SHARED'],
+      status: 'VALID',
     });
   });
 
@@ -144,7 +233,7 @@ describe('CheckInValidationService (luật, không chấm điểm)', () => {
       }),
     ).toEqual({
       status: 'REVIEW',
-      reasons: ['LOW_ACCURACY', 'DEVICE_SHARED', 'INTEGRITY_UNAVAILABLE'],
+      reasons: ['LOW_ACCURACY', 'INTEGRITY_UNAVAILABLE'],
     });
   });
 

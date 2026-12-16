@@ -15,12 +15,14 @@ import {
 const candidate = {
   sessionId: 5,
   userId: 9,
+  reviewId: 'review-1',
   student: { code: 'SV1', fullname: 'An', role: 'participant' },
   reasons: ['MOCK_LOCATION'],
 };
 
 test('isReviewCandidate kiểm shape, reasons không rỗng', () => {
   assert.equal(isReviewCandidate(candidate), true);
+  assert.equal(isReviewCandidate({ ...candidate, reviewId: '' }), false);
   assert.equal(isReviewCandidate({ ...candidate, reasons: [] }), false);
   assert.equal(isReviewCandidate({ ...candidate, reasons: ['X'] }), false);
   assert.equal(isReviewCandidate({ ...candidate, userId: 0 }), false);

@@ -65,7 +65,7 @@ export class IntegrationMobileController {
     @Body() dto: CheckInRequestDto,
   ): Promise<CheckInResponse> {
     const user = await this.getParticipant(code);
-    return this.checkIns.checkIn(dto, user.id);
+    return this.checkIns.checkIn(dto, user.id, 'integration');
   }
 
   private async getParticipant(code: string | undefined) {

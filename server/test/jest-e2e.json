@@ -4,6 +4,7 @@
   "testEnvironment": "node",
   "testRegex": ".e2e-spec.ts$",
   "moduleNameMapper": {
+    "^\\./(enums|internal/class|internal/prismaNamespace)\\.js$": "<rootDir>/../src/prisma/generated/$1",
     "^#account/(.*)$": "<rootDir>/../src/account/$1",
     "^#check-in/(.*)$": "<rootDir>/../src/check-in/$1",
     "^#records/(.*)$": "<rootDir>/../src/records/$1",
@@ -21,6 +22,6 @@
     "^#job-scheduler/(.*)$": "<rootDir>/../src/job-scheduler/$1"
   },
   "transform": {
-    "^.+\\.(t|j)s$": "ts-jest"
+    "^.+\\.ts$": ["ts-jest", { "tsconfig": "<rootDir>/../tsconfig.test.json" }]
   }
 }

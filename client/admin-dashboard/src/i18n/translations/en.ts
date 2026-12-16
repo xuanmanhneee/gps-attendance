@@ -190,6 +190,10 @@ export const en: Record<TranslationKey, string> = {
   'attendanceReview.reason.mockLocation': 'Suspected mock location',
   'attendanceReview.reason.outOfRange': 'Outside the allowed radius',
   'attendanceReview.reason.invalidTimestamp': 'Invalid location timestamp',
+  'attendanceReview.reason.UNCERTAIN_BOUNDARY': 'GPS near boundary',
+  'attendanceReview.reason.RISK_REVIEW': 'Review required',
+  'attendanceReview.reason.DEVICE_UNVERIFIED': 'Device awaiting approval',
+  'attendanceReview.dialog.met': 'I confirmed their attendance in person.',
   'attendanceReview.reason.lowAccuracy': 'Low or implausible GPS accuracy',
   'attendanceReview.reason.deviceShared':
     'Device previously used by another account',

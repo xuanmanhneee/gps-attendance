@@ -10,6 +10,22 @@ export class InMemoryAttendanceReviewRepository implements IAttendanceReviewRepo
     Map<number, AttendanceReviewCandidate>
   >();
 
+  private followUps = new Map<string, { fingerprint: string; closeAt: Date }>();
+  noteFollowUp(
+    sessionId: number,
+    userId: number,
+    fingerprint: string,
+    closeAt: Date,
+  ) {
+    const key = sessionId + ':' + userId;
+    const previous = this.followUps.get(key);
+    this.followUps.set(key, { fingerprint, closeAt });
+    return Promise.resolve(
+      previous?.fingerprint === fingerprint &&
+        previous.closeAt.getTime() > Date.now(),
+    );
+  }
+
   async upsert(
     candidate: AttendanceReviewCandidate,
     _expiresAt: Date,

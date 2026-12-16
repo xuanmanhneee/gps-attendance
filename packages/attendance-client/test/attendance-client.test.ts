@@ -20,6 +20,7 @@ test('owns session and check-in requests', async () => {
       return [] as T;
     },
     post: async <T>(path: string, body?: unknown) => {
+      if (path.endsWith('/challenge')) return { userId: 42, nonce: 'n-123' } as T;
       postPath = path;
       submitted = body as CheckInRequest;
       return { status: 'VALID' } as T;
@@ -38,7 +39,8 @@ test('owns session and check-in requests', async () => {
       platform: 'android',
       model: 'test',
     }),
-    getIntegrity: async ({ sessionId }) => ({
+    getIntegrity: async ({ sessionId, nonce }) => ({
+      nonce, publicKey: "key", signature: "signature",
       integrityToken: `token-${sessionId}`,
     }),
   });
@@ -63,7 +65,7 @@ test('xin challenge trước khi dựng bằng chứng và gửi nonce kèm chec
         posts.push({ path, body });
         return (
           path === '/v0/attendance/challenge'
-            ? { nonce: 'n-123', expiresInSec: 120 }
+            ? { userId: 42, nonce: 'n-123', expiresInSec: 120 }
             : { status: 'VALID' }
         ) as T;
       },
@@ -77,14 +79,16 @@ test('xin challenge trước khi dựng bằng chứng và gửi nonce kèm chec
         isMockLocation: false,
       }),
       getDevice: async () => ({ deviceId: 'd', platform: 'android', model: 'm' }),
-      getIntegrity: async ({ nonce }) => {
+      getIntegrity: async ({ nonce, userId }) => {
+        assert.equal(userId,42);
         seenNonces.push(nonce);
-        return { integrityToken: `mock:valid:${nonce}` };
+        return { nonce, publicKey: 'key', signature: 'sig', integrityToken: `mock:valid:${nonce}` };
       },
     },
   );
 
-  await client.checkIn(7);
+  await client.checkIn(7, true);
+  assert.equal((posts[1].body as CheckInRequest).requestReview, true);
 
   assert.deepEqual(posts.map((p) => p.path), [
     '/v0/attendance/challenge',
@@ -94,11 +98,11 @@ test('xin challenge trước khi dựng bằng chứng và gửi nonce kèm chec
   assert.deepEqual(seenNonces, ['n-123']);
   assert.deepEqual((posts[1].body as CheckInRequest).integrity, {
     integrityToken: 'mock:valid:n-123',
-    nonce: 'n-123',
+    nonce: 'n-123', publicKey: 'key', signature: 'sig',
   });
 });
 
-test('nonce rỗng (server tắt xác minh) thì không gửi nonce', async () => {
+test('nonce rỗng thì không ký hoặc gửi điểm danh', async () => {
   let submitted: CheckInRequest | undefined;
   const client = createAttendanceClient(
     {
@@ -120,15 +124,12 @@ test('nonce rỗng (server tắt xác minh) thì không gửi nonce', async () =
         isMockLocation: false,
       }),
       getDevice: async () => ({ deviceId: 'd', platform: 'android', model: 'm' }),
-      getIntegrity: async ({ nonce }) => {
-        assert.equal(nonce, null);
-        return { integrityToken: null };
-      },
+      getIntegrity: async () => assert.fail('Không được ký khi thiếu nonce'),
     },
   );
 
-  await client.checkIn(7);
-  assert.deepEqual(submitted?.integrity, { integrityToken: null });
+  await assert.rejects(client.checkIn(7), /Invalid check-in challenge/);
+  assert.equal(submitted, undefined);
 });
 
 test('derives participant status before deciding check-in eligibility', () => {

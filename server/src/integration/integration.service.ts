@@ -1,3 +1,4 @@
+import { UNIT_ACTION_CONFIRMATION } from '@gps-attendance/shared';
 import {
   ConflictException,
   Inject,
@@ -73,6 +74,7 @@ export class IntegrationService {
           existing.parentId !== (parent?.id ?? null)
         ) {
           await this.units.update(existing.id, {
+            confirmation: UNIT_ACTION_CONFIRMATION,
             name: item.name.trim(),
             parentId: parent?.id ?? null,
           });

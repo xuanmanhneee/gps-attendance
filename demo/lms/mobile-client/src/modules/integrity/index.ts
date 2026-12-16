@@ -1,8 +1,12 @@
+import { requireOptionalNativeModule } from 'expo';
 import type {
-  CheckInIntegrityInput,
+  AttendanceIntegrityInput,
   DeviceIntegrity,
+} from '@gps-attendance/attendance-client';
+import {
+  deviceProofMessage,
+  serializeCheckInIntegrityInput,
 } from '@gps-attendance/shared';
-import { serializeCheckInIntegrityInput } from '@gps-attendance/shared';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Crypto from 'expo-crypto';
 import { Platform } from 'react-native';
@@ -29,29 +33,34 @@ function getProvider(): Promise<IntegrityProvider> {
   ));
 }
 
-/**
- * Tạo bằng chứng integrity gắn với dữ liệu điểm danh và nonce server cấp.
- * Không có nonce nghĩa là server đang tắt xác minh (INTEGRITY_MODE=off), nên
- * không gọi Play Integrity.
- *
- * `EXPO_PUBLIC_MOCK_INTEGRITY=true` trả token giả `mock:valid:<nonce>` để chạy
- * thử luồng challenge với server `INTEGRITY_MODE=mock`. Chỉ dùng dev; server
- * production từ chối chế độ mock.
- */
+const key = requireOptionalNativeModule<{
+  publicKey(): Promise<string>;
+  sign(message: string): Promise<string>;
+}>('AttendanceKey');
+
+export class DeviceKeyUnavailable extends Error {}
+
 export async function getIntegrity(
-  input: CheckInIntegrityInput,
+  input: AttendanceIntegrityInput,
 ): Promise<DeviceIntegrity> {
-  if (!input.nonce) return { integrityToken: null };
-  if (process.env.EXPO_PUBLIC_MOCK_INTEGRITY === 'true') {
-    return { integrityToken: `mock:valid:${input.nonce}` };
-  }
-
-  const requestHash = await Crypto.digestStringAsync(
-    Crypto.CryptoDigestAlgorithm.SHA256,
-    serializeCheckInIntegrityInput(input),
+  if (!key) throw new DeviceKeyUnavailable();
+  const { userId, nonce, device } = input;
+  const publicKey = await key.publicKey();
+  const signature = await key.sign(
+    deviceProofMessage(userId, nonce, device, publicKey, input),
   );
-
-  return { integrityToken: await (await getProvider()).getToken(requestHash) };
+  const integrityToken =
+    process.env.EXPO_PUBLIC_MOCK_INTEGRITY === 'true'
+      ? `mock:valid:${nonce}`
+      : await (
+          await getProvider()
+        ).getToken(
+          await Crypto.digestStringAsync(
+            Crypto.CryptoDigestAlgorithm.SHA256,
+            serializeCheckInIntegrityInput(input),
+          ),
+        );
+  return { publicKey, signature, nonce, integrityToken };
 }
 
 export type { IntegrityProvider } from './integrity-provider';

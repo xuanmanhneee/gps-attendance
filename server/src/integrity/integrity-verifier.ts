@@ -1,3 +1,5 @@
+import type { Device } from '@gps-attendance/shared';
+
 /**
  * Kết quả xác minh bằng chứng toàn vẹn thiết bị/ứng dụng.
  *
@@ -10,6 +12,7 @@
 export type IntegrityVerdict = 'valid' | 'invalid' | 'unavailable' | 'skipped';
 
 export interface IntegrityVerifyInput {
+  platform: Device['platform'];
   token: string | null;
   /** Challenge server đã cấp cho lần điểm danh này. */
   nonce: string;
@@ -18,13 +21,13 @@ export interface IntegrityVerifyInput {
    * Verifier thật đối chiếu với requestHash trong bằng chứng để token không
    * gắn được sang vị trí hay thiết bị khác.
    */
-  requestHash: string;
+  requestHash?: string;
   userId: number;
   sessionId: number;
 }
 
 export interface IntegrityVerifier {
-  /** Có cần challenge (nonce) trước khi điểm danh không. */
+  /** Verifier có dùng nonce hay không. Chữ ký thiết bị luôn cần nonce. */
   readonly requiresChallenge: boolean;
   verify(input: IntegrityVerifyInput): Promise<IntegrityVerdict>;
 }

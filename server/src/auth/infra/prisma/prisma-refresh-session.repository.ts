@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { AuditAction, AuditEntityType } from '@gps-attendance/shared';
 import { PrismaService } from '#prisma/prisma.service';
 import type { ITransactionContext } from '#common/unit-of-work/unit-of-work.interface';
 import { PrismaTransactionContext } from '#common/unit-of-work/prisma-transaction-context';
@@ -26,9 +27,24 @@ export class PrismaRefreshSessionRepository implements IRefreshSessionRepository
   }
 
   async revoke(tokenHash: string): Promise<void> {
-    await this.prisma.refreshSession.updateMany({
-      where: { tokenHash, revokedAt: null },
-      data: { revokedAt: new Date() },
+    await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.refreshSession.updateMany({
+        where: { tokenHash, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      if (!count) return;
+      const { account } = await tx.refreshSession.findUniqueOrThrow({
+        where: { tokenHash },
+        select: { account: { select: { userId: true } } },
+      });
+      await tx.auditLog.create({
+        data: {
+          entityType: AuditEntityType.AUTH,
+          entityId: String(account.userId),
+          actorId: account.userId,
+          action: AuditAction.LOGOUT,
+        },
+      });
     });
   }
 

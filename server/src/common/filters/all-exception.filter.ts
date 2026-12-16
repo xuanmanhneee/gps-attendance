@@ -7,6 +7,7 @@ import {
   Inject,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { track } from '../../audit-log/request-activity';
 import {
   CommonErrorCode,
   ApiErrorCode,
@@ -35,7 +36,19 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const ctx = host.switchToHttp();
     const res = ctx.getResponse<Response>();
     const req = ctx.getRequest<Request>();
-    const requestInfo = `${req.method} ${req.originalUrl}`;
+    const requestInfo = `${req.method} ${req.route?.path ?? 'unmatched'}`;
+    if (
+      exception instanceof Error &&
+      (!(exception instanceof HttpException) || exception.getStatus() >= 500)
+    ) {
+      track({
+        code: CommonErrorCode.INTERNAL_ERROR,
+        stack: exception.stack
+          ?.split('\n')
+          .filter((line) => /^\s+at /.test(line))
+          .slice(0, 12),
+      });
+    }
 
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
@@ -48,6 +61,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       // chuỗi mặc định "Bad Request Exception" (vì raw message là mảng), nên
       // phải lấy chi tiết từ payload.message thì log mới có ích.
       const detail = this.describeMessage(payload.message, exception.message);
+      track({ code: payload.code ?? this.defaultCodeFor(status) });
 
       if (status >= 500) {
         this.logger.error(

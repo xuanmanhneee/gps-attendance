@@ -12,13 +12,19 @@ import { MockLocationCheck } from './checks/mock-location.check';
 
 type Reasons = [AttendanceValidationReason, ...AttendanceValidationReason[]];
 
+const QR_MAX_ACCURACY_METERS = 75;
+
+export function canResolveLowAccuracyWithQr(accuracy: number): boolean {
+  return accuracy > 0 && accuracy <= QR_MAX_ACCURACY_METERS;
+}
+
 /**
  * Quyết định kết quả điểm danh bằng luật rõ ràng thay cho điểm số:
  *
  * - REJECTED: bằng chứng sai rõ ràng (vị trí giả, dữ liệu vị trí cũ, ngoài bán
  *   kính, integrity sai). Trả đủ mọi lý do để người dùng biết cần sửa gì.
  * - REVIEW: không chứng minh được nhưng cũng chưa chắc gian lận (GPS kém,
- *   thiết bị dùng chung, thiết bị không có integrity). Organizer quyết định.
+ *   thiết bị không có integrity). Organizer quyết định.
  * - VALID: không có tín hiệu nào ở trên.
  *
  * Bản cũ cộng điểm có trọng số; vì mọi hệ số đều nhị phân nên nhánh REVIEW
@@ -33,9 +39,16 @@ export class CheckInValidationService {
     private readonly accuracyCheck: AccuracyCheck,
   ) {}
 
+  readonly qrMaxAccuracyMeters = QR_MAX_ACCURACY_METERS;
+
+  get maxAccuracyMeters() {
+    return this.accuracyCheck.maxAccuracyMeters;
+  }
+
   validate(input: AttendanceValidationInput): AttendanceValidationResult {
     const rejected: AttendanceValidationReason[] = [];
     const review: AttendanceValidationReason[] = [];
+    let inside = false;
 
     if (this.mockLocationCheck.evaluate(input.location).coefficient === 0) {
       rejected.push('MOCK_LOCATION');
@@ -55,7 +68,15 @@ export class CheckInValidationService {
         input.location,
         input.session,
       );
-      if (location.coefficient === 0) rejected.push('OUT_OF_RANGE');
+      inside = location.coefficient === 1;
+      if (location.coefficient === 0) {
+        if (
+          this.accuracyCheck.evaluate(input.location).isSuspicious ||
+          location.distance - input.location.accuracy > input.session.radius
+        )
+          rejected.push('OUT_OF_RANGE');
+        else if (!input.qrVerified) review.push('UNCERTAIN_BOUNDARY');
+      }
     }
 
     if (input.signals.integrity === 'invalid') {
@@ -69,13 +90,26 @@ export class CheckInValidationService {
     if (this.accuracyCheck.evaluate(input.location).isSuspicious) {
       review.push('LOW_ACCURACY');
     }
-    if (input.signals.deviceShared) review.push('DEVICE_SHARED');
     if (input.signals.integrity === 'unavailable') {
       review.push('INTEGRITY_UNAVAILABLE');
     }
 
     if (review.length > 0) {
-      return { status: 'REVIEW', reasons: review as Reasons };
+      const { accuracy } = input.location;
+      const weakGps =
+        inside &&
+        review.length === 1 &&
+        review[0] === 'LOW_ACCURACY' &&
+        canResolveLowAccuracyWithQr(accuracy);
+      // QR chỉ bù sai số khi toàn bộ vùng GPS nằm trong phiên.
+      if (weakGps && input.qrVerified) return { status: 'VALID' };
+      return {
+        status: 'REVIEW',
+        reasons: review as Reasons,
+
+        ...(weakGps &&
+          input.signals.cleanDevice && { gpsCandidate: true as const }),
+      };
     }
     return { status: 'VALID' };
   }

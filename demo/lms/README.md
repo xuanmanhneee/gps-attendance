@@ -37,6 +37,9 @@ pnpm dev:mobile
 
 Yêu cầu Deno >= 2.2 vì SQLite dùng `node:sqlite`. Copy `.env.example` thành
 biến môi trường tương ứng; Attendance server cần cùng `INTEGRATION_API_KEY`.
+Để ký điểm danh, cài bản native bằng `pnpm -C demo/lms/mobile-client exec expo run:android`
+hoặc `expo run:ios` trên macOS. Expo Go thiếu module AttendanceKey.
+Mỗi lần điểm danh dùng userId và nonce từ challenge do Attendance cấp.
 Mobile xác thực hoàn toàn tại LMS. Module `integration` chỉ chuyển tiếp ba thao
 tác nghiệp vụ sang `ATTENDANCE_INTEGRATION_URL` bằng `INTEGRATION_API_KEY` và
 mã sinh viên đã xác thực; token LMS không được gửi sang Attendance.

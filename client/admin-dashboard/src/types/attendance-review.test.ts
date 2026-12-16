@@ -9,6 +9,7 @@ import {
 const buildCandidate = (overrides: Record<string, unknown> = {}) => ({
   sessionId: 12,
   userId: 42,
+  reviewId: 'request-1',
   student: {
     code: '2312345',
     fullname: 'Nguyễn Văn A',
@@ -31,6 +32,10 @@ describe('isAttendanceReviewCandidate', () => {
   });
 
   it('từ chối id, role, reason hoặc danh sách reason không hợp lệ', () => {
+    assert.equal(
+      isAttendanceReviewCandidate(buildCandidate({ reviewId: '' })),
+      false,
+    );
     assert.equal(
       isAttendanceReviewCandidate(buildCandidate({ userId: 0 })),
       false,

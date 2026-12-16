@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseIntPipe,
@@ -15,6 +16,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { CreateUnitDto } from './dto/create-unit.dto';
+import { DeleteUnitDto } from './dto/delete-unit.dto';
 import { UpdateUnitDto } from './dto/update-unit.dto';
 import { Unit } from './unit.model';
 import { UnitNode } from './unit-tree.model';
@@ -38,6 +40,18 @@ export class UnitController {
     const forest = await this.unitService.getForest();
 
     return forest.trees.map((tree) => this.serialize(tree.root));
+  }
+
+  @Roles('admin')
+  @Get(':id/delete-preview')
+  deletePreview(@Param('id', ParseIntPipe) id: number) {
+    return this.unitService.deletePreview(id);
+  }
+
+  @Roles('admin')
+  @Delete(':id')
+  delete(@Param('id', ParseIntPipe) id: number, @Body() input: DeleteUnitDto) {
+    return this.unitService.delete(id, input.confirmation);
   }
 
   @Roles('admin', 'organizer')

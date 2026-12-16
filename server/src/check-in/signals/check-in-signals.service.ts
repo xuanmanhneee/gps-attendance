@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { Inject, Injectable } from '@nestjs/common';
 import { serializeCheckInIntegrityInput } from '@gps-attendance/shared';
+import { verifyDeviceProof } from '../../device-trust/device-proof';
 import type { Device, DeviceIntegrity, Location } from '@gps-attendance/shared';
 
 import { AttendanceValidationSignals } from '../../check-in-validation/attendance-validation.types';
@@ -9,13 +10,29 @@ import {
   INTEGRITY_VERIFIER,
   type IntegrityVerifier,
 } from '../../integrity/integrity-verifier';
+import { DeviceTrustService } from '../../device-trust/device-trust.service';
 import { DeviceCheck } from '../checks/device.check';
+import { track } from '../../audit-log/request-activity';
 import { ChallengeService } from './challenge.service';
 import { DeviceHistoryService } from './device-history.service';
 
 export type CollectSignalsResult =
-  | { ok: true; signals: AttendanceValidationSignals }
-  | { ok: false; reason: 'INVALID_CHALLENGE' | 'DUPLICATE_DEVICE' };
+  | {
+      ok: true;
+      approved: boolean;
+      fingerprint: string;
+      registeredDeviceId: number | null;
+      signals: AttendanceValidationSignals;
+    }
+  | {
+      ok: false;
+      reason:
+        | 'INTEGRITY_FAILED'
+        | 'INVALID_DEVICE_PROOF'
+        | 'INVALID_CHALLENGE'
+        | 'DUPLICATE_DEVICE'
+        | 'DEVICE_BLOCKED';
+    };
 
 /** Gom các tín hiệu cần I/O trước khi chạy `CheckInValidationService`. */
 @Injectable()
@@ -25,77 +42,107 @@ export class CheckInSignalsService {
     private readonly challenges: ChallengeService,
     private readonly deviceHistory: DeviceHistoryService,
     private readonly deviceCheck: DeviceCheck,
+    private readonly devices: DeviceTrustService,
   ) {}
 
-  get requiresChallenge(): boolean {
-    return this.verifier.requiresChallenge;
-  }
-
   async collect(input: {
+    bindPayload: boolean;
+    score: number;
     userId: number;
     sessionId: number;
-    location: Location;
     device: Device;
     integrity: DeviceIntegrity;
+    location: Location;
   }): Promise<CollectSignalsResult> {
     const { userId, sessionId, location, device, integrity } = input;
     let verdict: AttendanceValidationSignals['integrity'] = 'skipped';
 
-    // Thiết bị đã được người khác dùng để điểm danh trong CHÍNH phiên này là
-    // bằng chứng mạnh nhất (cùng lúc, cùng máy) nên từ chối cứng, và kiểm tra
-    // trước để không tiêu thụ nonce. Nếu chính user này đã giữ thiết bị thì
-    // record đã `present` và check-in đã bị chặn từ trước.
+    if (
+      !integrity.nonce ||
+      !(await this.challenges.consume(integrity.nonce, userId, sessionId))
+    ) {
+      return { ok: false, reason: 'INVALID_CHALLENGE' };
+    }
+    const key = verifyDeviceProof(userId, device, integrity, input);
+    if (!key) return { ok: false, reason: 'INVALID_DEVICE_PROOF' };
+    const { fingerprint } = key;
+    track({ device: fingerprint.slice(0, 16) });
     if (
       (
         await this.deviceCheck.evaluate({
           sessionId,
-          deviceId: device.deviceId,
+          userId,
+          deviceId: fingerprint,
         })
       ).isDuplicate
     ) {
+      await this.suspend(fingerprint);
       return { ok: false, reason: 'DUPLICATE_DEVICE' };
     }
 
     if (this.verifier.requiresChallenge) {
-      // Nonce bị tiêu thụ dù bằng chứng sai: client phải xin challenge mới.
-      const nonceOk = await this.challenges.consume(
-        integrity.nonce,
-        userId,
-        sessionId,
-      );
-      if (!nonceOk) return { ok: false, reason: 'INVALID_CHALLENGE' };
-
-      const nonce = integrity.nonce as string;
       verdict = await this.verifier.verify({
+        platform: device.platform,
         token: integrity.integrityToken,
-        nonce,
-        requestHash: createHash('sha256')
-          .update(
-            serializeCheckInIntegrityInput({
-              sessionId,
-              location,
-              device,
-              nonce,
-            }),
-          )
-          .digest('hex'),
+        nonce: integrity.nonce,
+        requestHash: input.bindPayload
+          ? createHash('sha256')
+              .update(
+                serializeCheckInIntegrityInput({
+                  sessionId,
+                  location,
+                  device,
+                  nonce: integrity.nonce,
+                }),
+              )
+              .digest('hex')
+          : undefined,
         userId,
         sessionId,
       });
     }
-
-    const deviceShared = await this.deviceHistory.isSharedWithOtherUser(
-      device.deviceId,
+    track({ integrity: verdict });
+    if (verdict === 'invalid') return { ok: false, reason: 'INTEGRITY_FAILED' };
+    // Điểm danh có chữ ký cũng đăng ký lại nếu lúc đăng nhập bị mất mạng.
+    const suspended = await this.deviceHistory
+      .suspended(fingerprint)
+      .catch(() => true);
+    const lowRisk =
+      !suspended && Number.isFinite(input.score) && input.score < 20;
+    const registered = await this.devices.register(
       userId,
+      device,
+      key,
+      lowRisk ? sessionId : undefined,
     );
-    return { ok: true, signals: { integrity: verdict, deviceShared } };
+    if (!registered) return { ok: false, reason: 'INVALID_DEVICE_PROOF' };
+    const { trustStatus, id: registeredDeviceId } = registered;
+    if (trustStatus === 'BLOCKED')
+      return { ok: false, reason: 'DEVICE_BLOCKED' };
+    return {
+      ok: true,
+      approved: registered.approved,
+      fingerprint,
+      registeredDeviceId,
+      signals: {
+        integrity: verdict,
+        deviceShared: false,
+        trustStatus,
+        cleanDevice:
+          lowRisk &&
+          registeredDeviceId !== null &&
+          trustStatus === 'TRUSTED' &&
+          registered.approved &&
+          registered.eligible === true,
+      },
+    };
+  }
+
+  suspend(fingerprint: string) {
+    return this.deviceHistory.suspend(fingerprint);
   }
 
   issueChallenge(userId: number, sessionId: number): Promise<string> {
     return this.challenges.issue(userId, sessionId);
-  }
-
-  remember(deviceId: string, userId: number): Promise<void> {
-    return this.deviceHistory.remember(deviceId, userId);
   }
 }

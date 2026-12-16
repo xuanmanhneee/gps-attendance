@@ -5,18 +5,41 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { UnitErrorCode } from '@gps-attendance/shared';
+import {
+  UnitErrorCode,
+  UNIT_ACTION_CONFIRMATION,
+} from '@gps-attendance/shared';
 
-import IUnitRepository from './unit.repository';
+import type {
+  IUnitOfWork,
+  ITransactionContext,
+} from '#common/unit-of-work/unit-of-work.interface';
+import { UNIT_OF_WORK } from '#common/unit-of-work/unit-of-work.token';
+import type IUnitRepository from './unit.repository';
 import { CreateUnitInput, Unit, UpdateUnitInput } from './unit.model';
 import { UNIT_REPOSITORY } from './unit.repository.token';
 import { UnitForest } from './unit-tree.model';
+
+function requireConfirmation(value?: string) {
+  if (value?.trim() !== UNIT_ACTION_CONFIRMATION)
+    throw new BadRequestException({
+      code: UnitErrorCode.INVALID_CONFIRMATION,
+      message: 'Invalid unit action confirmation',
+    });
+}
+
+const parentNotFound = () =>
+  new NotFoundException({
+    code: UnitErrorCode.PARENT_NOT_FOUND,
+    message: 'Parent unit not found',
+  });
 
 @Injectable()
 export class UnitService {
   constructor(
     @Inject(UNIT_REPOSITORY)
     private readonly unitRepository: IUnitRepository,
+    @Inject(UNIT_OF_WORK) private readonly uow: IUnitOfWork,
   ) {}
 
   findById(id: number): Promise<Unit | null> {
@@ -36,112 +59,119 @@ export class UnitService {
   }
 
   /** Dựng cây từ toàn bộ Unit hiện có. */
-  async getForest(): Promise<UnitForest> {
-    const units = await this.findAll();
-    return new UnitForest(units);
-  }
-
-  async create(input: CreateUnitInput): Promise<Unit> {
-    let parentId: number | null = null;
-    let level = 0;
-
-    if (input.parentId !== undefined && input.parentId !== null) {
-      const parent = await this.unitRepository.findById(input.parentId);
-
-      if (!parent) {
-        throw new NotFoundException({
-          code: UnitErrorCode.PARENT_NOT_FOUND,
-          message: 'Parent unit not found',
-        });
-      }
-
-      parentId = parent.id;
-      level = parent.level + 1;
+  async getForest(ctx?: ITransactionContext): Promise<UnitForest> {
+    const forest = new UnitForest(await this.unitRepository.findAll(ctx));
+    if (
+      forest.trees.reduce((total, tree) => total + tree.size, 0) !== forest.size
+    ) {
+      throw new ConflictException({
+        code: UnitErrorCode.HIERARCHY_CORRUPTED,
+        message: 'Existing unit hierarchy contains a cycle',
+      });
     }
-
-    return this.unitRepository.create({
-      externalCode: input.externalCode,
-      name: input.name,
-      parentId,
-      level,
-    });
+    return forest;
   }
 
-  async update(id: number, input: UpdateUnitInput): Promise<Unit> {
-    const unit = await this.unitRepository.findById(id);
-
-    if (!unit) {
+  async deletePreview(id: number, ctx?: ITransactionContext) {
+    const preview = await this.unitRepository.deletePreview(id, ctx);
+    if (!preview)
       throw new NotFoundException({
         code: UnitErrorCode.NOT_FOUND,
         message: 'Unit not found',
       });
-    }
+    return preview;
+  }
 
-    let level = unit.level;
-
-    if (input.parentId !== undefined) {
-      if (input.parentId === null) {
-        level = 0;
-      } else {
-        if (input.parentId === id) {
-          throw new BadRequestException({
-            code: UnitErrorCode.SELF_REFERENCE,
-            message: 'Unit cannot be its own parent',
-          });
-        }
-
-        const parent = await this.unitRepository.findById(input.parentId);
-
-        if (!parent) {
-          throw new NotFoundException({
-            code: UnitErrorCode.PARENT_NOT_FOUND,
-            message: 'Parent unit not found',
-          });
-        }
-
-        await this.assertNoCycle(id, input.parentId);
-
-        // TODO: Khi hỗ trợ move subtree, cần cập nhật level của descendants.
-        level = parent.level + 1;
-      }
-    }
-
-    return this.unitRepository.update(id, {
-      ...(input.externalCode !== undefined && {
-        externalCode: input.externalCode,
-      }),
-      ...(input.name !== undefined && { name: input.name }),
-      ...(input.parentId !== undefined && { parentId: input.parentId }),
-      level,
+  async delete(id: number, confirmation: string) {
+    requireConfirmation(confirmation);
+    return this.uow.runInTransaction(async (ctx) => {
+      await this.unitRepository.lockTree(ctx);
+      const { children, users } = await this.deletePreview(id, ctx);
+      if (children)
+        throw new ConflictException({
+          code: UnitErrorCode.HAS_CHILDREN,
+          message: 'Unit has child units',
+        });
+      if (users)
+        throw new ConflictException({
+          code: UnitErrorCode.HAS_USERS,
+          message: 'Unit has assigned users',
+        });
+      await this.unitRepository.delete(id, ctx);
+      return { id };
     });
   }
 
-  private async assertNoCycle(
-    movingId: number,
-    candidateParentId: number,
-  ): Promise<void> {
-    let currentId: number | null = candidateParentId;
-    const visited = new Set<number>();
+  async create(input: CreateUnitInput): Promise<Unit> {
+    return this.uow.runInTransaction(async (ctx) => {
+      await this.unitRepository.lockTree(ctx);
+      const parentId = input.parentId ?? null;
+      const parent =
+        parentId === null
+          ? null
+          : await this.unitRepository.findById(parentId, ctx);
+      if (parentId !== null && !parent) throw parentNotFound();
+      return this.unitRepository.create(
+        { externalCode: input.externalCode, name: input.name, parentId, level: parent ? parent.level + 1 : 0 },
+        ctx,
+      );
+    });
+  }
 
-    while (currentId !== null) {
-      if (currentId === movingId) {
+  async update(id: number, input: UpdateUnitInput): Promise<Unit> {
+    return this.uow.runInTransaction(async (ctx) => {
+      await this.unitRepository.lockTree(ctx);
+      const forest = await this.getForest(ctx);
+      const unit = forest.find(id);
+      if (!unit)
+        throw new NotFoundException({
+          code: UnitErrorCode.NOT_FOUND,
+          message: 'Unit not found',
+        });
+      if (input.parentId === undefined || input.parentId === unit.parentId) {
+        if (input.name === undefined && input.externalCode === undefined)
+          return {
+            id,
+            name: unit.name,
+            externalCode: unit.externalCode,
+            parentId: unit.parentId,
+            level: unit.level,
+          };
+        return this.unitRepository.update(id, { name: input.name, externalCode: input.externalCode }, ctx);
+      }
+
+      requireConfirmation(input.confirmation);
+      const parentId = input.parentId;
+      if (parentId === id)
+        throw new BadRequestException({
+          code: UnitErrorCode.SELF_REFERENCE,
+          message: 'Unit cannot be its own parent',
+        });
+      const parent = parentId === null ? null : forest.find(parentId);
+      if (parentId !== null && !parent) throw parentNotFound();
+      if (parent && unit.isAncestorOf(parent))
         throw new BadRequestException({
           code: UnitErrorCode.CYCLE_DETECTED,
           message: 'Cannot move a unit under one of its own descendants',
         });
+
+      let level = parent ? parent.level + 1 : 0;
+      const updated = await this.unitRepository.update(
+        id,
+        { name: input.name, externalCode: input.externalCode, parentId, level },
+        ctx,
+      );
+      // Ghi gộp theo từng cấp để nhánh rộng không cần một truy vấn cho mỗi nút.
+      let children = unit.children;
+      while (children.length) {
+        level++;
+        const ids = children
+          .filter((child) => child.level !== level)
+          .map((child) => child.id);
+        if (ids.length) await this.unitRepository.setLevel(ids, level, ctx);
+        children = children.flatMap((child) => child.children);
       }
-
-      if (visited.has(currentId)) {
-        throw new ConflictException({
-          code: UnitErrorCode.HIERARCHY_CORRUPTED,
-          message: 'Existing unit hierarchy contains a cycle',
-        });
-      }
-
-      visited.add(currentId);
-
-      const current = await this.unitRepository.findById(currentId);
-      currentId = current?.parentId ?? null;
-    }
+      return updated;
+    });
   }
 }

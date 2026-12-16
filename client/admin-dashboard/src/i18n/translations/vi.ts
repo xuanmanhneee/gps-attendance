@@ -187,6 +187,10 @@ export const vi = {
   'attendanceReview.reason.outOfRange': 'Ngoài phạm vi cho phép',
   'attendanceReview.reason.invalidTimestamp':
     'Thời điểm lấy vị trí không hợp lệ',
+  'attendanceReview.reason.UNCERTAIN_BOUNDARY': 'GPS ở vùng biên',
+  'attendanceReview.reason.RISK_REVIEW': 'Cần xét duyệt',
+  'attendanceReview.reason.DEVICE_UNVERIFIED': 'Thiết bị chưa được duyệt',
+  'attendanceReview.dialog.met': 'Tôi đã gặp trực tiếp người này.',
   'attendanceReview.reason.lowAccuracy': 'Độ chính xác GPS thấp hoặc bất thường',
   'attendanceReview.reason.deviceShared':
     'Thiết bị từng được tài khoản khác dùng để điểm danh',

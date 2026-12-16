@@ -22,6 +22,20 @@ export class ReviewsService {
     private readonly recordsService: RecordsService,
   ) {}
 
+  noteFollowUp(
+    sessionId: number,
+    userId: number,
+    fingerprint: string,
+    closeAt: Date,
+  ) {
+    return this.attendanceReviewRepository.noteFollowUp(
+      sessionId,
+      userId,
+      fingerprint,
+      closeAt,
+    );
+  }
+
   async requestReview(
     input: RequestAttendanceReviewInput,
   ): Promise<RequestAttendanceReviewResult> {
@@ -37,6 +51,7 @@ export class ReviewsService {
         sessionId: input.sessionId,
         userId: input.userId,
         reasons: [...input.reasons],
+        device: input.device,
         createdAt: input.createdAt,
       },
       input.expiresAt,
@@ -58,6 +73,10 @@ export class ReviewsService {
     }
 
     return 'requested';
+  }
+
+  async hasPendingReview(sessionId: number, userId: number): Promise<boolean> {
+    return !!(await this.attendanceReviewRepository.find(sessionId, userId));
   }
 
   findBySession(sessionId: number) {
@@ -92,12 +111,30 @@ export class ReviewsService {
     userId: number,
     decision: 'approve' | 'reject',
     resolverId: number,
+    trustDeviceReviewId?: string,
+    reason?: string,
+    reviewId?: string,
+    confirmedInPerson?: boolean,
   ): Promise<ResolveAttendanceReviewResult> {
     const candidate = await this.attendanceReviewRepository.find(
       sessionId,
       userId,
     );
-    if (!candidate) return { status: 'not-requested' };
+    if (
+      !candidate ||
+      (reviewId !== undefined &&
+        reviewId !==
+          (candidate.device?.reviewId ?? candidate.createdAt.toISOString()))
+    )
+      return { status: 'not-requested' };
+    if (
+      trustDeviceReviewId &&
+      (decision !== 'approve' ||
+        !candidate.reasons.includes('DEVICE_UNVERIFIED') ||
+        candidate.device?.reviewId !== trustDeviceReviewId)
+    ) {
+      return { status: 'not-requested' };
+    }
 
     const result = await this.recordsService.resolveReviewRecord(
       sessionId,
@@ -105,6 +142,13 @@ export class ReviewsService {
       decision,
       resolverId,
       candidate.createdAt,
+      candidate.device,
+      {
+        reasons: candidate.reasons,
+        reason,
+        reviewId,
+        confirmedInPerson: decision === 'approve' && confirmedInPerson === true,
+      },
     );
     if (result.status !== 'resolved') return result;
 
@@ -121,9 +165,7 @@ export class ReviewsService {
   }
 
   private getRequestFailure(
-    record: Awaited<
-      ReturnType<RecordsService['getBySessionAndUser']>
-    >,
+    record: Awaited<ReturnType<RecordsService['getBySessionAndUser']>>,
   ): Exclude<RequestAttendanceReviewResult, 'requested'> | null {
     if (!record) return 'record-missing';
     if (record.status === 'present') return 'already-present';

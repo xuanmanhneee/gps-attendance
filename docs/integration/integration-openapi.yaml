@@ -162,8 +162,8 @@ paths:
               properties:
                 sessionId: { type: integer }
       responses:
-        '200':
-          description: '`{ nonce, expiresInSec }`; nonce rỗng khi server tắt xác minh integrity'
+        '201':
+          description: 'Trả userId, nonce và expiresInSec. Luôn cần nonce để ký, kể cả khi tắt Play Integrity.'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MobileObjectEnvelope' }
@@ -172,6 +172,7 @@ paths:
     post:
       operationId: mobileCheckIn
       summary: Điểm danh cho participant đã được adapter xác thực
+      description: 'Gửi integrity gồm nonce, publicKey, signature và integrityToken. Sau ACTION_REQUIRED, dùng challenge mới và requestReview=true nếu muốn gửi yêu cầu xét duyệt.'
       parameters:
         - $ref: '#/components/parameters/UserCode'
       requestBody:
@@ -180,8 +181,8 @@ paths:
           application/json:
             schema: { type: object, additionalProperties: true }
       responses:
-        '200':
-          description: Kết quả theo hợp đồng check-in mobile hiện tại
+        '201':
+          description: Kết quả VALID, ACTION_REQUIRED, REVIEW hoặc REJECTED
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MobileObjectEnvelope' }

@@ -1,4 +1,6 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { UnitService } from '#units/units.service';
+import { UnitErrorCode } from '@gps-attendance/shared';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 
 import type { User } from './user.model';
 import type { IUserRepository } from './user.repository';
@@ -9,7 +11,25 @@ export class UsersService {
   constructor(
     @Inject(USER_REPOSITORY)
     private readonly userRepository: IUserRepository,
+    private readonly units: UnitService,
   ) {}
+
+  async assignUnit(id: number, unitId: number) {
+    if (!(await this.units.findById(unitId)))
+      throw new NotFoundException({
+        code: UnitErrorCode.NOT_FOUND,
+        message: 'Không tìm thấy đơn vị',
+      });
+    if (!(await this.userRepository.assignUnit(id, unitId)))
+      throw new NotFoundException({
+        code: UnitErrorCode.USER_NOT_FOUND,
+        message: 'Không tìm thấy người dùng',
+      });
+    return { id, unitId };
+  }
+  updateName(id: number, fullname: string) {
+    return this.userRepository.updateName(id, fullname);
+  }
 
   async findById(id: number): Promise<User | undefined> {
     return this.userRepository.findById(id);

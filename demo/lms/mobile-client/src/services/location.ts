@@ -22,7 +22,7 @@ export async function getCurrentLocation(): Promise<Location> {
     // accuracy có thể null; type của bạn là number nên đặt số lớn để server
     // đánh giá là độ tin cậy thấp thay vì coi như chính xác tuyệt đối
     accuracy: loc.coords.accuracy ?? 9999,
-    timestamp: loc.timestamp, // epoch ms, đúng như type
+    timestamp: Math.round(loc.timestamp),
     isMockLocation: loc.mocked ?? false, // iOS không có cờ này, luôn false
   };
 }

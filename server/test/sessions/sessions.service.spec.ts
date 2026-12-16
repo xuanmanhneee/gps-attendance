@@ -9,6 +9,7 @@ import {
   isValidUserFilterCriteria,
 } from '@gps-attendance/shared';
 
+import { CheckInService } from '../../src/check-in/check-in.service';
 import { SessionsService } from '../../src/sessions/sessions.service';
 import { RecordsService } from '../../src/records/records.service';
 import { InMemoryAttendanceRecordStore } from '../../src/records/infra/in-memory-attendance-record.repository';
@@ -179,10 +180,9 @@ describe('SessionsService', () => {
       const bulkUpsert = jest.fn().mockResolvedValue('persisted');
       const logger = { create: () => ({ log: jest.fn(), warn: jest.fn() }) };
       const realRecords = new RecordsService(
-        { bulkUpsert } as never,
+        { bulkUpsert, saveRoster: jest.fn() } as never,
         buffer,
         logger as never,
-        redis as never,
       );
       scheduler.onJob.mockClear();
       const sessions = new SessionsService(
@@ -225,9 +225,23 @@ describe('SessionsService', () => {
     },
   );
 
+  it('đóng ngay giữ kết quả, chặn người khác và đặt lại hạn duyệt', async () => {
+    const { id } = await seed(min(-1), min(30));
+    await expect(service.getQr(id, OTHER)).rejects.toThrow(ForbiddenException);
+    await expect(service.closeNow(id, OTHER)).rejects.toThrow(
+      ForbiddenException,
+    );
+    expect((await service.closeNow(id, OWNER)).status).toBe('closed');
+    expect(await redis.get(`attendance:session:${id}:closed`)).toBe('1');
+    expect(jobs.get(`flush:${id}`)).toEqual(min(10));
+    expect(reviews.updateSessionExpiry).toHaveBeenCalledWith(id, min(10));
+    expect(records.clearSessionBuffer).not.toHaveBeenCalled();
+    await expect(service.getQr(id, OWNER)).rejects.toThrow(ConflictException);
+  });
+
   describe('khởi tạo roster có thể chạy lại', () => {
     it('giữ criteria để retry khi ghi roster lỗi', async () => {
-      const session = await seed(min(30), min(60));
+      const session = await seed(min(3), min(60));
       const criteria = { codeFilter: { include: ['S1'] } };
       await redis.set(
         `attendance:session:${session.id}:criteria`,
@@ -443,6 +457,18 @@ describe('SessionsService', () => {
       expect(jobs.size).toBe(0);
       await runInit(id);
       expect(records.initializeForSession).toHaveBeenCalledTimes(1);
+    });
+
+    it('dời giờ mở khi đang lọc thì tác vụ cũ không chốt sớm', async () => {
+      const { id } = await create(min(30), min(120));
+      jest.setSystemTime(min(25));
+      userFilter.resolveUserIds.mockImplementationOnce(async () => {
+        await patch(id, { openAt: min(90).toISOString() });
+        return [3];
+      });
+      await runInit(id);
+      expect(records.initializeForSession).not.toHaveBeenCalled();
+      expect(jobs.get(`init-roster:${id}`)).toEqual(min(85));
     });
 
     it('job đã đọc criteria không khởi tạo lại sau khi hủy', async () => {
@@ -724,25 +750,82 @@ describe('SessionsService', () => {
     expect(scheduler.schedule).not.toHaveBeenCalled();
   });
 
-  describe('cache session trong Redis', () => {
-    const cacheKey = (id: number) => `attendance:session:${id}:context`;
-
-    it('đọc lần hai lấy từ cache, không gọi repository', async () => {
-      const s = await seed(min(-10), min(60));
-      const findById = jest.spyOn(repo, 'findById');
-
-      await service.findById(s.id);
-      await service.findById(s.id);
-
-      expect(findById).toHaveBeenCalledTimes(1);
-      expect(redis.set).toHaveBeenCalledWith(
-        cacheKey(s.id),
-        expect.any(String),
-        { ttlSec: 3600, ifNotExists: true },
+  it.each([10, 90])(
+    'phục hồi sau commit dời giờ mở đến phút %i',
+    async (minute) => {
+      const session = await seed(min(30), min(120));
+      const { id } = session;
+      await redis.set(`attendance:session:${id}:criteria`, '{}');
+      scheduler.schedule.mockRejectedValueOnce(new Error('Redis down'));
+      await expect(
+        patch(id, {
+          openAt: min(minute).toISOString(),
+          closeAt: min(minute + 60).toISOString(),
+        }),
+      ).rejects.toThrow('Redis down');
+      expect(await repo.pendingSchedules()).toHaveLength(1);
+      await service.recoverSchedules();
+      await service.recoverSchedules();
+      expect(jobs.get(`init-roster:${id}`)).toEqual(min(minute - 5));
+      expect(jobs.get(`flush:${id}`)).toEqual(min(minute + 70));
+      expect(reviews.updateSessionExpiry).toHaveBeenLastCalledWith(
+        id,
+        min(minute + 70),
       );
-    });
+      expect(await repo.pendingSchedules()).toHaveLength(0);
+      await runInit(id);
+      expect(userFilter.resolveUserIds).not.toHaveBeenCalled();
+    },
+  );
 
-    it('tính lại status theo giờ hiện tại khi đọc từ cache', async () => {
+  it('job trễ sau flush không tạo lại roster', async () => {
+    const { id } = await seed(min(-60), min(-30));
+    jest.spyOn(repo, 'isFlushed').mockResolvedValue(true);
+    await runInit(id);
+    expect(records.initializeForSession).not.toHaveBeenCalled();
+  });
+
+  it.each(['cancel', 'move'])('không đọc context cũ sau %s', async (action) => {
+    const session = await seed(min(30), min(120));
+    const { id } = session;
+    await redis.set(
+      `attendance:session:${id}:context`,
+      JSON.stringify(session),
+    );
+    redis.set.mockRejectedValue(new Error('Redis down'));
+    redis.del.mockRejectedValue(new Error('Redis down'));
+    if (action === 'cancel') {
+      await expect(service.cancel(id, OWNER)).rejects.toThrow('Redis down');
+    } else {
+      await patch(id, { openAt: min(90).toISOString() });
+    }
+    redis.del.mockResolvedValue(1);
+    jest.setSystemTime(min(40));
+    expect((await service.findById(id)).status).toBe(
+      action === 'cancel' ? 'cancelled' : 'pending',
+    );
+    const checkIn = new CheckInService(
+      service,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { create: () => ({}) } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { record: jest.fn() } as never,
+    );
+    expect(
+      await codeOf(checkIn.checkIn({ sessionId: id } as never, OTHER)),
+    ).toBe(AttendanceSessionErrorCode.INVALID_TIME_RANGE);
+    await service.recoverSchedules();
+    expect(await repo.pendingSchedules()).toHaveLength(0);
+  });
+
+  describe('đọc phiên', () => {
+    it('tính lại status theo giờ hiện tại khi đọc từ DB', async () => {
       const s = await seed(min(10), min(60));
       expect((await service.findById(s.id)).status).toBe('pending');
 
@@ -753,26 +836,6 @@ describe('SessionsService', () => {
       expect(cached.openAt).toEqual(min(10));
     });
 
-    it('update ghi đè cache bằng bản mới', async () => {
-      const s = await seed(min(60), min(180));
-      await service.findById(s.id);
-
-      await patch(s.id, { title: 'Buổi 2' });
-
-      jest.spyOn(repo, 'findById').mockRejectedValue(new Error('không gọi DB'));
-      expect((await service.findById(s.id)).title).toBe('Buổi 2');
-    });
-
-    it('cancel ghi trạng thái cancelled vào cache', async () => {
-      const s = await seed(min(60), min(180));
-      await service.findById(s.id);
-
-      await service.cancel(s.id, OWNER);
-
-      jest.spyOn(repo, 'findById').mockRejectedValue(new Error('không gọi DB'));
-      expect((await service.findById(s.id)).status).toBe('cancelled');
-    });
-
     it('Redis lỗi khi đọc thì rơi về repository', async () => {
       const s = await seed(min(-10), min(60));
       redis.get.mockRejectedValueOnce(new Error('Redis down'));
@@ -781,17 +844,6 @@ describe('SessionsService', () => {
         id: s.id,
         status: 'open',
       });
-    });
-
-    it('cache hỏng thì đọc lại từ repository', async () => {
-      const s = await seed(min(-10), min(60));
-      await redis.set(cacheKey(s.id), '{not json');
-      const findById = jest.spyOn(repo, 'findById');
-
-      await expect(service.findById(s.id)).resolves.toMatchObject({
-        id: s.id,
-      });
-      expect(findById).toHaveBeenCalledTimes(1);
     });
   });
 });

@@ -102,7 +102,7 @@ model Unit {
   name         String  @db.VarChar(150)
   level        Int
 
-  parent   Unit?  @relation("UnitHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  parent   Unit?  @relation("UnitHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
   children Unit[] @relation("UnitHierarchy")
   users    User[]
 
@@ -112,6 +112,8 @@ model Unit {
 }
 
 model User {
+  notices AttendanceNotice[]
+  places AttendancePlace[]
   id        Int      @id @default(autoincrement()) @map("id")
   code      String   @unique @map("code")
   role      UserRole @map("role")
@@ -123,6 +125,7 @@ model User {
   unit   Unit @relation(fields: [unitId], references: [id], onDelete: Restrict)
 
   account Account?
+  registeredDevices RegisteredDevice[]
 
   createdSessions   AttendanceSession[] @relation("SessionCreator")
   attendanceRecords AttendanceRecord[]
@@ -131,22 +134,45 @@ model User {
 
   @@index([role])
   @@index([unitId])
+  riskFlags RiskFlag[]
   @@map("users")
 }
 
+model AttendancePlace {
+ id Int @id @default(autoincrement())
+ ownerId Int @map("owner_id")
+ owner User @relation(fields:[ownerId], references:[id],onDelete:Cascade,onUpdate:NoAction)
+ name String
+ address String
+ notes String
+ active Boolean
+ latitude Float
+ longitude Float
+ radius Float
+ @@index([ownerId])
+ @@map("attendance_places")
+}
+
 model AttendanceSession {
-  id                     Int           @id @default(autoincrement())
-  title                  String        @db.VarChar(255)
-  latitude               Decimal       @db.Decimal(10, 7)
-  longitude              Decimal       @db.Decimal(10, 7)
-  radius                 Decimal       @db.Decimal(8, 2)
-  openAt                 DateTime      @map("open_at")
-  closeAt                DateTime      @map("close_at")
-  status                 SessionStatus @default(pending)
-  createdBy              Int           @map("created_by")
-  createdAt              DateTime      @default(now()) @map("created_at")
-  updatedAt              DateTime      @updatedAt @map("updated_at")
-  finalizedAt            DateTime?     @map("finalized_at")
+    notices AttendanceNotice[]
+    seriesId String? @map("series_id")
+    occurrence DateTime?
+    @@unique([createdBy, seriesId, occurrence])
+  rosterUserIds Json? @map("roster_user_ids")
+  flushedAt DateTime? @map("flushed_at")
+  schedulePending Boolean @default(false) @map("schedule_pending")
+  id        Int           @id @default(autoincrement())
+  title     String        @db.VarChar(255)
+  latitude  Decimal       @db.Decimal(10, 7)
+  longitude Decimal       @db.Decimal(10, 7)
+  radius    Decimal       @db.Decimal(8, 2)
+  openAt    DateTime      @map("open_at")
+  closeAt   DateTime      @map("close_at")
+  status    SessionStatus @default(pending)
+  createdBy Int           @map("created_by")
+  createdAt DateTime      @default(now()) @map("created_at")
+  updatedAt DateTime      @updatedAt @map("updated_at")
+  finalizedAt DateTime? @map("finalized_at")
 
   creator           User               @relation("SessionCreator", fields: [createdBy], references: [id], onDelete: Restrict)
   attendanceRecords AttendanceRecord[]
@@ -154,6 +180,7 @@ model AttendanceSession {
 
   @@index([createdBy])
   @@index([openAt, closeAt])
+  riskFlags RiskFlag[]
   @@map("attendance_sessions")
 }
 
@@ -193,7 +220,63 @@ model AttendanceRecord {
   @@map("attendance_records")
 }
 
+enum DeviceTrustStatus {
+  UNVERIFIED
+  TRUSTED
+  BLOCKED
+}
+
+model DeviceRequest {
+  id           Int               @id @default(autoincrement())
+  userId       Int               @map("user_id")
+  targetId     Int               @map("target_id")
+  previousId   Int?              @map("previous_id")
+  target       RegisteredDevice  @relation("target", fields: [targetId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  previous     RegisteredDevice? @relation("previous", fields: [previousId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  reason       String            @db.VarChar(500)
+  status       String            @default("PENDING") @db.VarChar(16)
+  decisionNote String?           @map("decision_note") @db.VarChar(500)
+  resolvedBy   Int?              @map("resolved_by")
+  resolvedAt   DateTime?         @map("resolved_at")
+  createdAt    DateTime          @default(now()) @map("created_at")
+
+  @@index([userId, status])
+  @@index([status, id])
+  @@map("device_requests")
+}
+
+model RegisteredDevice {
+  candidate          Boolean         @default(false)
+  requests           DeviceRequest[] @relation("target")
+  replacements       DeviceRequest[] @relation("previous")
+  approved           Boolean         @default(false)
+  successfulSessions Int[]           @default([]) @map("successful_sessions")
+  id          Int               @id @default(autoincrement())
+  userId      Int               @map("user_id")
+  deviceId    String            @map("device_id") @db.VarChar(255)
+  platform    String            @db.VarChar(20)
+  model       String?           @db.VarChar(150)
+  publicKey   String?           @map("public_key") @db.VarChar(124)
+  fingerprint String?           @db.Char(64)
+  resetAt     DateTime?         @map("reset_at")
+  trustStatus DeviceTrustStatus @default(UNVERIFIED) @map("trust_status")
+  firstSeenAt DateTime          @default(now()) @map("first_seen_at")
+  lastSeenAt  DateTime          @default(now()) @map("last_seen_at")
+  blockedAt   DateTime?         @map("blocked_at")
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, deviceId])
+  @@index([deviceId])
+  @@index([fingerprint])
+  @@index([trustStatus])
+  @@map("registered_devices")
+}
+
 model AuditLog {
+  reviewKey String? @unique @map("review_key")
   id         BigInt   @id @default(autoincrement())
   entityType String   @map("entity_type") @db.VarChar(100)
   entityId   String   @map("entity_id") @db.VarChar(255)
@@ -207,5 +290,42 @@ model AuditLog {
 
   @@index([entityType, entityId, createdAt])
   @@index([actorId, createdAt])
+  riskFlags RiskFlag[]
   @@map("audit_logs")
+}
+
+model RiskFlag {
+  id Int @id @default(autoincrement())
+  userId Int @map("user_id")
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  sessionId Int @map("session_id")
+  session AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  auditId BigInt @map("audit_id")
+  audit AuditLog @relation(fields: [auditId], references: [id], onDelete: Restrict)
+  device String? @db.VarChar(16)
+  kind String @db.VarChar(48)
+  points Int
+  status String @default("OPEN") @db.VarChar(16)
+  explanation String? @db.VarChar(500)
+  referral String? @db.VarChar(500)
+  decision String? @db.VarChar(500)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([userId,sessionId,kind])
+  @@index([userId,createdAt])
+  @@index([device,createdAt])
+  @@index([sessionId])
+  @@map("risk_flags")
+}
+
+model AttendanceNotice {
+ userId Int @map("user_id")
+ sessionId Int @map("session_id")
+ user User @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:NoAction)
+ session AttendanceSession @relation(fields:[sessionId],references:[id],onDelete:Cascade,onUpdate:NoAction)
+ version String
+ kind String
+ seen Boolean @default(false)
+ @@id([userId,sessionId])
+ @@map("attendance_notices")
 }

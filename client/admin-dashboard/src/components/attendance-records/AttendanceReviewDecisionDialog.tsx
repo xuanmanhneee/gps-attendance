@@ -16,7 +16,7 @@ type AttendanceReviewDecisionDialogProps = {
   isSubmitting: boolean;
   errorMessage: string | null;
   onClose: () => void;
-  onConfirm: (reason: string) => void;
+  onConfirm: (reason: string, confirmedInPerson: boolean) => void;
 };
 
 const MAX_REASON_LENGTH = 500;
@@ -50,7 +50,7 @@ export const AttendanceReviewDecisionDialog = ({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          onConfirm(normalizedReason);
+          onConfirm(normalizedReason, new FormData(event.currentTarget).has('confirmedInPerson'));
         }}
       >
         <div className="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
@@ -138,6 +138,12 @@ export const AttendanceReviewDecisionDialog = ({
             />
           </label>
 
+          {isApprove && (
+            <label className="flex items-center gap-2">
+              <input type="checkbox" required name="confirmedInPerson" disabled={isSubmitting} />
+              {t('attendanceReview.dialog.met')}
+            </label>
+          )}
           {errorMessage && (
             <p
               role="alert"

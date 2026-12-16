@@ -10,14 +10,16 @@ export interface AttendanceReviewCandidate {
   sessionId: number;
   userId: number;
   reasons: AttendanceValidationReason[];
+  device?: {
+    registeredDeviceId: number | null;
+    fingerprint: string;
+    model: string;
+    reviewId: string;
+  };
   createdAt: Date;
 }
 
-export interface RequestAttendanceReviewInput {
-  sessionId: number;
-  userId: number;
-  reasons: AttendanceValidationReason[];
-  createdAt: Date;
+export interface RequestAttendanceReviewInput extends AttendanceReviewCandidate {
   expiresAt: Date;
 }
 
@@ -33,10 +35,17 @@ export type ResolveAttendanceReviewResult =
     }
   | {
       status:
-        'record-missing' | 'locked' | 'not-requested' | 'session-flushing';
+        | 'device-used'
+        | 'record-missing'
+        | 'locked'
+        | 'not-requested'
+        | 'session-flushing';
     };
 
 export interface AttendanceReviewHistoryEntry {
+  reviewId?: string;
+  confirmedInPerson?: boolean;
+  resolvedAt: Date;
   sessionId: number;
   userId: number;
   resolverId: number;
@@ -49,5 +58,4 @@ export interface AttendanceReviewHistoryEntry {
 
 export interface AttendanceReviewHistoryRecord extends AttendanceReviewHistoryEntry {
   id: string;
-  resolvedAt: Date;
 }

@@ -13,7 +13,6 @@ export class InMemoryAttendanceReviewHistoryRepository implements IAttendanceRev
       ...entry,
       id: String(++this.sequence),
       reasons: [...entry.reasons],
-      resolvedAt: new Date(),
     });
   }
 

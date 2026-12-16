@@ -1,4 +1,8 @@
-import { AttendanceRecord, MarkPresentInput } from './attendance-record.model';
+import {
+  Correction,
+  AttendanceRecord,
+  MarkPresentInput,
+} from './attendance-record.model';
 
 export type MarkPresentResult =
   | 'present'
@@ -15,7 +19,7 @@ export type ResolveAttendanceReviewRecordResult =
       previousStatus: AttendanceRecord['status'];
     }
   | {
-      status: 'record-missing' | 'locked' | 'session-flushing';
+      status: 'device-used' | 'record-missing' | 'locked' | 'session-flushing';
     };
 
 export interface IAttendanceRecordBuffer {
@@ -25,6 +29,7 @@ export interface IAttendanceRecordBuffer {
   ): Promise<AttendanceRecord | null>;
   findByUser(userId: number): Promise<AttendanceRecord[]>;
   findBySession(sessionId: number): Promise<AttendanceRecord[]>;
+  correct(change: Correction): Promise<'saved' | 'missing' | 'locked'>;
   upsertRecord(record: Omit<AttendanceRecord, 'updatedAt'>): Promise<void>;
   // Chỉ tạo record còn thiếu; retry khởi tạo roster không ghi đè check-in.
   // Nhận cả danh sách để implementation ghi theo lô thay vì từng record.
@@ -44,6 +49,8 @@ export interface IAttendanceRecordBuffer {
     decision: 'approve' | 'reject',
     resolverId: number,
     candidateCreatedAt: Date,
+    device?: { fingerprint: string; reviewId: string },
+    review?: AttendanceRecord['review'],
   ): Promise<ResolveAttendanceReviewRecordResult>;
   // Đóng quyền ghi và lấy snapshot trong cùng một thao tác nguyên tử.
   beginSessionFlush(sessionId: number): Promise<AttendanceRecord[]>;

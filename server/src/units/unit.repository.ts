@@ -1,8 +1,15 @@
 // unit.repository.ts
+import type { UnitDeletePreview } from '@gps-attendance/shared';
 import { Unit } from './unit.model';
 import { ITransactionContext } from '#common/unit-of-work/unit-of-work.interface';
 
 interface IUnitRepository {
+  lockTree(ctx: ITransactionContext): Promise<void>;
+  setLevel(
+    ids: number[],
+    level: number,
+    ctx: ITransactionContext,
+  ): Promise<void>;
   findById(id: number, ctx?: ITransactionContext): Promise<Unit | null>;
   findByIds(ids: number[], ctx?: ITransactionContext): Promise<Unit[]>;
   findByExternalCode(
@@ -32,7 +39,11 @@ interface IUnitRepository {
     ctx?: ITransactionContext,
   ): Promise<Unit>;
 
-  delete(id: number, ctx?: ITransactionContext): Promise<void>;
+  deletePreview(
+    id: number,
+    ctx?: ITransactionContext,
+  ): Promise<UnitDeletePreview | null>;
+  delete(id: number, ctx: ITransactionContext): Promise<void>;
 }
 
 export default IUnitRepository;

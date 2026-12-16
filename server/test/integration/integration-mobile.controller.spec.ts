@@ -13,7 +13,7 @@ describe('IntegrationMobileController', () => {
     checkIn: jest.fn().mockResolvedValue({ status: 'VALID' }),
     issueChallenge: jest
       .fn()
-      .mockResolvedValue({ nonce: 'n1', expiresInSec: 120 }),
+      .mockResolvedValue({ userId: 42, nonce: 'n1', expiresInSec: 120 }),
   };
   const controller = new IntegrationMobileController(
     users as never,
@@ -45,8 +45,11 @@ describe('IntegrationMobileController', () => {
 
     await expect(
       controller.challenge('SV001', { sessionId: 7 }),
-    ).resolves.toEqual({ nonce: 'n1', expiresInSec: 120 });
+    ).resolves.toEqual({ userId: 42, nonce: 'n1', expiresInSec: 120 });
     expect(checkIns.issueChallenge).toHaveBeenCalledWith(7, 42);
+    const dto = { sessionId: 7 } as never;
+    await controller.checkIn('SV001', dto);
+    expect(checkIns.checkIn).toHaveBeenCalledWith(dto, 42, 'integration');
   });
 
   it('rejects missing, unknown, or non-participant identities', async () => {

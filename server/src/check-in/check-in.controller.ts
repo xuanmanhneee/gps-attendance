@@ -14,7 +14,7 @@ import {
   CheckInRequestDto,
 } from './attendance-check-in.dto';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import { AuthenticatedUser } from '../auth/types/authenticated-user.type';
+import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -28,35 +28,32 @@ import type {
 @ApiTags('attendance')
 @Controller('v0/attendance')
 export class CheckInController {
-  constructor(
-    private readonly checkInService: CheckInService,
-  ) {}
+  constructor(private readonly checkInService: CheckInService) {}
 
   @ApiBearerAuth()
   @ApiOperation({
     summary: 'Xin challenge (nonce dùng một lần) trước khi điểm danh',
     description:
-      'Nonce gắn với user và phiên, hết hạn sau vài chục giây. Trả nonce rỗng khi server không bật xác minh integrity.',
+      'Nonce chữ ký dùng một lần, gắn với user và phiên, hết hạn sau 120 giây.',
   })
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('participant')
   @Post('challenge')
   async challenge(
     @Body() dto: CheckInChallengeRequestDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.checkInService.issueChallenge(
-      dto.sessionId,
-      user.userId,
-    );
+    return this.checkInService.issueChallenge(dto.sessionId, user.userId);
   }
 
   @ApiBearerAuth()
   @ApiOperation({
     summary: 'Điểm danh bằng vị trí và thiết bị hiện tại',
     description:
-      'VALID ghi nhận present; REVIEW tạo candidate riêng, giữ record absent và trả reasons; REJECTED không ghi nhận điểm danh.',
+      'VALID ghi nhận có mặt. ACTION_REQUIRED hướng dẫn quét QR hoặc gặp giảng viên. REVIEW chỉ tạo khi chủ động yêu cầu. REJECTED không ghi nhận.',
   })
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('participant')
   @Post('check-in')
   async checkIn(
     @Body() dto: CheckInRequestDto,
@@ -67,8 +64,7 @@ export class CheckInController {
 
   @ApiBearerAuth()
   @ApiOperation({
-    summary:
-      'Liá»‡t kÃª lá»‹ch sá»­ review do organizer hiá»‡n táº¡i Ä‘Ã£ xá»­ lÃ½',
+    summary: 'Lịch sử duyệt của người tổ chức hiện tại',
   })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('organizer')
@@ -90,10 +86,7 @@ export class CheckInController {
     @Param('sessionId', ParseIntPipe) sessionId: number,
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<AttendanceReviewCandidateResponse[]> {
-    return this.checkInService.listReviewCandidates(
-      sessionId,
-      user.userId,
-    );
+    return this.checkInService.listReviewCandidates(sessionId, user.userId);
   }
 
   @ApiBearerAuth()
@@ -110,13 +103,12 @@ export class CheckInController {
     @Param('userId', ParseIntPipe) userId: number,
     @Body() dto: ResolveAttendanceReviewDto,
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<void> {
+  ) {
     return this.checkInService.resolveReview(
       sessionId,
       userId,
-      dto.decision,
       user.userId,
-      dto.reason,
+      dto,
     );
   }
 }

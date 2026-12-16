@@ -1,3 +1,4 @@
+import { DeviceKeyUnavailable } from '../../modules/integrity';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
@@ -117,6 +118,18 @@ function getCheckInFailureMessage(reasons: AttendanceCheckInReason[]): string {
 
         case 'INTEGRITY_FAILED':
           return 'Thiết bị hoặc ứng dụng không vượt qua kiểm tra an toàn.';
+
+        case 'UNCERTAIN_BOUNDARY':
+          return 'Vị trí GPS ở sát ranh giới điểm danh.';
+        case 'RISK_REVIEW':
+        case 'DEVICE_UNVERIFIED':
+          return 'Cần gặp người tổ chức để xác nhận.';
+        case 'INVALID_DEVICE_PROOF':
+          return 'Chữ ký thiết bị không hợp lệ.';
+        case 'DEVICE_BLOCKED':
+          return 'Thiết bị đã bị chặn.';
+        case 'INVALID_QR':
+          return 'Mã QR không hợp lệ.';
 
         case 'INVALID_CHALLENGE':
           return 'Phiên xác thực điểm danh đã hết hạn. Vui lòng thử lại.';
@@ -244,6 +257,7 @@ export default function HomeScreen() {
   }, [sessions, filter]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [reviewSessionId, setReviewSessionId] = useState<number | null>(null);
   const [checkingInId, setCheckingInId] = useState<number | null>(null);
 
   // Mốc thời gian của các phiên: useNow re-render đúng lúc đồng hồ đi qua
@@ -311,7 +325,17 @@ export default function HomeScreen() {
       setCheckingInId(sessionId);
 
       try {
-        const result = await attendanceApi.checkIn(sessionId);
+        const result = await attendanceApi.checkIn(sessionId, reviewSessionId === sessionId);
+        if (result.status === 'ACTION_REQUIRED') {
+          setReviewSessionId(sessionId);
+          showAlert('Cần xác nhận', getCheckInFailureMessage(result.reasons) + '\nBạn có thể gửi yêu cầu xét duyệt và gặp người tổ chức.');
+          return;
+        }
+        setReviewSessionId(null);
+        if (result.status === 'REVIEW') {
+          showAlert('Đã gửi yêu cầu', 'Vui lòng gặp người tổ chức để được xét duyệt.');
+          return;
+        }
 
         if (result.status === 'VALID') {
           setSessions((current) =>
@@ -341,7 +365,9 @@ export default function HomeScreen() {
           getCheckInFailureMessage(result.reasons),
         );
       } catch (error) {
-        if (error instanceof LocationPermissionError) {
+        if (error instanceof DeviceKeyUnavailable) {
+          showAlert('Cần ứng dụng hỗ trợ ký điểm danh', 'Hãy dùng bản cài Android hoặc iOS có khóa thiết bị. Expo Go không hỗ trợ ký điểm danh.');
+        } else if (error instanceof LocationPermissionError) {
           showAlert(
             'Chưa có quyền vị trí',
             'Vui lòng cấp quyền truy cập vị trí để điểm danh.',
@@ -355,7 +381,7 @@ export default function HomeScreen() {
         setCheckingInId(null);
       }
     },
-    [checkingInId],
+    [checkingInId, reviewSessionId],
   );
 
   if (loading) {
@@ -653,7 +679,7 @@ export default function HomeScreen() {
                   </>
                 ) : (
                   <Text style={styles.buttonText}>
-                    {getCheckInButtonLabel(status)}
+                    {reviewSessionId === item.id && isCheckInAllowed ? 'Gửi yêu cầu xét duyệt' : getCheckInButtonLabel(status)}
                   </Text>
                 )}
               </TouchableOpacity>

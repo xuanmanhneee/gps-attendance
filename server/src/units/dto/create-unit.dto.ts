@@ -5,14 +5,15 @@ import {
   IsPositive,
   IsString,
   MaxLength,
-  MinLength,
+  Matches,
+  Max,
   ValidateIf,
 } from 'class-validator';
 import { CreateUnitRequest } from '@gps-attendance/shared';
 
 export class CreateUnitDto implements CreateUnitRequest {
   @IsString()
-  @MinLength(1)
+  @Matches(/\S/)
   @MaxLength(150)
   name!: string;
 
@@ -20,5 +21,6 @@ export class CreateUnitDto implements CreateUnitRequest {
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(2147483647)
   parentId?: number | null;
 }

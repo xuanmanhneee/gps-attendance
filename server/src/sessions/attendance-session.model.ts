@@ -1,6 +1,8 @@
 import { SessionStatus } from '@gps-attendance/shared';
 
 export interface AttendanceSession {
+  rosterUserIds?: number[] | null;
+  seriesId?: string;
   id: number;
   title: string;
   latitude: number;
@@ -16,6 +18,7 @@ export interface AttendanceSession {
 }
 
 export interface CreateAttendanceSessionRecord {
+  seriesId?: string;
   title: string;
   latitude: number;
   longitude: number;

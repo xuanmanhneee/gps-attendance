@@ -45,6 +45,7 @@ export default function ReviewsPage() {
     candidate: ReviewCandidate;
     decision: ReviewDecision;
   } | null>(null);
+  const [confirmedInPerson, setConfirmedInPerson] = useState(false);
   const [reason, setReason] = useState('');
   const [resolving, setResolving] = useState(false);
   const [notice, setNotice] = useState('');
@@ -139,6 +140,7 @@ export default function ReviewsPage() {
 
   function openDecision(candidate: ReviewCandidate, decision: ReviewDecision) {
     if (inFlight.current) return;
+    setConfirmedInPerson(false);
     setReason('');
     setDialogError('');
     setNotice('');
@@ -153,7 +155,7 @@ export default function ReviewsPage() {
       return;
     }
     // Phiên không còn trong hàng chờ (đã xử lý ở nơi khác) thì báo lỗi, không gửi lại.
-    if (queue.kind !== 'ready' || !queue.items.some((c) => c.userId === candidate.userId)) {
+    if (queue.kind !== 'ready' || !queue.items.some((c) => c.reviewId === candidate.reviewId)) {
       setPending(null);
       setNotice('Yêu cầu này không còn trong hàng chờ. Hàng chờ đang được cập nhật.');
       void loadQueue(sessionId);
@@ -164,7 +166,7 @@ export default function ReviewsPage() {
     setDialogError('');
     const result = await attendanceRequest(
       `/v0/attendance/sessions/${sessionId}/reviews/${candidate.userId}`,
-      { method: 'PATCH', body: buildResolveBody(decision, reason), token },
+      { method: 'PATCH', body: { ...buildResolveBody(decision, reason), reviewId: candidate.reviewId, confirmedInPerson }, token },
     );
     inFlight.current = false;
     setResolving(false);
@@ -364,6 +366,12 @@ export default function ReviewsPage() {
                   rows={3}
                 />
               </label>
+              {pending.decision === 'approve' && (
+                <label>
+                  <input type="checkbox" checked={confirmedInPerson} disabled={resolving} onChange={(e) => setConfirmedInPerson(e.target.checked)} />
+                  Tôi đã gặp trực tiếp người này.
+                </label>
+              )}
               {dialogError && <div className="error-state">{dialogError}</div>}
               <div className="form-actions">
                 <button disabled={resolving} onClick={() => setPending(null)}>
@@ -371,7 +379,7 @@ export default function ReviewsPage() {
                 </button>
                 <button
                   className={pending.decision === 'approve' ? 'primary' : 'danger'}
-                  disabled={resolving}
+                  disabled={resolving || (pending.decision === 'approve' && !confirmedInPerson)}
                   onClick={() => void confirm()}
                 >
                   {resolving ? 'Đang xử lý…' : DECISION_LABEL[pending.decision]}

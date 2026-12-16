@@ -13,6 +13,9 @@ const REVIEW_REASONS: readonly AttendanceValidationReason[] = [
   'OUT_OF_RANGE',
   'INVALID_LOCATION_TIMESTAMP',
   'LOW_ACCURACY',
+  'UNCERTAIN_BOUNDARY',
+  'DEVICE_UNVERIFIED',
+  'RISK_REVIEW',
   'DEVICE_SHARED',
   'INTEGRITY_UNAVAILABLE',
   'INTEGRITY_FAILED',
@@ -42,6 +45,7 @@ export const isAttendanceReviewCandidate = (
   return (
     isPositiveId(value.sessionId) &&
     isPositiveId(value.userId) &&
+    typeof value.reviewId === 'string' && value.reviewId.length > 0 &&
     typeof value.student.code === 'string' &&
     typeof value.student.fullname === 'string' &&
     isRole(value.student.role) &&

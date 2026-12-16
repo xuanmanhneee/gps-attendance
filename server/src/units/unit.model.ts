@@ -14,6 +14,7 @@ export interface CreateUnitInput {
 
 export interface UpdateUnitInput {
   externalCode?: string | null;
+  confirmation?: string;
   name?: string;
   parentId?: number | null;
 }

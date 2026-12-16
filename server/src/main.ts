@@ -3,6 +3,8 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { AppModule } from './app.module';
+import { AuditLogService } from './audit-log/audit-log.service';
+import { requestAudit } from './audit-log/request-audit';
 import { AppBootstrapLogger } from './common/logging/app-bootstrap.logger';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
 
@@ -71,6 +73,7 @@ async function bootstrap() {
     logger: new AppBootstrapLogger(),
   });
 
+  app.use(requestAudit(app.get(AuditLogService)));
   app.disable('x-powered-by');
   const trustProxy = readTrustProxy();
   if (trustProxy !== undefined) app.set('trust proxy', trustProxy);
@@ -80,6 +83,7 @@ async function bootstrap() {
       res: { setHeader: (name: string, value: string) => void },
       next: () => void,
     ) => {
+      res.setHeader('X-Server-Time', String(Date.now()));
       res.setHeader('X-Content-Type-Options', 'nosniff');
       next();
     },
@@ -87,7 +91,7 @@ async function bootstrap() {
 
   app.useGlobalInterceptors(new ResponseInterceptor());
   const cors = corsOptions();
-  if (cors) app.enableCors(cors);
+  if (cors) app.enableCors({ ...cors, exposedHeaders: ['X-Server-Time'] });
 
   app.useGlobalPipes(
     new ValidationPipe({
@@ -109,7 +113,8 @@ async function bootstrap() {
       // Giữ operationId cho các client sinh từ OpenAPI sau khi rút gọn tên controller.
       operationIdFactory: (controller, method, version) => {
         const prefix =
-          controller === 'SessionsController' || controller === 'CheckInController'
+          controller === 'SessionsController' ||
+          controller === 'CheckInController'
             ? 'Attendance'
             : '';
         return [prefix + controller, method, version].filter(Boolean).join('_');

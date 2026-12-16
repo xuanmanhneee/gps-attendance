@@ -15,6 +15,17 @@ export class PrismaUserRepository implements IUserRepository {
     return ctx instanceof PrismaTransactionContext ? ctx.tx : this.prisma;
   }
 
+  async assignUnit(id: number, unitId: number) {
+    const result = await this.prisma.user.updateMany({
+      where: { id },
+      data: { unitId },
+    });
+    return result.count === 1;
+  }
+  updateName(id: number, fullname: string) {
+    return this.prisma.user.update({ where: { id }, data: { fullname } });
+  }
+
   async findById(
     id: number,
     ctx?: ITransactionContext,

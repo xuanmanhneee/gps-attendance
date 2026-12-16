@@ -17,7 +17,7 @@ const keyFor = (nonce: string) => `attendance:challenge:${nonce}`;
 export class ChallengeService {
   constructor(private readonly redis: RedisService) {}
 
-  async issue(userId: number, sessionId: number): Promise<string> {
+  async issue(userId: number, sessionId: number | 'register'): Promise<string> {
     const nonce = randomBytes(24).toString('base64url');
     await this.redis.set(keyFor(nonce), `${userId}:${sessionId}`, {
       ttlSec: CHALLENGE_TTL_SEC,
@@ -32,7 +32,7 @@ export class ChallengeService {
   async consume(
     nonce: string | null | undefined,
     userId: number,
-    sessionId: number,
+    sessionId: number | 'register',
   ): Promise<boolean> {
     if (!nonce) return false;
     const owner = await this.redis.getdel(keyFor(nonce));

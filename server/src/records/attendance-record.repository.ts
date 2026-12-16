@@ -1,4 +1,4 @@
-import { AttendanceRecord } from './attendance-record.model';
+import { AttendanceRecord, Correction } from './attendance-record.model';
 
 export interface IAttendanceRecordRepository {
   getRecord(
@@ -7,5 +7,11 @@ export interface IAttendanceRecordRepository {
   ): Promise<AttendanceRecord | null>;
   findByUser(userId: number): Promise<AttendanceRecord[]>;
   findBySession(sessionId: number): Promise<AttendanceRecord[]>;
-  bulkUpsert(records: AttendanceRecord[]): Promise<'persisted' | 'cancelled'>;
+  correct(change: Correction): Promise<boolean>;
+  saveReviews(records: AttendanceRecord[]): Promise<void>;
+  saveRoster(sessionId: number, userIds: number[]): Promise<void>;
+  bulkUpsert(
+    records: AttendanceRecord[],
+    sessionId: number,
+  ): Promise<'persisted' | 'cancelled'>;
 }

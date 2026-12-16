@@ -68,6 +68,7 @@ const RELEASE_SCRIPT = `
 `;
 
 const SCHEDULE_SCRIPT = `
+  if ARGV[4]=='1' and redis.call('ZSCORE',KEYS[1],ARGV[1]) and redis.call('HEXISTS',KEYS[2],ARGV[1])==1 then return 0 end
   redis.call('HSET', KEYS[2], ARGV[1], ARGV[2])
   redis.call('ZADD', KEYS[1], ARGV[3], ARGV[1])
   return 1
@@ -107,6 +108,7 @@ export class RedisJobSchedulerService implements IJobScheduler {
     runAt: Date,
     payload: T,
     id?: string,
+    onlyMissing = false,
   ): Promise<void> {
     const jobId = id ?? this.generateId(type);
     const envelope: JobEnvelope<T> = {
@@ -119,12 +121,31 @@ export class RedisJobSchedulerService implements IJobScheduler {
     await this.redisService.eval(
       SCHEDULE_SCRIPT,
       [INDEX_KEY, DATA_KEY],
-      [jobId, JSON.stringify(envelope), String(runAt.getTime())],
+      [
+        jobId,
+        JSON.stringify(envelope),
+        String(runAt.getTime()),
+        onlyMissing ? '1' : '0',
+      ],
     );
+  }
+
+  private failures = 0;
+  private readonly retrying = new Set<string>();
+
+  async metrics() {
+    const [queued, due] = (await this.redisService.eval(
+      "return {redis.call('ZCARD',KEYS[1]),redis.call('ZCOUNT',KEYS[1],'-inf',ARGV[1])}",
+      [INDEX_KEY],
+      [String(Date.now())],
+    )) as number[];
+    const retrying = [...this.retrying];
+    return { queued, due, failures: this.failures, retrying };
   }
 
   async cancel(id: string): Promise<void> {
     await this.redisService.eval(CANCEL_SCRIPT, [INDEX_KEY, DATA_KEY], [id]);
+    this.retrying.delete(id);
   }
 
   @Interval(10_000)
@@ -185,12 +206,16 @@ export class RedisJobSchedulerService implements IJobScheduler {
           [INDEX_KEY, DATA_KEY, lockKey],
           [jobId, owner, raw],
         );
+        if (acknowledged === 1) this.retrying.delete(jobId);
         if (acknowledged !== 1) {
           this.logger.warn(
             `Job ${jobId} đã chạy nhưng không thể xác nhận; sẽ thử lại`,
           );
         }
       } catch (err) {
+        this.failures++;
+        if (/^(init-roster|flush):[0-9]+$/.test(jobId))
+          this.retrying.add(jobId);
         await this.retry(jobId, owner, raw, err as Error);
       } finally {
         clearInterval(renewal);

@@ -3,6 +3,8 @@ import type { ITransactionContext } from '#common/unit-of-work/unit-of-work.inte
 import { CreateUserDto } from './dto/create-user.dto';
 
 export interface IUserRepository {
+  assignUnit(id: number, unitId: number): Promise<boolean>;
+  updateName(id: number, fullname: string): Promise<User>;
   findById(id: number, ctx?: ITransactionContext): Promise<User | undefined>;
 
   findByIds(ids: number[], ctx?: ITransactionContext): Promise<User[]>;

@@ -1,5 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import { AttendanceRecord, MarkPresentInput } from '../attendance-record.model';
+import {
+  Correction,
+  AttendanceRecord,
+  MarkPresentInput,
+} from '../attendance-record.model';
 import {
   IAttendanceRecordBuffer,
   MarkPresentResult,
@@ -58,7 +62,11 @@ export class InMemoryAttendanceRecordStore implements IAttendanceRecordBuffer {
     deviceId: string,
     _deviceTtlSeconds: number,
   ): Promise<MarkPresentResult> {
-    if (this.flushingSessions.has(input.sessionId)) return 'session-flushing';
+    if (
+      this.flushingSessions.has(input.sessionId) ||
+      (input.closeAt && Date.now() >= input.closeAt.getTime())
+    )
+      return 'session-flushing';
 
     const sessionMap = this.recordsBySession.get(input.sessionId);
     const existing = sessionMap?.get(input.userId);
@@ -95,6 +103,7 @@ export class InMemoryAttendanceRecordStore implements IAttendanceRecordBuffer {
     decision: 'approve' | 'reject',
     resolverId: number,
     candidateCreatedAt: Date,
+    device?: { fingerprint: string; reviewId: string },
   ): Promise<ResolveAttendanceReviewRecordResult> {
     if (this.flushingSessions.has(sessionId))
       return { status: 'session-flushing' };
@@ -103,6 +112,13 @@ export class InMemoryAttendanceRecordStore implements IAttendanceRecordBuffer {
     if (record.updateBy !== null) return { status: 'locked' };
     if (record.status !== 'absent') {
       return { status: 'locked' };
+    }
+    if (decision === 'approve' && device) {
+      const used =
+        this.usedDevicesBySession.get(sessionId) ?? new Set<string>();
+      if (used.has(device.fingerprint)) return { status: 'device-used' };
+      used.add(device.fingerprint);
+      this.usedDevicesBySession.set(sessionId, used);
     }
     const previousStatus = record.status;
     Object.assign(record, {
@@ -120,6 +136,21 @@ export class InMemoryAttendanceRecordStore implements IAttendanceRecordBuffer {
       previousStatus,
       record: { ...record },
     };
+  }
+
+  async correct(change: Correction) {
+    if (this.flushingSessions.has(change.sessionId)) return 'locked' as const;
+    const record = this.recordsBySession
+      .get(change.sessionId)
+      ?.get(change.userId);
+    if (!record) return 'missing' as const;
+    (record.changes ??= []).push({ ...change, previous: record.status });
+    Object.assign(record, {
+      status: change.status,
+      updateBy: change.actorId,
+      updatedAt: new Date(change.at),
+    });
+    return 'saved' as const;
   }
 
   async beginSessionFlush(sessionId: number): Promise<AttendanceRecord[]> {

@@ -17,15 +17,21 @@ describe('RedisAttendanceReviewRepository', () => {
     } as unknown as RedisService;
     const repository = new RedisAttendanceReviewRepository(redis);
 
+    const now = Date.now();
     await repository.upsert(
       { ...candidate, reasons: [...candidate.reasons] },
-      new Date(Date.now() + 600_000),
+      new Date(now + 900_000),
     );
 
     expect(redis.eval).toHaveBeenCalledWith(
-      expect.stringContaining("redis.call('EXPIRE', KEYS[1], ARGV[3])"),
-      ['attendance:review:4'],
-      ['9', expect.stringContaining('LOW_CONFIDENCE_SCORE'), '600'],
+      expect.stringContaining("redis.call('PEXPIREAT', KEYS[1], ARGV[3])"),
+      ['attendance:review:4', 'attendance:session:4:closed'],
+      [
+        '9',
+        expect.stringContaining('LOW_CONFIDENCE_SCORE'),
+        String(now + 900000),
+        String(now + 300000),
+      ],
     );
   });
 
@@ -43,7 +49,7 @@ describe('RedisAttendanceReviewRepository', () => {
 
   it('cập nhật expiry của candidate khi closeAt thay đổi', async () => {
     const redis = {
-      expire: jest.fn().mockResolvedValue(1),
+      eval: jest.fn().mockResolvedValue(1),
     } as unknown as RedisService;
     const repository = new RedisAttendanceReviewRepository(redis);
 
@@ -51,7 +57,11 @@ describe('RedisAttendanceReviewRepository', () => {
     jest.spyOn(Date, 'now').mockReturnValue(now);
     await repository.updateSessionExpiry(4, new Date(now + 900_000));
 
-    expect(redis.expire).toHaveBeenCalledWith('attendance:review:4', 900);
+    expect(redis.eval).toHaveBeenCalledWith(
+      expect.stringContaining('PEXPIREAT'),
+      ['attendance:review:4'],
+      [String(now + 900000)],
+    );
   });
 
   it('clear chỉ xóa key thuộc review repository', async () => {

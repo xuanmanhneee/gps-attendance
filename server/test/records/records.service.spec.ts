@@ -1,5 +1,4 @@
 import { ILoggerFactory } from '../../src/common/logging/logger.factory';
-import { RedisService } from '../../src/redis/redis.service';
 import { IAttendanceRecordBuffer } from '../../src/records/attendance-record.buffer';
 import { AttendanceRecord } from '../../src/records/attendance-record.model';
 import { IAttendanceRecordRepository } from '../../src/records/attendance-record.repository';
@@ -14,7 +13,10 @@ describe('RecordsService', () => {
       .mockRejectedValueOnce(new Error('DB lỗi'))
       .mockResolvedValue('persisted');
     const service = new RecordsService(
-      { bulkUpsert } as unknown as IAttendanceRecordRepository,
+      {
+        bulkUpsert,
+        saveRoster: jest.fn(),
+      } as unknown as IAttendanceRecordRepository,
       buffer,
       {
         create: () => ({
@@ -25,7 +27,6 @@ describe('RecordsService', () => {
           verbose: jest.fn(),
         }),
       },
-      {} as RedisService,
     );
     const checkedInAt = new Date();
     await service.initializeForSession(1, [10, 11, 12]);
@@ -60,7 +61,12 @@ describe('RecordsService', () => {
     await expect(service.flushSessionToDb(1)).rejects.toThrow('Redis lỗi');
     await service.flushSessionToDb(1);
     await service.flushSessionToDb(1);
-    expect(bulkUpsert.mock.calls).toEqual([[snapshot], [snapshot], [snapshot]]);
+    expect(bulkUpsert.mock.calls).toEqual([
+      [snapshot, 1],
+      [snapshot, 1],
+      [snapshot, 1],
+      [[], 1],
+    ]);
     expect(await buffer.findBySession(1)).toEqual([]);
   });
 
@@ -89,6 +95,7 @@ describe('RecordsService', () => {
     });
 
     const buffer: IAttendanceRecordBuffer = {
+      correct: jest.fn(),
       getRecord: jest.fn(async () => bufferedRecord),
       findByUser: jest.fn(async () =>
         bufferedRecord ? [{ ...bufferedRecord }] : [],
@@ -124,6 +131,7 @@ describe('RecordsService', () => {
       }),
     };
     const repository: IAttendanceRecordRepository = {
+      correct: jest.fn(),
       getRecord: jest.fn(async () => persistedRecord),
       findByUser: jest.fn(async () =>
         persistedRecord ? [{ ...persistedRecord }] : [],
@@ -131,6 +139,8 @@ describe('RecordsService', () => {
       findBySession: jest.fn(async () =>
         persistedRecord ? [{ ...persistedRecord }] : [],
       ),
+      saveReviews: jest.fn(),
+      saveRoster: jest.fn(),
       bulkUpsert: jest.fn(async (records) => {
         signalBulkUpsertStarted();
         await bulkUpsertAllowed;
@@ -147,13 +157,7 @@ describe('RecordsService', () => {
         verbose: jest.fn(),
       })),
     };
-    const redisService = {} as RedisService;
-    const service = new RecordsService(
-      repository,
-      buffer,
-      loggerFactory,
-      redisService,
-    );
+    const service = new RecordsService(repository, buffer, loggerFactory);
 
     const flush = service.flushSessionToDb(1);
     await bulkUpsertStarted;
@@ -199,6 +203,8 @@ describe('RecordsService', () => {
       updateBy: null,
     };
     const repository = {
+      saveReviews: jest.fn(),
+      saveRoster: jest.fn(),
       bulkUpsert: jest
         .fn()
         .mockRejectedValue(new Error('database unavailable')),
@@ -216,12 +222,7 @@ describe('RecordsService', () => {
         verbose: jest.fn(),
       })),
     };
-    const service = new RecordsService(
-      repository,
-      buffer,
-      loggerFactory,
-      {} as RedisService,
-    );
+    const service = new RecordsService(repository, buffer, loggerFactory);
 
     await expect(service.flushSessionToDb(1)).rejects.toThrow(
       'database unavailable',
@@ -242,26 +243,23 @@ describe('RecordsService', () => {
       updateBy: null,
     };
     const repository = {
+      saveReviews: jest.fn(),
+      saveRoster: jest.fn(),
       bulkUpsert: jest.fn().mockResolvedValue('persisted'),
     } as unknown as IAttendanceRecordRepository;
     const buffer = {
       beginSessionFlush: jest.fn().mockResolvedValue([record]),
       completeSessionFlush: jest.fn().mockResolvedValue(undefined),
     } as unknown as IAttendanceRecordBuffer;
-    const service = new RecordsService(
-      repository,
-      buffer,
-      {
-        create: () => ({
-          log: jest.fn(),
-          warn: jest.fn(),
-          error: jest.fn(),
-          debug: jest.fn(),
-          verbose: jest.fn(),
-        }),
-      },
-      {} as RedisService,
-    );
+    const service = new RecordsService(repository, buffer, {
+      create: () => ({
+        log: jest.fn(),
+        warn: jest.fn(),
+        error: jest.fn(),
+        debug: jest.fn(),
+        verbose: jest.fn(),
+      }),
+    });
 
     await service.flushSessionToDb(1);
 
