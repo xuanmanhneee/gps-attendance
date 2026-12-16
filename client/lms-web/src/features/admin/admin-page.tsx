@@ -4,10 +4,34 @@ import './admin-page.css';
 import { ApiError } from '../../api/http-client';
 import { lmsApi } from '../../api/lms-api';
 import { AsyncState } from '../../components/async-state';
-import type { Building, Course, LmsUnit, LmsUser } from '../../types';
+import type {
+  AcademicTerm,
+  Building,
+  Campus,
+  Course,
+  LmsUnit,
+  LmsUnitType,
+  LmsUser,
+  Room,
+  SubjectCourse,
+} from '../../types';
 
-function DirectorySection({ title, children, save, rows }: {
+const UNIT_TYPE_LABELS: Record<LmsUnitType, string> = {
+  school: 'Trường',
+  faculty: 'Khoa',
+  major: 'Ngành',
+  cohort_class: 'Lớp hành chính',
+};
+
+function DirectorySection({
+  title,
+  subtitle,
+  children,
+  save,
+  rows,
+}: {
   title: string;
+  subtitle?: string;
   children: ReactNode;
   save: (data: FormData) => Promise<void>;
   rows: ReactNode[];
@@ -25,13 +49,18 @@ function DirectorySection({ title, children, save, rows }: {
     setSaved('');
     try {
       await save(data);
-      setSaved(`Đã lưu ${data.get('code')}.`);
+      const label = data.get('code') || data.get('name') || 'dữ liệu';
+      setSaved(`Đã lưu ${label}.`);
       form.reset();
     } catch (reason) {
       if (reason instanceof ApiError && reason.code === 'LMS_ADMIN_SYNC_FAILED') {
-        setError('Đồng bộ sang Attendance thất bại. LMS có thể đã lưu dữ liệu. Khi kết nối phục hồi, hãy nhấn “Lưu” với cùng thông tin.');
+        setError(
+          'Đồng bộ sang Attendance thất bại. LMS có thể đã lưu dữ liệu. Khi kết nối phục hồi, hãy nhấn “Lưu” với cùng thông tin.',
+        );
       } else {
-        setError(reason instanceof Error ? reason.message : 'Không thể lưu dữ liệu.');
+        setError(
+          reason instanceof Error ? reason.message : 'Không thể lưu dữ liệu.',
+        );
       }
     } finally {
       setSaving(false);
@@ -39,21 +68,46 @@ function DirectorySection({ title, children, save, rows }: {
   }
 
   return (
-    <form className="admin-section" method="post" onSubmit={submit} onChange={() => { setError(''); setSaved(''); }}>
+    <form
+      className="admin-section"
+      method="post"
+      onSubmit={submit}
+      onChange={() => {
+        setError('');
+        setSaved('');
+      }}
+    >
       <fieldset className="form-panel" disabled={saving}>
-        <header><h2>{title}</h2></header>
+        <header>
+          <div>
+            <h2>{title}</h2>
+            {subtitle && <span>{subtitle}</span>}
+          </div>
+        </header>
         {children}
-        {error && <div role="alert" className="field--full alert alert--error">{error}</div>}
-        {saved && <div role="status" className="field--full alert alert--success">{saved}</div>}
+        {error && (
+          <div role="alert" className="field--full alert alert--error">
+            {error}
+          </div>
+        )}
+        {saved && (
+          <div role="status" className="field--full alert alert--success">
+            {saved}
+          </div>
+        )}
         <div className="field--full">
-          <button className="button button--primary" disabled={saving}>{saving ? 'Đang lưu…' : 'Lưu'}</button>
+          <button className="button button--primary" disabled={saving}>
+            {saving ? 'Đang lưu…' : 'Lưu'}
+          </button>
         </div>
         {rows.length ? (
           <details className="field--full" open>
             <summary>Danh sách ({rows.length})</summary>
             <ul>{rows}</ul>
           </details>
-        ) : <p role="status">Danh sách trống.</p>}
+        ) : (
+          <p role="status">Danh sách trống.</p>
+        )}
       </fieldset>
     </form>
   );
@@ -63,62 +117,109 @@ function addByCode<T extends { code: string }>(items: T[], item: T) {
   return [item, ...items.filter((existing) => existing.code !== item.code)];
 }
 
+function upsertById<T extends { id: number }>(items: T[], item: T) {
+  return [item, ...items.filter((existing) => existing.id !== item.id)];
+}
+
+type AdminTab = 'org' | 'academic' | 'facilities';
+
 export function AdminPage() {
+  const [tab, setTab] = useState<AdminTab>('org');
+  const [campuses, setCampuses] = useState<Campus[]>([]);
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [buildingId, setBuildingId] = useState(0);
-  const building = buildings.find((item) => item.id === buildingId);
+  const [rooms, setRooms] = useState<Room[]>([]);
+  const [terms, setTerms] = useState<AcademicTerm[]>([]);
+  const [subjects, setSubjects] = useState<SubjectCourse[]>([]);
   const [units, setUnits] = useState<LmsUnit[]>([]);
   const [users, setUsers] = useState<LmsUser[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
+  const [editingClassId, setEditingClassId] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  const building = buildings.find((item) => item.id === buildingId);
+  const editingClass = courses.find((item) => item.id === editingClassId);
 
   useEffect(() => {
     if (!loading) return;
     let active = true;
-    Promise.all([lmsApi.units(), lmsApi.users(), lmsApi.courses(), lmsApi.adminBuildings()])
-      .then(([units, users, courses, buildings]) => {
-        if (!active) return;
-        setUnits(units);
-        setUsers(users);
-        setCourses(courses);
-        setBuildings(buildings);
-        setError('');
-      })
+    Promise.all([
+      lmsApi.units(),
+      lmsApi.userProfiles(),
+      lmsApi.courses(),
+      lmsApi.campuses(),
+      lmsApi.adminBuildings(),
+      lmsApi.adminRooms(),
+      lmsApi.adminTerms(),
+      lmsApi.adminSubjects(),
+    ])
+      .then(
+        ([
+          unitsData,
+          usersData,
+          coursesData,
+          campusesData,
+          buildingsData,
+          roomsData,
+          termsData,
+          subjectsData,
+        ]) => {
+          if (!active) return;
+          setUnits(unitsData);
+          setUsers(usersData);
+          setCourses(coursesData);
+          setCampuses(campusesData);
+          setBuildings(buildingsData);
+          setRooms(roomsData);
+          setTerms(termsData);
+          setSubjects(subjectsData);
+          setError('');
+        },
+      )
       .catch((reason) => {
-        if (active) setError(reason instanceof Error ? reason.message : 'Không thể tải dữ liệu.');
+        if (active) {
+          setError(
+            reason instanceof Error ? reason.message : 'Không thể tải dữ liệu.',
+          );
+        }
       })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [loading]);
 
-  if (loading) return <AsyncState kind="loading" message="Đang tải dữ liệu quản trị…" />;
-  if (error) return <AsyncState kind="error" message={error} onRetry={() => setLoading(true)} />;
+  if (loading)
+    return <AsyncState kind="loading" message="Đang tải dữ liệu quản trị…" />;
+  if (error)
+    return (
+      <AsyncState
+        kind="error"
+        message={error}
+        onRetry={() => setLoading(true)}
+      />
+    );
 
-  const unitOptions = units.map(({ code, name }) => <option key={code} value={code}>{name} ({code})</option>);
+  const unitOptions = units.map(({ code, name, unitType, level }) => (
+    <option key={code} value={code}>
+      {name} ({code})
+      {unitType ? ` · ${UNIT_TYPE_LABELS[unitType] ?? unitType}` : ''}
+      {level !== undefined ? ` (Cấp ${level})` : ''}
+    </option>
+  ));
   const lecturers = users.filter((user) => user.role === 'lecturer');
   const students = users.filter((user) => user.role === 'student');
-
-  async function saveBuilding(data: FormData) {
-    const saved = await lmsApi.saveBuilding({
-      id: building?.id,
-      campus: String(data.get('campus')),
-      code: String(data.get('code')),
-      name: String(data.get('name')),
-      latitude: Number(data.get('latitude')),
-      longitude: Number(data.get('longitude')),
-      radius: Number(data.get('radius')),
-      active: Number(data.get('active')),
-    });
-    setBuildings((current) => [saved, ...current.filter((item) => item.id !== saved.id)]);
-    setBuildingId(0);
-  }
+  const buildingById = new Map(buildings.map((item) => [item.id, item]));
 
   async function saveUnit(data: FormData) {
     const { unit } = await lmsApi.createUnit({
       code: String(data.get('code')),
       name: String(data.get('name')),
       parentCode: String(data.get('parentCode')) || null,
+      unitType: (String(data.get('unitType')) || 'cohort_class') as LmsUnitType,
     });
     setUnits((current) => addByCode(current, unit));
   }
@@ -131,109 +232,740 @@ export function AdminPage() {
       password: String(data.get('password')),
       role: data.get('role') === 'lecturer' ? 'lecturer' : 'student',
       unitCode: String(data.get('unitCode')),
+      email: String(data.get('email')) || null,
+      phone: String(data.get('phone')) || null,
+      cohort: String(data.get('cohort')) || null,
+      studyMode: String(data.get('studyMode')) || null,
     });
     setUsers((current) => addByCode(current, user));
   }
 
+  async function saveTerm(data: FormData) {
+    const saved = await lmsApi.saveTerm({
+      code: String(data.get('code')),
+      name: String(data.get('name')),
+      academicYear: String(data.get('academicYear')),
+      semester: Number(data.get('semester')),
+      startDate: String(data.get('startDate')),
+      endDate: String(data.get('endDate')),
+    });
+    setTerms((current) => upsertById(current, saved));
+  }
+
+  async function saveSubject(data: FormData) {
+    const saved = await lmsApi.saveSubject({
+      code: String(data.get('code')),
+      name: String(data.get('name')),
+      credits: Number(data.get('credits')),
+      unitCode: String(data.get('unitCode')) || null,
+      active: 1,
+    });
+    setSubjects((current) => upsertById(current, saved));
+  }
+
   async function saveClass(data: FormData) {
     const studentCodes = data.getAll('studentCodes').map(String);
-    if (!studentCodes.length) throw new Error('Hãy chọn ít nhất một sinh viên.');
-    const { class: course } = await lmsApi.createClass({
+    if (!studentCodes.length)
+      throw new Error('Hãy chọn ít nhất một sinh viên.');
+    const courseCode = String(data.get('courseCode')) || null;
+    const termId = Number(data.get('termId')) || null;
+    const roomId = Number(data.get('roomId')) || null;
+    const capacity = Number(data.get('capacity')) || 60;
+    const { class: created } = await lmsApi.createClass({
       code: String(data.get('code')),
       name: String(data.get('name')),
       lecturerCode: String(data.get('lecturerCode')),
+      courseCode,
+      termId,
+      roomId,
+      capacity,
       studentCodes,
     });
-    setCourses((current) => addByCode(current, course));
+    setCourses((current) => addByCode(current, created));
+  }
+
+  async function assignClass(data: FormData) {
+    if (!editingClass) throw new Error('Hãy chọn lớp học phần cần phân công.');
+    const { class: updated } = await lmsApi.updateClass(editingClass.id, {
+      lecturerCode: String(data.get('lecturerCode')),
+      roomId: Number(data.get('roomId')) || null,
+      termId: Number(data.get('termId')) || null,
+      capacity: Number(data.get('capacity')) || undefined,
+    });
+    setCourses((current) => upsertById(current, { ...editingClass, ...updated }));
+    setEditingClassId(0);
+  }
+
+  async function saveCampus(data: FormData) {
+    const saved = await lmsApi.saveCampus({
+      code: String(data.get('code')),
+      name: String(data.get('name')),
+    });
+    setCampuses((current) => upsertById(current, saved));
+  }
+
+  async function saveBuilding(data: FormData) {
+    const campusIdValue = Number(data.get('campusId')) || null;
+    const selectedCampus = campuses.find((c) => c.id === campusIdValue);
+    const saved = await lmsApi.saveBuilding({
+      id: building?.id,
+      campusId: campusIdValue,
+      campus: selectedCampus?.name ?? String(data.get('campus')),
+      code: String(data.get('code')),
+      name: String(data.get('name')),
+      latitude: Number(data.get('latitude')),
+      longitude: Number(data.get('longitude')),
+      radius: Number(data.get('radius')),
+      active: Number(data.get('active')),
+    });
+    setBuildings((current) => upsertById(current, saved));
+    setBuildingId(0);
+  }
+
+  async function saveRoom(data: FormData) {
+    const saved = await lmsApi.saveRoom({
+      code: String(data.get('code')),
+      name: String(data.get('name')),
+      buildingId: Number(data.get('buildingId')),
+      floor: String(data.get('floor')) || null,
+      capacity: Number(data.get('capacity')) || null,
+      active: 1,
+    });
+    setRooms((current) => upsertById(current, saved));
   }
 
   return (
     <>
-      <header className="page-header"><h1>Quản trị</h1><a className="button" href="#locations">Địa điểm GPS</a></header>
-      <DirectorySection title="Đơn vị" save={saveUnit} rows={units.map((unit) =>
-        <li key={unit.code}>{unit.name} ({unit.code}){unit.parentCode && ` · Thuộc ${unit.parentCode}`}</li>
-      )}>
-        <label className="field">Mã đơn vị<input name="code" required maxLength={100} /></label>
-        <label className="field">Tên đơn vị<input name="name" required maxLength={150} /></label>
-        <label className="field">Đơn vị cha<select name="parentCode"><option value="">Không có</option>{unitOptions}</select></label>
-      </DirectorySection>
-
-      <DirectorySection title="Người dùng" save={saveUser} rows={users.map((user) =>
-        <li key={user.code}>{user.fullname} ({user.code}) · {user.role === 'lecturer' ? 'Giảng viên' : 'Sinh viên'} · {user.unitCode}</li>
-      )}>
-        <label className="field">Mã người dùng<input name="code" required maxLength={50} /></label>
-        <label className="field">Họ tên<input name="fullname" required maxLength={150} /></label>
-        <label className="field">Tên đăng nhập (3–100 ký tự)
-          <input name="username" required pattern="[a-zA-Z0-9._\-]{3,100}" title="Dùng chữ cái không dấu, số, dấu chấm, gạch dưới hoặc gạch ngang" autoComplete="off" />
-        </label>
-        <label className="field">Mật khẩu (8–128 ký tự)
-          <input type="password" name="password" required minLength={8} maxLength={128} autoComplete="new-password" />
-        </label>
-        <label className="field">Đơn vị<select name="unitCode" required><option value="">Chọn đơn vị</option>{unitOptions}</select></label>
-        <label className="field">Vai trò<select name="role"><option value="lecturer">Giảng viên</option><option value="student">Sinh viên</option></select></label>
-      </DirectorySection>
-
-      <DirectorySection title="Lớp học" save={saveClass} rows={courses.map((course) =>
-        <li key={course.id}><Link to={`/courses/${course.id}`}>{course.name} ({course.code})</Link> · {course.lecturerCode}</li>
-      )}>
-        <label className="field">Mã lớp<input name="code" required maxLength={100} /></label>
-        <label className="field">Tên lớp<input name="name" required maxLength={150} /></label>
-        <label className="field field--full">Giảng viên
-          <select name="lecturerCode" required>
-            <option value="">Chọn giảng viên</option>
-            {lecturers.map(({ code, fullname }) => <option key={code} value={code}>{fullname} ({code})</option>)}
-          </select>
-        </label>
-        <div className="field--full" role="group" aria-label="Sinh viên">
-          <h3>Sinh viên (chọn ít nhất một)</h3>
-          {students.length ? <div className="choice-grid">
-            {students.map(({ code, fullname }) => (
-              <label key={code} className="choice-row">
-                <input type="checkbox" name="studentCodes" value={code} />
-                {fullname} ({code})
-              </label>
-            ))}
-          </div> : <p>Chưa có sinh viên.</p>}
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">LMS – Quản lý đào tạo</p>
+          <h1>Quản trị đào tạo</h1>
+          <span>
+            Khoa/ngành/lớp ánh xạ sang Unit; lớp học phần ánh xạ sang Tag; chỉ
+            tòa nhà lưu tọa độ GPS.
+          </span>
         </div>
-      </DirectorySection>
+        <div className="action-cluster">
+          <button
+            type="button"
+            className={`button ${tab === 'org' ? 'button--primary' : 'button--secondary'}`}
+            onClick={() => setTab('org')}
+          >
+            Khoa, ngành & Nhân sự
+          </button>
+          <button
+            type="button"
+            className={`button ${tab === 'academic' ? 'button--primary' : 'button--secondary'}`}
+            onClick={() => setTab('academic')}
+          >
+            Học kỳ, Môn & Lớp HP
+          </button>
+          <button
+            type="button"
+            className={`button ${tab === 'facilities' ? 'button--primary' : 'button--secondary'}`}
+            onClick={() => setTab('facilities')}
+          >
+            Cơ sở, Tòa nhà & Phòng
+          </button>
+        </div>
+      </header>
 
-      <div id="locations">
-        <DirectorySection title="Đăng ký địa điểm GPS" save={saveBuilding} rows={buildings.map((item) =>
-          <li key={item.id}>
-            {item.campus} · {item.name} ({item.code}) · {item.latitude}, {item.longitude} · {item.radius} m
-            {!item.active && ' · Ngừng hoạt động'}
-          </li>
-        )}>
-          <label className="field field--full">Tòa nhà
-            <select value={buildingId} onChange={(event) => setBuildingId(Number(event.target.value))}>
-              <option value={0}>Đăng ký tòa nhà mới</option>
-              {buildings.map((item) => (
-                <option key={item.id} value={item.id}>Sửa · {item.campus} · {item.name} ({item.code})</option>
-              ))}
-            </select>
-          </label>
-          <div className="location-fields" key={buildingId}>
-            <label className="field">Cơ sở
-              <input name="campus" list="campuses" required maxLength={150} defaultValue={building?.campus} />
-              <datalist id="campuses">
-                {[...new Set(buildings.map((item) => item.campus))].map((name) => <option key={name} value={name} />)}
-              </datalist>
+      {tab === 'org' && (
+        <>
+          <DirectorySection
+            title="Khoa, ngành, lớp hành chính"
+            subtitle="LMS lưu phân loại nội bộ & cấp bậc; khi đồng bộ sang Attendance chỉ ánh xạ thành Unit trung tính."
+            save={saveUnit}
+            rows={units.map((unit) => (
+              <li key={unit.code}>
+                <b>{unit.name}</b> ({unit.code})
+                {unit.unitType &&
+                  ` · ${UNIT_TYPE_LABELS[unit.unitType] ?? unit.unitType}`}
+                {unit.level !== undefined && ` · Cấp ${unit.level}`}
+                {unit.parentCode && ` · Thuộc ${unit.parentCode}`}
+              </li>
+            ))}
+          >
+            <label className="field">
+              Mã đơn vị
+              <input name="code" required maxLength={100} />
             </label>
-            <label className="field">Mã tòa nhà<input name="code" required maxLength={100} defaultValue={building?.code} /></label>
-            <label className="field field--full">Tên tòa nhà<input name="name" required maxLength={150} defaultValue={building?.name} /></label>
-            <label className="field">Vĩ độ<input name="latitude" type="number" min={-90} max={90} step="any" required defaultValue={building?.latitude} /></label>
-            <label className="field">Kinh độ<input name="longitude" type="number" min={-180} max={180} step="any" required defaultValue={building?.longitude} /></label>
-            <label className="field">Bán kính mặc định (m)<input name="radius" type="number" min={1} max={1000} required defaultValue={building?.radius ?? 100} /></label>
-            <label className="field">Trạng thái
-              <select name="active" defaultValue={building?.active ?? 1}>
-                <option value={1}>Hoạt động</option>
-                <option value={0}>Ngừng hoạt động</option>
+            <label className="field">
+              Tên đơn vị
+              <input name="name" required maxLength={150} />
+            </label>
+            <label className="field">
+              Phân loại LMS
+              <select name="unitType" defaultValue="faculty">
+                <option value="school">Trường</option>
+                <option value="faculty">Khoa</option>
+                <option value="major">Ngành</option>
+                <option value="cohort_class">Lớp hành chính</option>
               </select>
             </label>
-          </div>
-          <small className="field--full">Mỗi tòa nhà dùng chung một vùng GPS. Thay đổi chỉ áp dụng cho phiên mới.</small>
-        </DirectorySection>
-      </div>
+            <label className="field">
+              Đơn vị cha (để trống nếu là cấp 0)
+              <select name="parentCode">
+                <option value="">Không có (Cấp 0)</option>
+                {unitOptions}
+              </select>
+            </label>
+          </DirectorySection>
+
+          <DirectorySection
+            title="Sinh viên & Giảng viên"
+            subtitle="Ánh xạ giảng viên → organizer, sinh viên → participant ở Attendance."
+            save={saveUser}
+            rows={users.map((user) => (
+              <li key={user.code}>
+                <b>{user.fullname}</b> ({user.code}) ·{' '}
+                {user.role === 'lecturer' ? 'Giảng viên' : 'Sinh viên'} ·{' '}
+                {user.unitCode}
+                {user.email ? ` · ${user.email}` : ''}
+                {user.cohort ? ` · ${user.cohort}` : ''}
+              </li>
+            ))}
+          >
+            <label className="field">
+              Mã SV / GV
+              <input name="code" required maxLength={50} />
+            </label>
+            <label className="field">
+              Họ tên
+              <input name="fullname" required maxLength={150} />
+            </label>
+            <label className="field">
+              Tên đăng nhập (3–100 ký tự)
+              <input
+                name="username"
+                required
+                pattern="[a-zA-Z0-9._\-]{3,100}"
+                title="Dùng chữ cái không dấu, số, dấu chấm, gạch dưới hoặc gạch ngang"
+                autoComplete="off"
+              />
+            </label>
+            <label className="field">
+              Mật khẩu (8–128 ký tự)
+              <input
+                type="password"
+                name="password"
+                required
+                minLength={8}
+                maxLength={128}
+                autoComplete="new-password"
+              />
+            </label>
+            <label className="field">
+              Đơn vị (Khoa / Ngành / Lớp)
+              <select name="unitCode" required>
+                <option value="">Chọn đơn vị</option>
+                {unitOptions}
+              </select>
+            </label>
+            <label className="field">
+              Vai trò
+              <select name="role">
+                <option value="student">Sinh viên</option>
+                <option value="lecturer">Giảng viên</option>
+              </select>
+            </label>
+            <label className="field">
+              Email
+              <input name="email" type="email" maxLength={254} />
+            </label>
+            <label className="field">
+              Số điện thoại
+              <input name="phone" maxLength={30} />
+            </label>
+            <label className="field">
+              Khóa học (VD: K48)
+              <input name="cohort" maxLength={50} />
+            </label>
+            <label className="field">
+              Hệ đào tạo
+              <input
+                name="studyMode"
+                placeholder="Chính quy"
+                maxLength={50}
+              />
+            </label>
+          </DirectorySection>
+        </>
+      )}
+
+      {tab === 'academic' && (
+        <>
+          <DirectorySection
+            title="Học kỳ"
+            save={saveTerm}
+            rows={terms.map((term) => (
+              <li key={term.id}>
+                <b>{term.name}</b> ({term.code}) · Năm học {term.academicYear} ·
+                HK {term.semester} · {term.startDate} → {term.endDate}
+              </li>
+            ))}
+          >
+            <label className="field">
+              Mã học kỳ
+              <input
+                name="code"
+                required
+                placeholder="2026-2027-HK3"
+                maxLength={50}
+              />
+            </label>
+            <label className="field">
+              Tên học kỳ
+              <input
+                name="name"
+                required
+                placeholder="Học kỳ hè 2026-2027"
+                maxLength={150}
+              />
+            </label>
+            <label className="field">
+              Năm học
+              <input
+                name="academicYear"
+                required
+                defaultValue="2026-2027"
+                maxLength={30}
+              />
+            </label>
+            <label className="field">
+              Học kỳ số
+              <input
+                name="semester"
+                type="number"
+                min={1}
+                max={4}
+                required
+                defaultValue={1}
+              />
+            </label>
+            <label className="field">
+              Ngày bắt đầu
+              <input name="startDate" type="date" required />
+            </label>
+            <label className="field">
+              Ngày kết thúc
+              <input name="endDate" type="date" required />
+            </label>
+          </DirectorySection>
+
+          <DirectorySection
+            title="Môn học & Tín chỉ"
+            save={saveSubject}
+            rows={subjects.map((subject) => (
+              <li key={subject.id}>
+                <b>{subject.name}</b> ({subject.code}) · {subject.credits} tín
+                chỉ
+                {subject.unitCode ? ` · Khoa/Ngành ${subject.unitCode}` : ''}
+              </li>
+            ))}
+          >
+            <label className="field">
+              Mã môn học
+              <input name="code" required maxLength={30} />
+            </label>
+            <label className="field">
+              Tên môn học
+              <input name="name" required maxLength={180} />
+            </label>
+            <label className="field">
+              Số tín chỉ
+              <input
+                name="credits"
+                type="number"
+                min={1}
+                max={20}
+                required
+                defaultValue={3}
+              />
+            </label>
+            <label className="field">
+              Khoa / Ngành phụ trách
+              <select name="unitCode">
+                <option value="">Không chọn</option>
+                {unitOptions}
+              </select>
+            </label>
+          </DirectorySection>
+
+          <DirectorySection
+            title="Tạo lớp học phần"
+            subtitle="Ánh xạ mỗi lớp học phần thành Tag + roster sang Attendance."
+            save={saveClass}
+            rows={courses.map((course) => (
+              <li key={course.id}>
+                <Link to={`/courses/${course.id}`}>
+                  <b>{course.name}</b> ({course.code})
+                </Link>
+                {' · '}GV {course.lecturerCode}
+                {course.termName ? ` · ${course.termName}` : ''}
+                {course.roomCode ? ` · Phòng ${course.roomCode}` : ''}
+                {course.studentCount !== undefined
+                  ? ` · ${course.studentCount}/${course.capacity ?? 60} SV`
+                  : ''}
+              </li>
+            ))}
+          >
+            <label className="field">
+              Mã lớp học phần
+              <input name="code" required maxLength={100} />
+            </label>
+            <label className="field">
+              Tên lớp học phần
+              <input name="name" required maxLength={150} />
+            </label>
+            <label className="field">
+              Môn học
+              <select name="courseCode">
+                <option value="">Chọn môn học</option>
+                {subjects.map((item) => (
+                  <option key={item.code} value={item.code}>
+                    {item.code} · {item.name} ({item.credits} TC)
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Học kỳ
+              <select name="termId" defaultValue={terms[0]?.id ?? ''}>
+                <option value="">Chọn học kỳ</option>
+                {terms.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Phòng học mặc định
+              <select name="roomId">
+                <option value="">Chưa xếp phòng</option>
+                {rooms.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} ({item.code}) ·{' '}
+                    {buildingById.get(item.buildingId)?.name ?? ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Sĩ số tối đa
+              <input
+                name="capacity"
+                type="number"
+                min={1}
+                max={500}
+                defaultValue={60}
+              />
+            </label>
+            <label className="field field--full">
+              Phân công giảng viên
+              <select name="lecturerCode" required>
+                <option value="">Chọn giảng viên</option>
+                {lecturers.map(({ code, fullname }) => (
+                  <option key={code} value={code}>
+                    {fullname} ({code})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="field--full" role="group" aria-label="Sinh viên">
+              <h3>Danh sách đăng ký học phần (chọn ít nhất một sinh viên)</h3>
+              {students.length ? (
+                <div className="choice-grid">
+                  {students.map(({ code, fullname }) => (
+                    <label key={code} className="choice-row">
+                      <input
+                        type="checkbox"
+                        name="studentCodes"
+                        value={code}
+                      />
+                      {fullname} ({code})
+                    </label>
+                  ))}
+                </div>
+              ) : (
+                <p>Chưa có sinh viên.</p>
+              )}
+            </div>
+          </DirectorySection>
+
+          <DirectorySection
+            title="Phân công giảng dạy & điều chỉnh lớp học phần"
+            subtitle="Thay đổi giảng viên phụ trách hoặc phòng học sẽ tự động đồng bộ lại Tag sang Attendance."
+            save={assignClass}
+            rows={[]}
+          >
+            <label className="field field--full">
+              Chọn lớp học phần
+              <select
+                value={editingClassId}
+                onChange={(event) =>
+                  setEditingClassId(Number(event.target.value))
+                }
+              >
+                <option value={0}>Chọn lớp học phần…</option>
+                {courses.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.code} · {item.name} (GV hiện tại: {item.lecturerCode})
+                  </option>
+                ))}
+              </select>
+            </label>
+            {editingClass && (
+              <div className="location-fields" key={editingClass.id}>
+                <label className="field">
+                  Giảng viên phụ trách
+                  <select
+                    name="lecturerCode"
+                    defaultValue={editingClass.lecturerCode}
+                    required
+                  >
+                    {lecturers.map(({ code, fullname }) => (
+                      <option key={code} value={code}>
+                        {fullname} ({code})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  Phòng học
+                  <select
+                    name="roomId"
+                    defaultValue={editingClass.roomId ?? ''}
+                  >
+                    <option value="">Chưa xếp phòng</option>
+                    {rooms.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name} ({item.code})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  Học kỳ
+                  <select
+                    name="termId"
+                    defaultValue={editingClass.termId ?? ''}
+                  >
+                    <option value="">Không chọn</option>
+                    {terms.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  Sĩ số tối đa
+                  <input
+                    name="capacity"
+                    type="number"
+                    min={1}
+                    max={500}
+                    defaultValue={editingClass.capacity ?? 60}
+                  />
+                </label>
+              </div>
+            )}
+          </DirectorySection>
+        </>
+      )}
+
+      {tab === 'facilities' && (
+        <div id="locations">
+          <DirectorySection
+            title="Cơ sở đào tạo (Campus)"
+            save={saveCampus}
+            rows={campuses.map((item) => (
+              <li key={item.id}>
+                <b>{item.name}</b> ({item.code})
+              </li>
+            ))}
+          >
+            <label className="field">
+              Mã cơ sở
+              <input name="code" required maxLength={50} placeholder="CS2" />
+            </label>
+            <label className="field">
+              Tên cơ sở
+              <input
+                name="name"
+                required
+                maxLength={150}
+                placeholder="Cơ sở 2 — Khu thực hành"
+              />
+            </label>
+          </DirectorySection>
+
+          <DirectorySection
+            title="Tòa nhà & Tọa độ GPS"
+            subtitle="Chỉ Tòa nhà lưu tọa độ GPS và bán kính mặc định để gửi sang Attendance."
+            save={saveBuilding}
+            rows={buildings.map((item) => (
+              <li key={item.id}>
+                {item.campus} · <b>{item.name}</b> ({item.code}) ·{' '}
+                {item.latitude}, {item.longitude} · {item.radius} m
+                {!item.active && ' · Ngừng hoạt động'}
+              </li>
+            ))}
+          >
+            <label className="field field--full">
+              Tòa nhà
+              <select
+                value={buildingId}
+                onChange={(event) => setBuildingId(Number(event.target.value))}
+              >
+                <option value={0}>Đăng ký tòa nhà mới</option>
+                {buildings.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    Sửa · {item.campus} · {item.name} ({item.code})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="location-fields" key={buildingId}>
+              <label className="field">
+                Cơ sở
+                <select
+                  name="campusId"
+                  defaultValue={building?.campusId ?? campuses[0]?.id ?? ''}
+                >
+                  <option value="">Nhập tay tên cơ sở bên dưới</option>
+                  {campuses.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name} ({item.code})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                Tên cơ sở (nếu không chọn)
+                <input
+                  name="campus"
+                  maxLength={150}
+                  defaultValue={building?.campus ?? campuses[0]?.name ?? ''}
+                />
+              </label>
+              <label className="field">
+                Mã tòa nhà
+                <input
+                  name="code"
+                  required
+                  maxLength={100}
+                  defaultValue={building?.code}
+                />
+              </label>
+              <label className="field">
+                Tên tòa nhà
+                <input
+                  name="name"
+                  required
+                  maxLength={150}
+                  defaultValue={building?.name}
+                />
+              </label>
+              <label className="field">
+                Vĩ độ
+                <input
+                  name="latitude"
+                  type="number"
+                  min={-90}
+                  max={90}
+                  step="any"
+                  required
+                  defaultValue={building?.latitude}
+                />
+              </label>
+              <label className="field">
+                Kinh độ
+                <input
+                  name="longitude"
+                  type="number"
+                  min={-180}
+                  max={180}
+                  step="any"
+                  required
+                  defaultValue={building?.longitude}
+                />
+              </label>
+              <label className="field">
+                Bán kính mặc định (m)
+                <input
+                  name="radius"
+                  type="number"
+                  min={1}
+                  max={1000}
+                  required
+                  defaultValue={building?.radius ?? 100}
+                />
+              </label>
+              <label className="field">
+                Trạng thái
+                <select name="active" defaultValue={building?.active ?? 1}>
+                  <option value={1}>Hoạt động</option>
+                  <option value={0}>Ngừng hoạt động</option>
+                </select>
+              </label>
+            </div>
+            <small className="field--full">
+              Mỗi tòa nhà dùng chung một vùng GPS. Phòng học bên dưới không lưu
+              GPS mà tự kế thừa từ tòa nhà.
+            </small>
+          </DirectorySection>
+
+          <DirectorySection
+            title="Phòng học (Room)"
+            subtitle="Phòng học thuộc một tòa nhà và không lưu GPS riêng."
+            save={saveRoom}
+            rows={rooms.map((item) => (
+              <li key={item.id}>
+                <b>{item.name}</b> ({item.code}) · Tòa{' '}
+                {buildingById.get(item.buildingId)?.name ?? `#${item.buildingId}`}
+                {item.floor ? ` · ${item.floor}` : ''}
+                {item.capacity ? ` · ${item.capacity} chỗ` : ''}
+              </li>
+            ))}
+          >
+            <label className="field">
+              Mã phòng
+              <input name="code" required maxLength={50} placeholder="A301" />
+            </label>
+            <label className="field">
+              Tên phòng
+              <input
+                name="name"
+                required
+                maxLength={150}
+                placeholder="Phòng A301"
+              />
+            </label>
+            <label className="field">
+              Thuộc tòa nhà
+              <select name="buildingId" required>
+                <option value="">Chọn tòa nhà</option>
+                {buildings.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.campus} · {item.name} ({item.code})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Tầng
+              <input name="floor" maxLength={50} placeholder="Tầng 3" />
+            </label>
+            <label className="field">
+              Sức chứa
+              <input name="capacity" type="number" min={1} max={1000} />
+            </label>
+          </DirectorySection>
+        </div>
+      )}
     </>
   );
 }

@@ -9,6 +9,7 @@ import { CourseDetailPage } from '../features/courses/course-detail-page';
 import { CoursesPage } from '../features/courses/courses-page';
 import { DashboardPage } from '../features/dashboard/dashboard-page';
 import { IntegrationPage } from '../features/integration/integration-page';
+import { TimetablePage } from '../features/timetable/timetable-page';
 import { AppShell } from './app-shell';
 import { useAuth } from './auth-provider';
 
@@ -24,6 +25,7 @@ export function AppRouter() {
         <Route path="courses/:classId" element={<CourseDetailPage />} />
         <Route path="courses/:classId/report" element={<AttendanceSummaryPage />} />
         <Route path="courses/:classId/create-session" element={<CreateSessionPage />} />
+        <Route path="timetable" element={<TimetablePage />} />
         <Route path="attendance/:externalId" element={<SessionPage />} />
         <Route path="admin" element={user?.role === 'admin' ? <AdminPage /> : <Navigate to="/" replace />} />
         <Route path="integration" element={<IntegrationPage />} />

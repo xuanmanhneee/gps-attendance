@@ -85,6 +85,22 @@ export default function Profile() {
         </View>
       </View>
 
+      <Pressable
+        onPress={() => router.push('/profile/details')}
+        style={({ pressed }) => [
+          styles.devButton,
+          pressed && styles.devButtonPressed,
+        ]}
+      >
+        <Ionicons
+          name="person-circle-outline"
+          size={20}
+          color={colors.primaryDark}
+        />
+
+        <Text style={styles.devButtonText}>Thông tin cá nhân (LMS)</Text>
+      </Pressable>
+
       <View style={[styles.card, styles.devSection]}>
         <View style={styles.devRow}>
           <View style={styles.devRowInfo}>

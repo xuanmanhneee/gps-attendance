@@ -21,7 +21,10 @@ const integration = new AttendanceIntegration(
 );
 const auth = new AuthService(database.repository);
 const mobileAttendance = new MobileAttendanceIntegration();
-const attendanceSummaries = new AttendanceSummaryService(courses);
+const attendanceSummaries = new AttendanceSummaryService(
+  courses,
+  database.repository,
+);
 const adminDirectory = new AdminDirectoryService(database.repository);
 
 Deno.serve(

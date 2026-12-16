@@ -1,9 +1,16 @@
 import type {
   ILmsRepository,
+  LmsAcademicTerm,
   LmsBuilding,
+  LmsCampus,
   LmsClass,
+  LmsCourse,
+  LmsRoom,
   LmsUnit,
+  LmsUnitType,
   LmsUser,
+  UpdateLmsClassInput,
+  UpdateLmsUserInput,
 } from "../database/lms.repository.ts";
 import { hashPassword, verifyPassword } from "../auth/password.ts";
 
@@ -11,6 +18,7 @@ export const AdminDirectoryErrorCode = {
   FORBIDDEN: "LMS_ADMIN_FORBIDDEN",
   INVALID_INPUT: "LMS_ADMIN_INVALID_INPUT",
   UNIT_NOT_FOUND: "LMS_ADMIN_UNIT_NOT_FOUND",
+  NOT_FOUND: "LMS_ADMIN_NOT_FOUND",
   CONFLICT: "LMS_ADMIN_CONFLICT",
   SYNC_FAILED: "LMS_ADMIN_SYNC_FAILED",
 } as const;
@@ -25,10 +33,18 @@ export class AdminDirectoryError extends Error {
   }
 }
 
+const VALID_UNIT_TYPES: ReadonlySet<LmsUnitType> = new Set([
+  "school",
+  "faculty",
+  "major",
+  "cohort_class",
+]);
+
 export interface CreateLmsUnitInput {
   code?: string;
   name?: string;
   parentCode?: string | null;
+  unitType?: string;
 }
 
 export interface CreateLmsUserInput {
@@ -38,6 +54,14 @@ export interface CreateLmsUserInput {
   unitCode?: string;
   username?: string;
   password?: string;
+  email?: string | null;
+  phone?: string | null;
+  dateOfBirth?: string | null;
+  gender?: string | null;
+  address?: string | null;
+  programName?: string | null;
+  cohort?: string | null;
+  studyMode?: string | null;
 }
 
 export interface CreateLmsClassRequest {
@@ -45,10 +69,55 @@ export interface CreateLmsClassRequest {
   name?: string;
   lecturerCode?: string;
   studentCodes?: unknown;
+  courseCode?: string | null;
+  termId?: number | null;
+  roomId?: number | null;
+  capacity?: number | null;
+}
+
+export interface RosterImportReport {
+  importedCodes: string[];
+  alreadyEnrolledCodes: string[];
+  unknownCodes: string[];
+  duplicateCodes: string[];
+  capacityExceededCodes: string[];
+}
+
+function optionalText(value: unknown, maxLen: number): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  return trimmed.slice(0, maxLen);
 }
 
 export class AdminDirectoryService {
   constructor(private readonly repository: ILmsRepository) {}
+
+  // --- Campuses, Buildings (duy nhất lưu GPS), Rooms ---
+  campuses(): LmsCampus[] {
+    return this.repository.listCampuses();
+  }
+
+  saveCampus(input: Partial<LmsCampus>): LmsCampus {
+    const code = typeof input?.code === "string"
+      ? input.code.trim().toUpperCase()
+      : "";
+    const name = typeof input?.name === "string" ? input.name.trim() : "";
+    if (!code || code.length > 50 || !name || name.length > 150) {
+      throw this.invalid("Mã hoặc tên cơ sở không hợp lệ");
+    }
+    const id = input.id;
+    const all = this.campuses();
+    if (id !== undefined && !all.some((item) => item.id === id)) {
+      throw this.notFound("Không tìm thấy cơ sở");
+    }
+    if (all.some((item) => item.code.toUpperCase() === code && item.id !== id)) {
+      throw this.conflict("Mã cơ sở đã tồn tại");
+    }
+    return this.repository.saveCampus({ code, name }, id);
+  }
 
   buildings(): LmsBuilding[] {
     return this.repository.listBuildings(true);
@@ -59,7 +128,18 @@ export class AdminDirectoryService {
       ? input.code.trim().toUpperCase()
       : "";
     const name = typeof input?.name === "string" ? input.name.trim() : "";
-    const campus = typeof input?.campus === "string" ? input.campus.trim() : "";
+    let campusId = input.campusId ?? null;
+    let campus = typeof input?.campus === "string" ? input.campus.trim() : "";
+    if (campusId !== null && campusId !== undefined) {
+      const foundCampus = this.repository.findCampus(Number(campusId));
+      if (!foundCampus) {
+        throw this.invalid("Không tìm thấy cơ sở được chọn");
+      }
+      campusId = foundCampus.id;
+      if (!campus) campus = foundCampus.name;
+    } else {
+      campusId = null;
+    }
     if (
       !code || code.length > 100 || !name || name.length > 150 || !campus ||
       campus.length > 150
@@ -88,6 +168,7 @@ export class AdminDirectoryService {
       throw this.conflict("Mã tòa nhà đã tồn tại");
     }
     return this.repository.saveBuilding({
+      campusId,
       code,
       name,
       campus,
@@ -98,29 +179,176 @@ export class AdminDirectoryService {
     }, id);
   }
 
+  rooms(): LmsRoom[] {
+    return this.repository.listRooms(true);
+  }
+
+  saveRoom(input: Partial<LmsRoom>): LmsRoom {
+    const code = typeof input?.code === "string"
+      ? input.code.trim().toUpperCase()
+      : "";
+    const name = typeof input?.name === "string" ? input.name.trim() : "";
+    const buildingId = Number(input?.buildingId);
+    const floor = optionalText(input?.floor, 50) ?? null;
+    const capacity = input?.capacity === undefined || input?.capacity === null
+      ? null
+      : Number(input.capacity);
+    const active = input?.active === undefined ? 1 : Number(input.active);
+    if (
+      !code || code.length > 50 || !name || name.length > 150 ||
+      !Number.isInteger(buildingId) || buildingId <= 0 ||
+      (capacity !== null &&
+        (!Number.isInteger(capacity) || capacity < 1 || capacity > 1000)) ||
+      (active !== 0 && active !== 1)
+    ) {
+      throw this.invalid("Thông tin phòng học không hợp lệ");
+    }
+    if (!this.buildings().some((item) => item.id === buildingId)) {
+      throw this.invalid("Tòa nhà của phòng học không tồn tại");
+    }
+    const id = input.id;
+    const all = this.rooms();
+    if (id !== undefined && !all.some((item) => item.id === id)) {
+      throw this.notFound("Không tìm thấy phòng học");
+    }
+    if (all.some((item) => item.code.toUpperCase() === code && item.id !== id)) {
+      throw this.conflict("Mã phòng học đã tồn tại");
+    }
+    return this.repository.saveRoom({
+      code,
+      name,
+      buildingId,
+      floor,
+      capacity,
+      active,
+    }, id);
+  }
+
+  // --- Academic Terms & Courses ---
+  terms(): LmsAcademicTerm[] {
+    return this.repository.listTerms();
+  }
+
+  saveTerm(input: Partial<LmsAcademicTerm>): LmsAcademicTerm {
+    const code = typeof input?.code === "string"
+      ? input.code.trim().toUpperCase()
+      : "";
+    const name = typeof input?.name === "string" ? input.name.trim() : "";
+    const academicYear = typeof input?.academicYear === "string"
+      ? input.academicYear.trim()
+      : "";
+    const semester = Number(input?.semester);
+    const startDate = typeof input?.startDate === "string"
+      ? input.startDate.trim()
+      : "";
+    const endDate = typeof input?.endDate === "string"
+      ? input.endDate.trim()
+      : "";
+    if (
+      !code || code.length > 50 || !name || name.length > 150 ||
+      !academicYear || academicYear.length > 30 ||
+      !Number.isInteger(semester) || semester < 1 || semester > 4 ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(startDate) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(endDate) ||
+      startDate >= endDate
+    ) {
+      throw this.invalid("Thông tin học kỳ không hợp lệ");
+    }
+    const id = input.id;
+    const all = this.terms();
+    if (id !== undefined && !all.some((item) => item.id === id)) {
+      throw this.notFound("Không tìm thấy học kỳ");
+    }
+    if (all.some((item) => item.code.toUpperCase() === code && item.id !== id)) {
+      throw this.conflict("Mã học kỳ đã tồn tại");
+    }
+    return this.repository.saveTerm({
+      code,
+      name,
+      academicYear,
+      semester,
+      startDate,
+      endDate,
+    }, id);
+  }
+
+  courses(): LmsCourse[] {
+    return this.repository.listCourses(true);
+  }
+
+  saveCourse(input: Partial<LmsCourse>): LmsCourse {
+    const code = typeof input?.code === "string"
+      ? input.code.trim().toUpperCase()
+      : "";
+    const name = typeof input?.name === "string" ? input.name.trim() : "";
+    const credits = Number(input?.credits);
+    const unitCode = optionalText(input?.unitCode, 100) ?? null;
+    const active = input?.active === undefined ? 1 : Number(input.active);
+    if (
+      !code || code.length > 30 || !name || name.length > 180 ||
+      !Number.isInteger(credits) || credits < 1 || credits > 20 ||
+      (active !== 0 && active !== 1)
+    ) {
+      throw this.invalid("Thông tin môn học hoặc số tín chỉ không hợp lệ");
+    }
+    if (unitCode && !this.repository.findUnit(unitCode)) {
+      throw new AdminDirectoryError(
+        422,
+        AdminDirectoryErrorCode.UNIT_NOT_FOUND,
+        "Không tìm thấy khoa/ngành phụ trách môn học",
+      );
+    }
+    const id = input.id;
+    const all = this.courses();
+    if (id !== undefined && !all.some((item) => item.id === id)) {
+      throw this.notFound("Không tìm thấy môn học");
+    }
+    if (all.some((item) => item.code.toUpperCase() === code && item.id !== id)) {
+      throw this.conflict("Mã môn học đã tồn tại");
+    }
+    return this.repository.saveCourse({
+      code,
+      name,
+      credits,
+      unitCode,
+      active,
+    }, id);
+  }
+
+  // --- Units (cây đơn vị phân cấp theo level -> Unit ở Attendance) ---
   createUnit(input: CreateLmsUnitInput): { created: boolean; unit: LmsUnit } {
     if (
       input.parentCode !== undefined && input.parentCode !== null &&
       typeof input.parentCode !== "string"
     ) throw this.invalid("Mã unit cha không hợp lệ");
-    const unit = {
-      code: typeof input.code === "string" ? input.code.trim() : "",
-      name: typeof input.name === "string" ? input.name.trim() : "",
-      parentCode: input.parentCode?.trim() || null,
-    };
+    const code = typeof input.code === "string" ? input.code.trim() : "";
+    const name = typeof input.name === "string" ? input.name.trim() : "";
+    const parentCode = input.parentCode?.trim() || null;
     if (
-      !unit.code || unit.code.length > 100 || !unit.name ||
-      unit.name.length > 150 || unit.parentCode === unit.code
+      !code || code.length > 100 || !name ||
+      name.length > 150 || parentCode === code
     ) {
       throw this.invalid("Mã và tên unit không hợp lệ");
     }
-    if (unit.parentCode && !this.repository.findUnit(unit.parentCode)) {
+    const parent = parentCode ? this.repository.findUnit(parentCode) : null;
+    if (parentCode && !parent) {
       throw new AdminDirectoryError(
         422,
         AdminDirectoryErrorCode.UNIT_NOT_FOUND,
         "Không tìm thấy unit cha",
       );
     }
+    const rawType = input.unitType ?? "cohort_class";
+    if (!VALID_UNIT_TYPES.has(rawType as LmsUnitType)) {
+      throw this.invalid("Loại đơn vị không hợp lệ");
+    }
+    const unit: LmsUnit = {
+      code,
+      name,
+      parentCode,
+      level: parent ? parent.level + 1 : 0,
+      unitType: rawType as LmsUnitType,
+    };
 
     const existing = this.repository.findUnit(unit.code);
     if (existing) {
@@ -133,6 +361,7 @@ export class AdminDirectoryService {
     return { created: true, unit };
   }
 
+  // --- Users (Sinh viên, Giảng viên) ---
   async createUser(
     input: CreateLmsUserInput,
   ): Promise<{ created: boolean; user: LmsUser }> {
@@ -142,6 +371,14 @@ export class AdminDirectoryService {
       fullname: typeof input.fullname === "string" ? input.fullname.trim() : "",
       role: role === "lecturer" ? "lecturer" : "student",
       unitCode: typeof input.unitCode === "string" ? input.unitCode.trim() : "",
+      email: optionalText(input.email, 254) ?? null,
+      phone: optionalText(input.phone, 30) ?? null,
+      dateOfBirth: optionalText(input.dateOfBirth, 10) ?? null,
+      gender: optionalText(input.gender, 30) ?? null,
+      address: optionalText(input.address, 255) ?? null,
+      programName: optionalText(input.programName, 150) ?? null,
+      cohort: optionalText(input.cohort, 50) ?? null,
+      studyMode: optionalText(input.studyMode, 50) ?? null,
     };
     const username = typeof input.username === "string"
       ? input.username.trim().toLowerCase()
@@ -183,6 +420,44 @@ export class AdminDirectoryService {
     return { created: true, user };
   }
 
+  updateUser(code: string, input: UpdateLmsUserInput): LmsUser {
+    const existing = this.repository.findUser(code);
+    if (!existing) throw this.notFound("Không tìm thấy người dùng");
+    if (input.fullname !== undefined) {
+      const name = input.fullname.trim();
+      if (!name || name.length > 150) {
+        throw this.invalid("Họ tên không hợp lệ");
+      }
+      input.fullname = name;
+    }
+    if (input.unitCode !== undefined) {
+      const unitCode = input.unitCode.trim();
+      if (!unitCode || !this.repository.findUnit(unitCode)) {
+        throw new AdminDirectoryError(
+          422,
+          AdminDirectoryErrorCode.UNIT_NOT_FOUND,
+          "Không tìm thấy đơn vị",
+        );
+      }
+      input.unitCode = unitCode;
+    }
+    const updated = this.repository.updateUser(code, {
+      fullname: input.fullname,
+      unitCode: input.unitCode,
+      email: optionalText(input.email, 254),
+      phone: optionalText(input.phone, 30),
+      dateOfBirth: optionalText(input.dateOfBirth, 10),
+      gender: optionalText(input.gender, 30),
+      address: optionalText(input.address, 255),
+      programName: optionalText(input.programName, 150),
+      cohort: optionalText(input.cohort, 50),
+      studyMode: optionalText(input.studyMode, 50),
+    });
+    if (!updated) throw this.notFound("Không tìm thấy người dùng");
+    return updated;
+  }
+
+  // --- Classes (Lớp học phần -> Tag ở Attendance) & Enrollments ---
   createClass(
     input: CreateLmsClassRequest,
   ): { created: boolean; class: LmsClass } {
@@ -194,11 +469,25 @@ export class AdminDirectoryService {
     const rawStudentCodes = Array.isArray(input.studentCodes)
       ? input.studentCodes
       : [];
+    const courseCode = optionalText(input.courseCode, 30) ?? null;
+    const termId = input.termId === undefined || input.termId === null
+      ? null
+      : Number(input.termId);
+    const roomId = input.roomId === undefined || input.roomId === null
+      ? null
+      : Number(input.roomId);
+    const capacity = input.capacity === undefined || input.capacity === null
+      ? 60
+      : Number(input.capacity);
+
     if (
       !code || code.length > 100 || !name || name.length > 150 ||
       !lecturerCode || lecturerCode.length > 50 ||
       rawStudentCodes.length === 0 || rawStudentCodes.length > 5000 ||
-      rawStudentCodes.some((value) => typeof value !== "string")
+      rawStudentCodes.some((value) => typeof value !== "string") ||
+      (termId !== null && (!Number.isInteger(termId) || termId <= 0)) ||
+      (roomId !== null && (!Number.isInteger(roomId) || roomId <= 0)) ||
+      !Number.isInteger(capacity) || capacity < 1 || capacity > 500
     ) throw this.invalid("Thông tin lớp hoặc danh sách sinh viên không hợp lệ");
     const studentCodes = rawStudentCodes.map((value) => value.trim());
     if (
@@ -207,6 +496,16 @@ export class AdminDirectoryService {
       ) ||
       new Set(studentCodes).size !== studentCodes.length
     ) throw this.invalid("Mã sinh viên phải khác rỗng và không trùng");
+
+    if (courseCode && !this.repository.findCourseByCode(courseCode)) {
+      throw this.invalid("Môn học không tồn tại");
+    }
+    if (termId !== null && !this.repository.findTerm(termId)) {
+      throw this.invalid("Học kỳ không tồn tại");
+    }
+    if (roomId !== null && !this.repository.findRoom(roomId)) {
+      throw this.invalid("Phòng học không tồn tại");
+    }
 
     const lecturer = this.repository.findUser(lecturerCode);
     if (lecturer?.role !== "lecturer") {
@@ -242,14 +541,159 @@ export class AdminDirectoryService {
         name,
         lecturerCode,
         studentCodes,
+        courseCode,
+        termId,
+        roomId,
+        capacity,
       }),
     };
+  }
+
+  updateClass(id: number, input: UpdateLmsClassInput): LmsClass {
+    const existing = this.repository.findClass(id);
+    if (!existing) throw this.notFound("Không tìm thấy lớp học phần");
+    if (input.name !== undefined) {
+      const trimmed = input.name.trim();
+      if (!trimmed || trimmed.length > 150) {
+        throw this.invalid("Tên lớp học phần không hợp lệ");
+      }
+      input.name = trimmed;
+    }
+    if (input.lecturerCode !== undefined) {
+      const lecturerCode = input.lecturerCode.trim();
+      const lecturer = this.repository.findUser(lecturerCode);
+      if (lecturer?.role !== "lecturer") {
+        throw this.invalid("Giảng viên phân công không hợp lệ");
+      }
+      input.lecturerCode = lecturerCode;
+    }
+    if (input.courseCode !== undefined && input.courseCode !== null) {
+      if (!this.repository.findCourseByCode(input.courseCode)) {
+        throw this.invalid("Môn học không tồn tại");
+      }
+    }
+    if (input.termId !== undefined && input.termId !== null) {
+      if (!this.repository.findTerm(input.termId)) {
+        throw this.invalid("Học kỳ không tồn tại");
+      }
+    }
+    if (input.roomId !== undefined && input.roomId !== null) {
+      if (!this.repository.findRoom(input.roomId)) {
+        throw this.invalid("Phòng học không tồn tại");
+      }
+    }
+    if (input.capacity !== undefined && input.capacity !== null) {
+      if (
+        !Number.isInteger(input.capacity) || input.capacity < 1 ||
+        input.capacity > 500
+      ) {
+        throw this.invalid("Sĩ số tối đa phải từ 1 đến 500");
+      }
+    }
+    const updated = this.repository.updateClass(id, input);
+    if (!updated) throw this.notFound("Không tìm thấy lớp học phần");
+    return updated;
+  }
+
+  replaceRoster(classId: number, rawStudentCodes: unknown): {
+    class: LmsClass;
+    studentCodes: string[];
+  } {
+    const course = this.repository.findClass(classId);
+    if (!course) throw this.notFound("Không tìm thấy lớp học phần");
+    if (
+      !Array.isArray(rawStudentCodes) ||
+      rawStudentCodes.some((item) => typeof item !== "string")
+    ) {
+      throw this.invalid("Danh sách sinh viên không hợp lệ");
+    }
+    const studentCodes = [
+      ...new Set(rawStudentCodes.map((item) => item.trim()).filter(Boolean)),
+    ];
+    if (studentCodes.length === 0) {
+      throw this.invalid("Lớp học phần phải có ít nhất một sinh viên");
+    }
+    if (course.capacity && studentCodes.length > course.capacity) {
+      throw this.invalid(
+        `Số sinh viên (${studentCodes.length}) vượt quá sĩ số tối đa (${course.capacity})`,
+      );
+    }
+    const invalidStudent = studentCodes.find((code) =>
+      this.repository.findUser(code)?.role !== "student"
+    );
+    if (invalidStudent) {
+      throw this.invalid(`Sinh viên ${invalidStudent} không hợp lệ`);
+    }
+    this.repository.replaceEnrollments(classId, studentCodes);
+    return { class: course, studentCodes };
+  }
+
+  importRoster(classId: number, rawStudentCodes: unknown): {
+    class: LmsClass;
+    report: RosterImportReport;
+  } {
+    const course = this.repository.findClass(classId);
+    if (!course) throw this.notFound("Không tìm thấy lớp học phần");
+    if (
+      !Array.isArray(rawStudentCodes) ||
+      rawStudentCodes.some((item) => typeof item !== "string")
+    ) {
+      throw this.invalid("Danh sách mã sinh viên không hợp lệ");
+    }
+
+    const currentCodes = new Set(this.repository.listStudentCodes(classId));
+    const capacity = course.capacity ?? 300;
+    const seen = new Set<string>();
+    const report: RosterImportReport = {
+      importedCodes: [],
+      alreadyEnrolledCodes: [],
+      unknownCodes: [],
+      duplicateCodes: [],
+      capacityExceededCodes: [],
+    };
+
+    for (const raw of rawStudentCodes) {
+      const code = raw.trim().toUpperCase();
+      if (!code) continue;
+      if (seen.has(code)) {
+        report.duplicateCodes.push(code);
+        continue;
+      }
+      seen.add(code);
+      const user = this.repository.findUser(code);
+      if (!user || user.role !== "student") {
+        report.unknownCodes.push(code);
+        continue;
+      }
+      if (currentCodes.has(code)) {
+        report.alreadyEnrolledCodes.push(code);
+        continue;
+      }
+      if (currentCodes.size + report.importedCodes.length >= capacity) {
+        report.capacityExceededCodes.push(code);
+        continue;
+      }
+      report.importedCodes.push(code);
+    }
+
+    if (report.importedCodes.length > 0) {
+      this.repository.addEnrollments(classId, report.importedCodes);
+    }
+    return { class: course, report };
   }
 
   private invalid(message: string) {
     return new AdminDirectoryError(
       400,
       AdminDirectoryErrorCode.INVALID_INPUT,
+      message,
+    );
+  }
+
+  private notFound(message: string) {
+    return new AdminDirectoryError(
+      404,
+      AdminDirectoryErrorCode.NOT_FOUND,
       message,
     );
   }

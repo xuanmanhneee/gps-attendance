@@ -9,6 +9,17 @@ export class StudentService {
     return this.repository.listUnits();
   }
   users(): LmsUser[] {
+    return this.repository.listUsers()
+      .filter((user) => user.role !== "admin")
+      .map(({ code, fullname, role, unitCode }) => ({
+        code,
+        fullname,
+        role,
+        unitCode,
+      }));
+  }
+
+  userProfiles(): LmsUser[] {
     return this.repository.listUsers().filter((user) => user.role !== "admin");
   }
 

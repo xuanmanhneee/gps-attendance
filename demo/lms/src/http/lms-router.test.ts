@@ -914,3 +914,338 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
     database.close();
   }
 });
+
+
+Deno.test("LMS academic, facilities, timetable, roster and grades work end-to-end with neutral Attendance mapping", async () => {
+  const database = createDatabase(":memory:");
+  try {
+    const courses = new CourseService(database.repository);
+    const gateway = new RecordingAttendanceGateway();
+    const students = new StudentService(database.repository);
+    const router = createLmsRouter(
+      courses,
+      new AttendanceIntegration(students, courses, gateway),
+      new AuthService(database.repository),
+      new MobileAttendanceIntegration(
+        "http://attendance.test/v1/integration",
+        "test-secret",
+      ),
+      new AttendanceSummaryService(courses, database.repository),
+      new AdminDirectoryService(database.repository),
+      students,
+    );
+
+    const login = async (username: string) => {
+      const response = await router(
+        new Request("http://lms.test/api/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ username, password: "demo123" }),
+        }),
+      );
+      return await response.json() as { token: string };
+    };
+    const admin = await login("admin");
+    const lecturer = await login("gv001");
+    const authed = (token: string, path: string, method = "GET", body?: unknown) =>
+      router(
+        new Request(`http://lms.test${path}`, {
+          method,
+          headers: { authorization: `Bearer ${token}` },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        }),
+      );
+
+    // 1. LMS giữ unitType + level riêng, nhưng ánh xạ sang Attendance chỉ gửi Unit trung tính
+    const majorRes = await authed(admin.token, "/api/admin/units", "POST", {
+      code: "CNTT-KTPM",
+      name: "Ngành Kỹ thuật Phần mềm",
+      parentCode: "CNTT",
+      unitType: "major",
+    });
+    expect(majorRes.status === 201, "admin must create child unit");
+    const storedMajor = database.repository.findUnit("CNTT-KTPM")!;
+    const mappedMajor = mapLmsUnitToAttendance(storedMajor);
+    expect(
+      storedMajor.level === 2 &&
+        storedMajor.unitType === "major" &&
+        mappedMajor.externalCode === "CNTT-KTPM" &&
+        !("unitType" in mappedMajor) &&
+        !("level" in mappedMajor),
+      "LMS keeps unitType/level internally while mapping neutrally to AttendanceUnit",
+    );
+
+    // 2. Cơ sở, Tòa nhà (duy nhất lưu GPS) & Phòng học (không lưu GPS)
+    const campusRes = await authed(admin.token, "/api/admin/campuses", "POST", {
+      code: "CS2",
+      name: "Cơ sở 2",
+    });
+    const campusBody = await campusRes.json() as { data: { id: number } };
+    expect(campusRes.status === 201, "admin must create campus");
+
+    const buildingRes = await authed(
+      admin.token,
+      "/api/admin/buildings",
+      "POST",
+      {
+        campusId: campusBody.data.id,
+        campus: "Cơ sở 2",
+        code: "C",
+        name: "Tòa C",
+        latitude: 11.945,
+        longitude: 108.46,
+        radius: 120,
+        active: 1,
+      },
+    );
+    const buildingBody = await buildingRes.json() as { data: { id: number } };
+    expect(buildingRes.status === 201, "admin must create building with GPS");
+
+    const roomRes = await authed(admin.token, "/api/admin/rooms", "POST", {
+      code: "C301",
+      name: "Phòng C301",
+      buildingId: buildingBody.data.id,
+      floor: "Tầng 3",
+      capacity: 50,
+    });
+    const roomBody = await roomRes.json() as {
+      data: { id: number; buildingId: number };
+    };
+    expect(
+      roomRes.status === 201 &&
+        !("latitude" in roomBody.data) &&
+        !("longitude" in roomBody.data),
+      "room must belong to building and must not store GPS",
+    );
+
+    // 3. Học kỳ, Môn học & Tín chỉ, Lớp học phần & Phân công giảng dạy
+    const termRes = await authed(admin.token, "/api/admin/terms", "POST", {
+      code: "2026-2027-HK3",
+      name: "Học kỳ hè 2026-2027",
+      academicYear: "2026-2027",
+      semester: 3,
+      startDate: "2027-06-20",
+      endDate: "2027-08-15",
+    });
+    const termBody = await termRes.json() as { data: { id: number } };
+    expect(termRes.status === 201, "admin must create academic term");
+
+    const courseRes = await authed(admin.token, "/api/admin/courses", "POST", {
+      code: "KTPM401",
+      name: "Kiến trúc Phần mềm",
+      credits: 4,
+      unitCode: "CNTT-KTPM",
+    });
+    expect(courseRes.status === 201, "admin must create course with credits");
+
+    const sectionRes = await authed(admin.token, "/api/admin/classes", "POST", {
+      code: "KTPM401-01",
+      name: "Kiến trúc Phần mềm - Nhóm 01",
+      lecturerCode: "GV001",
+      courseCode: "KTPM401",
+      termId: termBody.data.id,
+      roomId: roomBody.data.id,
+      capacity: 40,
+      studentCodes: ["SV001", "SV002"],
+    });
+    const sectionBody = await sectionRes.json() as {
+      data: { class: { id: number } };
+    };
+    const sectionId = sectionBody.data.class.id;
+    expect(sectionRes.status === 201, "admin must create course section");
+
+    // 4. Import danh sách đăng ký học phần & phân công lại giảng viên -> sync Tag
+    const importRes = await authed(
+      admin.token,
+      `/api/admin/classes/${sectionId}/roster/import`,
+      "POST",
+      { studentCodes: ["SV002", "SV003", "UNKNOWN"] },
+    );
+    const importBody = await importRes.json() as {
+      data: {
+        report: {
+          importedCodes: string[];
+          alreadyEnrolledCodes: string[];
+          unknownCodes: string[];
+        };
+      };
+    };
+    expect(
+      importRes.status === 200 &&
+        importBody.data.report.importedCodes.join(",") === "SV003" &&
+        importBody.data.report.alreadyEnrolledCodes.join(",") === "SV002" &&
+        importBody.data.report.unknownCodes.join(",") === "UNKNOWN",
+      "roster import must classify imported, existing and unknown student codes",
+    );
+
+    const reassignRes = await authed(
+      admin.token,
+      `/api/admin/classes/${sectionId}`,
+      "PATCH",
+      { lecturerCode: "GV002" },
+    );
+    expect(
+      reassignRes.status === 200 &&
+        database.repository.findClass(sectionId)?.lecturerCode === "GV002",
+      "admin must reassign lecturer and sync Tag",
+    );
+
+    // 5. Thời khóa biểu & tạo phiên từ roomId (kế thừa GPS của building)
+    const slotRes = await authed(
+      admin.token,
+      `/api/classes/${sectionId}/timetable`,
+      "POST",
+      {
+        dayOfWeek: 3,
+        startMinute: 450,
+        endMinute: 600,
+        roomId: roomBody.data.id,
+      },
+    );
+    expect(slotRes.status === 201, "must create timetable slot for section");
+
+    const sessionFromRoom = await authed(
+      lecturer.token,
+      `/api/classes/${sectionId}/sessions`,
+      "POST",
+      {
+        title: "Buổi học phòng C301",
+        roomId: roomBody.data.id,
+        radius: 120,
+        openAt: new Date().toISOString(),
+        closeAt: new Date(Date.now() + 60_000).toISOString(),
+      },
+    );
+    const sessionBody = await sessionFromRoom.json() as {
+      session: { latitude: number; longitude: number };
+    };
+    expect(
+      sessionFromRoom.status === 201 &&
+        sessionBody.session.latitude === 11.945 &&
+        sessionBody.session.longitude === 108.46,
+      "session created from roomId must inherit building GPS",
+    );
+
+    // 6. Điểm chuyên cần & điểm tổng kết
+    const gradeRes = await authed(
+      admin.token,
+      `/api/classes/${sectionId}/grades`,
+      "PUT",
+      {
+        grades: [
+          {
+            studentCode: "SV001",
+            attendanceScore: 9,
+            midtermScore: 8,
+            finalExamScore: 8.5,
+          },
+        ],
+      },
+    );
+    const gradeBody = await gradeRes.json() as {
+      data: {
+        students: Array<{
+          code: string;
+          finalScore: number | null;
+          letterGrade: string | null;
+        }>;
+      };
+    };
+    const sv001Grade = gradeBody.data.students.find((s) => s.code === "SV001");
+    // 0.1*9 + 0.3*8 + 0.6*8.5 = 0.9 + 2.4 + 5.1 = 8.4 -> B+
+    expect(
+      gradeRes.status === 200 &&
+        sv001Grade?.finalScore === 8.4 &&
+        sv001Grade?.letterGrade === "B+",
+      "grades endpoint must calculate final score and letter grade accurately",
+    );
+  } finally {
+    database.close();
+  }
+});
+
+
+Deno.test("mobile student can read timetable, grades and update LMS profile", async () => {
+  const database = createDatabase(":memory:");
+  try {
+    const courses = new CourseService(database.repository);
+    const students = new StudentService(database.repository);
+    const router = createLmsRouter(
+      courses,
+      new AttendanceIntegration(students, courses, new MockAttendanceGateway()),
+      new AuthService(database.repository),
+      new MobileAttendanceIntegration(
+        "http://attendance.test/v1/integration",
+        "test-secret",
+      ),
+      new AttendanceSummaryService(courses, database.repository),
+      new AdminDirectoryService(database.repository),
+      students,
+    );
+
+    const unauthTimetable = await router(
+      new Request("http://lms.test/v0/timetable/me"),
+    );
+    expect(unauthTimetable.status === 401, "mobile timetable requires auth");
+
+    const loginRes = await router(
+      new Request("http://lms.test/v0/user/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username: "sv001", password: "demo123" }),
+      }),
+    );
+    const { data: tokens } = await loginRes.json() as {
+      data: { accessToken: string };
+    };
+    const headers = { authorization: `Bearer ${tokens.accessToken}` };
+
+    const timetableRes = await router(
+      new Request("http://lms.test/v0/timetable/me", { headers }),
+    );
+    const timetableBody = await timetableRes.json() as {
+      success: boolean;
+      data: Array<{ classCode: string }>;
+    };
+    expect(
+      timetableRes.status === 200 && timetableBody.success &&
+        timetableBody.data.length > 0,
+      "student must receive enrolled timetable slots",
+    );
+
+    const gradesRes = await router(
+      new Request("http://lms.test/v0/lms/grades/me", { headers }),
+    );
+    const gradesBody = await gradesRes.json() as {
+      success: boolean;
+      data: Array<{ classCode: string; attendanceScore: number }>;
+    };
+    expect(
+      gradesRes.status === 200 && gradesBody.success &&
+        gradesBody.data.some((g) => g.classCode === "INT101"),
+      "student must receive enrolled course grades and attendance score",
+    );
+
+    const updateRes = await router(
+      new Request("http://lms.test/v0/lms/profile/me", {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({
+          phone: "0912345678",
+          dateOfBirth: "2005-08-15",
+          programName: "Kỹ thuật Phần mềm",
+        }),
+      }),
+    );
+    const updateBody = await updateRes.json() as {
+      success: boolean;
+      data: { phone: string; dateOfBirth: string; programName: string };
+    };
+    expect(
+      updateRes.status === 200 && updateBody.success &&
+        updateBody.data.phone === "0912345678" &&
+        updateBody.data.dateOfBirth === "2005-08-15",
+      "student must update LMS profile fields",
+    );
+  } finally {
+    database.close();
+  }
+});

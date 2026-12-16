@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { FiArrowLeft, FiClock, FiMapPin } from 'react-icons/fi';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { lmsApi } from '../../api/lms-api';
 import { AsyncState } from '../../components/async-state';
 import type { Building, CourseDetail } from '../../types';
@@ -12,6 +12,8 @@ function toLocalInput(date: Date) {
 
 export function CreateSessionPage() {
   const classId = Number(useParams().classId);
+  const [searchParams] = useSearchParams();
+  const preferredBuildingId = Number(searchParams.get('buildingId') ?? 0);
   const navigate = useNavigate();
   const [detail, setDetail] = useState<CourseDetail | null>(null);
   const [buildings, setBuildings] = useState<Building[]>([]);
@@ -36,8 +38,12 @@ export function CreateSessionPage() {
         setDetail(course);
         setTitle(`${course.course.code} — buổi học`);
         setBuildings(nextBuildings);
-        setBuildingId(nextBuildings[0]?.id ?? 0);
-        setRadius(nextBuildings[0]?.radius ?? 100);
+        const defaultBuilding =
+          nextBuildings.find((item) => item.id === preferredBuildingId) ??
+          nextBuildings.find((item) => item.id === course.course.buildingId) ??
+          nextBuildings[0];
+        setBuildingId(defaultBuilding?.id ?? 0);
+        setRadius(defaultBuilding?.radius ?? 100);
       })
       .catch((reason) =>
         setError(

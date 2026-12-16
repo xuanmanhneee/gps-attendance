@@ -1,7 +1,11 @@
+export type LmsUnitType = "school" | "faculty" | "major" | "cohort_class";
+
 export interface LmsUnit {
   code: string;
   name: string;
   parentCode: string | null;
+  level: number;
+  unitType: LmsUnitType;
 }
 
 export interface LmsUser {
@@ -9,11 +13,80 @@ export interface LmsUser {
   fullname: string;
   role: "admin" | "lecturer" | "student";
   unitCode: string;
+  email?: string | null;
+  phone?: string | null;
+  dateOfBirth?: string | null;
+  gender?: string | null;
+  address?: string | null;
+  programName?: string | null;
+  cohort?: string | null;
+  studyMode?: string | null;
 }
+
+export interface UpdateLmsUserInput {
+  fullname?: string;
+  unitCode?: string;
+  email?: string | null;
+  phone?: string | null;
+  dateOfBirth?: string | null;
+  gender?: string | null;
+  address?: string | null;
+  programName?: string | null;
+  cohort?: string | null;
+  studyMode?: string | null;
+}
+
 export interface LmsAccount {
   username: string;
   passwordHash: string;
   userCode: string;
+}
+
+export interface LmsCampus {
+  id: number;
+  code: string;
+  name: string;
+}
+
+export interface LmsBuilding {
+  id: number;
+  campusId?: number | null;
+  campus: string;
+  code: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  radius: number;
+  active: number;
+}
+
+export interface LmsRoom {
+  id: number;
+  code: string;
+  name: string;
+  buildingId: number;
+  floor: string | null;
+  capacity: number | null;
+  active: number;
+}
+
+export interface LmsAcademicTerm {
+  id: number;
+  code: string;
+  name: string;
+  academicYear: string;
+  semester: number;
+  startDate: string;
+  endDate: string;
+}
+
+export interface LmsCourse {
+  id: number;
+  code: string;
+  name: string;
+  credits: number;
+  unitCode: string | null;
+  active: number;
 }
 
 export interface LmsClass {
@@ -21,22 +94,61 @@ export interface LmsClass {
   code: string;
   name: string;
   lecturerCode: string;
+  courseCode?: string | null;
+  termId?: number | null;
+  roomId?: number | null;
+  capacity?: number | null;
 }
+
 export interface CreateLmsClassInput {
   code: string;
   name: string;
   lecturerCode: string;
   studentCodes: string[];
+  courseCode?: string | null;
+  termId?: number | null;
+  roomId?: number | null;
+  capacity?: number | null;
 }
-export interface LmsBuilding {
-  campus: string;
-  radius: number;
-  active: number;
+
+export interface UpdateLmsClassInput {
+  name?: string;
+  lecturerCode?: string;
+  courseCode?: string | null;
+  termId?: number | null;
+  roomId?: number | null;
+  capacity?: number | null;
+}
+
+export interface LmsTimetableSlot {
   id: number;
-  code: string;
-  name: string;
-  latitude: number;
-  longitude: number;
+  classId: number;
+  dayOfWeek: number;
+  scheduledDate: string | null;
+  startMinute: number;
+  endMinute: number;
+  roomId: number | null;
+}
+
+export interface SaveLmsTimetableSlotInput {
+  classId: number;
+  dayOfWeek: number;
+  scheduledDate: string | null;
+  startMinute: number;
+  endMinute: number;
+  roomId: number | null;
+}
+
+export interface LmsClassGrade {
+  classId: number;
+  studentCode: string;
+  attendanceScore: number | null;
+  midtermScore: number | null;
+  finalExamScore: number | null;
+  finalScore: number | null;
+  letterGrade: string | null;
+  note: string | null;
+  updatedAt: string;
 }
 
 export interface CreateLmsSessionInput {
@@ -58,21 +170,67 @@ export interface LmsSession extends CreateLmsSessionInput {
 
 export interface ILmsRepository {
   seed(): void;
+
+  // Units (khoa, ngành, lớp hành chính -> ánh xạ thành Unit ở Attendance)
+  listUnits(): LmsUnit[];
+  findUnit(code: string): LmsUnit | null;
+  createUnit(unit: LmsUnit): void;
+
+  // Users & Accounts (sinh viên, giảng viên)
+  listUsers(): LmsUser[];
+  findUser(code: string): LmsUser | null;
+  findAccount(username: string): LmsAccount | null;
+  createUserWithAccount(user: LmsUser, account: LmsAccount): void;
+  updateUser(code: string, input: UpdateLmsUserInput): LmsUser | null;
+
+  // Facilities: Campus, Building (duy nhất lưu GPS), Room (không lưu GPS)
+  listCampuses(): LmsCampus[];
+  findCampus(id: number): LmsCampus | null;
+  findCampusByCode(code: string): LmsCampus | null;
+  saveCampus(input: Omit<LmsCampus, "id">, id?: number): LmsCampus;
+  listBuildings(includeInactive?: boolean): LmsBuilding[];
+  saveBuilding(input: Omit<LmsBuilding, "id">, id?: number): LmsBuilding;
+  findBuilding(id: number): LmsBuilding | null;
+  listRooms(includeInactive?: boolean): LmsRoom[];
+  findRoom(id: number): LmsRoom | null;
+  findRoomByCode(code: string): LmsRoom | null;
+  saveRoom(input: Omit<LmsRoom, "id">, id?: number): LmsRoom;
+
+  // Academic Terms & Courses (học kỳ, môn học, tín chỉ)
+  listTerms(): LmsAcademicTerm[];
+  findTerm(id: number): LmsAcademicTerm | null;
+  findTermByCode(code: string): LmsAcademicTerm | null;
+  saveTerm(input: Omit<LmsAcademicTerm, "id">, id?: number): LmsAcademicTerm;
+  listCourses(includeInactive?: boolean): LmsCourse[];
+  findCourseByCode(code: string): LmsCourse | null;
+  saveCourse(input: Omit<LmsCourse, "id">, id?: number): LmsCourse;
+
+  // Course Sections (lớp học phần -> ánh xạ thành Tag ở Attendance) & Enrollments (đăng ký học phần)
   listClasses(): LmsClass[];
   findClass(id: number): LmsClass | null;
   findClassByCode(code: string): LmsClass | null;
   createClassWithEnrollments(input: CreateLmsClassInput): LmsClass;
+  updateClass(id: number, input: UpdateLmsClassInput): LmsClass | null;
   listStudentCodes(classId: number): string[];
   listStudents(classId: number): LmsUser[];
+  replaceEnrollments(classId: number, studentCodes: string[]): void;
+  addEnrollments(classId: number, studentCodes: string[]): void;
+  removeEnrollment(classId: number, studentCode: string): void;
+
+  // Timetable (thời khóa biểu, lịch học)
+  listTimetableSlots(classId?: number): LmsTimetableSlot[];
+  findTimetableSlot(id: number): LmsTimetableSlot | null;
+  createTimetableSlot(input: SaveLmsTimetableSlotInput): LmsTimetableSlot;
+  updateTimetableSlot(
+    id: number,
+    input: Partial<Omit<SaveLmsTimetableSlotInput, "classId">>,
+  ): LmsTimetableSlot | null;
+  deleteTimetableSlot(id: number): boolean;
+
+  // Grades (điểm chuyên cần, điểm tổng kết)
+  listClassGrades(classId: number): LmsClassGrade[];
+  upsertClassGrade(grade: LmsClassGrade): LmsClassGrade;
+
+  // Attendance sessions
   createSession(input: CreateLmsSessionInput): LmsSession;
-  listUnits(): LmsUnit[];
-  findUnit(code: string): LmsUnit | null;
-  createUnit(unit: LmsUnit): void;
-  listUsers(): LmsUser[];
-  listBuildings(includeInactive?: boolean): LmsBuilding[];
-  saveBuilding(input: Omit<LmsBuilding, "id">, id?: number): LmsBuilding;
-  findBuilding(id: number): LmsBuilding | null;
-  findAccount(username: string): LmsAccount | null;
-  findUser(code: string): LmsUser | null;
-  createUserWithAccount(user: LmsUser, account: LmsAccount): void;
 }

@@ -1,13 +1,14 @@
 import { useState } from 'react';
-import { FiBookOpen, FiGrid, FiLogOut, FiMenu, FiUsers, FiRefreshCw, FiX } from 'react-icons/fi';
+import { FiBookOpen, FiCalendar, FiGrid, FiLogOut, FiMenu, FiUsers, FiRefreshCw, FiX } from 'react-icons/fi';
 import { NavLink, Outlet } from 'react-router-dom';
 import logoUrl from '../../../mobile-client/assets/images/logo-dlu.png';
 import { useAuth } from './auth-provider';
 
 const navigation = [
   { to: '/', label: 'Tổng quan', icon: FiGrid, end: true },
-  { to: '/courses', label: 'Lớp học', icon: FiBookOpen },
-  { to: '/admin', label: 'Quản trị', icon: FiUsers, adminOnly: true },
+  { to: '/courses', label: 'Lớp học phần', icon: FiBookOpen },
+  { to: '/timetable', label: 'Thời khóa biểu', icon: FiCalendar },
+  { to: '/admin', label: 'Quản trị đào tạo', icon: FiUsers, adminOnly: true },
   { to: '/integration', label: 'Tích hợp', icon: FiRefreshCw },
 ];
 
