@@ -32,6 +32,7 @@ const actions = Object.values(AuditAction);
 const organizerActions = [
   'CHECK_IN_VALID',
   'CHECK_IN_REJECTED',
+  'CHECK_IN_ACTION_REQUIRED',
   'CHECK_IN_REVIEW',
   'DEVICE_SHARED',
   'RECORD_CORRECTED',

@@ -19,7 +19,7 @@ export type ResolveAttendanceReviewRecordResult =
       previousStatus: AttendanceRecord['status'];
     }
   | {
-      status: 'record-missing' | 'locked' | 'session-flushing';
+      status: 'device-used' | 'record-missing' | 'locked' | 'session-flushing';
     };
 
 export interface IAttendanceRecordBuffer {

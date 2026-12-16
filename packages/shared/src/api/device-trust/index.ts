@@ -28,11 +28,25 @@ export interface RegisteredDeviceItem {
 export type MyDevice = Pick<
   RegisteredDeviceItem,
   'id' | 'deviceId' | 'fingerprint' | 'trustStatus' | 'model' | 'platform'
->;
+> & { successCount: number; approved: boolean; fastCheckInSuspended?: boolean };
+
+export interface DeviceRequest {
+  id: number;
+  userCode: string;
+  userFullname: string;
+  target: Pick<MyDevice, 'id' | 'model' | 'fingerprint' | 'platform'>;
+  previous: DeviceRequest['target'] | null;
+  reason: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+  decisionNote: string | null;
+  createdAt: string;
+  fastCheckInSuspended: boolean;
+}
 
 export interface DeviceRegistrationResponse {
-  sharedWarning?: boolean;
-  id: number;
+  id: number | null;
+  ownedByOther?: boolean;
+  approved?: boolean;
   fingerprint: string;
   trustStatus: DeviceTrustStatus;
 }

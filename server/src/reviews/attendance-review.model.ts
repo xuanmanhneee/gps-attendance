@@ -11,7 +11,7 @@ export interface AttendanceReviewCandidate {
   userId: number;
   reasons: AttendanceValidationReason[];
   device?: {
-    registeredDeviceId: number;
+    registeredDeviceId: number | null;
     fingerprint: string;
     model: string;
     reviewId: string;
@@ -35,10 +35,16 @@ export type ResolveAttendanceReviewResult =
     }
   | {
       status:
-        'record-missing' | 'locked' | 'not-requested' | 'session-flushing';
+        | 'device-used'
+        | 'record-missing'
+        | 'locked'
+        | 'not-requested'
+        | 'session-flushing';
     };
 
 export interface AttendanceReviewHistoryEntry {
+  reviewId?: string;
+  confirmedInPerson?: boolean;
   resolvedAt: Date;
   sessionId: number;
   userId: number;

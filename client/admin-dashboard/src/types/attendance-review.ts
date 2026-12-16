@@ -56,6 +56,8 @@ export const isAttendanceReviewCandidate = (
     return false;
 
   return (
+    typeof value.reviewId === 'string' &&
+    value.reviewId.length > 0 &&
     isPositiveId(value.sessionId) &&
     isPositiveId(value.userId) &&
     typeof value.student.code === 'string' &&

@@ -25,7 +25,7 @@ export class PrismaAuditLogRepository implements IAuditLogRepository {
     const where: Prisma.Sql[] = [];
     if (!admin)
       where.push(Prisma.sql`s.created_by=${ownerId} AND (
-      (l.entity_type='AttendanceSession' AND l.metadata->>'member'='true' AND l.action IN ('CHECK_IN_VALID','CHECK_IN_REVIEW','CHECK_IN_REJECTED','DEVICE_SHARED'))
+      (l.entity_type='AttendanceSession' AND l.metadata->>'member'='true' AND l.action IN ('CHECK_IN_VALID','CHECK_IN_REVIEW','CHECK_IN_ACTION_REQUIRED','CHECK_IN_REJECTED','DEVICE_SHARED'))
       OR (l.entity_type='AttendanceRecord' AND l.action IN ('REVIEW_RESOLVED','RECORD_CORRECTED')))`);
     if (query.participantId)
       where.push(

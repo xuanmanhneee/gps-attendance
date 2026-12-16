@@ -60,7 +60,10 @@ export interface DeviceChallenge {
   expiresInSec: number;
 }
 
-export type CheckInChallengeResponse = DeviceChallenge;
+export type CheckInChallengeResponse = DeviceChallenge & {
+  maxAccuracyMeters?: number;
+  qrMaxAccuracyMeters?: number;
+};
 
 // -----------------------------------------------------------------------------
 // Attendance Validation
@@ -101,6 +104,7 @@ export type AttendanceCheckInReason =
   | 'INVALID_CHALLENGE';
 
 export interface CheckInRequest {
+  requestReview?: boolean;
   qrToken?: string;
   /** Phiên điểm danh */
   sessionId: number;
@@ -113,6 +117,11 @@ export interface CheckInRequest {
 export type CheckInResponse =
   | {
       status: 'VALID';
+    }
+  | {
+      status: 'ACTION_REQUIRED';
+      nextStep: 'SCAN_QR' | 'MEET_ORGANIZER';
+      reasons: [AttendanceCheckInReason, ...AttendanceCheckInReason[]];
     }
   | {
       status: 'REVIEW' | 'REJECTED';

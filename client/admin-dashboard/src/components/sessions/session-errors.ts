@@ -24,6 +24,8 @@ export const sessionErrorKeyByCode: Record<string, TranslationKey> = {
   [CommonErrorCode.UNKNOWN_ERROR]: 'sessions.error.unknown',
 
   [AttendanceSessionErrorCode.NOT_FOUND]: 'sessions.error.notFound',
+  [AttendanceSessionErrorCode.RECORD_UNAVAILABLE]:
+    'sessions.error.recordUnavailable',
   [AttendanceSessionErrorCode.INVALID_TIME_RANGE]:
     'sessions.error.invalidTimeRange',
   [AttendanceSessionErrorCode.INVALID_RADIUS]: 'sessions.error.invalidRadius',
@@ -44,11 +46,7 @@ export const sessionErrorKeyByCode: Record<string, TranslationKey> = {
 
 /** Ngữ cảnh gọi API — quyết định message fallback khi không map được code. */
 export type SessionErrorContext =
-  | 'list'
-  | 'detail'
-  | 'create'
-  | 'update'
-  | 'cancel';
+  'list' | 'detail' | 'create' | 'update' | 'cancel';
 
 export const sessionErrorFallbackKeyByContext: Record<
   SessionErrorContext,

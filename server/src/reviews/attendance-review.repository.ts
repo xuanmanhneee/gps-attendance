@@ -1,6 +1,12 @@
 import type { AttendanceReviewCandidate } from './attendance-review.model';
 
 export interface IAttendanceReviewRepository {
+  noteFollowUp(
+    sessionId: number,
+    userId: number,
+    fingerprint: string,
+    closeAt: Date,
+  ): Promise<boolean>;
   upsert(candidate: AttendanceReviewCandidate, expiresAt: Date): Promise<void>;
   find(
     sessionId: number,

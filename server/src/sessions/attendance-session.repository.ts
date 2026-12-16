@@ -45,6 +45,7 @@ export interface IAttendanceSessionRepository {
     id: number,
     data: UpdateAttendanceSessionRecord,
     beforeCommit?: () => Promise<void>,
+    expected?: AttendanceSession,
   ): Promise<AttendanceSession>;
 
   overdueIds(cutoff: Date): Promise<number[]>;
@@ -52,7 +53,10 @@ export interface IAttendanceSessionRepository {
   acknowledgeSchedule(session: AttendanceSession): Promise<void>;
   isFlushed(id: number): Promise<boolean>;
   findAll(): Promise<AttendanceSession[]>;
-  findById(id: number): Promise<AttendanceSession | null>;
+  findById(
+    id: number,
+    includeRoster?: boolean,
+  ): Promise<AttendanceSession | null>;
   findByIds(ids: number[]): Promise<AttendanceSession[]>;
   findByCreator(createdBy: number): Promise<AttendanceSession[]>;
 }

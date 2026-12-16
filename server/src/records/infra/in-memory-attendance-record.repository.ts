@@ -62,7 +62,11 @@ export class InMemoryAttendanceRecordStore implements IAttendanceRecordBuffer {
     deviceId: string,
     _deviceTtlSeconds: number,
   ): Promise<MarkPresentResult> {
-    if (this.flushingSessions.has(input.sessionId)) return 'session-flushing';
+    if (
+      this.flushingSessions.has(input.sessionId) ||
+      (input.closeAt && Date.now() >= input.closeAt.getTime())
+    )
+      return 'session-flushing';
 
     const sessionMap = this.recordsBySession.get(input.sessionId);
     const existing = sessionMap?.get(input.userId);
@@ -112,7 +116,7 @@ export class InMemoryAttendanceRecordStore implements IAttendanceRecordBuffer {
     if (decision === 'approve' && device) {
       const used =
         this.usedDevicesBySession.get(sessionId) ?? new Set<string>();
-      if (used.has(device.fingerprint)) return { status: 'locked' };
+      if (used.has(device.fingerprint)) return { status: 'device-used' };
       used.add(device.fingerprint);
       this.usedDevicesBySession.set(sessionId, used);
     }

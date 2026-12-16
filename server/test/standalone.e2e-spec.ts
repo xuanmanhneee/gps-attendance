@@ -44,27 +44,31 @@ integration(
       await app.init();
       const unit = await db.unit.create({ data: { level: 0, name: prefix } });
       const people = await Promise.all(
-        ['owner', 'other', 'a', 'b', 'c'].map(async (name) => {
-          const role = name.length === 1 ? 'participant' : 'organizer';
+        ['owner', 'other', 'admin', 'a', 'b', 'c'].map(async (name) => {
+          const role =
+            name === 'admin'
+              ? 'admin'
+              : name.length === 1
+                ? 'participant'
+                : 'organizer';
           const username = prefix + name;
           const user = await db.user.create({
-            data: { fullname: name, role, code: username, unitId: unit.id },
+            data: {
+              fullname: name,
+              role,
+              code: username,
+              unitId: unit.id,
+              account: { create: { username, passwordHash: 'unused' } },
+            },
           });
           const token = jwt.sign({ sub: user.id, username, role });
           return { ...user, token };
         }),
       );
-      const [owner, other, ...students] = people;
+      const [owner, other, administrator, ...students] = people;
       try {
         const devices = await Promise.all(
           students.map(async (user) => {
-            await db.account.create({
-              data: {
-                userId: user.id,
-                username: user.code,
-                passwordHash: 'unused',
-              },
-            });
             const pair = generateKeyPairSync('ec', {
               namedCurve: 'prime256v1',
             });
@@ -90,9 +94,24 @@ integration(
         const auth = (token: string) => ({ Authorization: 'Bearer ' + token });
         const a = auth(students[0].token);
         const organizer = auth(owner.token);
-        const admin = auth(
-          jwt.sign({ sub: other.id, username: other.code, role: 'admin' }),
-        );
+        const admin = auth(administrator.token);
+        await http
+          .get(base + '/operations')
+          .set(
+            auth(
+              jwt.sign({ sub: other.id, username: other.code, role: 'admin' }),
+            ),
+          )
+          .expect(401);
+        await db.account.update({
+          where: { userId: owner.id },
+          data: { status: 'locked' },
+        });
+        await http.get(base).set(organizer).expect(401);
+        await db.account.update({
+          where: { userId: owner.id },
+          data: { status: 'active' },
+        });
         await http
           .get(base + '/operations')
           .set(organizer)
@@ -101,6 +120,55 @@ integration(
           .patch('/v0/users/' + students[0].id + '/unit/' + unit.id)
           .set(organizer)
           .expect(403);
+        const requestPath = '/v0/devices/requests';
+        const queue = '/v0/admin/devices/requests';
+        await http.get(queue).set(organizer).expect(403);
+        await http.get(queue).set(a).expect(403);
+        const proof = async () => {
+          const { nonce } = (
+            await http.post('/v0/devices/challenge').set(a).expect(201)
+          ).body.data;
+          const { device, publicKey, privateKey } = devices[0];
+          const payload = JSON.stringify([
+            'gps-register-v1',
+            students[0].id,
+            nonce,
+            publicKey,
+            device.deviceId,
+            device.platform,
+            device.model,
+          ]);
+          const signature = sign(
+            'sha256',
+            Buffer.from(payload),
+            privateKey,
+          ).toString('base64');
+          return {
+            device,
+            integrity: { nonce, signature, publicKey, integrityToken: null },
+            reason: 'Test',
+          };
+        };
+        const signed = await proof();
+        await http.post(requestPath).set(a).send(signed).expect(201);
+        await http.post(requestPath).set(a).send(signed).expect(400);
+        const pending = (await http.get(queue).set(admin).expect(200)).body
+          .data[0];
+        expect(pending.status).toBe('PENDING');
+        expect(
+          (await http.get(requestPath).set(auth(students[1].token)).expect(200))
+            .body.data,
+        ).toEqual([]);
+        const resolve = queue + '/' + pending.id + '/decision';
+        const decision = { status: 'APPROVED', note: 'Verified' };
+        await http.post(resolve).set(organizer).send(decision).expect(403);
+        await http.post(resolve).set(admin).send(decision).expect(201);
+        await http
+          .post(requestPath + '/' + pending.id + '/cancel')
+          .set(a)
+          .expect(409);
+        const mine = await http.get('/v0/devices/me').set(a).expect(200);
+        expect(mine.body.data[0].approved).toBe(true);
         const location = {
           name: 'A',
           address: '',
@@ -143,6 +211,29 @@ integration(
         expect(
           await db.user.findUniqueOrThrow({ where: { id: students[0].id } }),
         ).toMatchObject({ fullname: 'An', role: 'participant' });
+        for (const invalid of [
+          { title: '  ' },
+          { radius: 0.001 },
+          { radius: 1e6 },
+          { openAt: '2026-02-30T10:00:00Z' },
+        ]) {
+          await http
+            .post(base)
+            .set(organizer)
+            .send({
+              title: prefix,
+              latitude: 10,
+              longitude: 106,
+              radius: 100,
+              openAt: new Date(Date.now() - 60000),
+              closeAt: new Date(Date.now() + 600000),
+              participantCriteria: {
+                codeFilter: { include: [students[0].code] },
+              },
+              ...invalid,
+            })
+            .expect(400);
+        }
         const created = await http
           .post(base)
           .set(organizer)
@@ -160,6 +251,11 @@ integration(
           .expect(201);
         const id: number = created.body.data.id;
         const session = base + '/' + id;
+        await http
+          .patch(session)
+          .set(organizer)
+          .send({ closeAt: null })
+          .expect(400);
         const temporary = (
           await http
             .post('/units')
@@ -344,20 +440,29 @@ integration(
           .set(organizer)
           .expect('Cache-Control', 'no-store')
           .expect(200);
-        const check = async (index: number, qrToken?: string) => {
+        const check = async (
+          index: number,
+          qrToken?: string,
+          machine = index,
+          sessionId = id,
+          expected = 201,
+          centered = false,
+          requestReview = false,
+          accuracy = 10,
+        ) => {
           const user = students[index],
             headers = auth(user.token);
           const challenge = await http
             .post('/v0/attendance/challenge')
             .set(headers)
-            .send({ sessionId: id })
+            .send({ sessionId })
             .expect(201);
           const nonce: string = challenge.body.data.nonce;
-          const { device, publicKey, privateKey } = devices[index];
+          const { device, publicKey, privateKey } = devices[machine];
           const location = {
-            latitude: 10.0009,
+            latitude: centered ? 10 : 10.0009,
             longitude: 106,
-            accuracy: 10,
+            accuracy,
             timestamp: Date.now(),
             isMockLocation: false,
           };
@@ -369,7 +474,7 @@ integration(
             device.deviceId,
             device.platform,
             device.model,
-            id,
+            sessionId,
             location.latitude,
             location.longitude,
             location.accuracy,
@@ -385,18 +490,75 @@ integration(
             .post('/v0/attendance/check-in')
             .set(headers)
             .send({
-              sessionId: id,
+              sessionId,
               device,
               location,
               qrToken,
+              requestReview,
               integrity: { publicKey, signature, nonce, integrityToken: null },
             })
-            .expect(201);
-          return response.body.data.status;
+            .expect(expected);
+          const result = response.body.data;
+          if (result?.status === 'ACTION_REQUIRED')
+            expect(result.nextStep).toBe(
+              qrToken ? 'MEET_ORGANIZER' : 'SCAN_QR',
+            );
+          return result?.status;
         };
-        expect(await check(0, qr.body.data.token)).toBe('VALID');
-        expect(await check(1, qr.body.data.token)).toBe('VALID');
-        expect(await check(2)).toBe('REVIEW');
+        // Mượn máy vẫn hợp lệ. Chỉ tài khoản cố dùng lại máy đã điểm danh bị gắn cờ.
+        expect(await check(0, qr.body.data.token, 1)).toBe('VALID');
+        expect(await db.riskFlag.count({ where: { sessionId: id } })).toBe(0);
+        const fp = createHash('sha256')
+          .update(Buffer.from(devices[1].publicKey, 'base64'))
+          .digest('hex');
+        const suspended = 'attendance:duplicate-device:' + fp;
+        expect(await redis.exists(suspended)).toBe(0);
+        expect(await check(1, qr.body.data.token)).toBe('REJECTED');
+        expect(await redis.exists(suspended)).toBe(1);
+        expect(
+          await db.riskFlag.findMany({ where: { sessionId: id } }),
+        ).toMatchObject([
+          { kind: 'DUPLICATE_DEVICE', userId: students[1].id, points: 30 },
+        ]);
+        expect(await check(1, qr.body.data.token, 0)).toBe('VALID');
+        expect(
+          await db.registeredDevice.count({
+            where: { userId: { in: students.map((s) => s.id) } },
+          }),
+        ).toBe(students.length);
+        const reviewsFor = async (sid: number) =>
+          (
+            await http
+              .get('/v0/attendance/sessions/' + sid + '/reviews')
+              .set(organizer)
+              .expect(200)
+          ).body.data as { userId: number; reviewId: string }[];
+        expect(await check(2)).toBe('ACTION_REQUIRED');
+        expect(await reviewsFor(id)).toHaveLength(0);
+        const manualCheck = (i: number, machine: number, sid: number) =>
+          check(i, undefined, machine, sid, 201, false, true);
+        expect(await manualCheck(2, 2, id)).toBe('REVIEW');
+        const [old] = await reviewsFor(id);
+        expect(await manualCheck(2, 2, id)).toBe('REVIEW');
+        const [latest] = await reviewsFor(id);
+        expect(latest.reviewId).not.toBe(old.reviewId);
+        const resolveInPerson = (
+          reviewId: string,
+          confirmedInPerson?: boolean,
+        ) =>
+          http
+            .patch(
+              '/v0/attendance/sessions/' + id + '/reviews/' + students[2].id,
+            )
+            .set(organizer)
+            .send({
+              decision: 'approve',
+              reviewId,
+              confirmedInPerson,
+              reason: 'Đã xác minh',
+            });
+        await resolveInPerson(old.reviewId, true).expect(400);
+        await resolveInPerson(latest.reviewId).expect(400);
         expect(await check(2, 'invalid')).toBe('REJECTED');
         const metrics = (
           await http
@@ -425,11 +587,7 @@ integration(
           absent: 0,
           provisional: true,
         });
-        await http
-          .patch('/v0/attendance/sessions/' + id + '/reviews/' + students[2].id)
-          .set(organizer)
-          .send({ decision: 'approve', reason: 'Đã xác minh' })
-          .expect(200);
+        await resolveInPerson(latest.reviewId, true).expect(200);
         await http
           .patch(session + '/close')
           .set(organizer)
@@ -444,11 +602,39 @@ integration(
           .send({ sessionId: id })
           .expect(400);
         await app.get(RecordsService).flushSessionToDb(id);
+        const reviewLog = await db.auditLog.findUniqueOrThrow({
+          where: { reviewKey: id + ':' + students[2].id },
+        });
+        expect(reviewLog.metadata).toMatchObject({
+          reviewId: latest.reviewId,
+          confirmedInPerson: true,
+          decision: 'approve',
+        });
         await http
           .patch(session + '/records/' + students[0].id)
           .set(organizer)
           .send({ status: 'absent', reason: 'Đối soát' })
           .expect(200);
+        const corrected = (await http.get(session).set(organizer).expect(200))
+          .body.data.participants;
+        expect(corrected).toContainEqual(
+          expect.objectContaining({ status: 'absent', checkedInAt: null }),
+        );
+        const historyRows = (
+          await http
+            .get(base + '/me?scope=history')
+            .set(a)
+            .expect(200)
+        ).body.data;
+        expect(historyRows).toContainEqual(
+          expect.objectContaining({
+            id,
+            myAttendance: expect.objectContaining({
+              status: 'absent',
+              checkedInAt: null,
+            }),
+          }),
+        );
         expect((await summary()).absences).toContainEqual(
           expect.objectContaining({
             code: students[0].code,
@@ -555,8 +741,155 @@ integration(
         expect(await notices()).toContainEqual(
           expect.objectContaining({ kind: 'cancelled' }),
         );
+
+        const newSession = async () =>
+          (
+            await http
+              .post(base)
+              .set(organizer)
+              .send({
+                title: randomUUID(),
+                latitude: 10,
+                longitude: 106,
+                radius: 100,
+                openAt: new Date(Date.now() - 60000),
+                closeAt: new Date(Date.now() + 600000),
+                participantCriteria: {
+                  codeFilter: { include: students.map((s) => s.code) },
+                },
+              })
+              .expect(201)
+          ).body.data.id as number;
+        const next = await newSession();
+        // Máy 0 vừa cho tài khoản 1 mượn. Chủ máy vẫn được dùng ở phiên sau.
+        expect(await check(0, undefined, 0, next, 201, true)).toBe('VALID');
+        await check(0, undefined, 0, next, 409, true);
+        expect(
+          await db.riskFlag.count({ where: { userId: students[0].id } }),
+        ).toBe(0);
+        const weak = await newSession();
+        expect(await check(0, undefined, 0, weak, 201, true, false, 65)).toBe(
+          'ACTION_REQUIRED',
+        );
+        expect(await reviewsFor(weak)).toHaveLength(0);
+        const code = (
+          await http
+            .get(base + '/' + weak + '/qr')
+            .set(organizer)
+            .expect(200)
+        ).body.data.token;
+        expect(await check(0, code, 0, weak, 201, true, false, 76)).toBe(
+          'ACTION_REQUIRED',
+        );
+        expect(await reviewsFor(weak)).toHaveLength(0);
+        expect(await check(0, code, 0, weak, 201, true, false, 65)).toBe(
+          'VALID',
+        );
+        expect(await reviewsFor(weak)).toHaveLength(0);
+        const race = await newSession();
+        const results = await Promise.all(
+          [0, 2].map((i) => check(i, undefined, 2, race, 201, true)),
+        );
+        expect(results.sort()).toEqual(['REJECTED', 'VALID']);
+        const manual = await newSession();
+        for (const i of [0, 2]) {
+          expect(await manualCheck(i, 0, manual)).toBe('ACTION_REQUIRED');
+          expect(await manualCheck(i, 0, manual)).toBe('REVIEW');
+        }
+        const pendingReviews = await reviewsFor(manual);
+        const approvals = await Promise.all(
+          [0, 2].map((i) =>
+            http
+              .patch(
+                '/v0/attendance/sessions/' +
+                  manual +
+                  '/reviews/' +
+                  students[i].id,
+              )
+              .set(organizer)
+              .send({
+                decision: 'approve',
+                confirmedInPerson: true,
+                reviewId: pendingReviews.find(
+                  (c) => c.userId === students[i].id,
+                )!.reviewId,
+                reason: 'Đã xác minh',
+              }),
+          ),
+        );
+        expect(approvals.map((r) => r.status).sort()).toEqual([200, 409]);
+        // Ứng dụng có thể mất phản hồi sau khi máy chủ đã nhận điểm danh.
+        const retry = await newSession();
+        expect(await check(0, undefined, 0, retry, 201, true, false, 65)).toBe(
+          'ACTION_REQUIRED',
+        );
+        expect(await check(0, undefined, 0, retry, 201, true, true, 65)).toBe(
+          'REVIEW',
+        );
+        const [priorReview] = await reviewsFor(retry);
+        expect(await check(0, undefined, 0, retry, 201, true)).toBe('VALID');
+        expect(await reviewsFor(retry)).toEqual([]);
+        await http
+          .patch(
+            '/v0/attendance/sessions/' + retry + '/reviews/' + students[0].id,
+          )
+          .set(organizer)
+          .send({ decision: 'reject', reviewId: priorReview.reviewId })
+          .expect(400);
+        const reloaded = (
+          await http
+            .get(base + '/me?scope=current')
+            .set(a)
+            .expect(200)
+        ).body.data;
+        expect(reloaded).toContainEqual(
+          expect.objectContaining({
+            id: retry,
+            myAttendance: expect.objectContaining({ status: 'present' }),
+          }),
+        );
+        const closing = await newSession();
+        const closeResults = await Promise.all(
+          [1, 2].map(() =>
+            http.patch(base + '/' + closing + '/close').set(organizer),
+          ),
+        );
+        expect(closeResults.map((r) => r.status).sort()).toEqual([200, 409]);
+        await http
+          .patch(base + '/' + closing)
+          .set(organizer)
+          .send({ closeAt: new Date(Date.now() + 120000) })
+          .expect(409);
+        const invalidRange = { from: '2026-12-20', until: '2026-12-19' };
+        await http
+          .get(base + '/statistics')
+          .query(invalidRange)
+          .set(organizer)
+          .expect(400);
+        await http
+          .get(base + '/me?scope=report')
+          .query(invalidRange)
+          .set(a)
+          .expect(400);
+        const damaged = await newSession();
+        await redis.hdel(
+          'attendance:buffer:' + damaged,
+          String(students[0].id),
+        );
+        for (const [path, headers] of [
+          [base + '/' + damaged, organizer],
+          [base + '/statistics?sessionId=' + damaged, organizer],
+          [base + '/me?scope=current', a],
+          [base + '/me?scope=report', a],
+        ] as const) {
+          const response = await http.get(path).set(headers).expect(503);
+          expect(response.body.code).toBe(
+            'ATTENDANCE_SESSION_RECORD_UNAVAILABLE',
+          );
+        }
       } finally {
         const ids = people.map((p) => p.id);
+        await db.riskFlag.deleteMany({ where: { userId: { in: ids } } });
         await db.auditLog.deleteMany({ where: { actorId: { in: ids } } });
         await db.attendanceSession.deleteMany({
           where: { createdBy: owner.id },

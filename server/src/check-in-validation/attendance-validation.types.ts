@@ -35,6 +35,7 @@ export interface AttendanceValidationInput {
 }
 
 export interface AttendanceValidationSignals {
+  cleanDevice?: boolean;
   integrity: IntegrityVerdict;
   /** Thiết bị từng được tài khoản khác dùng để điểm danh. */
   deviceShared: boolean;
@@ -72,6 +73,7 @@ export interface AttendanceValidationValid {
 }
 
 export interface AttendanceValidationReview {
+  gpsCandidate?: true;
   status: 'REVIEW';
   reasons: [AttendanceValidationReason, ...AttendanceValidationReason[]]; // ít nhất 1 phần tử
 }

@@ -2,6 +2,8 @@ import * as Location from 'expo-location';
 import { httpClient } from '../../api/http';
 import {
   serverNow,
+  REVIEW_RESOLUTION_WINDOW_MS,
+  AttendanceSessionErrorCode,
   attendanceSummary,
   attendanceBucket,
   type AttendanceNotice,
@@ -47,9 +49,12 @@ import {
 } from '@gps-attendance/shared';
 import { useAuth } from '../../context/auth-context';
 
-import { attendanceApi } from '../../api/attendance.api';
+import { useIsFocused } from '@react-navigation/native';
+import { attendanceApi, prefetchEnabled } from '../../api/attendance.api';
+import { prepareIntegrity } from '../../services/integrity';
 import { useNow } from '../../hooks/use-now';
 import {
+  ensureLocationPermission,
   getCurrentLocation,
   LocationPermissionError,
 } from '../../services/location';
@@ -122,7 +127,7 @@ function getCheckInFailureMessage(reasons: AttendanceCheckInReason[]): string {
         case 'INVALID_QR':
           return 'Mã QR sai hoặc đã hết hạn. Hãy quét mã mới của phiên này.';
         case 'UNCERTAIN_BOUNDARY':
-          return 'GPS ở vùng biên. Bạn có thể quét QR hoặc chờ duyệt.';
+          return 'GPS ở sát ranh giới. Hãy quét QR tại buổi điểm danh.';
         case 'OUT_OF_RANGE':
           return 'Bạn đang ở ngoài phạm vi điểm danh.';
 
@@ -254,6 +259,7 @@ function SessionList() {
   );
   const [reportReady, setReportReady] = useState(false);
   const [network, setNetwork] = useState('Đang kiểm tra kết nối…');
+  const [listError, setListError] = useState('');
   const [permission, setPermission] = useState('');
   const [range, setRange] = useState<{ from?: string; until?: string }>({});
   const [fromInput, setFromInput] = useState('');
@@ -264,11 +270,43 @@ function SessionList() {
   const request = useRef(0);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [gps, setGps] = useState('');
+  const [followUp, setFollowUp] = useState<{
+    id: number;
+    scan: boolean;
+    message: string;
+  } | null>(null);
+  const [locationGranted, setLocationGranted] = useState<boolean | null>(null);
 
   const { registration, retryRegistration } = useAuth();
 
   const [scanId, setScanId] = useState<number | null>(null);
   const scanned = useRef(false);
+  const busy = useRef(false);
+  const generation = useRef(0);
+  const focused = useIsFocused();
+  const [foreground, setForeground] = useState(
+    AppState.currentState === 'active',
+  );
+  const clearPreparation = useCallback(() => {
+    generation.current++;
+    scanned.current = true;
+    attendanceApi.cancelPreparation();
+    setScanId(null);
+    setExpanded(null);
+    setGps('');
+  }, []);
+  useEffect(() => {
+    if (!focused) return;
+    setForeground(AppState.currentState === 'active');
+    const subscription = AppState.addEventListener('change', (state) => {
+      setForeground(state === 'active');
+      if (state !== 'active') clearPreparation();
+    });
+    return () => {
+      subscription.remove();
+      clearPreparation();
+    };
+  }, [focused, clearPreparation]);
   const [sessions, setSessions] = useState<MyAttendanceSessionResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -277,8 +315,20 @@ function SessionList() {
   // Mốc thời gian của các phiên: useNow re-render đúng lúc đồng hồ đi qua
   // openAt/closeAt (và khi app trở lại foreground).
   const boundaries = useMemo(
-    () => sessions.flatMap((session) => [session.openAt, session.closeAt]),
-    [sessions],
+    () =>
+      (selected ? [selected] : sessions).flatMap((session) => [
+        session.openAt,
+        session.closeAt,
+        ...(session.myAttendance.reviewState === 'pending' ||
+        session.provisional
+          ? [
+              new Date(
+                Date.parse(session.closeAt) + REVIEW_RESOLUTION_WINDOW_MS,
+              ).toISOString(),
+            ]
+          : []),
+      ]),
+    [sessions, selected],
   );
   const now = useNow(boundaries);
   const syncedAtRef = useRef(now);
@@ -334,6 +384,7 @@ function SessionList() {
           Location.getForegroundPermissionsAsync(),
           Location.hasServicesEnabledAsync(),
         ]);
+        if (active) setLocationGranted(permissions.granted);
         if (active)
           setPermission(
             !enabled
@@ -354,7 +405,7 @@ function SessionList() {
       active = false;
       sub.remove();
     };
-  }, [expanded, gps]);
+  }, [expanded, focused]);
   const fetchSessions = useCallback(async () => {
     const version = ++request.current;
     if (mode === 'report') {
@@ -375,6 +426,7 @@ function SessionList() {
         before = page[page.length - 1].id;
       }
       if (version === request.current) {
+        setListError('');
         setReportReady(true);
         setSessions(rows);
         setNetwork('Đã kết nối máy chủ');
@@ -399,6 +451,7 @@ function SessionList() {
             },
     );
     if (version !== request.current) return;
+    setListError('');
     setNetwork('Đã kết nối máy chủ');
     setMore(mode === 'history' && rows.length > 20);
     setSessions(
@@ -442,18 +495,21 @@ function SessionList() {
     try {
       await fetchSessions();
     } catch (error) {
-      setNetwork('Không tải được dữ liệu. Kiểm tra kết nối và thử lại.');
-      Alert.alert(
-        'Lỗi',
-        isRetryableApiError(error)
-          ? error.message
-          : 'Không tải được danh sách phiên điểm danh',
-      );
+      const message =
+        error instanceof ApiError &&
+        error.code === AttendanceSessionErrorCode.RECORD_UNAVAILABLE
+          ? 'Thiếu dữ liệu điểm danh. Hãy báo giảng viên đối soát phiên.'
+          : 'Không tải được danh sách phiên. Kiểm tra kết nối và kéo xuống thử lại.';
+      setListError(message);
+      setNetwork(message);
+      Alert.alert('Chưa tải được dữ liệu', message);
     }
   }, [fetchSessions]);
 
   useEffect(() => {
     setSelected(null);
+    setListError('');
+    setFollowUp(null);
     if (mode === 'report') {
       setReportReady(false);
       setLoading(true);
@@ -461,7 +517,7 @@ function SessionList() {
     setSessions([]);
     setMore(false);
     setExpanded(null);
-    setScanId(null);
+    clearPreparation();
     let active = true;
     loadSessions().finally(() => {
       if (active) setLoading(false);
@@ -469,7 +525,7 @@ function SessionList() {
     return () => {
       active = false;
     };
-  }, [loadSessions, mode]);
+  }, [loadSessions, mode, clearPreparation]);
 
   // Trạng thái phiên (pending/open/closed) do server tính theo giờ của server,
   // nên khi qua mốc openAt/closeAt phải hỏi lại server — không tự tính ở client
@@ -480,10 +536,11 @@ function SessionList() {
     }
 
     syncedAtRef.current = now;
+    if (selected) resync((v) => v + 1);
 
     // Đồng bộ nền: lỗi mạng ở đây không alert vì người dùng không chủ động gọi.
     void fetchSessions().catch(() => {});
-  }, [now, fetchSessions]);
+  }, [now, fetchSessions, selected]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -496,65 +553,129 @@ function SessionList() {
     }
   }, [loadSessions]);
 
+  const openCamera = useCallback(
+    async (id: number) => {
+      if (busy.current || !focused) return;
+      try {
+        const camera = await Camera.getCameraPermissionsAsync();
+        if (
+          !camera.granted &&
+          !(await Camera.requestCameraPermissionsAsync()).granted
+        )
+          throw new Error();
+        if (busy.current || AppState.currentState !== 'active') return;
+        setExpanded((current) => (current === id ? current : null));
+        scanned.current = false;
+        setScanId(id);
+      } catch {
+        showAlert(
+          'Camera chưa sẵn sàng',
+          'Cho phép truy cập camera trong cài đặt hoặc gặp giảng viên tại buổi điểm danh.',
+        );
+      }
+    },
+    [focused],
+  );
+
   const handleCheckIn = useCallback(
-    async (sessionId: number, qrToken?: string) => {
-      if (checkingInId !== null) {
+    async (sessionId: number, qrToken?: string, requestReview = false) => {
+      if (busy.current || !focused || AppState.currentState !== 'active') {
         return;
       }
 
+      if (locationGranted === false) {
+        try {
+          await ensureLocationPermission();
+          setLocationGranted(true);
+          showAlert(
+            'Đã cấp quyền vị trí',
+            'Kiểm tra GPS rồi bấm điểm danh khi sẵn sàng.',
+          );
+        } catch {
+          showAlert(
+            'Cần quyền vị trí',
+            'Hãy bật vị trí chính xác trong cài đặt. Nếu máy không lấy được GPS, hãy gặp giảng viên.',
+          );
+        }
+        return;
+      }
+      busy.current = true;
+      const attempt = ++generation.current;
       setCheckingInId(sessionId);
+      setGps('');
 
       try {
-        const result = await attendanceApi.checkIn(sessionId, qrToken);
+        const result = await attendanceApi.checkIn(
+          sessionId,
+          qrToken,
+          requestReview,
+        );
+        if (attempt !== generation.current) return;
         if (registration?.error && result.status !== 'REJECTED')
           retryRegistration();
 
-        resync((v) => v + 1);
-        if (result.status === 'VALID') {
-          setSessions((current) =>
-            current.map((session) => {
-              if (session.id !== sessionId) {
-                return session;
-              }
-
-              return {
-                ...session,
-                myAttendance: {
-                  status: 'present',
-                  checkedInAt: new Date(serverNow()).toISOString(),
+        if (result.status === 'ACTION_REQUIRED') {
+          const scan = result.nextStep === 'SCAN_QR';
+          const message = scan
+            ? 'GPS chưa đủ chính xác. Quét mã QR tại buổi điểm danh. Chưa gửi yêu cầu duyệt.'
+            : getCheckInFailureMessage(result.reasons) +
+              ' Nếu không thể tự điểm danh, hãy gặp giảng viên.';
+          setFollowUp({ id: sessionId, scan, message });
+          if (scan && Platform.OS === 'android') {
+            Alert.alert('Xác minh bằng QR', message, [
+              { text: 'Để sau', style: 'cancel' },
+              {
+                text: 'Quét QR',
+                onPress: () => {
+                  if (generation.current === attempt)
+                    void openCamera(sessionId);
                 },
-              };
-            }),
-          );
-
-          showAlert('Điểm danh thành công', 'Bạn đã được ghi nhận điểm danh.');
-
+              },
+            ]);
+          } else showAlert('Cần xác minh thêm', message);
           return;
         }
-
-        if (result.status === 'REVIEW') {
-          setSessions((current) =>
-            current.map((session) =>
-              session.id === sessionId
-                ? {
-                    ...session,
-                    myAttendance: {
-                      ...session.myAttendance,
-                      reviewState: 'pending',
-                    },
-                  }
-                : session,
-            ),
+        resync((v) => v + 1);
+        if (result.status === 'VALID' || result.status === 'REVIEW') {
+          setFollowUp(null);
+          // Bỏ phản hồi danh sách cũ đang trên đường về, kể cả khi mở từ thông báo.
+          request.current++;
+          const update = (
+            item: MyAttendanceSessionResponse,
+          ): MyAttendanceSessionResponse =>
+            item.id !== sessionId
+              ? item
+              : {
+                  ...item,
+                  myAttendance:
+                    result.status === 'VALID'
+                      ? { status: 'present', checkedInAt: null }
+                      : { ...item.myAttendance, reviewState: 'pending' },
+                };
+          setSessions((rows) => rows.map(update));
+          setSelected((item) => (item ? update(item) : null));
+          void fetchSessions().catch(() =>
+            setNetwork('Đã gửi. Kéo xuống để cập nhật kết quả từ máy chủ.'),
           );
+          if (result.status === 'VALID') {
+            showAlert(
+              'Điểm danh thành công',
+              'Bạn đã được ghi nhận điểm danh.',
+            );
+            return;
+          }
         }
 
         showAlert(
           result.status === 'REVIEW'
-            ? 'Điểm danh chờ duyệt'
+            ? 'Đã gửi yêu cầu xác nhận'
             : 'Điểm danh thất bại',
-          getCheckInFailureMessage(result.reasons),
+          result.status === 'REVIEW'
+            ? 'Hãy gặp giảng viên và xuất trình mã người tham gia. Bạn chưa được ghi nhận có mặt.'
+            : getCheckInFailureMessage(result.reasons),
         );
       } catch (error) {
+        if (attempt !== generation.current) return;
         if (error instanceof DeviceKeyUnavailable) {
           showAlert(
             'Không thể ký điểm danh',
@@ -576,15 +697,37 @@ function SessionList() {
           );
           await loadSessions();
         } else if (isRetryableApiError(error)) {
-          showAlert('Điểm danh chưa được ghi nhận', error.message);
+          resync((v) => v + 1);
+          try {
+            await fetchSessions();
+            if (attempt === generation.current)
+              showAlert(
+                'Đã tải lại danh sách',
+                'Kiểm tra trạng thái phiên trước khi thử lại. Ứng dụng không tự gửi lại.',
+              );
+          } catch {
+            showAlert(
+              'Chưa xác nhận được kết quả',
+              'Hãy tải lại danh sách khi có mạng trước khi thử lại.',
+            );
+          }
         } else {
           showAlert('Điểm danh thất bại', 'Không thể thực hiện điểm danh.');
         }
       } finally {
+        busy.current = false;
         setCheckingInId(null);
       }
     },
-    [checkingInId, registration, retryRegistration, loadSessions],
+    [
+      focused,
+      registration,
+      retryRegistration,
+      loadSessions,
+      fetchSessions,
+      openCamera,
+      locationGranted,
+    ],
   );
 
   const bucket = (item: MyAttendanceSessionResponse) =>
@@ -597,6 +740,82 @@ function SessionList() {
     mode === 'report' && filter
       ? sessions.filter((item) => bucket(item) === filter)
       : sessions;
+  const visible = selected ? [selected] : filtered;
+  const available = visible.filter((item) =>
+    canCheckIn(getParticipantSessionStatus(item), item.status),
+  );
+  const warm = prefetchEnabled && focused && foreground && available.length > 0;
+  // Chỉ chuẩn bị một phiên. Nếu có nhiều phiên, đợi người dùng chọn.
+  const homeId =
+    warm && available.length === 1 && !available[0].myAttendance.reviewState
+      ? available[0].id
+      : null;
+  const target = scanId ?? expanded ?? homeId;
+  const ready =
+    focused &&
+    foreground &&
+    target !== null &&
+    available.some((item) => item.id === target);
+  const showGps = useCallback(
+    async (id: number, manual: boolean, share: boolean) => {
+      const version = generation.current;
+      try {
+        if (share) {
+          if (manual) await ensureLocationPermission();
+          else if (!(await Location.getForegroundPermissionsAsync()).granted)
+            return;
+        }
+        if (
+          version !== generation.current ||
+          busy.current ||
+          AppState.currentState !== 'active'
+        )
+          return;
+        setGps('Đang chuẩn bị vị trí…');
+        const loc = await (share
+          ? attendanceApi.prepareSession(id)
+          : getCurrentLocation());
+        if (version === generation.current) {
+          const accuracy = Math.round(loc.accuracy);
+          setGps(
+            'suggestQr' in loc && loc.suggestQr
+              ? 'GPS yếu (±' + accuracy + ' m). Hãy quét QR để xác minh ngay.'
+              : 'Sai số GPS khoảng ' +
+                  accuracy +
+                  ' m. Máy chủ sẽ kiểm tra lại khi gửi.',
+          );
+        }
+      } catch {
+        if (version === generation.current)
+          setGps(
+            'Bật vị trí chính xác và thử lại. Nếu không lấy được GPS, hãy gặp giảng viên.',
+          );
+      }
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!focused || busy.current) return;
+    generation.current++;
+    setGps('');
+    if (!ready || target === null) {
+      attendanceApi.cancelPreparation();
+      return;
+    }
+    attendanceApi.openSession(
+      target,
+      scanId !== null ? 'camera' : expanded !== null ? 'detail' : 'home',
+    );
+    if (prefetchEnabled && locationGranted) void showGps(target, false, true);
+  }, [focused, ready, target, scanId, expanded, locationGranted, showGps]);
+
+  useEffect(() => {
+    if (warm) {
+      attendanceApi.warmDevice();
+      void prepareIntegrity();
+    }
+  }, [warm, target]);
+
   const totals = (temporary: boolean) => {
     const rows = filtered.filter((item) => !!item.provisional === temporary);
     const result = attendanceSummary(
@@ -638,34 +857,32 @@ function SessionList() {
   return (
     <View style={styles.container}>
       {scanId !== null && (
-        <Modal visible onRequestClose={() => setScanId(null)}>
+        <Modal visible onRequestClose={clearPreparation}>
           <CameraView
             style={{ flex: 1 }}
             barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
             onMountError={() => {
-              setScanId(null);
+              clearPreparation();
               Alert.alert(
                 'Không mở được camera',
                 'Bạn vẫn có thể điểm danh bằng GPS.',
               );
             }}
             onBarcodeScanned={({ data }) => {
-              if (scanned.current) return;
+              if (scanned.current || AppState.currentState !== 'active') return;
               scanned.current = true;
               setScanId(null);
               void handleCheckIn(scanId, data);
             }}
           />
-          <TouchableOpacity
-            style={styles.button}
-            onPress={() => setScanId(null)}
-          >
+          {!!gps && <Text>{gps}</Text>}
+          <TouchableOpacity style={styles.button} onPress={clearPreparation}>
             <Text style={styles.buttonText}>Hủy quét QR</Text>
           </TouchableOpacity>
         </Modal>
       )}
       <FlatList
-        data={selected ? [selected] : filtered}
+        data={visible}
         keyExtractor={(session) => String(session.id)}
         contentContainerStyle={styles.list}
         showsVerticalScrollIndicator={false}
@@ -751,7 +968,12 @@ function SessionList() {
                 </TouchableOpacity>
               ))}
             {selected && (
-              <TouchableOpacity onPress={() => setSelected(null)}>
+              <TouchableOpacity
+                onPress={() => {
+                  setSelected(null);
+                  setExpanded(null);
+                }}
+              >
                 <Text>‹ Quay lại danh sách</Text>
               </TouchableOpacity>
             )}
@@ -897,13 +1119,15 @@ function SessionList() {
         ListEmptyComponent={
           <View style={styles.empty}>
             <View style={styles.emptyIcon}>
-              <Text style={styles.emptyIconText}>✓</Text>
+              <Text style={styles.emptyIconText}>{listError ? '!' : '✓'}</Text>
             </View>
 
-            <Text style={styles.emptyTitle}>Không có phiên điểm danh</Text>
+            <Text style={styles.emptyTitle}>
+              {listError ? 'Chưa tải được dữ liệu' : 'Không có phiên điểm danh'}
+            </Text>
 
             <Text style={styles.emptyText}>
-              Hiện tại bạn chưa tham gia phiên điểm danh nào.
+              {listError || 'Hiện tại bạn chưa tham gia phiên điểm danh nào.'}
             </Text>
           </View>
         }
@@ -911,6 +1135,8 @@ function SessionList() {
           const status = getParticipantSessionStatus(item);
           const isCheckInAllowed = canCheckIn(status, item.status);
           const retryReview = status === 'review' && isCheckInAllowed;
+          const step =
+            followUp?.id === item.id && isCheckInAllowed ? followUp : null;
           const isCheckingIn = checkingInId === item.id;
           const statusStyle = getStatusStyle(status);
 
@@ -944,7 +1170,8 @@ function SessionList() {
               <TouchableOpacity
                 onPress={() => {
                   setGps('');
-                  setExpanded(expanded === item.id ? null : item.id);
+                  if (!busy.current)
+                    setExpanded(expanded === item.id ? null : item.id);
                 }}
               >
                 <Text
@@ -965,26 +1192,17 @@ function SessionList() {
                   </Text>
                   <Text>
                     {status === 'review'
-                      ? 'Đang chờ duyệt. Kéo xuống để cập nhật.'
+                      ? 'Chờ xác nhận trực tiếp với giảng viên.'
                       : status === 'closed'
                         ? 'Vắng mặt. Liên hệ người tổ chức nếu cần hiệu chỉnh.'
                         : getParticipantSessionStatusLabel(status)}
                   </Text>
                   <TouchableOpacity
-                    onPress={async () => {
-                      setGps('Đang lấy mẫu GPS…');
-                      try {
-                        const loc = await getCurrentLocation();
-                        setGps(
-                          'Sai số GPS khoảng ' +
-                            Math.round(loc.accuracy) +
-                            ' m. Nếu sai số lớn, hãy ra nơi thoáng và thử lại.',
-                        );
-                      } catch {
-                        setGps(
-                          'Bật định vị và cho phép ứng dụng truy cập vị trí chính xác rồi thử lại.',
-                        );
-                      }
+                    onPress={() => {
+                      if (busy.current) return;
+                      const share = prefetchEnabled && isCheckInAllowed;
+                      if (share) attendanceApi.openSession(item.id, 'detail');
+                      void showGps(item.id, true, share);
                     }}
                   >
                     <Text style={{ color: colors.primary }}>
@@ -997,7 +1215,9 @@ function SessionList() {
                   <Text>
                     {registration?.error ??
                       (registration?.device
-                        ? 'Đã đăng ký thiết bị'
+                        ? registration.device.id === null
+                          ? 'Đang dùng máy mượn'
+                          : 'Đã đăng ký thiết bị'
                         : 'Đang đăng ký thiết bị…')}
                   </Text>
                   {registration?.error && (
@@ -1037,42 +1257,66 @@ function SessionList() {
                 </View>
               </View>
 
-              {Platform.OS === 'android' && isCheckInAllowed && (
+              {target === item.id && expanded !== item.id && !!gps && (
+                <Text style={styles.reviewHint}>{gps}</Text>
+              )}
+              {isCheckInAllowed && locationGranted === false && (
+                <Text style={styles.reviewHint}>{permission}</Text>
+              )}
+              {step && <Text style={styles.reviewHint}>{step.message}</Text>}
+              {Platform.OS === 'android' &&
+                isCheckInAllowed &&
+                locationGranted !== false &&
+                (!step || step.scan) && (
+                  <TouchableOpacity
+                    style={{ paddingVertical: 12 }}
+                    disabled={checkingInId !== null}
+                    onPress={() => void openCamera(item.id)}
+                  >
+                    <Text
+                      style={{
+                        textAlign: 'center',
+                        fontWeight: '700',
+                        color: colors.primary,
+                      }}
+                    >
+                      Quét QR và điểm danh
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              {step && !retryReview && (
                 <TouchableOpacity
-                  style={{ paddingVertical: 12 }}
                   disabled={checkingInId !== null}
-                  onPress={async () => {
-                    try {
-                      if (
-                        !(await Camera.requestCameraPermissionsAsync()).granted
-                      )
-                        throw new Error();
-                      scanned.current = false;
-                      setScanId(item.id);
-                    } catch {
-                      Alert.alert(
-                        'Camera chưa sẵn sàng',
-                        'Bạn vẫn có thể điểm danh bằng GPS.',
-                      );
-                    }
+                  onPress={() => {
+                    const version = generation.current;
+                    Alert.alert(
+                      'Xác nhận tại buổi điểm danh',
+                      'Chỉ gửi khi không thể tự điểm danh và bạn đang gặp giảng viên. Giảng viên sẽ kiểm tra mã của bạn trước khi xác nhận.',
+                      [
+                        { text: 'Hủy', style: 'cancel' },
+                        {
+                          text: 'Gửi yêu cầu',
+                          onPress: () => {
+                            if (version === generation.current)
+                              void handleCheckIn(item.id, undefined, true);
+                          },
+                        },
+                      ],
+                    );
                   }}
                 >
-                  <Text
-                    style={{
-                      textAlign: 'center',
-                      fontWeight: '700',
-                      color: colors.primary,
-                    }}
-                  >
-                    Quét QR và điểm danh
+                  <Text style={{ color: colors.primary, paddingVertical: 12 }}>
+                    {step.scan
+                      ? 'Không quét được QR? Gặp giảng viên'
+                      : 'Yêu cầu giảng viên xác nhận trực tiếp'}
                   </Text>
                 </TouchableOpacity>
               )}
               {status === 'review' && (
                 <Text style={styles.reviewHint}>
                   {retryReview
-                    ? 'Đã gửi người tổ chức duyệt. Chỉ gửi lại nếu cần thay đổi thông tin điểm danh.'
-                    : 'Đang chờ người tổ chức duyệt. Kéo xuống để cập nhật kết quả.'}
+                    ? 'Hãy gặp giảng viên để xác nhận. Bạn vẫn có thể thử lại bằng GPS hoặc QR.'
+                    : 'Chờ giảng viên xác nhận trực tiếp. Kéo xuống để cập nhật.'}
                 </Text>
               )}
               <TouchableOpacity
@@ -1081,7 +1325,7 @@ function SessionList() {
                   styles.button,
                   (!isCheckInAllowed || isCheckingIn) && styles.buttonDisabled,
                 ]}
-                disabled={!isCheckInAllowed || isCheckingIn}
+                disabled={!isCheckInAllowed || checkingInId !== null}
                 onPress={() => handleCheckIn(item.id)}
               >
                 {isCheckingIn ? (
@@ -1092,9 +1336,11 @@ function SessionList() {
                   </>
                 ) : (
                   <Text style={styles.buttonText}>
-                    {retryReview
-                      ? 'Gửi lại điểm danh'
-                      : getCheckInButtonLabel(status)}
+                    {isCheckInAllowed && locationGranted === false
+                      ? 'Cấp quyền vị trí'
+                      : retryReview || step
+                        ? 'Thử lại bằng GPS'
+                        : getCheckInButtonLabel(status)}
                   </Text>
                 )}
               </TouchableOpacity>

@@ -10,7 +10,7 @@ export interface RequestActivity {
   badCertificate?: boolean;
   badDevice?: boolean;
   recorded?: boolean;
-  result?: 'VALID' | 'REVIEW' | 'REJECTED';
+  result?: 'VALID' | 'ACTION_REQUIRED' | 'REVIEW' | 'REJECTED';
   reasons?: readonly string[];
   device?: string;
   shared?: boolean;

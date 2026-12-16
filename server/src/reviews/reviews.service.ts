@@ -22,6 +22,20 @@ export class ReviewsService {
     private readonly recordsService: RecordsService,
   ) {}
 
+  noteFollowUp(
+    sessionId: number,
+    userId: number,
+    fingerprint: string,
+    closeAt: Date,
+  ) {
+    return this.attendanceReviewRepository.noteFollowUp(
+      sessionId,
+      userId,
+      fingerprint,
+      closeAt,
+    );
+  }
+
   async requestReview(
     input: RequestAttendanceReviewInput,
   ): Promise<RequestAttendanceReviewResult> {
@@ -99,12 +113,20 @@ export class ReviewsService {
     resolverId: number,
     trustDeviceReviewId?: string,
     reason?: string,
+    reviewId?: string,
+    confirmedInPerson?: boolean,
   ): Promise<ResolveAttendanceReviewResult> {
     const candidate = await this.attendanceReviewRepository.find(
       sessionId,
       userId,
     );
-    if (!candidate) return { status: 'not-requested' };
+    if (
+      !candidate ||
+      (reviewId !== undefined &&
+        reviewId !==
+          (candidate.device?.reviewId ?? candidate.createdAt.toISOString()))
+    )
+      return { status: 'not-requested' };
     if (
       trustDeviceReviewId &&
       (decision !== 'approve' ||
@@ -121,7 +143,12 @@ export class ReviewsService {
       resolverId,
       candidate.createdAt,
       candidate.device,
-      { reasons: candidate.reasons, reason },
+      {
+        reasons: candidate.reasons,
+        reason,
+        reviewId,
+        confirmedInPerson: decision === 'approve' && confirmedInPerson === true,
+      },
     );
     if (result.status !== 'resolved') return result;
 

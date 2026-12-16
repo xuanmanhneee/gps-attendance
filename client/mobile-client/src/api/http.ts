@@ -56,7 +56,10 @@ async function refreshSession(): Promise<void> {
   }
 }
 
-async function requestWithRefresh<T>(request: () => Promise<T>): Promise<T> {
+async function requestWithRefresh<T>(
+  request: () => Promise<T>,
+  retry = true,
+): Promise<T> {
   const version = getSessionVersion();
   const attemptedAccessToken = getAccessToken();
 
@@ -78,6 +81,7 @@ async function requestWithRefresh<T>(request: () => Promise<T>): Promise<T> {
       }
 
       assertCurrent();
+      if (!retry) throw new Error('Phiên đã làm mới. Hãy điểm danh lại.');
       const result = await request();
       assertCurrent();
       return result;
@@ -93,7 +97,10 @@ export const httpClient: HttpClient = {
   get: <T>(path: string) =>
     requestWithRefresh(() => authenticatedClient.get<T>(path)),
   post: <T>(path: string, body?: unknown) =>
-    requestWithRefresh(() => authenticatedClient.post<T>(path, body)),
+    requestWithRefresh(
+      () => authenticatedClient.post<T>(path, body),
+      path !== '/v0/attendance/check-in',
+    ),
   put: <T>(path: string, body?: unknown) =>
     requestWithRefresh(() => authenticatedClient.put<T>(path, body)),
   patch: <T>(path: string, body?: unknown) =>

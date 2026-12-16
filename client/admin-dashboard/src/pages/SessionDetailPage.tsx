@@ -91,33 +91,45 @@ const SessionDetailPage = () => {
   const refreshInFlightRef = useRef(false);
 
   const sessionId = session?.id;
-  const handleRefreshParticipants = useCallback(async () => {
-    if (!sessionId || refreshInFlightRef.current) return;
+  const handleRefreshParticipants = useCallback(
+    async (download = false) => {
+      if (!sessionId || refreshInFlightRef.current) return;
 
-    refreshInFlightRef.current = true;
-    setIsRefreshing(true);
-    setHasRefreshError(false);
+      refreshInFlightRef.current = true;
+      setIsRefreshing(true);
+      setHasRefreshError(false);
 
-    try {
-      const data: unknown = await attendanceSessionsApi.getDetail(
-        sessionId,
-        true,
-      );
+      try {
+        const data: unknown = await attendanceSessionsApi.getDetail(
+          sessionId,
+          true,
+        );
 
-      // Chỉ nhận payload đúng shape detail, tránh ghi đè state bằng dữ liệu lạ.
-      if (!isAttendanceSessionDetail(data)) {
-        throw new Error('Unexpected attendance session detail response');
+        // Chỉ nhận payload đúng shape detail, tránh ghi đè state bằng dữ liệu lạ.
+        if (!isAttendanceSessionDetail(data) || data.id !== sessionId) {
+          throw new Error('Unexpected attendance session detail response');
+        }
+
+        setSession((current) => (current?.id === data.id ? data : current));
+        if (
+          download &&
+          data.plannedParticipants === null &&
+          (data.status === 'open' || data.status === 'closed')
+        ) {
+          const { exportSession } =
+            await import('../utils/export-session-records-to-excel');
+          exportSession(data);
+        }
+      } catch (refreshError) {
+        logSessionError('detail', refreshError);
+        setHasRefreshError(true);
+      } finally {
+        refreshInFlightRef.current = false;
+        setIsRefreshing(false);
       }
-
-      setSession((current) => (current?.id === data.id ? data : current));
-    } catch (refreshError) {
-      logSessionError('detail', refreshError);
-      setHasRefreshError(true);
-    } finally {
-      refreshInFlightRef.current = false;
-      setIsRefreshing(false);
-    }
-  }, [sessionId]);
+    },
+    [sessionId],
+  );
 
   const live = role === 'organizer' && session?.status === 'open';
   useEffect(() => {
@@ -420,11 +432,8 @@ const SessionDetailPage = () => {
                 <button
                   type="button"
                   className="rounded-lg border border-line px-3 py-2 text-xs font-bold"
-                  onClick={async () => {
-                    const { exportSession } =
-                      await import('../utils/export-session-records-to-excel');
-                    exportSession(session);
-                  }}
+                  disabled={isRefreshing}
+                  onClick={() => void handleRefreshParticipants(true)}
                 >
                   Excel{' '}
                   {session.provisional

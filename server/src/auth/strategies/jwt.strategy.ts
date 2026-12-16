@@ -1,5 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { AccountService } from '../../account/account.service';
+import { UsersService } from '../../users/users.service';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
@@ -17,6 +18,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(
     configService: ConfigService,
     private readonly accounts: AccountService,
+    private readonly users: UsersService,
   ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -26,19 +28,24 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: JwtPayload): Promise<AuthenticatedUser> {
-    if (!ROLES.includes(payload.role)) {
+    if (
+      !Number.isSafeInteger(payload.sub) ||
+      payload.sub < 1 ||
+      !ROLES.includes(payload.role)
+    ) {
       throw new UnauthorizedException();
     }
 
-    if (
-      payload.role === 'participant' &&
-      (await this.accounts.findByUserId(payload.sub))?.status !== 'active'
-    ) {
+    const [account, user] = await Promise.all([
+      this.accounts.findByUserId(payload.sub),
+      this.users.findById(payload.sub),
+    ]);
+    if (account?.status !== 'active' || user?.role !== payload.role) {
       throw new UnauthorizedException();
     }
     return {
       userId: payload.sub,
-      username: payload.username,
+      username: account.username,
       role: payload.role,
     };
   }

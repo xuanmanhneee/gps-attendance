@@ -42,9 +42,9 @@ Các endpoint trả `void` hiện chỉ có field `success` sau khi serialize.
 | `POST` | `/v0/user/auth/logout`   | Public; refresh token là credential               | `{ refreshToken }`       | `null`                          |
 | `POST` | `/v0/admin/auth/logout`  | Public; refresh token là credential               | `{ refreshToken }`       | `null`                          |
 
-`logout` thu hồi refresh token được gửi lên (idempotent, token không tồn tại
-vẫn trả thành công). Access token đã cấp vẫn dùng được đến khi hết hạn (15
-phút) vì JWT không được kiểm tra lại với DB ở mỗi request.
+`logout` thu hồi refresh token được gửi lên. Access token đã cấp có hạn 15 phút.
+Mỗi request dùng JWT đều đối chiếu trạng thái tài khoản và vai trò hiện tại.
+Nếu tài khoản bị khóa, vô hiệu hóa hoặc vai trò đã đổi, API trả 401.
 
 ### Giới hạn tốc độ
 
@@ -84,6 +84,9 @@ Organizer và admin vẫn thấy đầy đủ.
 `tagFilter` hoặc `codeFilter`. Include của các filter được hợp, sau đó áp dụng
 exclude. Khi phiên đang mở chỉ được sửa `closeAt`; sau khi roster được khởi tạo
 thì không được sửa criteria.
+Tên phiên phải có nội dung và tối đa 255 ký tự. Bán kính từ 0,01 đến 999.999,99 m.
+Nếu phiên đã thay đổi trong lúc server xử lý yêu cầu sửa, đóng hoặc hủy, API trả 409.
+Tải lại phiên trước khi quyết định tiếp.
 
 Roster gồm mọi user khớp criteria, không phân biệt role: criteria là nơi quyết
 định ai thuộc phiên, server không lọc thêm. Lưu ý đăng nhập mobile chỉ dành cho
@@ -141,6 +144,14 @@ Data trả về là discriminated union:
 
 ```json
 {
+  "status": "ACTION_REQUIRED",
+  "nextStep": "SCAN_QR",
+  "reasons": ["LOW_ACCURACY"]
+}
+```
+
+```json
+{
   "status": "REVIEW",
   "reasons": ["LOW_ACCURACY"]
 }
@@ -156,12 +167,24 @@ Data trả về là discriminated union:
 `VALID` ghi `present` và giữ thiết bị. `REVIEW` vẫn là `absent`, lưu lý do và khóa thiết bị đã xác minh
 trong Redis. Chỉ giữ fingerprint trong phiên khi duyệt có mặt. `REJECTED` không ghi record mới vào buffer.
 
-Kết quả được quyết định bằng luật, không còn chấm điểm:
+Với `ACTION_REQUIRED`, chưa tạo yêu cầu duyệt và chưa ghi có mặt.
+`SCAN_QR` đề nghị quét QR của phiên và gửi lại với GPS mới. QR hợp lệ có thể
+xác nhận vùng biên khi độ chính xác đạt ngưỡng thường, hoặc bù sai số GPS
+dương tối đa 75 m khi toàn bộ vùng sai số nằm trong phiên và chỉ có lỗi GPS.
+Nếu vẫn cần xác minh (`MEET_ORGANIZER`) hoặc không quét được, người tham gia
+gặp giảng viên và chủ động gửi lại với `requestReview: true`. Mỗi lần gửi
+cần challenge và chữ ký mới. Server kiểm tra lại, chỉ lưu `REVIEW` nếu
+vẫn cần duyệt. Cờ này không thay đổi quyết định từ chối.
+Server ghi nhớ bước xác minh theo người, phiên và fingerprint đến giờ đóng.
+Lượt đầu hoặc đổi máy vẫn nhận `ACTION_REQUIRED` nếu cần xác minh thêm, kể cả
+khi gửi sẵn `requestReview: true`. Không cần quét thành công nếu camera không dùng được.
+
+Các điều kiện quyết định kết quả
 
 | Kết quả | Điều kiện (lý do) |
 | --- | --- |
-| `REJECTED` | `MOCK_LOCATION` (cờ vị trí giả), `INVALID_LOCATION_TIMESTAMP` (dữ liệu vị trí cũ quá 2 phút hoặc ở tương lai), `OUT_OF_RANGE` (`khoảng cách + accuracy` vượt bán kính), `INTEGRITY_FAILED` (bằng chứng sai hoặc sai nonce). |
-| `REVIEW` | `DEVICE_UNVERIFIED` (máy chưa duyệt), `LOW_ACCURACY` (accuracy lớn hơn `ATTENDANCE_MAX_ACCURACY_M`, mặc định 50 m, hoặc `<= 0`), `DEVICE_SHARED` (thiết bị từng dùng cho tài khoản khác trong 14 ngày), `INTEGRITY_UNAVAILABLE` (thiết bị không cung cấp được bằng chứng). |
+| `REJECTED` | `MOCK_LOCATION` (cờ vị trí giả), `INVALID_LOCATION_TIMESTAMP` (dữ liệu vị trí cũ quá 2 phút hoặc nhanh hơn đồng hồ máy chủ quá 30 giây), `OUT_OF_RANGE` (vùng sai số nằm hẳn ngoài phiên hoặc GPS yếu và vùng sai số vượt biên), `INTEGRITY_FAILED` (bằng chứng sai hoặc sai nonce). |
+| `ACTION_REQUIRED` hoặc `REVIEW` | `LOW_ACCURACY` (accuracy lớn hơn `ATTENDANCE_MAX_ACCURACY_M`, mặc định 50 m, hoặc `<= 0`, chưa được QR xác nhận), `RISK_REVIEW` (từ 40 điểm), `UNCERTAIN_BOUNDARY` (vị trí sát biên chưa có QR), `INTEGRITY_UNAVAILABLE` (thiết bị không cung cấp được bằng chứng). |
 | `VALID` | Không có tín hiệu nào ở trên. |
 
 Reason còn lại ở mức check-in: `DEVICE_BLOCKED` (máy bị chặn), `TOO_MANY_ATTEMPTS`, `DUPLICATE_DEVICE` (thiết bị
@@ -175,12 +198,12 @@ liệu review cũ.
 Sau đăng nhập hoặc khôi phục phiên, app của participant tự đăng ký khóa. Nếu mạng lỗi,
 lượt điểm danh có chữ ký hợp lệ cũng thực hiện đăng ký. Có thể đọc các liên kết
 đang hoạt động qua `GET /v0/devices/me`. Mỗi bản ghi gồm `id`, `deviceId`,
-`platform`, `model`, `fingerprint` và `trustStatus`, xếp theo lần dùng gần nhất.
+`platform`, `model`, `fingerprint`, `trustStatus`, `successCount`, `approved` và `fastCheckInSuspended`, xếp theo lần dùng gần nhất.
 
 1. `POST /v0/devices/challenge` trả `{ userId, nonce, expiresInSec }` từ JWT.
 2. Ký trên Android Keystore hoặc iOS Secure Enclave. Khóa riêng chỉ dùng trên máy.
 3. `POST /v0/devices/register` nhận `{ device, integrity }` như payload trên, trả
-   `{ id, fingerprint, trustStatus }`. Challenge sai hoặc chữ ký sai trả
+   `{ id, fingerprint, trustStatus, approved, ownedByOther }`. Challenge sai hoặc chữ ký sai trả
    `DEVICE_TRUST_INVALID_PROOF`. Nonce đăng ký và nonce điểm danh tách biệt.
 
 Dùng ECDSA P-256 với SHA-256 trên UTF-8 của mảng JSON theo đúng thứ tự trong
@@ -191,35 +214,73 @@ Mảng điểm danh đổi phần tử đầu thành `"gps-check-in-v1"` và n�
 Server tính fingerprint SHA-256 dạng hex từ SPKI DER không nén và kiểm tra
 trùng khóa khi ghi nhận có mặt.
 
-TOFU tự duyệt đúng lần đầu khi cả người dùng, fingerprint và mã máy đều chưa
-có lịch sử. Máy mới, khóa mới và máy đăng ký lại sau reset cần duyệt. Tài khoản
-bị chiếm trước lần đăng ký đầu tiên vẫn có rủi ro bị liên kết sai. Chữ ký chứng minh
-quyền sử dụng khóa, không xác minh phần cứng hay tính chính xác của GPS.
+Mỗi tài khoản và mỗi fingerprint chỉ có tối đa một liên kết hoạt động.
+Khi cả hai chưa liên kết, đăng ký lần đầu tạo máy UNVERIFIED. Nếu máy thuộc người
+khác hoặc tài khoản đang có máy khác, đăng nhập phụ trả id = null. ownedByOther
+cho biết máy đã có chủ. Không trả ID chủ, không tạo liên kết chéo hay đổi quyền.
+Người mượn điểm danh thường, không nhận lợi thế hoặc tích lũy tiến độ của chủ máy.
+Mỗi phiên chỉ ghi nhận một lần cho mỗi User.id và một lần cho mỗi fingerprint,
+kể cả khi duyệt thủ công. Yêu cầu chờ duyệt chưa chiếm lượt. Khi duyệt trùng máy,
+API trả 409 với mã ATTENDANCE_REVIEW_DEVICE_USED. Đổi máy không cấp thêm lượt.
+Fingerprint đại diện cho khóa, có thể thay đổi khi cài lại ứng dụng.
+
+### Yêu cầu đăng ký và đổi máy
+
+| API | Quyền và dữ liệu |
+| --- | --- |
+| POST /v0/devices/requests | participant gửi device, integrity với challenge đăng ký mới và reason (1–500 ký tự). Thêm previousId là ID liên kết cũ của mình nếu muốn đổi máy. |
+| GET /v0/devices/requests | participant đọc yêu cầu của mình, mới nhất trước. |
+| POST /v0/devices/requests/:id/cancel | participant hủy yêu cầu đang chờ của mình. |
+| GET /v0/admin/devices/requests | admin đọc hàng chờ, cũ nhất trước. |
+| POST /v0/admin/devices/requests/:id/decision | admin gửi status APPROVED hoặc REJECTED và note (1–500 ký tự). |
+
+Danh sách trả về id, userCode, userFullname, target, previous, reason, status,
+decisionNote, createdAt và fastCheckInSuspended của máy đích.
+Thao tác ghi trả về { ok: true } trong data. Trạng thái ban đầu PENDING.
+Khi hủy (CANCELLED) hoặc từ chối, cả hai máy giữ nguyên quyền. Khi duyệt, chỉ
+liên kết previous được thu hồi nếu có. Không cần truy cập máy cũ.
+Yêu cầu trùng, máy bị chặn hoặc quyết định đã chốt trả 409 DEVICE_TRUST_REQUEST_CONFLICT.
+
+### Fast Check-in
+
+Sau 3 phiên khác nhau được ghi nhận thành công hoặc khi admin duyệt yêu cầu,
+máy đủ điều kiện lịch sử (approved). Máy TRUSTED cũ vẫn cần đạt điều kiện này.
+Chỉ chủ máy được tăng tốc khi điểm rủi ro dưới 20 và không có lượt bị từ chối vì trùng máy trong 14 ngày.
+Máy đang chờ đổi không được ưu tiên. Mobile chỉ dùng approved làm gợi ý chuẩn bị.
+Các kiểm tra GPS, chữ ký, nonce, QR, integrity và trùng máy vẫn áp dụng.
+
+`ATTENDANCE_GPS_EXPERIMENT=shadow` ghi một sự kiện `attendance.gps.low_accuracy_candidate`
+cho mỗi lượt đã chuyển duyệt nếu máy đủ điều kiện, chỉ có LOW_ACCURACY, sai số dương
+vượt ngưỡng cấu hình nhưng tối đa 75 m và toàn bộ vùng sai số nằm trong phiên.
+Mặc định tắt. Chế độ shadow chỉ ghi nhận số liệu. Xem [cách đo trên mobile](../plans/fast-check-in-may-sach.md).
+Chỉ đặt ATTENDANCE_DEVICE_CACHE=single-process khi có duy nhất một tiến trình
+ghi quyền và phục vụ điểm danh. Máy đủ điều kiện trong cache phiên được gom ghi
+lastSeenAt qua Redis. Khi tắt hoặc thiếu cache, server kiểm tra PostgreSQL trực tiếp.
+Khi nâng cấp, chạy migration trước và triển khai đồng bộ sau khi chốt các phiên cũ.
+Không chạy lẫn các phiên bản đọc buffer Redis khác nhau.
 
 ### Quản lý thiết bị
 
-`admin` và `organizer` quản lý thiết bị trên toàn hệ thống. Mỗi tài khoản
-chỉ có tối đa một khóa đang được tin tưởng. Duyệt khóa mới bỏ quyền tin cậy
-của khóa trước và ghi nhật ký trong cùng giao dịch. Reset giữ lịch sử và yêu cầu
+Admin và organizer vẫn có thao tác quản lý trực tiếp. Reset giữ lịch sử và yêu cầu
 bỏ chặn trước nếu thiết bị đang bị chặn.
 
 | API | Dữ liệu |
 | --- | --- |
-| GET `/v0/admin/devices` | Query tùy chọn `search`, `trustStatus`, `page` (từ 1), `limit` (1–100). Trả về `items`, `total`, `page`, `limit`, `totalPages`. |
+| GET `/v0/admin/devices` | Query tùy chọn `search`, `trustStatus`, `page` (từ 1), `limit` (1–100). Phân trang các liên kết hoạt động 1–1. Không bao gồm đề nghị đổi máy đang chờ hoặc liên kết đã thu hồi. |
 | PATCH `/v0/admin/devices/:id/trust` | Body gồm `trustStatus` và `note` tùy chọn. |
-| POST `/v0/admin/devices/:id/replace` | Gửi `newDeviceId`, tùy chọn `trustStatus` và `note`. Máy mới phải có đúng một khóa đã đăng ký cho người dùng và chưa bị chặn. |
+| POST `/v0/admin/devices/:id/replace` | Gửi `newDeviceId`, tùy chọn `trustStatus` và `note`. Chỉ admin, cần yêu cầu đổi máy đang chờ cho khóa đích chưa có chủ và trạng thái TRUSTED. |
 | DELETE `/v0/admin/devices/:id` | Xóa liên kết. Query `note` tùy chọn. |
 
 `:id` là ID số của bản ghi. Nếu không tìm thấy, API trả 404 với mã
 `DEVICE_TRUST_NOT_FOUND`. Máy thay thế chưa được duyệt hoặc đăng ký lại sau khi xóa có trạng thái
-`UNVERIFIED`, nên lượt điểm danh hợp lệ cần duyệt. `BLOCKED` từ chối điểm danh.
+`UNVERIFIED` và vẫn được điểm danh bình thường. `BLOCKED` từ chối điểm danh.
 `TRUSTED` vẫn phải qua kiểm tra GPS, thiết bị dùng chung, challenge và integrity.
 Duyệt máy chỉ áp dụng từ lần kiểm tra tiếp theo, không tự duyệt lượt đang chờ.
 
 ### Challenge và xác minh integrity
 
 `POST /v0/attendance/challenge` — JWT, body `{ sessionId }`, trả
-`{ userId, nonce, expiresInSec }`. Nonce dùng một lần, hết hạn sau 120 giây và gắn với
+`{ userId, nonce, expiresInSec, maxAccuracyMeters, qrMaxAccuracyMeters }`. Nonce dùng một lần, hết hạn sau 120 giây và gắn với
 (user, phiên); bằng chứng integrity phải mang nonce này nên một gói hợp lệ bị
 sao chép sang người khác, phiên khác hoặc dùng lại đều bị từ chối.
 
@@ -233,7 +294,7 @@ sao chép sang người khác, phiên khác hoặc dùng lại đều bị từ 
   `MEETS_DEVICE_INTEGRITY` và chính sách ứng dụng bên dưới.
   Token sai dẫn đến `INTEGRITY_FAILED`. Thiếu token (kể cả iOS)
   hoặc dịch vụ Google không khả dụng dẫn đến `INTEGRITY_UNAVAILABLE`
-  và chuyển organizer duyệt nếu các kiểm tra khác không từ chối.
+  và đề nghị gặp giảng viên nếu các kiểm tra khác không từ chối.
 
 Với `INTEGRITY_MODE=play`, chọn `PLAY_INTEGRITY_POLICY` trong `server/.env`:
 
@@ -262,7 +323,8 @@ Với `INTEGRITY_MODE=play`, chọn `PLAY_INTEGRITY_POLICY` trong `server/.env`:
 
 ## Attendance review
 
-Yêu cầu chờ duyệt tồn tại trong Redis đến hết cửa sổ chốt 10 phút sau `closeAt`.
+Cửa sổ duyệt bắt đầu tại `openAt` và kết thúc ngay khi đạt `closeAt + 10 phút`.
+Từ mốc này danh sách duyệt trả rỗng và không nhận quyết định mới.
 Quyết định được lưu cùng kết quả để có thể ghi lại lịch sử vào PostgreSQL nếu lần đầu lỗi.
 Client không được gửi `reasons`.
 
@@ -271,12 +333,13 @@ Client không được gửi `reasons`.
 `GET /v0/attendance/sessions/:sessionId/reviews`
 
 - Quyền: JWT, `organizer` tạo phiên.
-- Candidate được tạo tự động từ lần check-in trả `REVIEW`.
-- Client không cần gửi thêm request và không được gửi reasons.
+- Chỉ tạo yêu cầu khi người tham gia chủ động gửi `requestReview: true` và nhận `REVIEW`.
+- Server tự xác định lý do. Client không được gửi reasons.
 
 ```json
 [
   {
+    "reviewId": "3d62b1a1-fab9-4d8a-aeec-39da7cc89521",
     "sessionId": 1,
     "userId": 42,
     "student": {
@@ -284,7 +347,7 @@ Client không được gửi `reasons`.
       "role": "participant",
       "fullname": "Nguyễn Văn A"
     },
-    "reasons": ["DEVICE_SHARED"]
+    "reasons": ["LOW_ACCURACY"]
   }
 ]
 ```
@@ -294,10 +357,11 @@ Client không được gửi `reasons`.
 `PATCH /v0/attendance/sessions/:sessionId/reviews/:userId`
 
 - Quyền: JWT, `organizer` tạo phiên.
-- Chỉ xử lý từ `openAt` đến `closeAt + 10 phút`.
-- `approve` chuyển record thành `present`; `reject` giữ `absent`.
+- Chỉ xử lý trong khoảng `openAt ≤ giờ máy chủ < closeAt + 10 phút`. Nhật ký lưu mã yêu cầu và đánh dấu `confirmedInPerson` cho quyết định duyệt có mặt.
+- Gửi `reviewId` của yêu cầu đang xem cho cả hai quyết định. Nếu yêu cầu đã bị thay thế, tải lại danh sách trước khi quyết định.
+- `approve` yêu cầu `confirmedInPerson: true` sau khi gặp và đối chiếu danh tính, chuyển record thành `present`. `reject` giữ `absent`.
 - Cả hai quyết định đều đặt `updateBy` và khóa các lần check-in/resolve tiếp theo.
-- Với `DEVICE_UNVERIFIED`, candidate có thêm `device: { reviewId, fingerprint, model }`.
+- Với yêu cầu cũ có `DEVICE_UNVERIFIED`, candidate có thêm `device: { reviewId, fingerprint, model }`.
   Gửi `trustDeviceReviewId` bằng `device.reviewId` cùng `approve` để tin tưởng
   thiết bị này. Bỏ trường trên nếu chỉ duyệt điểm danh. Server từ chối ID cũ
   hoặc thao tác kèm `reject`.
@@ -307,7 +371,9 @@ Client không được gửi `reasons`.
 
 ```json
 {
+  "reviewId": "3d62b1a1-fab9-4d8a-aeec-39da7cc89521",
   "decision": "approve",
+  "confirmedInPerson": true,
   "reason": "Đã xác nhận sinh viên có mặt"
 }
 ```
@@ -356,13 +422,10 @@ phiên và loại cờ ngăn cộng lặp, kể cả sau khi bác bỏ. Không t
 
 Chỉ tính cờ OPEN và CONFIRMED trong 30 ngày gần nhất. Không tính điểm
 cho lỗi mạng, thiếu token, thiết bị mới, GPS ngoài phạm vi hay nonce hết hạn.
-Sau khi xác minh chữ ký tại `POST /v0/devices/register`, nếu khóa đang
-được tin cậy bởi tài khoản khác chưa gỡ liên kết, server đối chiếu danh sách
-Redis của hai người. Mỗi phiên còn mở mà cả hai cùng tham gia sẽ ghi một
-sự kiện chung và hai cờ `DEVICE_SHARED` không cộng điểm. Không tạo lại cờ
-khi đăng ký lặp. Mỗi người chỉ xem cảnh báo của mình. Dashboard hiển thị
-các cờ này ngay cả khi dưới ngưỡng 20 điểm. Phản hồi `sharedWarning` cho
-biết tài khoản hiện tại có cảnh báo còn hiệu lực trên máy trong phiên mở.
+Đăng nhập tài khoản khác trên cùng máy không tạo cờ dù hai người cùng có tên
+trong phiên. Nếu lượt điểm danh đầu tiên hợp lệ, máy mượn vẫn được ghi nhận.
+Chỉ khi một tài khoản khác cố dùng lại máy đã được ghi nhận trong phiên,
+hệ thống mới gắn cờ và tạm ngưng Fast Check-in của fingerprint trong 14 ngày.
 Lượt bị chặn vì `DUPLICATE_DEVICE` chỉ cộng 30 điểm cho tài khoản thử.
 Mã thiết
 bị là 16 ký tự đầu SHA-256 của khóa đã xác minh. Điểm thiết bị độc lập,
@@ -489,7 +552,7 @@ Các đường dẫn dưới đây dùng JWT và trả dữ liệu trong `ApiRes
 | API | Quyền và dữ liệu |
 | --- | --- |
 | GET /v0/attendance-sessions/:id/qr | Chủ phiên đang mở nhận `{token, expiresAt}`, không cache. Mã có hiệu lực 30 giây theo giờ server. |
-| POST /v0/attendance/check-in | Thêm `qrToken` tùy chọn cùng GPS mới và chứng thực thiết bị như cũ. Mã sai trả `REJECTED` với `INVALID_QR`, giữ yêu cầu duyệt hiện có. Mã đúng chỉ xử lý trường hợp vùng biên GPS, có thể dùng chung trong một phiên. |
+| POST /v0/attendance/check-in | Thêm `qrToken` tùy chọn cùng GPS mới và chứng thực thiết bị như cũ. Mã sai trả `REJECTED` với `INVALID_QR`, giữ yêu cầu duyệt hiện có. Mã đúng hỗ trợ GPS sát biên hoặc sai số tối đa 75 m theo điều kiện ở trên, có thể dùng chung trong một phiên. |
 | PATCH /v0/attendance-sessions/:id/close | Chủ phiên đang mở đóng ngay, giữ kết quả. Hạn duyệt và lịch ghi PostgreSQL chuyển về thời điểm đóng cộng 10 phút. |
 | PATCH /v0/attendance-sessions/:id/records/:userId | Chủ phiên đã đóng gửi `{status, reason}`. Chấp nhận present, late, absent, excused và lý do có nội dung tối đa 500 ký tự. Từ chối khi đang chờ duyệt hoặc đang flush. |
 | GET /v0/attendance-sessions/me | Không truyền scope giữ cách đọc cũ. `scope=current` lấy phiên mở. `scope=history&limit=20&before=123` lấy phiên đóng theo ID giảm dần, bỏ before ở trang đầu, trang sau dùng ID cuối trang trước, limit 1–100. `scope=calendar` yêu cầu from và until cách nhau tối đa 8 ngày. Lịch dự kiến có thể đổi đến khi chốt danh sách. |
@@ -497,6 +560,10 @@ Các đường dẫn dưới đây dùng JWT và trả dữ liệu trong `ApiRes
 | PATCH /v0/users/me | Chỉ đổi `fullname` của người đăng nhập, tối đa 100 ký tự, không được toàn khoảng trắng. |
 
 Báo cáo bỏ phiên chưa mở và phiên hủy. Mỗi cặp người và phiên tính một lần. Trên chi tiết, khi status là absent, dùng reviewState để tách pending (đang chờ duyệt), unmarked (chưa điểm danh) và locked (đã chốt). Hai nhóm đầu vẫn thuộc mẫu số nhưng chưa tính vắng. `attendanceRate` bằng (present + late) / total. `completionRate` cộng thêm excused vào tử số. Cả hai trả null khi total bằng 0. Cờ `provisional` cho biết số liệu còn tạm thời. Excel dùng cùng quy tắc.
+
+Với phiên có danh sách đã chốt, chi tiết và thống kê đối chiếu từng người với danh sách trước khi trả kết quả. Khi thiếu bản ghi, API trả 503 với mã `ATTENDANCE_SESSION_RECORD_UNAVAILABLE`. Quy tắc này cũng áp dụng khi thiếu bản ghi của người đang xem ở `scope=current`, `history` hoặc `report`. Cần đối soát dữ liệu trước khi kết luận vắng. Danh sách đã chốt rỗng vẫn hợp lệ.
+
+Sau hiệu chỉnh, API chỉ hiển thị `checkedInAt` cho trạng thái có mặt hoặc đi muộn. Bản ghi gốc vẫn giữ thời điểm thực tế để đối soát. Không suy diễn giờ điểm danh từ giờ hiệu chỉnh.
 
 ## Standalone Android 7A–7D
 

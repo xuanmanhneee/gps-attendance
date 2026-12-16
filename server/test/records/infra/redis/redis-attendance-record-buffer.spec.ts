@@ -1,3 +1,4 @@
+import { RedisAttendanceCheckInDeviceUsageRepository } from '../../../../src/check-in/infra/redis/redis-attendance-checkin-device-usage.repository';
 import Redis from 'ioredis';
 import { RedisService } from '../../../../src/redis/redis.service';
 import { RedisAttendanceRecordBuffer } from '../../../../src/records/infra/redis/redis-attendance-record-buffer';
@@ -46,6 +47,14 @@ testWithRedis(
         await client.del('attendance:session:4:closed');
         expect(
           await buffer.tryMarkPresentAndClaimDevice(
+            { ...markPresentInput, closeAt: new Date(Date.now() - 1000) },
+            'test',
+            60,
+          ),
+        ).toBe('session-flushing');
+        expect(await client.exists('attendance:device:4:test')).toBe(0);
+        expect(
+          await buffer.tryMarkPresentAndClaimDevice(
             markPresentInput,
             'test',
             60,
@@ -69,6 +78,79 @@ testWithRedis(
           'attendance:session:4:closed',
           'attendance:device:4:test',
         );
+      }
+    } finally {
+      await client.quit();
+    }
+  },
+);
+
+testWithRedis(
+  'duyệt và điểm danh tranh cùng máy, giữ giới hạn khi hết TTL hoặc khởi động lại',
+  async () => {
+    const client = new Redis(testUrl!);
+    const store = new RedisAttendanceRecordBuffer(new RedisService(client));
+    const device = { fingerprint: 'test', reviewId: 'r' };
+    const mark = (id: number) =>
+      store.tryMarkPresentAndClaimDevice(
+        { ...markPresentInput, userId: id, updateBy: id },
+        'test',
+        60,
+      );
+    const review = (id: number) =>
+      store.resolveReviewRecord(4, id, 'approve', 99, new Date(), device);
+    try {
+      if (await client.dbsize()) throw new Error('Cần Redis test riêng');
+      try {
+        for (const userId of [9, 10, 11]) {
+          await store.upsertRecord({
+            ...markPresentInput,
+            userId,
+            status: 'absent',
+            checkedInAt: null,
+            updateBy: null,
+          });
+          await client.hset(
+            'attendance:review:4',
+            String(userId),
+            JSON.stringify({ device }),
+          );
+        }
+        const [a, b, c] = await Promise.all([review(9), mark(10), review(11)]);
+        expect(
+          [a.status, b, c.status].filter((s) => s === 'device-used'),
+        ).toHaveLength(2);
+        const usage = new RedisAttendanceCheckInDeviceUsageRepository(
+          new RedisService(client),
+        );
+        const winner = Number(await client.get('attendance:device:4:test'));
+        expect(await usage.isUsed(4, 'test', winner)).toBe(false);
+        expect(await usage.isUsed(4, 'test', winner + 1)).toBe(true);
+        await client.del('attendance:device:4:test');
+        expect(await usage.isUsed(4, 'test', winner)).toBe(false);
+        expect(
+          await new RedisAttendanceCheckInDeviceUsageRepository(
+            new RedisService(client),
+          ).isUsed(4, 'test'),
+        ).toBe(true);
+        const records = await store.findBySession(4);
+        expect(records).toHaveLength(3);
+        expect(records.filter((r) => r.status === 'present')).toHaveLength(1);
+        const restarted = new RedisAttendanceRecordBuffer(
+          new RedisService(client),
+        );
+        const absent = records.find((r) => r.status === 'absent')!;
+        expect(
+          await restarted.tryMarkPresentAndClaimDevice(
+            { ...markPresentInput, userId: absent.userId },
+            'test',
+            60,
+          ),
+        ).toBe('device-used');
+        expect(await store.beginSessionFlush(4)).toHaveLength(3);
+      } finally {
+        await store.clearSession(4);
+        await client.del('attendance:review:4', 'attendance:device:4:test');
       }
     } finally {
       await client.quit();

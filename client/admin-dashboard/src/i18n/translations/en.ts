@@ -87,6 +87,10 @@ export const en: Record<TranslationKey, string> = {
   'activity.LOGIN_FAILED': 'Sign-in failed',
   'activity.LOGIN_SUCCESS': 'Signed in',
   'activity.LOGOUT': 'Signed out',
+  'activity.DEVICE_REQUEST_SUBMITTED': 'Device request submitted',
+  'activity.DEVICE_REQUEST_APPROVED': 'Device request approved',
+  'activity.DEVICE_REQUEST_REJECTED': 'Device request rejected',
+  'activity.DEVICE_REQUEST_CANCELLED': 'Device request cancelled',
   'activity.DEVICE_REGISTERED': 'Device registered',
   'activity.DEVICE_FIRST_USE_TRUSTED': 'Trusted on first use',
   'activity.DEVICE_SHARED': 'Shared device',
@@ -95,6 +99,8 @@ export const en: Record<TranslationKey, string> = {
   'activity.DEVICE_REPLACED': 'Device replaced',
   'activity.CHECK_IN_VALID': 'Checked in',
   'activity.CHECK_IN_REVIEW': 'Review required',
+  'activity.CHECK_IN_ACTION_REQUIRED': 'Additional verification required',
+  'attendanceReview.confirmInPerson': 'I met the participant in person at the session and verified their name and ID.',
   'activity.CHECK_IN_REJECTED': 'Check-in rejected',
   'activity.RECORD_CORRECTED': 'Record corrected',
   'activity.REVIEW_RESOLVED': 'Review resolved',
@@ -103,6 +109,13 @@ export const en: Record<TranslationKey, string> = {
   'activity.subject': 'Target',
   'activity.user': 'User #{id}',
   'attendanceReview.reason.deviceUnverified': 'Device is awaiting approval',
+  'devices.used': 'Device already used in this session.',
+  'devices.requests': 'Pending device requests',
+  'devices.swap': 'Replace and revoke old device',
+  'devices.add': 'Verify linked device',
+  'devices.shared': 'Duplicate check-in attempt in the last 14 days',
+  'devices.decision': 'Decision reason',
+  'devices.reject': 'Reject',
   'devices.search': 'Search by user, model, device ID or fingerprint',
   'devices.status': 'Status',
   'devices.all': 'All statuses',
@@ -119,7 +132,7 @@ export const en: Record<TranslationKey, string> = {
   'devices.unverify': 'Mark unverified',
   'devices.replace': 'Replace and trust new device',
   'devices.reset': 'Reset device',
-  'devices.resetHint': 'The next check-in from this device will require approval.',
+  'devices.resetHint': 'This device will need a new history for fast check-in.',
   'devices.replaceHint': 'Enter the ID of a single registered device with a signing key. The previous device will lose trust.',
   'devices.newId': 'New device ID',
   'devices.platform': 'Platform',
@@ -289,7 +302,7 @@ export const en: Record<TranslationKey, string> = {
   'attendanceReview.reject': 'Reject',
   'attendanceReview.resolving': 'Finalizing...',
   'attendanceReview.trustDevice': 'Trust {model} for future check-ins',
-  'attendanceReview.trustHint': 'Any previously trusted device on this account will lose its trusted status.',
+  'attendanceReview.trustHint': 'Other devices retain their status.',
   'attendanceReview.confirmTrust': 'Approve and trust device',
   'attendanceReview.trusted': 'Attendance approved and device trusted.',
   'attendanceReview.trustFailed': 'Attendance approved. Could not trust the device. Check Devices for details.',
@@ -335,7 +348,7 @@ export const en: Record<TranslationKey, string> = {
   'attendanceReview.error.notFound':
     'The session or attendance record could not be found.',
   'attendanceReview.error.alreadyResolved':
-    'This request was already processed elsewhere. The queue is being updated.',
+    'This request changed or was processed. Close this dialog and check the queue again.',
   'attendanceReview.error.windowClosed':
     'This session is outside its review window.',
   'attendanceReview.error.tooManyRequests':
@@ -386,6 +399,7 @@ export const en: Record<TranslationKey, string> = {
   'sessions.error.unknown': 'Something went wrong, please try again.',
   'sessions.error.invalidTimeRange': 'The session time range is not valid.',
   'sessions.error.invalidRadius': 'The attendance radius is not valid.',
+  'sessions.error.recordUnavailable': 'Attendance records are incomplete. Reconcile the session before using the results.',
   'sessions.error.creationForbidden':
     'You do not have permission to create attendance sessions.',
 

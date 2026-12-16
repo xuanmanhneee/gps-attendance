@@ -43,16 +43,20 @@ describe('DeviceTrustModule', () => {
     create: jest.fn(),
   };
   const auditLog = { create: jest.fn() };
-  const tx = { registeredDevice: devices, auditLog };
+  const tx = {
+    registeredDevice: devices,
+    auditLog,
+    deviceRequest: { updateMany: jest.fn() },
+  };
   let app: INestApplication;
   let role: string;
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({
-      imports: [DeviceTrustModule,LoggingModule],
+      imports: [DeviceTrustModule, LoggingModule],
     })
       .overrideProvider('REDIS')
-      .useValue({ quit: async () => {},scan:async()=>['0',[]] })
+      .useValue({ quit: async () => {}, scan: async () => ['0', []] })
       .overrideProvider(PrismaService)
       .useValue({
         ...tx,
@@ -92,7 +96,7 @@ describe('DeviceTrustModule', () => {
     await request(app.getHttpServer()).get('/v0/devices/me').expect(200);
     expect(devices.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { userId: 42, resetAt: null },
+        where: { userId: 42, resetAt: null, candidate: false },
         select: {
           id: true,
           deviceId: true,
@@ -100,6 +104,8 @@ describe('DeviceTrustModule', () => {
           model: true,
           fingerprint: true,
           trustStatus: true,
+          successfulSessions: true,
+          approved: true,
         },
       }),
     );
@@ -125,7 +131,7 @@ describe('DeviceTrustModule', () => {
       expect.objectContaining({
         skip: 2,
         take: 2,
-        where: { trustStatus: 'UNVERIFIED', resetAt: null },
+        where: { trustStatus: 'UNVERIFIED', resetAt: null, candidate: false },
       }),
     );
     expect(res.body).toMatchObject({
@@ -154,9 +160,16 @@ describe('DeviceTrustModule', () => {
         fingerprint: row.fingerprint,
         publicKey: 'pk',
         resetAt: null,
+        candidate: false,
+        replacements: { none: { status: 'PENDING' } },
+        requests: { none: { status: 'PENDING' } },
       },
-      data: { platform: 'android', model: 'Pixel', lastSeenAt: expect.any(Date) },
-      select: { id: true, trustStatus: true },
+      data: {
+        platform: 'android',
+        model: 'Pixel',
+        lastSeenAt: expect.any(Date),
+      },
+      select: { id: true, trustStatus: true, approved: true, blockedAt: true },
     });
     expect(devices.findFirst).not.toHaveBeenCalled();
   });
@@ -164,23 +177,23 @@ describe('DeviceTrustModule', () => {
   it('từ chối khi khóa đang liên kết có mã máy khác', async () => {
     devices.findFirst.mockResolvedValue(row);
     await expect(
-      app.get(DeviceTrustService).register(
-        7,
-        { deviceId: 'other', platform: 'android', model: 'Pixel' },
-        { fingerprint: row.fingerprint, publicKey: 'pk' },
-      ),
+      app
+        .get(DeviceTrustService)
+        .register(
+          7,
+          { deviceId: 'other', platform: 'android', model: 'Pixel' },
+          { fingerprint: row.fingerprint, publicKey: 'pk' },
+        ),
     ).resolves.toBeNull();
     expect(devices.update).not.toHaveBeenCalled();
     expect(devices.create).not.toHaveBeenCalled();
   });
 
-  it('đọc lại lịch sử TOFU khi adapter-pg trả lỗi serialization lúc commit', async () => {
+  it('thử lại đăng ký khi adapter-pg trả lỗi serialization lúc commit', async () => {
     const client = app.get(PrismaService);
     const transaction = jest.spyOn(client, '$transaction');
     transaction.mockRejectedValueOnce({ cause: { originalCode: '40001' } });
-    devices.findFirst
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: 7 });
+    devices.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
     devices.create.mockImplementation(({ data }) => ({
       id: 2,
       trustStatus: data.trustStatus,
@@ -201,7 +214,7 @@ describe('DeviceTrustModule', () => {
     }
   });
 
-  it('TOFU chỉ cấp quyền khi chưa có lịch sử', async () => {
+  it('máy mới không tự động được tin cậy', async () => {
     const key = { fingerprint: row.fingerprint, publicKey: 'pk' };
     const device = {
       deviceId: 'old',
@@ -214,11 +227,9 @@ describe('DeviceTrustModule', () => {
     }));
     const service = app.get(DeviceTrustService);
     await expect(service.register(7, device, key)).resolves.toMatchObject({
-      trustStatus: 'TRUSTED',
+      trustStatus: 'UNVERIFIED',
     });
-    devices.findFirst
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: 7 });
+    devices.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
     await expect(service.register(7, device, key)).resolves.toMatchObject({
       trustStatus: 'UNVERIFIED',
     });

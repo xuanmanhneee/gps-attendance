@@ -18,6 +18,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import {
   DeviceNoteDto,
+  ResolveDeviceRequestDto,
   ListDevicesDto,
   ReplaceDeviceDto,
   UpdateDeviceTrustDto,
@@ -38,6 +39,22 @@ export class DeviceTrustController {
     return this.devices.listDevices(query);
   }
 
+  @Get('requests')
+  @Roles('admin')
+  requests() {
+    return this.devices.requests();
+  }
+
+  @Post('requests/:id/decision')
+  @Roles('admin')
+  decide(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: ResolveDeviceRequestDto,
+  ) {
+    return this.devices.decide(id, user.userId, dto.status, dto.note);
+  }
+
   @Patch(':id/trust')
   @ApiOperation({ summary: 'Duyệt, chặn hoặc bỏ duyệt thiết bị' })
   updateTrust(
@@ -49,6 +66,7 @@ export class DeviceTrustController {
   }
 
   @Post(':id/replace')
+  @Roles('admin')
   @ApiOperation({ summary: 'Thay thế thiết bị' })
   replaceDevice(
     @Param('id', ParseIntPipe) id: number,

@@ -1,3 +1,8 @@
+import {
+  DeviceHistoryService,
+  suspensionKey,
+  DEVICE_HISTORY_TTL_SEC,
+} from '../../src/check-in/signals/device-history.service';
 import Redis from 'ioredis';
 import { RedisService } from '../../src/redis/redis.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
@@ -16,21 +21,26 @@ it('bỏ cache cũ khi thu hồi trong lúc nạp hoặc ghi lastSeenAt và khi 
     const key = { publicKey: 'public', fingerprint: 'fp' };
     const row = { id: 5, userId: 2, ...device, ...key };
     const repository = {
-      trustedDevices: jest.fn().mockResolvedValue([row]),
+      trustedDevices: jest
+        .fn()
+        .mockResolvedValue([
+          row,
+          { ...row, id: 6, userId: 3, fingerprint: 'other' },
+        ]),
       change: jest.fn().mockResolvedValue(row),
       register: jest.fn().mockResolvedValue({ id: 5, trustStatus: 'BLOCKED' }),
       recordSeen: jest.fn(),
     };
     const redis = { eval: jest.fn() };
-    const service = new DeviceTrustService(
-      repository as never,
-      {} as never,
-      redis as never,
-    );
+    const service = new DeviceTrustService(repository as never, redis as never);
     const read = () => service.register(2, device, key, 3);
     const preload = () => service.preload(3, [2]);
     await preload();
     expect((await read())?.trustStatus).toBe('TRUSTED');
+    expect(
+      (await service.register(3, device, { ...key, fingerprint: 'other' }, 3))
+        ?.id,
+    ).toBe(6);
     expect(
       (await service.register(2, device, { ...key, publicKey: 'other' }, 3))
         ?.trustStatus,
@@ -96,7 +106,7 @@ integration(
     const client = new Redis(process.env.REDIS_BUFFER_TEST_URL!);
     const redis = new RedisService(client);
     const repo = new PrismaDeviceTrustRepository(db);
-    const service = new DeviceTrustService(repo, {} as never, redis);
+    const service = new DeviceTrustService(repo, redis);
     const key = { fingerprint: 'a'.repeat(64), publicKey: 'b'.repeat(124) };
     const device = {
       deviceId: 'cache-test',
@@ -105,6 +115,20 @@ integration(
     };
     try {
       if (await client.dbsize()) throw new Error('Cần Redis riêng');
+      const history = new DeviceHistoryService(redis);
+      const fp = key.fingerprint;
+      try {
+        expect(await history.suspended(fp)).toBe(false);
+        await history.suspend(fp);
+        expect(await history.suspended(fp)).toBe(true);
+        expect(await client.ttl(suspensionKey(fp))).toBeGreaterThanOrEqual(
+          DEVICE_HISTORY_TTL_SEC - 1,
+        );
+        await client.expire(suspensionKey(fp), 0);
+        expect(await history.suspended(fp)).toBe(false);
+      } finally {
+        await client.del(suspensionKey(fp));
+      }
       const unit = await db.unit.create({
         data: { name: 'cache-test', level: 0 },
       });
@@ -123,13 +147,22 @@ integration(
             ...device,
             userId: user.id,
             trustStatus: 'TRUSTED',
+            approved: true,
             lastSeenAt: new Date(0),
           },
         });
+        const eligible = async () =>
+          (await service.register(user.id, device, key, 2))?.eligible;
+        expect(await eligible()).toBe(true);
         for (const id of [1, 2]) {
           await service.preload(id, [user.id]);
           await service.register(user.id, device, key, id);
         }
+        expect(await eligible()).toBe(true);
+        delete process.env.ATTENDANCE_DEVICE_CACHE;
+        expect(await eligible()).toBe(true);
+        process.env.ATTENDANCE_DEVICE_CACHE = 'single-process';
+        expect(await eligible()).toBe(true);
         service.release(1);
         const queue = 'attendance:device-last-seen';
         expect(await client.zcard(queue)).toBe(1);
@@ -151,15 +184,23 @@ integration(
           fingerprint: 'c'.repeat(64),
           publicKey: 'd'.repeat(124),
         };
-        const next = await db.registeredDevice.create({
-          data: {
-            ...replacement,
-            ...replacementKey,
-            userId: user.id,
-            trustStatus: 'UNVERIFIED',
-            lastSeenAt: new Date(0),
-          },
-        });
+        await service.submit(
+          user.id,
+          replacementKey,
+          replacement,
+          'test',
+          row.id,
+        );
+        expect(await eligible()).toBe(false);
+        await service.preload(2, [user.id]);
+        expect(await eligible()).toBe(false);
+        const pendingSeen = (await read()).lastSeenAt.getTime();
+        const next = (await repo.requests())[0].target;
+        const beforeSeen = (
+          await db.registeredDevice.findUniqueOrThrow({
+            where: { id: next.id },
+          })
+        ).lastSeenAt;
         await service.replaceDevice(row.id, user.id, {
           newDeviceId: replacement.deviceId,
           trustStatus: 'TRUSTED',
@@ -167,16 +208,16 @@ integration(
         expect(
           (await service.register(user.id, device, key, 2))?.trustStatus,
         ).toBe('UNVERIFIED');
-        await client.zadd(queue, score + 100, member);
+        await client.zadd(queue, pendingSeen + 100, member);
         await service.flushSeen();
-        expect((await read()).lastSeenAt.getTime()).toBe(score);
+        expect((await read()).lastSeenAt.getTime()).toBe(pendingSeen);
         expect(
           (
             await db.registeredDevice.findUniqueOrThrow({
               where: { id: next.id },
             })
           ).lastSeenAt.getTime(),
-        ).toBe(0);
+        ).toBe(beforeSeen.getTime());
         const readNext = () =>
           service.register(user.id, replacement, replacementKey, 2);
         await service.preload(2, [user.id]);

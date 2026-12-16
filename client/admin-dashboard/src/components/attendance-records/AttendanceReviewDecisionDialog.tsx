@@ -16,7 +16,11 @@ type AttendanceReviewDecisionDialogProps = {
   isSubmitting: boolean;
   errorMessage: string | null;
   onClose: () => void;
-  onConfirm: (reason: string, trustDeviceReviewId?: string) => void;
+  onConfirm: (
+    reason: string,
+    confirmedInPerson: boolean,
+    trustDeviceReviewId?: string,
+  ) => void;
 };
 
 const MAX_REASON_LENGTH = 500;
@@ -58,6 +62,7 @@ export const AttendanceReviewDecisionDialog = ({
           event.preventDefault();
           onConfirm(
             normalizedReason,
+            new FormData(event.currentTarget).has('confirmedInPerson'),
             trustDevice ? device?.reviewId : undefined,
           );
         }}
@@ -127,6 +132,18 @@ export const AttendanceReviewDecisionDialog = ({
               ))}
             </div>
           </div>
+
+          {isApprove && (
+            <label className="flex items-center gap-3 rounded-lg border border-line p-3 text-xs font-semibold text-ink">
+              <input
+                type="checkbox"
+                name="confirmedInPerson"
+                required
+                disabled={isSubmitting}
+              />
+              {t('attendanceReview.confirmInPerson')}
+            </label>
+          )}
 
           {device && (
             <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-line p-3 text-xs text-ink">

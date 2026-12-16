@@ -21,8 +21,8 @@ export class CorrectAttendanceDto implements CorrectAttendanceRequest {
 }
 
 export class SessionRangeDto {
-  @IsOptional() @IsDateString() from?: string;
-  @IsOptional() @IsDateString() until?: string;
+  @IsOptional() @IsDateString({ strict: true }) from?: string;
+  @IsOptional() @IsDateString({ strict: true }) until?: string;
 }
 
 export class MySessionsDto extends SessionRangeDto {

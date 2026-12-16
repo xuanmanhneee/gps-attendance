@@ -3,16 +3,22 @@ import { useIsFocused } from '@react-navigation/native';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  TextInput,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import type { MyDevice } from '@gps-attendance/shared';
+import type { DeviceRequest, MyDevice } from '@gps-attendance/shared';
 
 import { colors } from '../../theme';
 import { useAuth } from '../context/auth-context';
-import { getMyDevices } from '../services/device-proof';
+import {
+  getMyDevices,
+  myRequests,
+  requestDevice,
+  cancelRequest,
+} from '../services/device-proof';
 import { Button } from './ui/button';
 
 const status = {
@@ -24,7 +30,7 @@ const status = {
   UNVERIFIED: {
     label: 'Chưa tin tưởng',
     color: colors.warningLight,
-    hint: 'Hãy điểm danh như bình thường. Người tổ chức có thể duyệt lượt điểm danh và tin tưởng máy này cho các lần sau.',
+    hint: 'Bạn vẫn có thể điểm danh bình thường. Sau 3 phiên hợp lệ, máy có thể được điểm danh nhanh nếu không có dấu hiệu rủi ro.',
   },
   BLOCKED: {
     label: 'Đã chặn',
@@ -40,14 +46,25 @@ export function DeviceTrustCard() {
   const [expanded, setExpanded] = useState(false);
   const [revision, setRevision] = useState(0);
 
+  const [requests, setRequests] = useState<DeviceRequest[]>([]);
+  const [choice, setChoice] = useState<MyDevice | null | 'add'>(null);
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
   const focused = useIsFocused();
   useEffect(() => {
     setDevices(undefined);
+    setRequests([]);
+    setChoice(null);
+    setReason('');
     if (!focused || !device) return;
     let active = true;
-    void getMyDevices().then(
-      (rows) => {
-        if (active) setDevices(rows);
+    void Promise.all([getMyDevices(), myRequests()]).then(
+      ([rows, history]) => {
+        if (active) {
+          setDevices(rows);
+          setRequests(history);
+        }
       },
       () => {
         if (active) setDevices(null);
@@ -69,7 +86,36 @@ export function DeviceTrustCard() {
   const others = devices?.filter((row) => row.id !== current?.id) ?? [];
   const info = current && status[current.trustStatus];
   const busy = !registration || (!!device && devices === undefined);
-  const retry = !!registration?.error || (!!devices && !current);
+  const pending = requests.filter((r) => r.status === 'PENDING');
+  const inUse = (id: number) =>
+    pending.some((r) => r.target.id === id || r.previous?.id === id);
+  const latest = requests.find(
+    (r) => r.target.fingerprint === device?.fingerprint,
+  );
+  const guest = !!(device && devices && !current && device.id === null);
+  const canSwap =
+    guest && !device?.ownedByOther && device?.trustStatus !== 'BLOCKED';
+  async function save(cancelId?: number) {
+    if (saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      if (cancelId) await cancelRequest(cancelId);
+      else if (choice)
+        await requestDevice(
+          reason.trim(),
+          choice === 'add' ? undefined : choice.id,
+        );
+      setRevision((n) => n + 1);
+    } catch {
+      setError(
+        'Không thể cập nhật yêu cầu. Hãy làm mới để kiểm tra trạng thái.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+  const retry = !!registration?.error || (!!devices && !current && !guest);
 
   return (
     <View style={styles.card}>
@@ -110,10 +156,136 @@ export function DeviceTrustCard() {
           ? 'Đang kiểm tra thiết bị…'
           : (registration?.error ??
             info?.hint ??
+            (guest
+              ? device?.trustStatus === 'BLOCKED'
+                ? 'Máy đã bị chặn.'
+                : 'Bạn có thể điểm danh thường trên máy mượn. Máy không được liên kết với tài khoản này và không có điểm danh nhanh.'
+              : undefined) ??
             (devices === null
               ? 'Không tải được trạng thái thiết bị. Hãy làm mới để thử lại.'
-              : 'Liên kết với máy này đã bị xóa. Đăng ký lại để người tổ chức có thể duyệt máy.'))}
+              : 'Liên kết với máy này đã bị xóa. Đăng ký lại để liên kết máy.'))}
       </Text>
+      {((current && current.trustStatus !== 'BLOCKED') || canSwap) && (
+        <>
+          <Text style={styles.hint}>
+            {current?.fastCheckInSuspended
+              ? 'Tạm dừng điểm danh nhanh trong 14 ngày kể từ lần thử trùng máy. Bạn vẫn có thể điểm danh thường.'
+              : current &&
+                (current.approved
+                  ? 'Máy đã đủ lịch sử. Điểm danh nhanh còn phụ thuộc điểm rủi ro và lượt điểm danh trùng máy trong 14 ngày qua.'
+                  : 'Tiến độ điểm danh hợp lệ · ' +
+                    current.successCount +
+                    '/3 phiên')}
+          </Text>
+          {latest && latest.status !== 'PENDING' && (
+            <Text style={styles.hint}>
+              {
+                {
+                  APPROVED: 'Đã duyệt',
+                  REJECTED: 'Đã từ chối',
+                  CANCELLED: 'Đã hủy',
+                }[latest.status]
+              }
+              {latest.decisionNote ? ' · ' + latest.decisionNote : ''}
+            </Text>
+          )}
+          {(!current || !inUse(current.id)) && !choice && (
+            <>
+              {current && !current.approved && (
+                <Button
+                  size="medium"
+                  title="Đăng ký thiết bị tin cậy"
+                  onPress={() => setChoice('add')}
+                />
+              )}
+              {canSwap &&
+                others
+                  .filter(
+                    (row) => row.trustStatus !== 'BLOCKED' && !inUse(row.id),
+                  )
+                  .map((row) => (
+                    <Button
+                      key={row.id}
+                      size="medium"
+                      variant="outline"
+                      title={
+                        'Xin đổi từ ' +
+                        (row.model || row.platform) +
+                        ' · #' +
+                        row.id
+                      }
+                      onPress={() => setChoice(row)}
+                    />
+                  ))}
+            </>
+          )}
+          {choice && (
+            <>
+              <Text style={styles.model}>
+                {choice === 'add'
+                  ? 'Yêu cầu xác nhận máy đang liên kết với tài khoản này.'
+                  : 'Sau khi duyệt, máy này sẽ thay ' +
+                    (choice.model || choice.platform) +
+                    ' #' +
+                    choice.id +
+                    '. Máy cũ vẫn hoạt động trong lúc chờ.'}
+              </Text>
+              <TextInput
+                accessibilityLabel="Lý do gửi yêu cầu"
+                multiline
+                maxLength={500}
+                editable={!saving}
+                placeholder="Nhập lý do"
+                placeholderTextColor={colors.textSecondary}
+                value={reason}
+                onChangeText={setReason}
+                style={styles.input}
+              />
+              <Button
+                title="Gửi yêu cầu"
+                size="medium"
+                loading={saving}
+                disabled={!reason.trim()}
+                onPress={() => void save()}
+              />
+              <Button
+                title="Quay lại"
+                variant="outline"
+                size="small"
+                disabled={saving}
+                onPress={() => {
+                  setChoice(null);
+                  setReason('');
+                }}
+              />
+            </>
+          )}
+        </>
+      )}
+      {pending.map((row) => (
+        <View key={row.id} style={styles.other}>
+          <Text style={styles.model}>
+            Đang chờ duyệt ·{' '}
+            {row.previous
+              ? 'Đổi máy #' + row.previous.id + ' sang '
+              : 'Đăng ký '}
+            {row.target.model} #{row.target.id}
+          </Text>
+          <Text style={styles.hint}>{row.reason}</Text>
+          <Button
+            title="Hủy yêu cầu"
+            variant="outline"
+            size="small"
+            disabled={saving}
+            onPress={() => void save(row.id)}
+          />
+        </View>
+      ))}
+      {!!error && (
+        <Text accessibilityRole="alert" style={styles.hint}>
+          {error}
+        </Text>
+      )}
       {!busy && retry && (
         <Button
           title={registration?.error ? 'Thử lại' : 'Đăng ký lại'}
@@ -176,6 +348,14 @@ export function DeviceTrustCard() {
 }
 
 const styles = StyleSheet.create({
+  input: {
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 12,
+    minHeight: 64,
+    color: colors.text,
+  },
   card: {
     gap: 10,
     borderRadius: 18,

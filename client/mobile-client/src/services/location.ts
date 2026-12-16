@@ -8,10 +8,19 @@ export class LocationPermissionError extends Error {
   }
 }
 
-export async function getCurrentLocation(): Promise<Location> {
+export async function ensureLocationPermission() {
+  // Android có thể tạm đưa app xuống nền khi xin lại quyền đã cấp.
+  if ((await ExpoLocation.getForegroundPermissionsAsync()).granted) return;
   const { status } = await ExpoLocation.requestForegroundPermissionsAsync();
   if (status !== 'granted') throw new LocationPermissionError();
+}
 
+export async function getCurrentLocation(): Promise<Location> {
+  await ensureLocationPermission();
+  return readLocation();
+}
+
+export async function readLocation(): Promise<Location> {
   const loc = await ExpoLocation.getCurrentPositionAsync({
     accuracy: ExpoLocation.Accuracy.High, // điểm danh nên lấy độ chính xác cao
   });

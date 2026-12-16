@@ -6,6 +6,7 @@ import {
   DeviceTrustErrorCode,
   DeviceTrustStatus,
   type DeviceListResponse,
+  type DeviceRequest,
   type RegisteredDeviceItem,
 } from '@gps-attendance/shared';
 import { deviceTrustApi } from '../api/device-trust.api';
@@ -17,6 +18,7 @@ import {
 import { Dialog } from '../components/ui/Dialog';
 import { PageContainer } from '../components/ui/PageContainer';
 import { Panel, PanelBody, PanelFooter } from '../components/ui/Panel';
+import { useAuth } from '../hooks/useAuth';
 import { useTranslation } from '../hooks/useTranslation';
 
 const statuses = Object.values(DeviceTrustStatus);
@@ -29,7 +31,6 @@ const actions = {
   TRUSTED: 'devices.approve',
   BLOCKED: 'devices.block',
   UNVERIFIED: 'devices.unverify',
-  replace: 'devices.replace',
   reset: 'devices.reset',
 } as const;
 type Action = keyof typeof actions;
@@ -38,8 +39,135 @@ const field =
 const button =
   'rounded-lg border border-line px-3 py-2 text-xs font-semibold text-ink hover:bg-surface-subtle disabled:opacity-40';
 
+function RequestQueue({
+  revision,
+  refresh,
+}: {
+  revision: number;
+  refresh: () => void;
+}) {
+  const { t, locale } = useTranslation();
+  const [rows, setRows] = useState<DeviceRequest[] | null>();
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void deviceTrustApi.requests().then(
+      (data) => {
+        if (active) setRows(data);
+      },
+      () => {
+        if (active) setRows(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [revision]);
+  async function decide(
+    row: DeviceRequest,
+    status: 'APPROVED' | 'REJECTED',
+    note: string,
+  ) {
+    if (busy || !note) return;
+    setBusy(true);
+    try {
+      await deviceTrustApi.decide(row.id, status, note);
+      toast.success(t('devices.saved'));
+    } catch {
+      toast.error(t('devices.failed'));
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  }
+  const label = (d: DeviceRequest['target']) =>
+    (d.model || d.platform) +
+    ' #' +
+    d.id +
+    ' · ' +
+    (d.fingerprint?.slice(0, 16) ?? t('devices.noKey'));
+  return (
+    <Panel>
+      <PanelBody className="max-h-96 overflow-auto p-4">
+        <h2 className="font-semibold text-ink">
+          {t('devices.requests')} {rows && '(' + rows.length + ')'}
+        </h2>
+        {rows === null ? (
+          <ErrorState onRetry={refresh} />
+        ) : rows === undefined ? (
+          <LoadingState />
+        ) : (
+          rows.map((row) => (
+            <form
+              key={row.id}
+              className="mt-3 grid gap-2 border-t border-line pt-3 text-sm text-ink"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const submitter = (event.nativeEvent as SubmitEvent).submitter;
+                if (!(submitter instanceof HTMLButtonElement)) return;
+                const note = String(
+                  new FormData(event.currentTarget).get('note') ?? '',
+                ).trim();
+                void decide(
+                  row,
+                  submitter.value === 'approve' ? 'APPROVED' : 'REJECTED',
+                  note,
+                );
+              }}
+            >
+              <div>
+                <strong>
+                  {row.userFullname} · {row.userCode}
+                </strong>{' '}
+                · {new Date(row.createdAt).toLocaleString(locale)}
+              </div>
+              <div>
+                {row.previous
+                  ? t('devices.swap') + ' · ' + label(row.previous) + ' → '
+                  : t('devices.add') + ' · '}
+                {label(row.target)}
+              </div>
+              {row.fastCheckInSuspended && (
+                <strong className="text-warning">{t('devices.shared')}</strong>
+              )}
+              <p className="break-words text-muted">{row.reason}</p>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  className={field + ' flex-1'}
+                  aria-label={t('devices.decision')}
+                  placeholder={t('devices.decision')}
+                  name="note"
+                  required
+                  maxLength={500}
+                  pattern=".*\S.*"
+                />
+                <button
+                  type="submit"
+                  className={button}
+                  disabled={busy}
+                  value="approve"
+                >
+                  {t('devices.approve')}
+                </button>
+                <button
+                  type="submit"
+                  className={button + ' text-danger'}
+                  disabled={busy}
+                  value="reject"
+                >
+                  {t('devices.reject')}
+                </button>
+              </div>
+            </form>
+          ))
+        )}
+      </PanelBody>
+    </Panel>
+  );
+}
 export default function DevicesPage() {
   const { t, locale } = useTranslation();
+  const { user } = useAuth();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
@@ -84,6 +212,9 @@ export default function DevicesPage() {
 
   return (
     <PageContainer>
+      {user?.role === 'admin' && (
+        <RequestQueue revision={revision} refresh={refresh} />
+      )}
       <Panel>
         <div className="flex flex-wrap items-center gap-3 border-b border-line p-4">
           <input
@@ -301,13 +432,7 @@ function ManageDevice({
     setSaving(true);
     try {
       if (action === 'reset') await deviceTrustApi.resetDevice(device.id, note);
-      else if (action === 'replace') {
-        await deviceTrustApi.replaceDevice(device.id, {
-          newDeviceId: String(form.get('deviceId')).trim(),
-          trustStatus: 'TRUSTED',
-          note,
-        });
-      } else await deviceTrustApi.updateTrust(device.id, action, note);
+      else await deviceTrustApi.updateTrust(device.id, action, note);
       toast.success(t('devices.saved'));
       onSaved();
       onClose();
@@ -367,8 +492,7 @@ function ManageDevice({
                 (a) =>
                   a !== device.trustStatus &&
                   (a !== 'TRUSTED' || !!device.fingerprint) &&
-                  (device.trustStatus !== 'BLOCKED' ||
-                    (a !== 'reset' && a !== 'replace')),
+                  (device.trustStatus !== 'BLOCKED' || a !== 'reset'),
               )
               .map((a) => (
                 <option key={a} value={a}>
@@ -381,20 +505,6 @@ function ManageDevice({
           )}
           {action === 'reset' && (
             <p className="text-danger">{t('devices.resetHint')}</p>
-          )}
-          {action === 'replace' && (
-            <>
-              <p className="text-muted">{t('devices.replaceHint')}</p>
-              <input
-                className={field}
-                name="deviceId"
-                required
-                pattern=".*\S.*"
-                maxLength={255}
-                aria-label={t('devices.newId')}
-                placeholder={t('devices.newId')}
-              />
-            </>
           )}
           <textarea
             name="note"

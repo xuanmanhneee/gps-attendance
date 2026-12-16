@@ -22,7 +22,7 @@ export function useNow(boundaries: string[]): number {
 
     const id = setTimeout(
       () => setNow(serverNow()),
-      Math.min(next - t, 2 ** 31 - 1) + 50,
+      Math.min(next - t + 50, 2 ** 31 - 1),
     );
     return () => clearTimeout(id);
   }, [key, now]);

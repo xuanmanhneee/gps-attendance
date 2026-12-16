@@ -9,12 +9,13 @@ import {
   AuditAction,
   DeviceTrustErrorCode,
   type Device,
+  type DeviceRequest,
 } from '@gps-attendance/shared';
+import { suspensionKey } from '../check-in/signals/device-history.service';
 import { Interval } from '@nestjs/schedule';
 import { RedisService } from '../redis/redis.service';
 import type { RosterDevice } from './device-trust.repository';
 import { DEVICE_TRUST_REPOSITORY } from './device-trust.repository.token';
-import { RecordsService } from '../records/records.service';
 import type {
   DeviceChange,
   VerifiedKey,
@@ -34,7 +35,6 @@ export class DeviceTrustService {
   constructor(
     @Inject(DEVICE_TRUST_REPOSITORY)
     private readonly repository: IDeviceTrustRepository,
-    private readonly records: RecordsService,
     @Optional() private readonly redis?: RedisService,
   ) {}
 
@@ -95,7 +95,10 @@ export class DeviceTrustService {
     key: VerifiedKey,
     sessionId?: number,
   ) {
-    const row = sessionId ? this.cache.get(sessionId)?.get(userId) : undefined;
+    const row =
+      sessionId && process.env.ATTENDANCE_DEVICE_CACHE === 'single-process'
+        ? this.cache.get(sessionId)?.get(userId)
+        : undefined;
     if (
       row &&
       this.redis &&
@@ -111,7 +114,12 @@ export class DeviceTrustService {
           [String(Date.now()), `${row.id}:${row.fingerprint}`],
         );
         if (this.revision === revision)
-          return { id: row.id, trustStatus: 'TRUSTED' as const };
+          return {
+            id: row.id,
+            trustStatus: 'TRUSTED' as const,
+            approved: true,
+            eligible: true,
+          };
       } catch {
         // PostgreSQL kiểm tra lại liên kết và ghi thời điểm ngay.
       }
@@ -119,28 +127,66 @@ export class DeviceTrustService {
     return this.repository.register(userId, device, key);
   }
 
-  async warnSharedLogin(userId: number, fingerprint: string) {
-    const sessions = await this.records.bufferedSessionIds(userId);
-    if (!sessions.length) return false;
-    const linked = new Map<number, number[]>();
-    for (const ownerId of await this.repository.linkedUsers(
-      userId,
-      fingerprint,
-    )) {
-      const roster = new Set(await this.records.bufferedSessionIds(ownerId));
-      const common = sessions.filter((id) => roster.has(id));
-      if (common.length) linked.set(ownerId, common);
-    }
-    return this.repository.warnSharedLogin(
-      userId,
-      fingerprint,
-      sessions,
-      linked,
+  recordSuccess(id: number, sessionId: number) {
+    return this.repository.recordSuccess(id, sessionId);
+  }
+
+  async requests(userId?: number): Promise<DeviceRequest[]> {
+    const rows = await this.repository.requests(userId);
+    return Promise.all(
+      rows.map(async (row) => ({
+        ...row,
+        fastCheckInSuspended: await this.suspended(row.target.fingerprint),
+      })),
     );
   }
 
-  mine(userId: number) {
-    return this.repository.mine(userId);
+  private checkRequest(ok: boolean) {
+    if (!ok)
+      throw new ConflictException({
+        code: DeviceTrustErrorCode.REQUEST_CONFLICT,
+        message: 'Yêu cầu đã thay đổi, bị trùng hoặc thiết bị không hợp lệ',
+      });
+    return { ok: true };
+  }
+
+  async submit(
+    userId: number,
+    key: VerifiedKey,
+    device: Device,
+    reason: string,
+    previousId?: number,
+  ) {
+    return this.checkRequest(
+      await this.withInvalidation(() =>
+        this.repository.submit(userId, key, device, reason.trim(), previousId),
+      ),
+    );
+  }
+
+  async decide(
+    id: number,
+    actorId: number,
+    status: 'APPROVED' | 'REJECTED' | 'CANCELLED',
+    note?: string,
+  ) {
+    const work = () =>
+      this.repository.decide(id, actorId, status, note?.trim());
+    return this.checkRequest(await this.withInvalidation(work));
+  }
+
+  private async suspended(fp: string | null) {
+    return !!(fp && (await this.redis?.exists(suspensionKey(fp))));
+  }
+
+  async mine(userId: number) {
+    const devices = await this.repository.mine(userId);
+    return Promise.all(
+      devices.map(async (row) => ({
+        ...row,
+        fastCheckInSuspended: await this.suspended(row.fingerprint),
+      })),
+    );
   }
 
   trustFromReview(id: number, actorId: number, review: DeviceReview) {
@@ -177,16 +223,20 @@ export class DeviceTrustService {
     return { id, userCode: device.userCode, userFullname: device.userFullname };
   }
 
-  private async change(id: number, actorId: number, change: DeviceChange) {
+  private async withInvalidation<T>(work: () => Promise<T>) {
     this.writing++;
     this.revision++;
     this.cache.clear();
-    let result;
     try {
-      result = await this.repository.change(id, actorId, change);
+      return await work();
     } finally {
       this.writing--;
     }
+  }
+  private async change(id: number, actorId: number, change: DeviceChange) {
+    const result = await this.withInvalidation(() =>
+      this.repository.change(id, actorId, change),
+    );
     if (result === 'invalid') {
       throw new ConflictException({
         code: DeviceTrustErrorCode.INVALID_CHANGE,

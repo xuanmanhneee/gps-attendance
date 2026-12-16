@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import {
-  RiskPoints,
   AuditEntityType,
   AuditAction,
   type Device,
+  type DeviceRequest,
   type RegisteredDeviceItem,
 } from '@gps-attendance/shared';
 import type { Prisma } from '../../prisma/generated/client';
@@ -16,6 +16,12 @@ import type {
 import type { ListDevicesDto } from '../dto/device-trust.dto';
 
 const include = { user: { select: { code: true, fullname: true } } } as const;
+const activeDevice = {
+  resetAt: null,
+  candidate: false,
+  replacements: { none: { status: 'PENDING' } },
+  requests: { none: { status: 'PENDING' } },
+} as const;
 
 function toItem(
   row: Prisma.RegisteredDeviceGetPayload<{ include: typeof include }>,
@@ -41,7 +47,7 @@ export class PrismaDeviceTrustRepository implements IDeviceTrustRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   // Các đăng ký đồng thời có thể trùng user, mã máy hoặc khóa. Đọc lại toàn bộ
-  // điều kiện TOFU nếu PostgreSQL phát hiện xung đột ghi hoặc phantom.
+  // điều kiện đăng ký nếu PostgreSQL phát hiện xung đột ghi hoặc phantom.
   private async serialize<T>(
     work: (tx: Prisma.TransactionClient) => Promise<T>,
   ) {
@@ -65,12 +71,23 @@ export class PrismaDeviceTrustRepository implements IDeviceTrustRepository {
     }
   }
 
+  async recordSuccess(id: number, sessionId: number) {
+    // Chỉ giữ ba phiên khác nhau, cập nhật nguyên tử khi nhiều phiên kết thúc cùng lúc.
+    await this.prisma.$executeRaw`
+      UPDATE registered_devices SET successful_sessions=array_append(successful_sessions,${sessionId}::integer),
+      approved=cardinality(successful_sessions)>=2,
+      trust_status=CASE WHEN cardinality(successful_sessions)>=2 THEN 'TRUSTED'::"DeviceTrustStatus" ELSE trust_status END
+      WHERE id=${id} AND reset_at IS NULL AND trust_status <> 'BLOCKED' AND NOT approved
+      AND NOT (${sessionId}::integer=ANY(successful_sessions)) AND cardinality(successful_sessions)<3`;
+  }
+
   trustedDevices(userIds: number[]) {
     return this.prisma.registeredDevice.findMany({
       where: {
         userId: { in: userIds },
         trustStatus: 'TRUSTED',
-        resetAt: null,
+        approved: true,
+        ...activeDevice,
         blockedAt: null,
       },
       select: {
@@ -103,18 +120,25 @@ export class PrismaDeviceTrustRepository implements IDeviceTrustRepository {
         deviceId,
         fingerprint: key.fingerprint,
         publicKey: key.publicKey,
-        resetAt: null,
+        ...activeDevice,
       },
       data: { platform, model, lastSeenAt: new Date() },
-      select: { id: true, trustStatus: true },
+      select: { id: true, trustStatus: true, approved: true, blockedAt: true },
     });
-    if (matched) return matched;
+    if (matched)
+      return {
+        ...matched,
+        eligible:
+          matched.blockedAt === null &&
+          matched.trustStatus === 'TRUSTED' &&
+          matched.approved,
+      };
 
     return this.serialize(async (tx) => {
       const devices = tx.registeredDevice;
       const { fingerprint } = key;
       const existing = await devices.findFirst({
-        where: { userId, fingerprint, resetAt: null },
+        where: { fingerprint, resetAt: null, candidate: false },
       });
       if (existing) {
         if (
@@ -122,24 +146,51 @@ export class PrismaDeviceTrustRepository implements IDeviceTrustRepository {
           existing.deviceId !== deviceId
         )
           return null;
-        return devices.update({
+        if (existing.userId !== userId)
+          return {
+            id: null,
+            ownedByOther: true,
+            trustStatus:
+              existing.trustStatus === 'BLOCKED'
+                ? ('BLOCKED' as const)
+                : ('UNVERIFIED' as const),
+            approved: false,
+          };
+        // Máy đang chờ đổi vẫn được điểm danh theo quy tắc thường.
+        const updated = await devices.update({
           where: { id: existing.id },
           data: { platform, model, lastSeenAt: new Date() },
-          select: { id: true, trustStatus: true },
+          select: { id: true, trustStatus: true, approved: true },
         });
+        return { ...updated, eligible: false };
       }
 
-      const prior = await devices.findFirst({
-        where: { OR: [{ userId }, { fingerprint }, { deviceId }] },
+      const blocked = await devices.findFirst({
+        where: { userId, deviceId, trustStatus: 'BLOCKED', resetAt: null },
         select: { id: true },
       });
-      const blocked =
-        prior &&
-        (await devices.findFirst({
-          where: { userId, deviceId, trustStatus: 'BLOCKED', resetAt: null },
+      if (blocked)
+        return {
+          id: blocked.id,
+          trustStatus: 'BLOCKED' as const,
+          approved: false,
+        };
+      if (
+        await devices.findFirst({
+          where: {
+            userId,
+            resetAt: null,
+            OR: [{ candidate: false }, { fingerprint }],
+          },
           select: { id: true },
-        }));
-      if (blocked) return { id: blocked.id, trustStatus: 'BLOCKED' as const };
+        })
+      )
+        return {
+          id: null,
+          ownedByOther: false,
+          trustStatus: 'UNVERIFIED' as const,
+          approved: false,
+        };
       const created = await devices.create({
         data: {
           userId,
@@ -147,9 +198,9 @@ export class PrismaDeviceTrustRepository implements IDeviceTrustRepository {
           platform,
           model,
           ...key,
-          trustStatus: prior ? 'UNVERIFIED' : 'TRUSTED',
+          trustStatus: 'UNVERIFIED',
         },
-        select: { id: true, trustStatus: true },
+        select: { id: true, trustStatus: true, approved: true },
       });
       await tx.auditLog.create({
         data: {
@@ -160,127 +211,197 @@ export class PrismaDeviceTrustRepository implements IDeviceTrustRepository {
           metadata: { device: fingerprint.slice(0, 16) },
         },
       });
-      if (!prior)
-        await tx.auditLog.create({
-          data: {
-            entityType: AuditEntityType.REGISTERED_DEVICE,
-            entityId: String(created.id),
-            actorId: userId,
-            action: AuditAction.DEVICE_FIRST_USE_TRUSTED,
-            metadata: { fingerprint },
-          },
-        });
       return created;
     });
   }
 
-  async linkedUsers(userId: number, fingerprint: string) {
-    const links = await this.prisma.registeredDevice.findMany({
-      where: {
-        fingerprint,
-        trustStatus: 'TRUSTED',
-        resetAt: null,
-        userId: { not: userId },
+  async requests(
+    userId?: number,
+  ): Promise<Omit<DeviceRequest, 'fastCheckInSuspended'>[]> {
+    const select = { id: true, model: true, platform: true, fingerprint: true };
+    const rows = await this.prisma.deviceRequest.findMany({
+      where: userId === undefined ? { status: 'PENDING' } : { userId },
+      orderBy: { id: userId === undefined ? 'asc' : 'desc' },
+      include: {
+        target: { select: { ...select, user: include.user } },
+        previous: { select },
       },
-      select: { userId: true },
-      distinct: ['userId'],
     });
-    return links.map((link) => link.userId);
+    return rows.map(
+      ({
+        id,
+        target: { user, ...target },
+        previous,
+        status,
+        reason,
+        decisionNote,
+        createdAt,
+      }) => ({
+        id,
+        target,
+        previous,
+        userCode: user.code,
+        userFullname: user.fullname,
+        reason,
+        decisionNote,
+        status: status as DeviceRequest['status'],
+        createdAt: createdAt.toISOString(),
+      }),
+    );
   }
 
-  warnSharedLogin(
+  submit(
     userId: number,
-    fingerprint: string,
-    sessionIds: number[],
-    linked: Map<number, number[]>,
+    key: VerifiedKey,
+    device: Device,
+    reason: string,
+    previousId?: number,
   ) {
     return this.serialize(async (tx) => {
-      const now = new Date();
-      // Trạng thái mở được suy ra theo thời gian. Redis có cả phiên chuẩn bị mở và phiên chờ chốt.
-      const open = await tx.attendanceSession.findMany({
-        where: {
-          id: { in: sessionIds },
-          status: { notIn: ['cancelled', 'closed'] },
-          openAt: { lte: now },
-          closeAt: { gt: now },
-        },
-        select: { id: true },
+      const devices = tx.registeredDevice;
+      const current = await devices.findFirst({
+        where: { userId, resetAt: null, candidate: false },
       });
-      if (!open.length) return false;
-      const device = fingerprint.slice(0, 16);
-      const kind = 'DEVICE_SHARED';
-      for (const [linkedUserId, common] of linked) {
-        const trusted = await tx.registeredDevice.findFirst({
-          where: {
-            userId: linkedUserId,
-            fingerprint,
-            trustStatus: 'TRUSTED',
-            resetAt: null,
-          },
-          select: { id: true },
-        });
-        if (!trusted || linkedUserId === userId) continue;
-        for (const { id: sessionId } of open) {
-          if (!common.includes(sessionId)) continue;
-          const entityId = String(sessionId);
-          const previous = await tx.auditLog.findFirst({
+      if (!current || current.trustStatus === 'BLOCKED' || current.blockedAt)
+        return false;
+      if (
+        await tx.deviceRequest.findFirst({
+          where: { userId, status: 'PENDING' },
+        })
+      )
+        return false;
+      let target = current;
+      if (previousId) {
+        if (
+          current.id !== previousId ||
+          current.fingerprint === key.fingerprint ||
+          (await devices.findFirst({
             where: {
-              entityType: AuditEntityType.ATTENDANCE_SESSION,
-              entityId,
-              actorId: userId,
-              action: AuditAction.DEVICE_SHARED,
-              AND: [
-                { metadata: { path: ['linkedUserId'], equals: linkedUserId } },
-                { metadata: { path: ['device'], equals: device } },
-              ],
+              fingerprint: key.fingerprint,
+              resetAt: null,
+              candidate: false,
             },
-            select: { id: true },
-          });
-          if (previous) continue;
-          await tx.auditLog.create({
-            data: {
-              entityType: AuditEntityType.ATTENDANCE_SESSION,
-              entityId,
-              actorId: userId,
-              action: AuditAction.DEVICE_SHARED,
-              metadata: {
-                member: true,
-                device,
-                linkedUserId,
-                loginUserId: userId,
-              },
-              riskFlags: {
-                createMany: {
-                  skipDuplicates: true,
-                  data: [linkedUserId, userId].map((id) => ({
-                    userId: id,
-                    sessionId,
-                    kind,
-                    device,
-                    points: RiskPoints.DEVICE_SHARED,
-                  })),
-                },
-              },
-            },
-          });
-        }
-      }
-      return !!(await tx.riskFlag.findFirst({
-        where: {
-          userId,
-          device,
-          kind,
-          sessionId: { in: open.map((s) => s.id) },
-          status: { in: ['OPEN', 'CONFIRMED'] },
+          }))
+        )
+          return false;
+        target = await devices.create({
+          data: {
+            userId,
+            deviceId: device.deviceId,
+            model: device.model,
+            platform: device.platform,
+            ...key,
+            candidate: true,
+          },
+        });
+      } else if (
+        current.approved ||
+        current.fingerprint !== key.fingerprint ||
+        current.publicKey !== key.publicKey ||
+        current.deviceId !== device.deviceId
+      )
+        return false;
+      const request = await tx.deviceRequest.create({
+        data: { userId, targetId: target.id, previousId, reason },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorId: userId,
+          entityType: AuditEntityType.REGISTERED_DEVICE,
+          entityId: String(target.id),
+          action: AuditAction.DEVICE_REQUEST_SUBMITTED,
+          reason,
+          metadata: { requestId: request.id, previousId: previousId ?? null },
         },
-        select: { id: true },
-      }));
+      });
+      return true;
     });
   }
 
-  mine(userId: number) {
-    return this.prisma.registeredDevice.findMany({
-      where: { userId, resetAt: null },
+  decide(
+    id: number,
+    actorId: number,
+    status: 'APPROVED' | 'REJECTED' | 'CANCELLED',
+    note?: string,
+  ) {
+    return this.serialize(async (tx) => {
+      const request = await tx.deviceRequest.findFirst({
+        where: {
+          id,
+          status: 'PENDING',
+          ...(status === 'CANCELLED' && { userId: actorId }),
+        },
+        include: { target: true, previous: true },
+      });
+      if (!request) return false;
+      const { target, previous, userId } = request;
+      const now = new Date();
+      if (status === 'APPROVED') {
+        if (
+          !target.publicKey ||
+          !target.fingerprint ||
+          target.candidate !== !!previous ||
+          previous?.candidate ||
+          previous?.id === target.id ||
+          (previous &&
+            (await tx.registeredDevice.findFirst({
+              where: {
+                fingerprint: target.fingerprint,
+                resetAt: null,
+                candidate: false,
+              },
+            }))) ||
+          [target, previous].some(
+            (row) =>
+              row &&
+              (row.userId !== userId ||
+                row.resetAt ||
+                row.blockedAt ||
+                row.trustStatus === 'BLOCKED'),
+          )
+        )
+          return false;
+        if (previous)
+          await tx.registeredDevice.update({
+            where: { id: previous.id },
+            data: { trustStatus: 'UNVERIFIED', approved: false, resetAt: now },
+          });
+        await tx.registeredDevice.update({
+          where: { id: target.id },
+          data: { trustStatus: 'TRUSTED', approved: true, candidate: false },
+        });
+      } else if (target.candidate) {
+        await tx.registeredDevice.update({
+          where: { id: target.id },
+          data: { resetAt: now },
+        });
+      }
+      await tx.deviceRequest.update({
+        where: { id },
+        data: {
+          status,
+          decisionNote: note,
+          resolvedBy: actorId,
+          resolvedAt: now,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorId,
+          entityType: AuditEntityType.REGISTERED_DEVICE,
+          entityId: String(target.id),
+          action: AuditAction[`DEVICE_REQUEST_${status}`],
+          reason: note,
+          metadata: { requestId: id, previousId: request.previousId, userId },
+        },
+      });
+      return true;
+    });
+  }
+
+  async mine(userId: number) {
+    const rows = await this.prisma.registeredDevice.findMany({
+      where: { userId, resetAt: null, candidate: false },
       orderBy: [{ lastSeenAt: 'desc' }, { id: 'desc' }],
       select: {
         id: true,
@@ -289,14 +410,21 @@ export class PrismaDeviceTrustRepository implements IDeviceTrustRepository {
         deviceId: true,
         fingerprint: true,
         trustStatus: true,
+        successfulSessions: true,
+        approved: true,
       },
     });
+    return rows.map(({ successfulSessions, ...row }) => ({
+      ...row,
+      successCount: successfulSessions.length,
+    }));
   }
 
   async list({ search, trustStatus, page, limit }: ListDevicesDto) {
     const where: Prisma.RegisteredDeviceWhereInput = {
       trustStatus,
       resetAt: null,
+      candidate: false,
     };
     if (search?.trim()) {
       const filter = { contains: search.trim(), mode: 'insensitive' as const };
@@ -331,7 +459,7 @@ export class PrismaDeviceTrustRepository implements IDeviceTrustRepository {
     return this.serialize(async (tx) => {
       const devices = tx.registeredDevice;
       const existing = await devices.findUnique({ where: { id }, include });
-      if (!existing || existing.resetAt) return null;
+      if (!existing || existing.resetAt || existing.candidate) return null;
       const before = toItem(existing);
       const userId = existing.userId;
       let target = existing;
@@ -357,6 +485,8 @@ export class PrismaDeviceTrustRepository implements IDeviceTrustRepository {
               deviceId,
               id: { not: id },
               resetAt: null,
+              candidate: true,
+              requests: { some: { previousId: id, status: 'PENDING' } },
               fingerprint: { not: null },
             },
             include,
@@ -365,7 +495,29 @@ export class PrismaDeviceTrustRepository implements IDeviceTrustRepository {
           if (matches.length !== 1 || matches[0].trustStatus === 'BLOCKED')
             return 'invalid' as const;
           target = matches[0];
+          if (
+            !target.publicKey ||
+            !target.fingerprint ||
+            change.data.trustStatus !== 'TRUSTED' ||
+            (await devices.findFirst({
+              where: {
+                fingerprint: target.fingerprint,
+                candidate: false,
+                resetAt: null,
+              },
+            }))
+          )
+            return 'invalid' as const;
           await reset();
+          await tx.deviceRequest.updateMany({
+            where: { targetId: target.id, previousId: id, status: 'PENDING' },
+            data: {
+              status: 'APPROVED',
+              resolvedBy: actorId,
+              resolvedAt: new Date(),
+              decisionNote: change.data.note,
+            },
+          });
         }
         if (
           change.review &&
@@ -379,31 +531,6 @@ export class PrismaDeviceTrustRepository implements IDeviceTrustRepository {
         if (trustStatus === 'TRUSTED') {
           if (!target.fingerprint || !target.publicKey)
             return 'invalid' as const;
-          const previous = await devices.findFirst({
-            where: {
-              userId,
-              trustStatus: 'TRUSTED',
-              resetAt: null,
-              id: { not: target.id },
-            },
-          });
-          if (previous) {
-            await devices.update({
-              where: { id: previous.id },
-              data: { trustStatus: 'UNVERIFIED' },
-            });
-            await tx.auditLog.create({
-              data: {
-                actorId,
-                entityType: AuditEntityType.REGISTERED_DEVICE,
-                entityId: String(previous.id),
-                action: AuditAction.DEVICE_TRUST_UPDATED,
-                metadata: { replacedBy: target.id },
-                oldValue: { trustStatus: 'TRUSTED' },
-                newValue: { trustStatus: 'UNVERIFIED' },
-              },
-            });
-          }
         }
         after = toItem(
           await devices.update({
@@ -411,6 +538,11 @@ export class PrismaDeviceTrustRepository implements IDeviceTrustRepository {
             include,
             data: {
               trustStatus,
+              ...(target.candidate && { candidate: false, approved: true }),
+              ...(trustStatus !== 'TRUSTED' && {
+                approved: false,
+                successfulSessions: [],
+              }),
               blockedAt: trustStatus === 'BLOCKED' ? new Date() : null,
             },
           }),

@@ -1,6 +1,7 @@
 import type { AttendancePlace } from '@gps-attendance/shared';
 import type { MySessionsDto } from '../../dto/attendance-query.dto';
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
+import { AttendanceSessionErrorCode } from '@gps-attendance/shared';
 import {
   AttendanceSession,
   CreateAttendanceSessionRecord,
@@ -118,6 +119,7 @@ export class InMemoryAttendanceSessionRepository implements IAttendanceSessionRe
     id: number,
     data: UpdateAttendanceSessionRecord,
     beforeCommit?: () => Promise<void>,
+    expected?: AttendanceSession,
   ): Promise<AttendanceSession> {
     const current = this.sessions.get(id);
 
@@ -125,6 +127,19 @@ export class InMemoryAttendanceSessionRepository implements IAttendanceSessionRe
       throw new Error(`AttendanceSession ${id} not found`);
     }
 
+    if (
+      expected &&
+      (current.updatedAt.getTime() !== expected.updatedAt.getTime() ||
+        current.status === 'cancelled' ||
+        current.closeAt.getTime() <= Date.now() ||
+        (expected.status === 'pending') !==
+          current.openAt.getTime() > Date.now())
+    ) {
+      throw new ConflictException({
+        code: AttendanceSessionErrorCode.UPDATE_INVALID_STATUS,
+        message: 'Phiên đã thay đổi. Hãy tải lại trước khi thao tác.',
+      });
+    }
     // Bỏ các trường undefined để hành vi giống Prisma (PATCH một phần)
     const defined = Object.fromEntries(
       Object.entries(data).filter(([, value]) => value !== undefined),
@@ -133,7 +148,9 @@ export class InMemoryAttendanceSessionRepository implements IAttendanceSessionRe
     const updated: AttendanceSession = {
       ...current,
       ...defined,
-      updatedAt: new Date(),
+      updatedAt: new Date(
+        Math.max(Date.now(), current.updatedAt.getTime() + 1),
+      ),
     };
     if (beforeCommit) await beforeCommit();
     if (data.openAt || data.closeAt || data.status) this.pending.add(id);

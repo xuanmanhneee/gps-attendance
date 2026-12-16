@@ -187,6 +187,10 @@ export class CheckInRequestDto
   @MaxLength(256)
   qrToken?: string;
 
+  @IsOptional()
+  @IsBoolean()
+  requestReview?: boolean;
+
   @ApiProperty({ type: LocationDto })
   @IsObject()
   @ValidateNested()

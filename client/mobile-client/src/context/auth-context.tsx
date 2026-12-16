@@ -14,7 +14,6 @@ import {
   type UserProfileResponse,
 } from '@gps-attendance/shared';
 
-import { Alert } from 'react-native';
 import { DeviceKeyUnavailable, registerDevice } from '../services/device-proof';
 import { authApi } from '../api/auth.api';
 import { userApi } from '../api/user.api';
@@ -83,12 +82,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       (device) => {
         if (!active) return;
         setRegistration({ code, device });
-        if (device.sharedWarning) {
-          Alert.alert(
-            'Cảnh báo dùng chung thiết bị',
-            'Máy này được dùng bởi hai tài khoản cùng tham gia một phiên đang mở. Cả hai được cảnh báo, chưa cộng điểm vì đăng nhập. Xem chi tiết trong Tài khoản.',
-          );
-        }
+
       },
       (error: unknown) => {
         if (!active) return;

@@ -1,5 +1,6 @@
 import type {
   DeviceListResponse,
+  DeviceRequest,
   DeviceTrustStatus,
   ReplaceDevicePayload,
 } from '@gps-attendance/shared';
@@ -8,6 +9,15 @@ import { httpClient } from './http';
 const path = '/v0/admin/devices';
 
 export const deviceTrustApi = {
+  requests() {
+    return httpClient.getFresh<DeviceRequest[]>(path + '/requests');
+  },
+  decide(id: number, status: 'APPROVED' | 'REJECTED', note: string) {
+    return httpClient.post(path + '/requests/' + id + '/decision', {
+      status,
+      note,
+    });
+  },
   list(page: number, search: string, status: string) {
     const query = new URLSearchParams({ page: String(page), limit: '15' });
     if (search.trim()) query.set('search', search.trim());

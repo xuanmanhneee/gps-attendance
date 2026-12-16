@@ -13,6 +13,12 @@ export function reviewAuditEntry(entry: AttendanceReviewHistoryEntry) {
     reason: entry.reason?.slice(0, 500),
     oldValue: { status: entry.previousStatus },
     newValue: { status: entry.resolvedStatus },
-    metadata: { decision: entry.decision, reasons: entry.reasons },
+    metadata: {
+      decision: entry.decision,
+      reasons: entry.reasons,
+      ...(entry.reviewId && { reviewId: entry.reviewId }),
+      ...(entry.decision === 'approve' &&
+        entry.confirmedInPerson && { confirmedInPerson: true }),
+    },
   };
 }

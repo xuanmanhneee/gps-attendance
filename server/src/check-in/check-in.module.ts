@@ -23,7 +23,6 @@ import { IntegrityModule } from '../integrity/integrity.module';
 import { DeviceCheck } from './checks/device.check';
 import { RedisAttendanceCheckInDeviceUsageRepository } from './infra/redis/redis-attendance-checkin-device-usage.repository';
 import { CheckInSignalsService } from './signals/check-in-signals.service';
-import { DeviceHistoryService } from './signals/device-history.service';
 
 @Module({
   imports: [
@@ -51,7 +50,6 @@ import { DeviceHistoryService } from './signals/device-history.service';
       provide: ATTENDANCE_CHECK_IN_DEVICE_USAGE_REPOSITORY,
       useClass: RedisAttendanceCheckInDeviceUsageRepository,
     },
-    DeviceHistoryService,
     CheckInSignalsService,
   ],
 

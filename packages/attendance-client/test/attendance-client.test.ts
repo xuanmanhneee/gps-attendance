@@ -21,7 +21,8 @@ test('owns session and check-in requests', async () => {
       return [] as T;
     },
     post: async <T>(path: string, body?: unknown) => {
-      if (path.endsWith('/challenge')) return { userId: 1, nonce: 'n' } as T;
+      if (path.endsWith('/challenge'))
+        return { userId: 1, nonce: 'n', expiresInSec: 120 } as T;
       postPath = path;
       submitted = body as CheckInRequest;
       return { status: 'VALID' } as T;
@@ -32,7 +33,7 @@ test('owns session and check-in requests', async () => {
       latitude: 11.94,
       longitude: 108.45,
       accuracy: 5,
-      timestamp: 1,
+      timestamp: Date.now(),
       isMockLocation: false,
     }),
     getDevice: async () => ({
@@ -87,7 +88,7 @@ test('xin challenge trước khi dựng bằng chứng và gửi nonce kèm chec
         latitude: 1,
         longitude: 1,
         accuracy: 5,
-        timestamp: 1,
+        timestamp: Date.now(),
         isMockLocation: false,
       }),
       getDevice: async () => ({
@@ -124,6 +125,54 @@ test('xin challenge trước khi dựng bằng chứng và gửi nonce kèm chec
   });
 });
 
+test('lấy challenge song song với GPS, làm mới nonce gần hết hạn và dừng khi đổi tài khoản', async () => {
+  let version = 1;
+  let calls = 0;
+  let switchAccount = false;
+  const client = createAttendanceClient(
+    {
+      get: async <T>() => [] as T,
+      post: async <T>(path: string) => {
+        assert.equal(path, '/v0/attendance/challenge');
+        return {
+          nonce: 'n' + ++calls,
+          userId: 1,
+          expiresInSec: calls === 1 ? 5 : 120,
+        } as T;
+      },
+    },
+    {
+      sessionVersion: () => version,
+      getLocation: async () => {
+        await Promise.resolve();
+        assert.ok(calls > 0);
+        if (switchAccount) version++;
+        return {
+          latitude: 1,
+          longitude: 2,
+          accuracy: 3,
+          timestamp: Date.now(),
+          isMockLocation: false,
+        };
+      },
+      getDevice: async () => ({
+        deviceId: 'x',
+        model: 'm',
+        platform: 'android',
+      }),
+      getIntegrity: async ({ nonce }) => ({
+        nonce,
+        signature: 's',
+        publicKey: 'p',
+        integrityToken: null,
+      }),
+    },
+  );
+  assert.equal((await client.buildCheckInPayload(5)).integrity.nonce, 'n2');
+  switchAccount = true;
+  await assert.rejects(client.buildCheckInPayload(5), /session changed/);
+});
+
 test('không gửi điểm danh khi thiếu challenge', async () => {
   let submitted: CheckInRequest | undefined;
   const client = createAttendanceClient(
@@ -142,7 +191,7 @@ test('không gửi điểm danh khi thiếu challenge', async () => {
         latitude: 1,
         longitude: 1,
         accuracy: 5,
-        timestamp: 1,
+        timestamp: Date.now(),
         isMockLocation: false,
       }),
       getDevice: async () => ({
@@ -164,7 +213,7 @@ test('không gửi điểm danh nếu adapter thiếu chữ ký', async () => {
       get: async <T>() => [] as T,
       post: async <T>(path: string) => {
         assert.equal(path, '/v0/attendance/challenge');
-        return { userId: 1, nonce: 'nonce' } as T;
+        return { userId: 1, nonce: 'nonce', expiresInSec: 120 } as T;
       },
     },
     {
@@ -172,7 +221,7 @@ test('không gửi điểm danh nếu adapter thiếu chữ ký', async () => {
         latitude: 1,
         longitude: 1,
         accuracy: 5,
-        timestamp: 1,
+        timestamp: Date.now(),
         isMockLocation: false,
       }),
       getDevice: async () => ({

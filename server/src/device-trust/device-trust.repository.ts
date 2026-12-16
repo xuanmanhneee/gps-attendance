@@ -1,5 +1,6 @@
 import type {
   Device,
+  DeviceRequest,
   DeviceListResponse,
   DeviceTrustStatus,
   MyDevice,
@@ -37,6 +38,23 @@ export interface RosterDevice {
   publicKey: string | null;
 }
 export interface IDeviceTrustRepository {
+  recordSuccess(id: number, sessionId: number): Promise<void>;
+  requests(
+    userId?: number,
+  ): Promise<Omit<DeviceRequest, 'fastCheckInSuspended'>[]>;
+  submit(
+    userId: number,
+    key: VerifiedKey,
+    device: Device,
+    reason: string,
+    previousId?: number,
+  ): Promise<boolean>;
+  decide(
+    id: number,
+    actorId: number,
+    status: 'APPROVED' | 'REJECTED' | 'CANCELLED',
+    note?: string,
+  ): Promise<boolean>;
   trustedDevices(userIds: number[]): Promise<RosterDevice[]>;
   recordSeen(
     rows: { id: number; fingerprint: string; seen: number }[],
@@ -45,14 +63,13 @@ export interface IDeviceTrustRepository {
     userId: number,
     device: Device,
     key: VerifiedKey,
-  ): Promise<{ id: number; trustStatus: DeviceTrustStatus } | null>;
-  linkedUsers(userId: number, fingerprint: string): Promise<number[]>;
-  warnSharedLogin(
-    userId: number,
-    fingerprint: string,
-    sessionIds: number[],
-    linked: Map<number, number[]>,
-  ): Promise<boolean>;
+  ): Promise<{
+    id: number | null;
+    ownedByOther?: boolean;
+    trustStatus: DeviceTrustStatus;
+    approved: boolean;
+    eligible?: boolean;
+  } | null>;
   mine(userId: number): Promise<MyDevice[]>;
   list(query: ListDevicesDto): Promise<DeviceListResponse>;
   change(

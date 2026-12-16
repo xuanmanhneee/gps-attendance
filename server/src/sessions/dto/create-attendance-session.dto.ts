@@ -6,9 +6,11 @@ import {
   IsUUID,
   IsLatitude,
   IsLongitude,
-  IsNotEmpty,
+  Matches,
+  MaxLength,
   IsNumber,
-  IsPositive,
+  Min,
+  Max,
   IsString,
   ValidateNested,
 } from 'class-validator';
@@ -19,7 +21,8 @@ export class CreateAttendanceSessionDto {
   @IsOptional() @IsUUID() seriesId?: string;
   @ApiProperty({ example: 'Điểm danh buổi sáng - Lớp CNTT K20' })
   @IsString()
-  @IsNotEmpty()
+  @Matches(/\S/)
+  @MaxLength(255)
   title!: string;
 
   @ApiProperty({ example: 21.028511 })
@@ -32,15 +35,16 @@ export class CreateAttendanceSessionDto {
 
   @ApiProperty({ example: 50, description: 'Bán kính hợp lệ, đơn vị mét' })
   @IsNumber()
-  @IsPositive()
+  @Min(0.01)
+  @Max(999999.99)
   radius!: number;
 
   @ApiProperty({ example: '2026-08-16T07:00:00.000Z' })
-  @IsDateString()
+  @IsDateString({ strict: true })
   openAt!: string;
 
   @ApiProperty({ example: '2026-08-16T07:15:00.000Z' })
-  @IsDateString()
+  @IsDateString({ strict: true })
   closeAt!: string;
 
   @ApiProperty({ type: () => UserFilterCriteriaDto })

@@ -12,7 +12,7 @@ import {
 } from '@nestjs/common';
 import { SessionsService } from './sessions.service';
 import { ReviewsService } from '../reviews/reviews.service';
-import { REVIEW_RESOLUTION_WINDOW_MS } from '../reviews/attendance-review.constants';
+import { isReviewWindowOpen } from '../reviews/attendance-review.constants';
 import { RecordsService } from '../records/records.service';
 import { UsersService } from '../users/users.service';
 import { UserFilterService } from '../users/user-filter.service';
@@ -26,6 +26,27 @@ import {
   MyAttendanceSessionResponse,
 } from '@gps-attendance/shared';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
+
+function validateReportRange({ from, until }: StatisticsDto) {
+  if (from && until && Date.parse(from) >= Date.parse(until))
+    throw new BadRequestException({
+      code: AttendanceSessionErrorCode.INVALID_TIME_RANGE,
+      message: 'Khoảng thời gian báo cáo không hợp lệ.',
+    });
+}
+
+function checkInTime(record: AttendanceRecord) {
+  return record.status === 'present' || record.status === 'late'
+    ? (record.checkedInAt?.toISOString() ?? null)
+    : null;
+}
+
+function unavailableRecord() {
+  return new ServiceUnavailableException({
+    code: AttendanceSessionErrorCode.RECORD_UNAVAILABLE,
+    message: 'Thiếu dữ liệu điểm danh. Cần đối soát phiên.',
+  });
+}
 
 @Injectable()
 export class SessionQueryService {
@@ -41,7 +62,7 @@ export class SessionQueryService {
     sessionId: number,
     viewer: AuthenticatedUser,
   ): Promise<AttendanceSessionDetailResponse> {
-    const session = await this.sessionsService.findById(sessionId);
+    const session = await this.sessionsService.findById(sessionId, true);
 
     if (viewer.role === 'organizer' && session.createdBy !== viewer.userId) {
       throw new ForbiddenException({
@@ -51,7 +72,7 @@ export class SessionQueryService {
     }
 
     const criteria = await this.sessionsService.getPendingCriteria(sessionId);
-    if (criteria) {
+    if (criteria && session.status === 'pending') {
       const userIds = await this.userFilterService.resolveUserIds(criteria);
       const users = await this.usersService.findByIds(userIds);
 
@@ -67,6 +88,20 @@ export class SessionQueryService {
     }
 
     const records = await this.recordsService.findBySessionId(sessionId);
+    if (session.status === 'open' || session.status === 'closed') {
+      // Không công bố thống kê từ một phần danh sách khi bộ đệm đang khởi tạo hoặc bị mất.
+      const roster = session.rosterUserIds;
+      const ids = new Set(records.map((record) => record.userId));
+      if (
+        criteria ||
+        (roster == null
+          ? !records.length
+          : roster.length !== records.length ||
+            ids.size !== records.length ||
+            !roster.every((id) => ids.has(id)))
+      )
+        throw unavailableRecord();
+    }
 
     const users = await this.usersService.findByIds(
       records.map((record) => record.userId),
@@ -74,14 +109,13 @@ export class SessionQueryService {
 
     const detail = this.toDetail(session, records, users);
     if (session.status === 'open' || session.status === 'closed') {
-      const pending =
-        Date.now() < session.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS
-          ? new Set(
-              (await this.reviewsService.findBySession(sessionId)).map(
-                (r) => r.userId,
-              ),
-            )
-          : new Set<number>();
+      const pending = isReviewWindowOpen(session)
+        ? new Set(
+            (await this.reviewsService.findBySession(sessionId)).map(
+              (r) => r.userId,
+            ),
+          )
+        : new Set<number>();
       detail.provisional =
         session.status === 'open' ||
         !(await this.sessionsService.isFlushed(sessionId));
@@ -121,7 +155,7 @@ export class SessionQueryService {
             fullname: user.fullname,
           },
           status: record.status,
-          checkedInAt: record.checkedInAt?.toISOString() ?? null,
+          checkedInAt: checkInTime(record),
           updatedAt: record.updatedAt.toISOString(),
         };
       }),
@@ -129,6 +163,7 @@ export class SessionQueryService {
   }
 
   async statistics(viewer: AuthenticatedUser, query: StatisticsDto) {
+    validateReportRange(query);
     const sessions =
       viewer.role === 'admin'
         ? await this.sessionsService.findAll()
@@ -282,6 +317,7 @@ export class SessionQueryService {
     query: MySessionsDto = {},
   ): Promise<MyAttendanceSessionResponse[]> {
     if (query.scope) {
+      if (query.scope === 'report') validateReportRange(query);
       if (
         query.scope === 'calendar' &&
         (!query.from ||
@@ -310,13 +346,9 @@ export class SessionQueryService {
           records.push(record);
           continue;
         }
-        if (query.scope === 'report')
-          throw new ServiceUnavailableException({
-            code: AttendanceSessionErrorCode.RECORD_UNAVAILABLE,
-            message: 'Thiếu dữ liệu điểm danh. Cần đối soát phiên.',
-          });
-        if (query.scope !== 'calendar' || session.status !== 'pending')
-          continue;
+        // Ngoài lịch, truy vấn chỉ trả phiên có tên trong roster hoặc đã có bản ghi.
+        if (query.scope !== 'calendar') throw unavailableRecord();
+        if (session.status !== 'pending') continue;
         const criteria = await this.sessionsService.getPendingCriteria(
           session.id,
         );
@@ -382,7 +414,7 @@ export class SessionQueryService {
         ) {
           if (record.updateBy != null) reviewState = 'locked';
           else if (
-            now <= session.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS &&
+            isReviewWindowOpen(session, now) &&
             (await this.reviewsService.hasPendingReview(session.id, userId))
           ) {
             reviewState = 'pending';
@@ -400,7 +432,7 @@ export class SessionQueryService {
           myAttendance: {
             status: record.status,
             ...(reviewState && { reviewState }),
-            checkedInAt: record.checkedInAt?.toISOString() ?? null,
+            checkedInAt: checkInTime(record),
           },
         };
       }),

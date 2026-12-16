@@ -1,6 +1,8 @@
 import {
   BadRequestException,
   Body,
+  Param,
+  ParseIntPipe,
   Controller,
   Get,
   Post,
@@ -18,6 +20,7 @@ import {
   ChallengeService,
   CHALLENGE_TTL_SEC,
 } from '../check-in/signals/challenge.service';
+import { CreateDeviceRequestDto } from './dto/device-trust.dto';
 import { DeviceTrustService } from './device-trust.service';
 import { verifyDeviceProof } from './device-proof';
 
@@ -46,23 +49,63 @@ export class DeviceRegistrationController {
     return this.devices.mine(userId);
   }
 
+  @Get('requests')
+  requests(@CurrentUser() { userId }: AuthenticatedUser) {
+    return this.devices.requests(userId);
+  }
+
+  @Post('requests')
+  async submit(
+    @CurrentUser() { userId }: AuthenticatedUser,
+    @Body() dto: CreateDeviceRequestDto,
+  ) {
+    const key = await this.proof(userId, dto);
+    return this.devices.submit(
+      userId,
+      key,
+      dto.device,
+      dto.reason,
+      dto.previousId,
+    );
+  }
+
+  @Post('requests/:id/cancel')
+  cancel(
+    @CurrentUser() { userId }: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.devices.decide(id, userId, 'CANCELLED');
+  }
+
+  private async proof(
+    userId: number,
+    { device, integrity }: RegisterDeviceDto,
+  ) {
+    if (await this.challenges.consume(integrity.nonce, userId, 'register')) {
+      const key = verifyDeviceProof(userId, device, integrity);
+      if (key) return key;
+    }
+    throw new BadRequestException({
+      code: DeviceTrustErrorCode.INVALID_PROOF,
+      message: 'Không xác minh được khóa thiết bị',
+    });
+  }
+
   @Post('register')
   async register(
     @CurrentUser() { userId }: AuthenticatedUser,
     @Body() { device, integrity }: RegisterDeviceDto,
   ) {
-    if (await this.challenges.consume(integrity.nonce, userId, 'register')) {
-      const key = verifyDeviceProof(userId, device, integrity);
-      if (key) {
-        const registered = await this.devices.register(userId, device, key);
-        if (registered) {
-          const sharedWarning = await this.devices.warnSharedLogin(
-            userId,
-            key.fingerprint,
-          );
-          return { ...registered, fingerprint: key.fingerprint, sharedWarning };
-        }
-      }
+    const key = await this.proof(userId, { device, integrity });
+    const registered = await this.devices.register(userId, device, key);
+    if (registered) {
+      return {
+        id: registered.id,
+        approved: registered.approved,
+        trustStatus: registered.trustStatus,
+        fingerprint: key.fingerprint,
+        ownedByOther: 'ownedByOther' in registered && registered.ownedByOther,
+      };
     }
     throw new BadRequestException({
       code: DeviceTrustErrorCode.INVALID_PROOF,

@@ -16,7 +16,12 @@ export interface Correction {
 export interface AttendanceRecord {
   changes?: (Correction & { previous: AttendanceStatus })[];
   reviewed?: { actorId: number; at: string; status: AttendanceStatus };
-  review?: { reasons: AttendanceValidationReason[]; reason?: string };
+  review?: {
+    reasons: AttendanceValidationReason[];
+    reason?: string;
+    reviewId?: string;
+    confirmedInPerson?: boolean;
+  };
   sessionId: number;
   userId: number;
   status: AttendanceStatus;
@@ -29,6 +34,7 @@ export interface AttendanceRecord {
 }
 
 export interface MarkPresentInput {
+  closeAt?: Date;
   sessionId: number;
   userId: number;
   checkedInAt: Date;

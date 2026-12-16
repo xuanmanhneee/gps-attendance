@@ -17,7 +17,7 @@ const DEFAULT_MAX_ACCURACY_METERS = 50;
  */
 @Injectable()
 export class AccuracyCheck {
-  private readonly maxAccuracyMeters = readMaxAccuracy();
+  readonly maxAccuracyMeters = readMaxAccuracy();
 
   evaluate(location: Location): AccuracyCheckResult {
     const { accuracy } = location;

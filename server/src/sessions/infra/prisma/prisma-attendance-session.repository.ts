@@ -134,22 +134,38 @@ export class PrismaAttendanceSessionRepository implements IAttendanceSessionRepo
     id: number,
     data: UpdateAttendanceSessionRecord,
     beforeCommit?: () => Promise<void>,
+    expected?: AttendanceSession,
   ): Promise<AttendanceSession> {
+    const now = new Date();
+    // Đối chiếu phiên ngay trong lệnh ghi, kể cả khi thao tác khác vừa đóng hoặc hủy.
     const args = {
-      where: { id },
+      where: {
+        id,
+        ...(expected && {
+          updatedAt: expected.updatedAt,
+          status: { not: 'cancelled' as const },
+          flushedAt: null,
+          closeAt: { gt: now },
+          openAt: expected.status === 'pending' ? { gt: now } : { lte: now },
+        }),
+      },
       data: {
         ...data,
         schedulePending:
           data.openAt || data.closeAt || data.status ? true : undefined,
-        updatedAt: new Date(),
+        updatedAt: expected
+          ? new Date(Math.max(now.getTime(), expected.updatedAt.getTime() + 1))
+          : now,
       },
     };
-    if (!beforeCommit) {
-      return this.toDomain(await this.prisma.attendanceSession.update(args));
-    }
     return this.prisma.$transaction(async (tx) => {
-      const record = await tx.attendanceSession.update(args);
-      await beforeCommit();
+      const [record] = await tx.attendanceSession.updateManyAndReturn(args);
+      if (!record)
+        throw new ConflictException({
+          code: AttendanceSessionErrorCode.UPDATE_INVALID_STATUS,
+          message: 'Phiên đã thay đổi. Hãy tải lại trước khi thao tác.',
+        });
+      await beforeCommit?.();
       return this.toDomain(record);
     });
   }
@@ -243,12 +259,27 @@ export class PrismaAttendanceSessionRepository implements IAttendanceSessionRepo
     return records.map((r) => this.toDomain(r));
   }
 
-  async findById(id: number): Promise<AttendanceSession | null> {
+  async findById(
+    id: number,
+    includeRoster = false,
+  ): Promise<AttendanceSession | null> {
     const record = await this.prisma.attendanceSession.findUnique({
       where: { id },
-      omit: { rosterUserIds: true },
+      omit: { rosterUserIds: !includeRoster },
     });
-    return record ? this.toDomain(record) : null;
+    if (!record) return null;
+    const session = this.toDomain(record);
+    if (includeRoster) {
+      const ids = record.rosterUserIds;
+      session.rosterUserIds =
+        Array.isArray(ids) &&
+        ids.every(
+          (v): v is number => typeof v === 'number' && Number.isSafeInteger(v),
+        )
+          ? ids
+          : null;
+    }
+    return session;
   }
 
   async findByIds(ids: number[]): Promise<AttendanceSession[]> {

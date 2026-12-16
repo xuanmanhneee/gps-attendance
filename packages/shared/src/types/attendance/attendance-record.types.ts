@@ -49,9 +49,12 @@ export function attendanceSummary(
   };
 }
 
+export const REVIEW_RESOLUTION_WINDOW_MS = 10 * 60 * 1000;
+
 export type AttendanceReviewDecision = 'approve' | 'reject';
 
 export interface AttendanceReviewCandidateResponse {
+  reviewId: string;
   sessionId: number;
   userId: number;
   student: UserResponse;
@@ -60,6 +63,8 @@ export interface AttendanceReviewCandidateResponse {
 }
 
 export interface ResolveAttendanceReviewRequest {
+  reviewId: string;
+  confirmedInPerson?: boolean;
   decision: AttendanceReviewDecision;
   trustDeviceReviewId?: string;
   reason?: string;

@@ -316,6 +316,7 @@ export class SessionsService {
             if (!saved) throw criteriaLockedError();
           }
         : undefined,
+      session,
     );
 
     if (dto.closeAt) {
@@ -361,14 +362,17 @@ export class SessionsService {
   }
 
   async closeNow(id: number, userId: number) {
-    await this.ownedOpenSession(id, userId);
+    const session = await this.ownedOpenSession(id, userId);
     const updated = await this.attendanceSessionRepository.update(
       id,
       { closeAt: new Date() },
       async () => {
         // Chặn lượt đã đọc giờ cũ nhưng chưa ghi Redis. Duyệt và hiệu chỉnh vẫn mở.
-        await this.redisService.set(closedKeyFor(id), '1', { ttlSec: 600 });
+        await this.redisService.set(closedKeyFor(id), '1', {
+          ttlSec: REVIEW_RESOLUTION_WINDOW_MS / 1000,
+        });
       },
+      session,
     );
     const expires = new Date(
       updated.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS,
@@ -442,15 +446,21 @@ export class SessionsService {
       });
     }
 
-    return this.cancelAndCleanup(sessionId);
+    return this.cancelAndCleanup(sessionId, session);
   }
 
   private async cancelAndCleanup(
     sessionId: number,
+    expected?: AttendanceSession,
   ): Promise<AttendanceSession> {
-    const cancelled = await this.attendanceSessionRepository.update(sessionId, {
-      status: 'cancelled',
-    });
+    const cancelled = await this.attendanceSessionRepository.update(
+      sessionId,
+      {
+        status: 'cancelled',
+      },
+      undefined,
+      expected,
+    );
     try {
       await this.cleanupCancelled(sessionId);
     } catch (error) {
@@ -530,9 +540,15 @@ export class SessionsService {
     return sessions.map((session) => this.withComputedStatus(session));
   }
 
-  async findById(id: number): Promise<AttendanceSession> {
+  async findById(
+    id: number,
+    includeRoster = false,
+  ): Promise<AttendanceSession> {
     // Cache có thể còn lịch cũ nếu cả SET và DEL đều lỗi sau commit.
-    const session = await this.attendanceSessionRepository.findById(id);
+    const session = await this.attendanceSessionRepository.findById(
+      id,
+      includeRoster,
+    );
 
     if (!session) {
       throw new NotFoundException({

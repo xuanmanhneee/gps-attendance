@@ -1,4 +1,7 @@
 import { Link } from 'react-router-dom';
+import { AttendanceSessionErrorCode } from '@gps-attendance/shared';
+import { getSessionApiErrorCode } from '../components/sessions/session-errors';
+import { useTranslation } from '../hooks/useTranslation';
 import { useEffect, useState } from 'react';
 import { attendanceSessionsApi } from '../api/attendance-sessions.api';
 import { useLocale } from '../hooks/useLocale';
@@ -10,7 +13,8 @@ export default function StatisticsPage() {
   const [query, setQuery] = useState(new URLSearchParams());
   const [report, setReport] =
     useState<Awaited<ReturnType<typeof attendanceSessionsApi.statistics>>>();
-  const [failed, setFailed] = useState(false);
+  const { t } = useTranslation();
+  const [failure, setFailure] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
     attendanceSessionsApi
@@ -18,8 +22,8 @@ export default function StatisticsPage() {
       .then((data) => {
         if (active) setReport(data);
       })
-      .catch(() => {
-        if (active) setFailed(true);
+      .catch((error: unknown) => {
+        if (active) setFailure(getSessionApiErrorCode(error) ?? 'unknown');
       });
     return () => {
       active = false;
@@ -75,7 +79,7 @@ export default function StatisticsPage() {
               } else params.set(key, String(value).trim());
             }
             setReport(undefined);
-            setFailed(false);
+            setFailure(null);
             setQuery(params);
           }}
         >
@@ -97,11 +101,15 @@ export default function StatisticsPage() {
       </Panel>
       {!report ? (
         <p role="status">
-          {failed
-            ? vi
-              ? 'Không tải được báo cáo'
-              : 'Report unavailable'
-            : '…'}
+          {failure === AttendanceSessionErrorCode.RECORD_UNAVAILABLE
+            ? t('sessions.error.recordUnavailable')
+            : failure === AttendanceSessionErrorCode.INVALID_TIME_RANGE
+              ? t('sessions.error.invalidTimeRange')
+              : failure
+                ? vi
+                  ? 'Không tải được báo cáo'
+                  : 'Report unavailable'
+                : '…'}
         </p>
       ) : (
         <>

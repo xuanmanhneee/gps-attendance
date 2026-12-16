@@ -210,7 +210,31 @@ enum DeviceTrustStatus {
   BLOCKED
 }
 
+model DeviceRequest {
+  id           Int               @id @default(autoincrement())
+  userId       Int               @map("user_id")
+  targetId     Int               @map("target_id")
+  previousId   Int?              @map("previous_id")
+  target       RegisteredDevice  @relation("target", fields: [targetId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  previous     RegisteredDevice? @relation("previous", fields: [previousId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  reason       String            @db.VarChar(500)
+  status       String            @default("PENDING") @db.VarChar(16)
+  decisionNote String?           @map("decision_note") @db.VarChar(500)
+  resolvedBy   Int?              @map("resolved_by")
+  resolvedAt   DateTime?         @map("resolved_at")
+  createdAt    DateTime          @default(now()) @map("created_at")
+
+  @@index([userId, status])
+  @@index([status, id])
+  @@map("device_requests")
+}
+
 model RegisteredDevice {
+  candidate          Boolean         @default(false)
+  requests           DeviceRequest[] @relation("target")
+  replacements       DeviceRequest[] @relation("previous")
+  approved           Boolean         @default(false)
+  successfulSessions Int[]           @default([]) @map("successful_sessions")
   id          Int               @id @default(autoincrement())
   userId      Int               @map("user_id")
   deviceId    String            @map("device_id") @db.VarChar(255)

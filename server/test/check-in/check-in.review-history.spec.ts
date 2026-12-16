@@ -1,6 +1,24 @@
 import { CheckInService } from '../../src/check-in/check-in.service';
 
+import {
+  isReviewWindowOpen,
+  REVIEW_RESOLUTION_WINDOW_MS,
+} from '../../src/reviews/attendance-review.constants';
+
 describe('CheckInService review resolution history', () => {
+  it('dừng duyệt đúng thời điểm bắt đầu chốt kết quả', () => {
+    const session = {
+      openAt: new Date(0),
+      closeAt: new Date(1000),
+      status: 'closed' as const,
+    };
+    const end = session.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS;
+    expect(isReviewWindowOpen(session, end - 1)).toBe(true);
+    expect(isReviewWindowOpen(session, end)).toBe(false);
+    expect(
+      isReviewWindowOpen({ ...session, status: 'cancelled' }, end - 1),
+    ).toBe(false);
+  });
   it('giữ quyết định thành công khi ghi history lỗi và log mã phiên', async () => {
     const logger = {
       log: jest.fn(),
@@ -52,7 +70,12 @@ describe('CheckInService review resolution history', () => {
     );
 
     await expect(
-      service.resolveReview(1, 2, 'approve', 99, 'Đã xác nhận'),
+      service.resolveReview(1, 2, 99, {
+        decision: 'approve',
+        reviewId: 'current',
+        confirmedInPerson: true,
+        reason: 'Đã xác nhận',
+      }),
     ).resolves.toBeUndefined();
     expect(reviewService.recordHistory).toHaveBeenCalledWith(
       expect.objectContaining({

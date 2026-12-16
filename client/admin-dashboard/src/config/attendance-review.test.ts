@@ -52,7 +52,7 @@ describe('getReviewResolutionState', () => {
       getReviewResolutionState(
         openAt,
         closeAt,
-        Date.parse('2026-11-07T09:10:00.000Z'),
+        Date.parse('2026-11-07T09:09:59.999Z'),
       ),
       'open',
     );
@@ -60,7 +60,7 @@ describe('getReviewResolutionState', () => {
       getReviewResolutionState(
         openAt,
         closeAt,
-        Date.parse('2026-11-07T09:10:00.001Z'),
+        Date.parse('2026-11-07T09:10:00.000Z'),
       ),
       'closed',
     );

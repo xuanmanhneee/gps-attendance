@@ -9,7 +9,8 @@ import {
   Injectable,
 } from '@nestjs/common';
 import {
-  AttendanceReviewDecision,
+  type ResolveAttendanceReviewRequest,
+  CommonErrorCode,
   AttendanceReviewErrorCode,
   AttendanceReviewCandidateResponse,
   AttendanceReviewHistoryResponse,
@@ -19,7 +20,10 @@ import {
 } from '@gps-attendance/shared';
 
 import { SessionsService } from '../sessions/sessions.service';
-import { CheckInValidationService } from '../check-in-validation/check-in-validation.service';
+import {
+  canResolveLowAccuracyWithQr,
+  CheckInValidationService,
+} from '../check-in-validation/check-in-validation.service';
 import { RecordsService } from '../records/records.service';
 import { UsersService } from '../users/users.service';
 import { LOGGER_FACTORY } from '../common/logging/logger.token';
@@ -32,7 +36,10 @@ import { AttemptCheck } from './checks/attempt.check';
 import { CHALLENGE_TTL_SEC } from './signals/challenge.service';
 import { CheckInSignalsService } from './signals/check-in-signals.service';
 import { ReviewsService } from '../reviews/reviews.service';
-import { REVIEW_RESOLUTION_WINDOW_MS } from '../reviews/attendance-review.constants';
+import {
+  isReviewWindowOpen,
+  REVIEW_RESOLUTION_WINDOW_MS,
+} from '../reviews/attendance-review.constants';
 
 @Injectable()
 export class CheckInService {
@@ -80,6 +87,8 @@ export class CheckInService {
       userId,
       nonce: await this.signals.issueChallenge(userId, sessionId),
       expiresInSec: CHALLENGE_TTL_SEC,
+      maxAccuracyMeters: this.checkInValidationService.maxAccuracyMeters,
+      qrMaxAccuracyMeters: this.checkInValidationService.qrMaxAccuracyMeters,
     };
   }
 
@@ -132,7 +141,9 @@ export class CheckInService {
       return { status: 'REJECTED', reasons: ['TOO_MANY_ATTEMPTS'] };
     }
 
+    const score = await this.risk.score(userId);
     const collected = await this.signals.collect({
+      score,
       userId,
       sessionId: dto.sessionId,
       device: dto.device,
@@ -156,7 +167,7 @@ export class CheckInService {
       return { status: 'REJECTED', reasons: validation.reasons };
     }
 
-    if ((await this.risk.score(userId)) >= 40) {
+    if (score >= 40) {
       validation = {
         status: 'REVIEW',
         reasons: [
@@ -164,17 +175,6 @@ export class CheckInService {
           ...(validation.status === 'REVIEW' ? validation.reasons : []),
         ],
       };
-    }
-
-    // Ghi nhận thiết bị cho cả VALID lẫn REVIEW. Lỗi Redis ở đây không được làm
-    // hỏng điểm danh: đây chỉ là tín hiệu phụ cho các lần sau.
-    try {
-      await this.signals.remember(collected.fingerprint, userId);
-    } catch (error) {
-      this.logger.error(
-        `Ghi lịch sử thiết bị thất bại: userId=${userId}`,
-        error instanceof Error ? error.stack : String(error),
-      );
     }
 
     // Phiên có thể vừa bị đóng trong lúc chờ xác thực thiết bị.
@@ -185,6 +185,25 @@ export class CheckInService {
         message: 'Phiên đã đóng',
       });
     if (validation.status === 'REVIEW') {
+      const returning = await this.reviewsService.noteFollowUp(
+        dto.sessionId,
+        userId,
+        collected.fingerprint,
+        current.closeAt,
+      );
+      if (!returning || dto.requestReview !== true) {
+        const canScan =
+          !dto.qrToken &&
+          validation.reasons.length === 1 &&
+          (validation.reasons[0] === 'UNCERTAIN_BOUNDARY' ||
+            (validation.reasons[0] === 'LOW_ACCURACY' &&
+              canResolveLowAccuracyWithQr(dto.location.accuracy)));
+        return {
+          status: 'ACTION_REQUIRED',
+          nextStep: canScan ? 'SCAN_QR' : 'MEET_ORGANIZER',
+          reasons: validation.reasons,
+        };
+      }
       const reviewResult = await this.reviewsService.requestReview({
         sessionId: dto.sessionId,
         userId,
@@ -220,18 +239,25 @@ export class CheckInService {
         });
       }
 
+      if (
+        validation.gpsCandidate &&
+        process.env.ATTENDANCE_GPS_EXPERIMENT === 'shadow'
+      )
+        this.logger.log('attendance.gps.low_accuracy_candidate');
       return { status: 'REVIEW', reasons: validation.reasons };
     }
 
     const deviceTtlSeconds = Math.max(
       3600,
-      Math.ceil((current.closeAt.getTime() - Date.now()) / 1000) + 600,
+      Math.ceil((current.closeAt.getTime() - Date.now()) / 1000) +
+        REVIEW_RESOLUTION_WINDOW_MS / 1000,
     );
     const commit = await this.recordsService.markPresent(
       {
         sessionId: dto.sessionId,
         userId,
         checkedInAt,
+        closeAt: current.closeAt,
         latitude: dto.location.latitude,
         longitude: dto.location.longitude,
         accuracy: dto.location.accuracy,
@@ -242,6 +268,7 @@ export class CheckInService {
     );
 
     if (commit === 'device-used') {
+      await this.signals.suspend(collected.fingerprint);
       return { status: 'REJECTED', reasons: ['DUPLICATE_DEVICE'] };
     }
     if (commit === 'already-present') {
@@ -269,6 +296,8 @@ export class CheckInService {
       });
     }
 
+    if (!collected.approved && collected.registeredDeviceId !== null)
+      await this.countSuccess(collected.registeredDeviceId, dto.sessionId);
     try {
       await this.reviewsService.removeCandidate(dto.sessionId, userId);
     } catch (error) {
@@ -295,7 +324,16 @@ export class CheckInService {
       });
     }
 
-    const records = await this.reviewsService.findBySession(sessionId);
+    if (!isReviewWindowOpen(session)) return [];
+    const candidates = await this.reviewsService.findBySession(sessionId);
+    if (!candidates.length) return [];
+    // Nếu lần dọn sau commit bị lỗi, không đưa người đã có kết quả vào hàng chờ.
+    const pendingIds = new Set(
+      (await this.recordsService.findBySessionId(sessionId))
+        .filter((r) => r.status === 'absent' && r.updateBy === null)
+        .map((r) => r.userId),
+    );
+    const records = candidates.filter((r) => pendingIds.has(r.userId));
     const users = await this.usersService.findByIds(
       records.map((r) => r.userId),
     );
@@ -307,6 +345,7 @@ export class CheckInService {
       return [
         {
           sessionId,
+          reviewId: record.device?.reviewId ?? record.createdAt.toISOString(),
           userId: record.userId,
           student: {
             code: student.code,
@@ -372,18 +411,17 @@ export class CheckInService {
   async resolveReview(
     sessionId: number,
     userId: number,
-    decision: AttendanceReviewDecision,
     resolverId: number,
-    reason?: string,
-    trustDeviceReviewId?: string,
+    request: ResolveAttendanceReviewRequest,
   ): Promise<void | { deviceTrusted: boolean }> {
+    const { decision, reviewId, reason, trustDeviceReviewId } = request;
+    if (decision === 'approve' && request.confirmedInPerson !== true)
+      throw new BadRequestException({
+        code: CommonErrorCode.VALIDATION_ERROR,
+        message: 'Cần xác nhận đã gặp trực tiếp',
+      });
     const session = await this.assertReviewOwner(sessionId, resolverId);
-    const now = Date.now();
-    if (
-      session.status === 'cancelled' ||
-      now < session.openAt.getTime() ||
-      now > session.closeAt.getTime() + REVIEW_RESOLUTION_WINDOW_MS
-    ) {
+    if (!isReviewWindowOpen(session)) {
       throw new BadRequestException({
         code: AttendanceReviewErrorCode.RESOLUTION_WINDOW_CLOSED,
         message: 'Đã ngoài thời gian chốt yêu cầu review',
@@ -397,6 +435,8 @@ export class CheckInService {
       resolverId,
       trustDeviceReviewId,
       reason,
+      reviewId,
+      request.confirmedInPerson,
     );
     if (result.status !== 'resolved') {
       this.throwForReviewMutationFailure(result.status);
@@ -409,6 +449,9 @@ export class CheckInService {
       resolverId,
       decision,
       reasons: result.candidate.reasons,
+      reviewId,
+      confirmedInPerson:
+        decision === 'approve' && request.confirmedInPerson === true,
       reason,
       resolvedAt: result.record.updatedAt,
       previousStatus: result.previousStatus,
@@ -424,10 +467,12 @@ export class CheckInService {
         error instanceof Error ? error.stack : String(error),
       );
     }
+    let deviceTrusted: boolean | undefined;
     if (
       trustDeviceReviewId &&
+      result.candidate.reasons.includes('DEVICE_UNVERIFIED') &&
       decision === 'approve' &&
-      result.candidate.device
+      result.candidate.device?.registeredDeviceId != null
     ) {
       const { registeredDeviceId, fingerprint, reviewId } =
         result.candidate.device;
@@ -438,15 +483,35 @@ export class CheckInService {
           fingerprint,
           reviewId,
         });
-        return { deviceTrusted: true };
+        deviceTrusted = true;
       } catch (error) {
         // Redis đã chốt lượt điểm danh. Báo riêng lỗi cấp quyền ở PostgreSQL.
         this.logger.error(
           `Không thể duyệt thiết bị cho review ${reviewId}`,
           String(error),
         );
-        return { deviceTrusted: false };
+        deviceTrusted = false;
       }
+    }
+    if (
+      decision === 'approve' &&
+      result.candidate.device?.registeredDeviceId != null
+    )
+      await this.countSuccess(
+        result.candidate.device.registeredDeviceId,
+        sessionId,
+      );
+    if (deviceTrusted !== undefined) return { deviceTrusted };
+  }
+
+  private async countSuccess(id: number, sessionId: number) {
+    try {
+      await this.devices.recordSuccess(id, sessionId);
+    } catch (error) {
+      this.logger.error(
+        'Đã điểm danh nhưng chưa ghi lịch sử thiết bị ' + id,
+        String(error),
+      );
     }
   }
 
@@ -462,8 +527,18 @@ export class CheckInService {
   }
 
   private throwForReviewMutationFailure(
-    result: 'record-missing' | 'locked' | 'not-requested' | 'session-flushing',
+    result:
+      | 'device-used'
+      | 'record-missing'
+      | 'locked'
+      | 'not-requested'
+      | 'session-flushing',
   ): void {
+    if (result === 'device-used')
+      throw new ConflictException({
+        code: AttendanceReviewErrorCode.DEVICE_USED,
+        message: 'Máy đã được dùng trong phiên này',
+      });
     if (result === 'locked') {
       throw new ConflictException({
         code: AttendanceReviewErrorCode.RECORD_LOCKED,

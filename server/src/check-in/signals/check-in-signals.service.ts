@@ -16,8 +16,9 @@ import { DeviceHistoryService } from './device-history.service';
 export type CollectSignalsResult =
   | {
       ok: true;
+      approved: boolean;
       fingerprint: string;
-      registeredDeviceId: number;
+      registeredDeviceId: number | null;
       signals: AttendanceValidationSignals;
     }
   | {
@@ -42,6 +43,7 @@ export class CheckInSignalsService {
   ) {}
 
   async collect(input: {
+    score: number;
     userId: number;
     sessionId: number;
     device: Device;
@@ -62,9 +64,15 @@ export class CheckInSignalsService {
     const { fingerprint } = key;
     track({ device: fingerprint.slice(0, 16) });
     if (
-      (await this.deviceCheck.evaluate({ sessionId, deviceId: fingerprint }))
-        .isDuplicate
+      (
+        await this.deviceCheck.evaluate({
+          sessionId,
+          userId,
+          deviceId: fingerprint,
+        })
+      ).isDuplicate
     ) {
+      await this.suspend(fingerprint);
       return { ok: false, reason: 'DUPLICATE_DEVICE' };
     }
 
@@ -80,34 +88,45 @@ export class CheckInSignalsService {
     track({ integrity: verdict });
     if (verdict === 'invalid') return { ok: false, reason: 'INTEGRITY_FAILED' };
     // Điểm danh có chữ ký cũng đăng ký lại nếu lúc đăng nhập bị mất mạng.
+    const suspended = await this.deviceHistory
+      .suspended(fingerprint)
+      .catch(() => true);
+    const lowRisk =
+      !suspended && Number.isFinite(input.score) && input.score < 20;
     const registered = await this.devices.register(
       userId,
       device,
       key,
-      sessionId,
+      lowRisk ? sessionId : undefined,
     );
     if (!registered) return { ok: false, reason: 'INVALID_DEVICE_PROOF' };
     const { trustStatus, id: registeredDeviceId } = registered;
     if (trustStatus === 'BLOCKED')
       return { ok: false, reason: 'DEVICE_BLOCKED' };
-    const deviceShared = await this.deviceHistory.isSharedWithOtherUser(
-      fingerprint,
-      userId,
-    );
-    track({ shared: deviceShared });
     return {
       ok: true,
+      approved: registered.approved,
       fingerprint,
       registeredDeviceId,
-      signals: { integrity: verdict, deviceShared, trustStatus },
+      signals: {
+        integrity: verdict,
+        deviceShared: false,
+        trustStatus,
+        cleanDevice:
+          lowRisk &&
+          registeredDeviceId !== null &&
+          trustStatus === 'TRUSTED' &&
+          registered.approved &&
+          registered.eligible === true,
+      },
     };
+  }
+
+  suspend(fingerprint: string) {
+    return this.deviceHistory.suspend(fingerprint);
   }
 
   issueChallenge(userId: number, sessionId: number): Promise<string> {
     return this.challenges.issue(userId, sessionId);
-  }
-
-  remember(deviceId: string, userId: number): Promise<void> {
-    return this.deviceHistory.remember(deviceId, userId);
   }
 }

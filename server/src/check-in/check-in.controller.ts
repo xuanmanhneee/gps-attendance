@@ -49,17 +49,14 @@ export class CheckInController {
     @Body() dto: CheckInChallengeRequestDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.checkInService.issueChallenge(
-      dto.sessionId,
-      user.userId,
-    );
+    return this.checkInService.issueChallenge(dto.sessionId, user.userId);
   }
 
   @ApiBearerAuth()
   @ApiOperation({
     summary: 'Điểm danh bằng vị trí và thiết bị hiện tại',
     description:
-      'VALID ghi nhận present; REVIEW tạo candidate riêng, giữ record absent và trả reasons; REJECTED không ghi nhận điểm danh.',
+      'VALID ghi nhận có mặt. ACTION_REQUIRED hướng dẫn quét QR hoặc gặp giảng viên. REVIEW chỉ tạo khi chủ động yêu cầu. REJECTED không ghi nhận.',
   })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('participant')
@@ -110,10 +107,7 @@ export class CheckInController {
     @Param('sessionId', ParseIntPipe) sessionId: number,
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<AttendanceReviewCandidateResponse[]> {
-    return this.checkInService.listReviewCandidates(
-      sessionId,
-      user.userId,
-    );
+    return this.checkInService.listReviewCandidates(sessionId, user.userId);
   }
 
   @ApiBearerAuth()
@@ -134,10 +128,8 @@ export class CheckInController {
     return this.checkInService.resolveReview(
       sessionId,
       userId,
-      dto.decision,
       user.userId,
-      dto.reason,
-      dto.trustDeviceReviewId,
+      dto,
     );
   }
 }

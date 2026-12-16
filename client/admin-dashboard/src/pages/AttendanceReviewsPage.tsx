@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { serverNow } from '@gps-attendance/shared';
 import { MdFactCheck, MdHistory, MdRefresh } from 'react-icons/md';
 import { toast } from 'react-toastify';
 
@@ -41,6 +42,17 @@ const AttendanceReviewsPage = () => {
   const { locale } = useLocale();
   const [activeTab, setActiveTab] = useState<ReviewTab>('current');
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [now, setNow] = useState(() => serverNow());
+  useEffect(() => {
+    if (activeTab !== 'current') return;
+    const refreshTime = () => setNow(serverNow());
+    const timer = setInterval(refreshTime, 1000);
+    window.addEventListener('focus', refreshTime);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', refreshTime);
+    };
+  }, [activeTab]);
   const [reviewIntent, setReviewIntent] = useState<ReviewIntent | null>(null);
   const [decisionErrorKey, setDecisionErrorKey] =
     useState<TranslationKey | null>(null);
@@ -61,10 +73,10 @@ const AttendanceReviewsPage = () => {
       orderedSessions.filter(
         (session) =>
           session.status !== 'cancelled' &&
-          getReviewResolutionState(session.openAt, session.closeAt) !==
-            'closed',
+          getReviewResolutionState(session.openAt, session.closeAt, now) ===
+            'open',
       ),
-    [orderedSessions],
+    [orderedSessions, now],
   );
   const effectiveSessionId =
     selectedId !== null &&
@@ -102,10 +114,16 @@ const AttendanceReviewsPage = () => {
 
   const handleConfirmReview = async (
     reason: string,
+    confirmedInPerson: boolean,
     trustDeviceReviewId?: string,
   ) => {
     if (
       !reviewIntent ||
+      !selectedSession ||
+      getReviewResolutionState(
+        selectedSession.openAt,
+        selectedSession.closeAt,
+      ) !== 'open' ||
       reviewIntent.candidate.sessionId !== effectiveSessionId ||
       resolvingUserId !== null
     )
@@ -114,12 +132,13 @@ const AttendanceReviewsPage = () => {
     setDecisionErrorKey(null);
 
     try {
-      const result = await resolveCandidate(
-        reviewIntent.candidate.userId,
-        reviewIntent.decision,
-        reason || undefined,
+      const result = await resolveCandidate(reviewIntent.candidate.userId, {
+        reviewId: reviewIntent.candidate.reviewId,
+        decision: reviewIntent.decision,
+        ...(reviewIntent.decision === 'approve' && { confirmedInPerson }),
+        reason: reason || undefined,
         trustDeviceReviewId,
-      );
+      });
 
       if (trustDeviceReviewId) {
         if (result?.deviceTrusted) toast.success(t('attendanceReview.trusted'));
@@ -155,29 +174,27 @@ const AttendanceReviewsPage = () => {
                 : t('attendanceReview.pageDescription')
           }
           action={
-            activeTab === 'history' || effectiveSessionId !== null ? (
-              <button
-                type="button"
-                onClick={() => {
-                  if (activeTab === 'history') {
-                    void reloadHistory();
-                    return;
-                  }
-                  void Promise.all([reloadSessions(), reloadReviews()]);
-                }}
-                disabled={
-                  activeTab === 'history'
-                    ? historyLoading
-                    : sessionsLoading ||
-                      reviewsRefreshing ||
-                      resolvingUserId !== null
+            <button
+              type="button"
+              onClick={() => {
+                if (activeTab === 'history') {
+                  void reloadHistory();
+                  return;
                 }
-                className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface-subtle px-3 py-2 text-[12px] font-bold text-accent-strong transition-colors hover:border-accent-strong/40 hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <MdRefresh aria-hidden="true" className="text-[16px]" />
-                {t('common.refresh')}
-              </button>
-            ) : undefined
+                void Promise.all([reloadSessions(), reloadReviews()]);
+              }}
+              disabled={
+                activeTab === 'history'
+                  ? historyLoading
+                  : sessionsLoading ||
+                    reviewsRefreshing ||
+                    resolvingUserId !== null
+              }
+              className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface-subtle px-3 py-2 text-[12px] font-bold text-accent-strong transition-colors hover:border-accent-strong/40 hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <MdRefresh aria-hidden="true" className="text-[16px]" />
+              {t('common.refresh')}
+            </button>
           }
         />
 
@@ -301,7 +318,7 @@ const AttendanceReviewsPage = () => {
       {reviewIntent &&
         reviewIntent.candidate.sessionId === effectiveSessionId && (
           <AttendanceReviewDecisionDialog
-            key={`${reviewIntent.candidate.userId}:${reviewIntent.decision}`}
+            key={`${reviewIntent.candidate.reviewId}:${reviewIntent.decision}`}
             candidate={reviewIntent.candidate}
             decision={reviewIntent.decision}
             isSubmitting={resolvingUserId === reviewIntent.candidate.userId}
@@ -310,7 +327,7 @@ const AttendanceReviewsPage = () => {
               setReviewIntent(null);
               setDecisionErrorKey(null);
             }}
-            onConfirm={(reason, id) => void handleConfirmReview(reason, id)}
+            onConfirm={handleConfirmReview}
           />
         )}
     </PageContainer>

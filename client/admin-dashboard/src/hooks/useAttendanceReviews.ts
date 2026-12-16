@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type {
   AttendanceReviewCandidateResponse,
-  AttendanceReviewDecision,
+  ResolveAttendanceReviewRequest,
 } from '@gps-attendance/shared';
 
 import { attendanceReviewsApi } from '../api/attendance-reviews.api';
@@ -33,6 +33,7 @@ export const useAttendanceReviews = (
     userId: number;
   } | null>(null);
   const requestIdRef = useRef(0);
+  const activeSession = useRef(sessionId);
   const mutationInFlightRef = useRef(false);
 
   const reload = useCallback(
@@ -77,25 +78,22 @@ export const useAttendanceReviews = (
   );
 
   useEffect(() => {
+    activeSession.current = sessionId;
     if (!enabled || sessionId === null) {
       requestIdRef.current += 1;
       return;
     }
 
-    void reload(false);
+    const timer = window.setTimeout(() => void reload(), 0);
 
     return () => {
+      window.clearTimeout(timer);
       requestIdRef.current += 1;
     };
   }, [enabled, reload, sessionId]);
 
   const resolveCandidate = useCallback(
-    async (
-      userId: number,
-      decision: AttendanceReviewDecision,
-      reason?: string,
-      trustDeviceReviewId?: string,
-    ) => {
+    async (userId: number, request: ResolveAttendanceReviewRequest) => {
       if (!enabled || sessionId === null || mutationInFlightRef.current) {
         return;
       }
@@ -104,12 +102,17 @@ export const useAttendanceReviews = (
       setResolving({ sessionId, userId });
 
       try {
-        const result = await attendanceReviewsApi.resolve(sessionId, userId, {
-          decision,
-          ...(reason ? { reason } : {}),
-          trustDeviceReviewId,
-        });
+        const result = await attendanceReviewsApi.resolve(
+          sessionId,
+          userId,
+          request,
+        );
 
+        if (sessionId === activeSession.current) {
+          requestIdRef.current++;
+          setLoadingSessionId(null);
+          setErrorState(null);
+        }
         setCandidateState((current) =>
           current?.sessionId === sessionId
             ? {

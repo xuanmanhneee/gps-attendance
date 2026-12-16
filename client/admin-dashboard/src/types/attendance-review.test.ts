@@ -7,6 +7,7 @@ import {
 } from './attendance-review.ts';
 
 const buildCandidate = (overrides: Record<string, unknown> = {}) => ({
+  reviewId: '3d62b1a1-fab9-4d8a-aeec-39da7cc89521',
   sessionId: 12,
   userId: 42,
   student: {
@@ -58,6 +59,10 @@ describe('isAttendanceReviewCandidate', () => {
   });
 
   it('từ chối id, role, reason hoặc danh sách reason không hợp lệ', () => {
+    assert.equal(
+      isAttendanceReviewCandidate(buildCandidate({ reviewId: '' })),
+      false,
+    );
     assert.equal(
       isAttendanceReviewCandidate(buildCandidate({ userId: 0 })),
       false,

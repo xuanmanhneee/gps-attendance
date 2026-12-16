@@ -27,30 +27,43 @@ const requestFor = (deviceId: string): CheckInRequestDto => ({
     isMockLocation: false,
   },
   device: { deviceId, platform: 'android', model: 'Test device' },
-  integrity: { integrityToken: null, publicKey:'key',signature:'test',nonce:'nonce' },
+  integrity: {
+    integrityToken: null,
+    publicKey: 'key',
+    signature: 'test',
+    nonce: 'nonce',
+  },
 });
 
 describe('CheckInService concurrent requests', () => {
   let service: CheckInService;
+  const validate = jest.fn();
+  const log = jest.fn();
   const risk = { score: jest.fn() };
   let records: InMemoryAttendanceRecordStore;
   let reviews: ReviewsService;
   const signals = {
     requiresChallenge: false,
     collect: jest.fn(),
-    remember: jest.fn(),
+    suspend: jest.fn(),
+
     issueChallenge: jest.fn(),
   };
 
   beforeEach(async () => {
     jest.resetAllMocks();
     risk.score.mockResolvedValue(0);
-    signals.collect.mockImplementation(async ({device}) => ({
-      registeredDeviceId: 1, fingerprint:device.deviceId,
+    signals.collect.mockImplementation(async ({ device }) => ({
+      registeredDeviceId: 1,
+      fingerprint: device.deviceId,
       ok: true,
-      signals: { integrity: 'skipped', deviceShared: false, trustStatus: 'TRUSTED' },
+      signals: {
+        integrity: 'skipped',
+        deviceShared: false,
+        trustStatus: 'TRUSTED',
+      },
     }));
-    signals.remember.mockResolvedValue(undefined);
+
     records = new InMemoryAttendanceRecordStore();
     for (const userId of [1, 2]) {
       await records.upsertRecord({
@@ -99,14 +112,14 @@ describe('CheckInService concurrent requests', () => {
         findById: jest.fn().mockResolvedValue(session),
         findByIds: jest.fn().mockResolvedValue([]),
       } as never,
-      { validate: jest.fn().mockReturnValue({ status: 'VALID' }) } as never,
+      { validate: validate.mockReturnValue({ status: 'VALID' }) } as never,
       recordsService as never,
       reviews,
       { evaluate: jest.fn().mockResolvedValue({ isTooMany: false }) } as never,
       { findByIds: jest.fn().mockResolvedValue([]) } as never,
       {
         create: jest.fn().mockReturnValue({
-          log: jest.fn(),
+          log,
           warn: jest.fn(),
           error: jest.fn(),
           debug: jest.fn(),
@@ -114,17 +127,77 @@ describe('CheckInService concurrent requests', () => {
         }),
       } as never,
       signals as never,
-      {} as never,
+      { recordSuccess: jest.fn() } as never,
       risk as never,
     );
   });
 
+  it('chỉ đếm lượt GPS khi bật shadow, luôn giữ kết quả REVIEW', async () => {
+    const previous = process.env.ATTENDANCE_GPS_EXPERIMENT;
+    try {
+      const result = { status: 'REVIEW', reasons: ['LOW_ACCURACY'] };
+      validate.mockReturnValue({ ...result, gpsCandidate: true });
+      delete process.env.ATTENDANCE_GPS_EXPERIMENT;
+      await service.checkIn(requestFor('a'), 1);
+      await service.checkIn(requestFor('b'), 2);
+      expect(
+        await service.checkIn({ ...requestFor('a'), requestReview: true }, 1),
+      ).toEqual(result);
+      expect(log).not.toHaveBeenCalled();
+      process.env.ATTENDANCE_GPS_EXPERIMENT = 'shadow';
+      expect(
+        await service.checkIn({ ...requestFor('b'), requestReview: true }, 2),
+      ).toEqual(result);
+      expect(log).toHaveBeenCalledWith('attendance.gps.low_accuracy_candidate');
+      expect((await records.getRecord(1, 2))?.status).toBe('absent');
+    } finally {
+      if (previous === undefined) delete process.env.ATTENDANCE_GPS_EXPERIMENT;
+      else process.env.ATTENDANCE_GPS_EXPERIMENT = previous;
+    }
+  });
+
+  it.each([
+    ['LOW_ACCURACY', 'SCAN_QR'],
+    ['UNCERTAIN_BOUNDARY', 'SCAN_QR'],
+    ['INTEGRITY_UNAVAILABLE', 'MEET_ORGANIZER'],
+  ])('không tạo hàng chờ tự động khi %s', async (reason, nextStep) => {
+    validate.mockReturnValue({ status: 'REVIEW', reasons: [reason] });
+    expect(await service.checkIn(requestFor('test'), 1)).toEqual({
+      status: 'ACTION_REQUIRED',
+      nextStep,
+      reasons: [reason],
+    });
+    expect(await reviews.findBySession(1)).toEqual([]);
+    expect((await records.getRecord(1, 1))?.status).toBe('absent');
+  });
+
+  it.each([
+    [75, 'SCAN_QR'],
+    [76, 'MEET_ORGANIZER'],
+    [0, 'MEET_ORGANIZER'],
+  ] as const)('chỉ gợi ý QR khi có thể bù sai số %i m', async (accuracy, nextStep) => {
+    validate.mockReturnValue({ status: 'REVIEW', reasons: ['LOW_ACCURACY'] });
+    const request = requestFor('weak-gps');
+    request.location.accuracy = accuracy;
+    expect(await service.checkIn(request, 1)).toMatchObject({
+      status: 'ACTION_REQUIRED',
+      nextStep,
+    });
+  });
+
   it('chuyển sang duyệt từ 40 điểm, không tự đánh dấu có mặt', async () => {
     risk.score.mockResolvedValueOnce(40);
-    expect(await service.checkIn(requestFor('risk'),1)).toEqual({status:'REVIEW',reasons:['RISK_REVIEW']});
-    expect((await records.getRecord(1,1))?.status).toBe('absent');
+    expect(await service.checkIn(requestFor('risk'), 1)).toEqual({
+      status: 'ACTION_REQUIRED',
+      nextStep: 'MEET_ORGANIZER',
+      reasons: ['RISK_REVIEW'],
+    });
+    expect(await reviews.findBySession(1)).toEqual([]);
+    expect((await records.getRecord(1, 1))?.status).toBe('absent');
     risk.score.mockResolvedValueOnce(39);
-    expect(await service.checkIn(requestFor('clean'),2)).toEqual({status:'VALID'});
+    expect(await service.checkIn(requestFor('clean'), 2)).toEqual({
+      status: 'VALID',
+    });
   });
 
   it('accepts only one student when two students use the same device', async () => {
@@ -139,6 +212,7 @@ describe('CheckInService concurrent requests', () => {
     expect(results.filter((result) => result.status === 'REJECTED')).toEqual([
       { status: 'REJECTED', reasons: ['DUPLICATE_DEVICE'] },
     ]);
+    expect(signals.suspend).toHaveBeenCalledWith('shared-device');
     const stored = await records.findBySession(1);
     expect(stored.filter((record) => record.status === 'present')).toHaveLength(
       1,
@@ -174,14 +248,31 @@ describe('CheckInService concurrent requests', () => {
     expect((await records.getRecord(1, 1))?.status).toBe('absent');
   });
 
+  it('không gửi thẳng vào hàng chờ hoặc dùng bước xác minh của máy khác', async () => {
+    validate.mockReturnValue({ status: 'REVIEW', reasons: ['LOW_ACCURACY'] });
+    for (const machine of ['a', 'b']) {
+      expect(
+        await service.checkIn(
+          { ...requestFor(machine), requestReview: true },
+          1,
+        ),
+      ).toMatchObject({ status: 'ACTION_REQUIRED', nextStep: 'SCAN_QR' });
+    }
+    expect(await reviews.findBySession(1)).toHaveLength(0);
+  });
+
   it('lưu REVIEW candidate riêng, giữ record absent và không giữ thiết bị', async () => {
     (service as any).checkInValidationService.validate.mockReturnValue({
       status: 'REVIEW',
       reasons: ['LOW_CONFIDENCE_SCORE'],
     });
 
+    await service.checkIn(requestFor('shared-device'), 1);
     await expect(
-      service.checkIn(requestFor('shared-device'), 1),
+      service.checkIn(
+        { ...requestFor('shared-device'), requestReview: true },
+        1,
+      ),
     ).resolves.toEqual({
       status: 'REVIEW',
       reasons: ['LOW_CONFIDENCE_SCORE'],
