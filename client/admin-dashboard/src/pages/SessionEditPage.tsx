@@ -9,9 +9,7 @@ import {
 import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'react-toastify';
 
-import type {
-  AttendanceSessionDetailResponse,
-} from '@gps-attendance/shared';
+import type { AttendanceSessionDetailResponse } from '@gps-attendance/shared';
 
 import { attendanceSessionsApi } from '../api/attendance-sessions.api';
 import { PageActionBarPortal } from '../components/layout/page-action-bar';
@@ -30,10 +28,7 @@ import {
 } from '../components/ui/Panel';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { useTranslation } from '../hooks/useTranslation';
-import {
-  buildSessionDetailPath,
-  ROUTE_PATHS,
-} from '../routes/paths';
+import { buildSessionDetailPath, ROUTE_PATHS } from '../routes/paths';
 import {
   isAttendanceSession,
   isAttendanceSessionDetail,
@@ -85,7 +80,7 @@ const toFormValues = (
 const SessionEditPage = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
 
   const [session, setSession] =
     useState<AttendanceSessionDetailResponse | null>(null);
@@ -226,6 +221,38 @@ const SessionEditPage = () => {
     if (Object.keys(request).length === 0) return;
 
     try {
+      if (
+        session.seriesId &&
+        session.status === 'pending' &&
+        window.confirm(
+          locale === 'vi'
+            ? 'Áp dụng thay đổi cho cả chuỗi chưa mở? Bấm Hủy để chỉ sửa phiên này.'
+            : 'Apply to all pending occurrences? Cancel for this one only.',
+        )
+      ) {
+        const group = (await attendanceSessionsApi.getCreatedByMe(true)).filter(
+          (row) =>
+            row.seriesId === session.seriesId &&
+            row.status === 'pending' &&
+            row.id !== session.id,
+        );
+        for (const row of group) {
+          const shift = Date.parse(row.openAt) - Date.parse(session.openAt);
+          await attendanceSessionsApi.update(
+            row.id,
+            {
+              ...request,
+              openAt: request.openAt
+                ? new Date(Date.parse(request.openAt) + shift).toISOString()
+                : undefined,
+              closeAt: request.closeAt
+                ? new Date(Date.parse(request.closeAt) + shift).toISOString()
+                : undefined,
+            },
+            true,
+          );
+        }
+      }
       const updated: unknown = await attendanceSessionsApi.update(
         session.id,
         request,

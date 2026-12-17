@@ -1,24 +1,20 @@
 @import 'tailwindcss';
 
-/*
- * Design token lấy từ prototype `gps-attendance-dashboard.html`.
- * Khai báo trong `@theme` để Tailwind sinh utility tương ứng
- * (bg-surface, text-ink, border-line, shadow-panel, font-display, ...).
- */
+/* Bảng màu theo TailAdmin React — https://github.com/TailAdmin/free-react-tailwind-admin-dashboard */
 @theme {
   --font-display: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
   --font-body: 'Inter', 'Segoe UI', system-ui, sans-serif;
 
-  --color-canvas: oklch(97.5% 0.012 235);
-  --color-surface: oklch(100% 0 0);
-  --color-surface-subtle: oklch(98.2% 0.008 235);
-  --color-ink: oklch(25% 0.028 245);
-  --color-muted: oklch(55% 0.025 245);
-  --color-muted-soft: oklch(66% 0.018 245);
-  --color-line: oklch(89% 0.018 235);
-  --color-accent: oklch(62% 0.16 215);
-  --color-accent-strong: oklch(52% 0.17 220);
-  --color-accent-soft: oklch(94% 0.045 215);
+  --color-canvas: #f9fafb;
+  --color-surface: #fff;
+  --color-surface-subtle: #f2f4f7;
+  --color-ink: #101828;
+  --color-muted: #475467;
+  --color-muted-soft: #667085;
+  --color-line: #e4e7ec;
+  --color-accent: #465fff;
+  --color-accent-strong: #3641d9;
+  --color-accent-soft: #ecf3ff;
   --color-positive: oklch(58% 0.14 155);
   --color-positive-soft: oklch(93% 0.045 155);
   --color-warning: oklch(66% 0.14 78);
@@ -26,7 +22,7 @@
   --color-danger: oklch(59% 0.16 25);
   --color-danger-soft: oklch(94% 0.045 25);
 
-  --shadow-panel: 0 12px 30px oklch(30% 0.04 245 / 0.06);
+  --shadow-panel: 0 1px 3px #1018280d;
 }
 
 /*
@@ -41,9 +37,9 @@
   --color-muted: oklch(76% 0.018 245);
   --color-muted-soft: oklch(64% 0.018 245);
   --color-line: oklch(34% 0.022 245);
-  --color-accent: oklch(72% 0.13 215);
-  --color-accent-strong: oklch(80% 0.11 215);
-  --color-accent-soft: oklch(32% 0.05 220);
+  --color-accent: #8098f9;
+  --color-accent-strong: #a4bcfd;
+  --color-accent-soft: #202d54;
   --color-positive: oklch(74% 0.14 155);
   --color-positive-soft: oklch(30% 0.05 155);
   --color-warning: oklch(80% 0.13 80);
@@ -84,7 +80,7 @@
   }
 
   :focus-visible {
-    outline: 3px solid oklch(72% 0.14 215 / 0.55);
+    outline: 3px solid var(--color-accent);
     outline-offset: 2px;
   }
 
@@ -95,6 +91,10 @@
     margin: 0;
     letter-spacing: -0.035em;
   }
+}
+
+.login-input {
+  @apply h-[50px] w-full rounded-xl border border-slate-200 bg-white px-12 text-base shadow-xs transition placeholder:text-slate-500 focus:border-blue-400 focus:ring-4 focus:ring-blue-400/10 focus:outline-none md:text-[15px];
 }
 
 /* Fix Leaflet bị Tailwind preflight ép ảnh tile */

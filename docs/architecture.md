@@ -11,13 +11,14 @@ Hệ thống điểm danh tự động bằng định vị GPS thời gian thự
 gian lận (giả mạo vị trí, trùng thiết bị) và thiết kế chịu tải khi nhiều sinh
 viên điểm danh cùng lúc.
 
-Là **pnpm workspace monorepo** — dùng chung 1 `pnpm-lock.yaml` ở root.
+Attendance và LMS demo dùng hai pnpm workspace, mỗi workspace có lockfile riêng.
 
 | Thành phần | Package                  | Công nghệ                              | Vai trò                                    |
 | ---------- | ------------------------ | -------------------------------------- | ------------------------------------------ |
 | Backend    | `server`                 | NestJS + Prisma 7 (PostgreSQL) + Redis | API, prefix `/v0`                          |
 | Admin      | `client/admin-dashboard` | React + Vite + TS                      | Giảng viên/quản trị tạo phiên, xem kết quả |
-| Mobile     | `demo/lms/mobile-client`   | Expo SDK 54 (React Native 0.81)        | Sinh viên điểm danh                        |
+| Mobile standalone | `client/mobile-client` | Expo SDK 54 (React Native 0.81) | Người tham gia điểm danh trực tiếp |
+| Mobile LMS | `demo/lms/mobile-client` | Expo SDK 54 (React Native 0.81) | Người học điểm danh qua LMS |
 | Shared     | `packages/shared`        | TypeScript thuần                       | Type/DTO + HTTP client dùng chung          |
 | Attendance client | `packages/attendance-client` | TypeScript thuần              | Client tái sử dụng cho luồng điểm danh mobile |
 

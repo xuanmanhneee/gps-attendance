@@ -34,7 +34,7 @@ export const attendanceReviewsApi = {
     userId: number,
     request: ResolveAttendanceReviewRequest,
   ) {
-    return httpClient.patch<void>(
+    return httpClient.patch<{ deviceTrusted: boolean } | undefined>(
       `/v0/attendance/sessions/${assertPositiveId(sessionId, 'session id')}/reviews/${assertPositiveId(userId, 'user id')}`,
       request,
     );

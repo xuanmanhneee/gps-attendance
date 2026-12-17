@@ -18,6 +18,21 @@ import {
 const RAW_TECHNICAL_MESSAGE = 'Attendance session 42 violates fk_participant';
 
 describe('resolveSessionErrorKey', () => {
+  it('phân biệt thiếu dữ liệu với phiên không có người', () => {
+    const error = new ApiError(
+      AttendanceSessionErrorCode.RECORD_UNAVAILABLE,
+      RAW_TECHNICAL_MESSAGE,
+      503,
+    );
+    assert.equal(
+      resolveSessionErrorKey(error, 'detail'),
+      'sessions.error.recordUnavailable',
+    );
+    assert.ok(
+      vi['sessions.error.recordUnavailable'] &&
+        en['sessions.error.recordUnavailable'],
+    );
+  });
   it('map ApiError common code Ä‘Ã£ biáº¿t sang translation key', () => {
     const error = new ApiError(
       CommonErrorCode.NOT_FOUND,
@@ -25,7 +40,10 @@ describe('resolveSessionErrorKey', () => {
       404,
     );
 
-    assert.equal(resolveSessionErrorKey(error, 'list'), 'sessions.error.notFound');
+    assert.equal(
+      resolveSessionErrorKey(error, 'list'),
+      'sessions.error.notFound',
+    );
     assert.equal(
       resolveSessionErrorKey(error, 'detail'),
       'sessions.error.notFound',
@@ -64,8 +82,8 @@ describe('resolveSessionErrorKey', () => {
   });
 
   it('fallback theo ngá»¯ cáº£nh khi ApiError code chÆ°a Ä‘Æ°á»£c map hoáº·c null', () => {
-    const domainCode = 'SESSION_ALREADY_ARCHIVED' as unknown as
-      (typeof CommonErrorCode)[keyof typeof CommonErrorCode];
+    const domainCode =
+      'SESSION_ALREADY_ARCHIVED' as unknown as (typeof CommonErrorCode)[keyof typeof CommonErrorCode];
 
     assert.equal(
       resolveSessionErrorKey(new ApiError(domainCode, 'raw', 409), 'list'),
@@ -89,10 +107,7 @@ describe('resolveSessionErrorKey', () => {
       [new ApiError(CommonErrorCode.CONFLICT, 'raw', 409), 'create'],
       [new ApiError(CommonErrorCode.TOO_MANY_REQUESTS, 'raw', 429), 'list'],
       [new ApiError(CommonErrorCode.INTERNAL_ERROR, 'raw', 500), 'detail'],
-      [
-        AttendanceSessionErrorCode.INVALID_RADIUS,
-        'create',
-      ],
+      [AttendanceSessionErrorCode.INVALID_RADIUS, 'create'],
       [new Error('boom'), 'list'],
       [{ code: 'NOT_FOUND' }, 'create'],
       [null, 'detail'],
@@ -125,11 +140,13 @@ describe('logSessionError', () => {
     };
 
     try {
-      assert.equal(logSessionError('create', new Error(RAW_TECHNICAL_MESSAGE)), undefined);
+      assert.equal(
+        logSessionError('create', new Error(RAW_TECHNICAL_MESSAGE)),
+        undefined,
+      );
       assert.equal(logged.length, 1);
     } finally {
       console.error = originalConsoleError;
     }
   });
 });
-

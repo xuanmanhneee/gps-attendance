@@ -21,6 +21,7 @@ const reviewErrorKeyByCode: Record<string, TranslationKey> = {
     'attendanceReview.error.notFound',
   [AttendanceReviewErrorCode.ALREADY_CHECKED_IN]:
     'attendanceReview.error.alreadyResolved',
+  [AttendanceReviewErrorCode.DEVICE_USED]: 'devices.used',
   [AttendanceReviewErrorCode.RECORD_LOCKED]:
     'attendanceReview.error.alreadyResolved',
   [AttendanceReviewErrorCode.CANDIDATE_NOT_FOUND]:

@@ -1,0 +1,14 @@
+services:
+  api:
+    command:
+      - node
+      - -e
+      - |
+        const fs = require('node:fs')
+        const path = 'dist/attendance-check-in/attendance-check-in.controller.js'
+        const source = fs.readFileSync(path, 'utf8')
+        const target = 'limit: 5, ttl: 60_000'
+        require('node:assert/strict').equal(source.split(target).length, 2)
+        fs.writeFileSync(path, source.replace(target, 'limit: 3000, ttl: 60_000'))
+        require('./dist/main.js')
+

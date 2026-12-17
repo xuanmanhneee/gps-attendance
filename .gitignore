@@ -7,9 +7,14 @@ build/
 .expo/
 .pnpm-store/
 .expo-shared/
+.gradle/
+/.worktrees/
 .vscode/*
 !.vscode/settings.json
 .github/*
+!.github/workflows/
+.github/workflows/*
+!.github/workflows/standalone.yml
 .clinerules
 .clinerules/*
 .agents/*

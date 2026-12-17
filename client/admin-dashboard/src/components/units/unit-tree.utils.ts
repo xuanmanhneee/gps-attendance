@@ -11,17 +11,30 @@ export const collectDescendantIds = (
   return acc;
 };
 
-export const findNodeById = (
+export function flattenTree(
   nodes: UnitTreeItemViewModel[],
-  id: number,
-): UnitTreeItemViewModel | null => {
-  for (const node of nodes) {
-    if (node.id === id) return node;
-    const found = findNodeById(node.children, id);
-    if (found) return found;
+): UnitTreeItemViewModel[] {
+  const rows: UnitTreeItemViewModel[] = [];
+  function visit(node: UnitTreeItemViewModel) {
+    rows.push(node);
+    node.children.forEach(visit);
   }
-  return null;
-};
+  nodes.forEach(visit);
+  return rows;
+}
+
+export function expandedPath(
+  units: UnitTreeItemViewModel[],
+  parentId: number | null,
+) {
+  const parents = new Map(units.map((unit) => [unit.id, unit.parentId]));
+  const path = new Set<number>();
+  while (parentId !== null && !path.has(parentId)) {
+    path.add(parentId);
+    parentId = parents.get(parentId) ?? null;
+  }
+  return path;
+}
 
 export const filterTree = (
   nodes: UnitTreeItemViewModel[],

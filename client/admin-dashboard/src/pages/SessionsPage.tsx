@@ -27,7 +27,7 @@ import {
 } from '../components/sessions/session-errors';
 
 const OrganizerSessionsView = () => {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const navigate = useNavigate();
 
   const [includeCancelled, setIncludeCancelled] = useState(false);
@@ -39,13 +39,38 @@ const OrganizerSessionsView = () => {
   const [cancellingId, setCancellingId] = useState<number | null>(null);
 
   const handleCancel = async (session: AttendanceSessionResponse) => {
-    if (!window.confirm(t('sessions.card.cancelConfirm'))) return;
+    const group =
+      session.seriesId &&
+      session.status === 'pending' &&
+      window.confirm(
+        locale === 'vi'
+          ? 'Chọn cả chuỗi chưa mở? Bấm Hủy để chọn một phiên.'
+          : 'Select all pending occurrences? Cancel to select one.',
+      );
+    if (
+      !window.confirm(
+        group
+          ? locale === 'vi'
+            ? 'Xác nhận hủy tất cả phiên chưa mở trong chuỗi?'
+            : 'Cancel all pending occurrences?'
+          : t('sessions.card.cancelConfirm'),
+      )
+    )
+      return;
     setCancellingId(session.id);
     try {
-      await attendanceSessionsApi.cancel(session.id);
+      const targets = group
+        ? (await attendanceSessionsApi.getCreatedByMe(true)).filter(
+            (row) =>
+              row.seriesId === session.seriesId && row.status === 'pending',
+          )
+        : [session];
+      for (const row of targets)
+        await attendanceSessionsApi.cancel(row.id, !!group);
       toast.success(t('sessions.cancelSuccess'));
       await reload();
     } catch (error) {
+      await reload();
       logSessionError('cancel', error);
       toast.error(t(resolveSessionErrorKey(error, 'cancel')));
     } finally {
@@ -73,54 +98,54 @@ const OrganizerSessionsView = () => {
     <>
       <PageActionBarPortal>
         <div className="flex w-full items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-4">
-          <SessionStatusFilter
-            value={statusFilter}
-            onChange={setStatusFilter}
-          />
-          {hasCancelled && (
-            <label className="flex items-center gap-2 text-[12px] text-muted">
-              <input
-                type="checkbox"
-                checked={includeCancelled}
-                onChange={(e) => setIncludeCancelled(e.target.checked)}
-                className="rounded border-line"
-              />
-              {t('sessions.filter.includeCancelled')}
-            </label>
-          )}
-        </div>
+          <div className="flex flex-wrap items-center gap-4">
+            <SessionStatusFilter
+              value={statusFilter}
+              onChange={setStatusFilter}
+            />
+            {hasCancelled && (
+              <label className="flex items-center gap-2 text-[12px] text-muted">
+                <input
+                  type="checkbox"
+                  checked={includeCancelled}
+                  onChange={(e) => setIncludeCancelled(e.target.checked)}
+                  className="rounded border-line"
+                />
+                {t('sessions.filter.includeCancelled')}
+              </label>
+            )}
+          </div>
 
-        <PrimaryButton
-          label={t('dashboard.createSession')}
-          icon={MdAdd}
-          onClick={() => navigate(ROUTE_PATHS.attendanceSessionCreate)}
-        />
+          <PrimaryButton
+            label={t('dashboard.createSession')}
+            icon={MdAdd}
+            onClick={() => navigate(ROUTE_PATHS.attendanceSessionCreate)}
+          />
         </div>
       </PageActionBarPortal>
 
       <Panel>
-      <ScrollArea>
-        {showFilteredEmpty ? (
-          <p className="px-5 py-8 text-center text-[12px] text-muted">
-            {hasCancelled && !includeCancelled
-              ? t('sessions.emptyMaybeHiddenCancelled')
-              : t('sessions.emptyFiltered')}
-          </p>
-        ) : (
-          <div className="flex flex-col gap-2 p-2">
-            {groups.map((group, idx) => (
-              <SessionDaySection
-                key={group.dateKey}
-                group={group}
-                ref={idx === anchorIndex ? anchorRef : undefined}
-                onCancel={handleCancel}
-                cancellingId={cancellingId}
-              />
-            ))}
-          </div>
-        )}
-      </ScrollArea>
+        <ScrollArea>
+          {showFilteredEmpty ? (
+            <p className="px-5 py-8 text-center text-[12px] text-muted">
+              {hasCancelled && !includeCancelled
+                ? t('sessions.emptyMaybeHiddenCancelled')
+                : t('sessions.emptyFiltered')}
+            </p>
+          ) : (
+            <div className="flex flex-col gap-2 p-2">
+              {groups.map((group, idx) => (
+                <SessionDaySection
+                  key={group.dateKey}
+                  group={group}
+                  ref={idx === anchorIndex ? anchorRef : undefined}
+                  onCancel={handleCancel}
+                  cancellingId={cancellingId}
+                />
+              ))}
+            </div>
+          )}
+        </ScrollArea>
       </Panel>
     </>
   );
@@ -155,7 +180,10 @@ const AdminSessionsView = () => {
     <>
       <PageActionBarPortal>
         <div className="flex w-full items-center gap-4">
-          <SessionStatusFilter value={statusFilter} onChange={setStatusFilter} />
+          <SessionStatusFilter
+            value={statusFilter}
+            onChange={setStatusFilter}
+          />
           {hasCancelled && (
             <label className="flex items-center gap-2 text-[12px] text-muted">
               <input
@@ -171,25 +199,25 @@ const AdminSessionsView = () => {
       </PageActionBarPortal>
 
       <Panel>
-      <ScrollArea>
-        {showFilteredEmpty ? (
-          <p className="px-5 py-8 text-center text-[12px] text-muted">
-            {hasCancelled && !includeCancelled
-              ? t('sessions.emptyMaybeHiddenCancelled')
-              : t('sessions.emptyFiltered')}
-          </p>
-        ) : (
-          <div className="flex flex-col gap-2 p-2">
-            {groups.map((group, idx) => (
-              <SessionDaySection
-                key={group.dateKey}
-                group={group}
-                ref={idx === anchorIndex ? anchorRef : undefined}
-              />
-            ))}
-          </div>
-        )}
-      </ScrollArea>
+        <ScrollArea>
+          {showFilteredEmpty ? (
+            <p className="px-5 py-8 text-center text-[12px] text-muted">
+              {hasCancelled && !includeCancelled
+                ? t('sessions.emptyMaybeHiddenCancelled')
+                : t('sessions.emptyFiltered')}
+            </p>
+          ) : (
+            <div className="flex flex-col gap-2 p-2">
+              {groups.map((group, idx) => (
+                <SessionDaySection
+                  key={group.dateKey}
+                  group={group}
+                  ref={idx === anchorIndex ? anchorRef : undefined}
+                />
+              ))}
+            </div>
+          )}
+        </ScrollArea>
       </Panel>
     </>
   );

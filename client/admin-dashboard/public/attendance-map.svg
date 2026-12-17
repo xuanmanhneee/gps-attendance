@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <pattern id="blocks" width="240" height="180" patternUnits="userSpaceOnUse" patternTransform="rotate(-32)">
+      <rect width="240" height="180" fill="#edf2f8"/>
+      <path fill="#e5ecf5" d="M4 5h44v49H4zM57 4h114v20H57zM104 31h66v25h-66zM151 65h86v51h-86zM72 104h23v72H72zM104 124h130v20H104zM3 126h59v48H3z"/>
+      <path d="M0 0H240V180H0ZM0 60H240M0 120H240M52 0V60M100 0V180M175 0V60M147 60V120M195 60V120M67 60V180M0 97H67M147 91H240M100 149H240M52 28H175" stroke="#ffffff" stroke-width="2" fill="none"/>
+      <path d="M0 0H240V180H0Z" stroke="#ffffff" stroke-width="4" fill="none"/>
+    </pattern>
+    <pattern id="east" href="#blocks" patternTransform="rotate(18) scale(.76)"/>
+    <pattern id="south" href="#blocks" patternTransform="rotate(-13) scale(.82)"/>
+    <path id="river" d="M-70 212C130 152 249 273 232 429S111 641 185 732C299 875 461 723 615 763S791 981 1070 907"/>
+    <path id="roads" d="M-30 414 540 58Q626 5 683-20M-40 671 710 202Q785 155 818-30M-20 847 639 435Q701 395 735 291L850-30M375 1030 760 303Q779 264 800 200L868-10M7-25 526 803Q550 845 564 912L589 1010M283-25 597 478Q628 526 677 539L1030 656M681-20 486 277Q449 334 478 382L533 471Q580 547 664 574L1020 692M1030 91 774 183 539 111 387-15M1040 393 735 291M948-30 646 888M1110 237 849 1010M-15 964 1020 726M777 1020 608 643Q555 544 425 588L-10 733M-20 554Q113 562 159 452L299 84M964 1030 891 839 1020 582"/>
+  </defs>
+  <path fill="url(#blocks)" d="M0 0H1000V1000H0Z"/>
+  <path fill="url(#east)" d="M853 0H1000V1000H400L760 303Q779 264 800 200Z"/>
+  <path fill="url(#south)" d="M0 740 425 588Q555 544 608 643L777 1000H0Z"/>
+  <path fill="#d6efe2" d="M411 154 525 83 574 157 469 243ZM758 384l110 36-32 98-110-36zM289 660l113-26 18 75-113 26zM37 328l84-53 35 56-84 52z"/>
+  <use href="#river" fill="none" stroke="#cee6f7" stroke-width="82"/>
+  <use href="#river" fill="none" stroke="#cbe5f8" stroke-width="74"/>
+  <use href="#roads" fill="none" stroke="#dfe7f2" stroke-width="12"/>
+  <use href="#roads" fill="none" stroke="#ffffff" stroke-width="9"/>
+</svg>

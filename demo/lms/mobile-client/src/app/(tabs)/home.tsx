@@ -62,6 +62,12 @@ function getParticipantSessionStatusLabel(status: ParticipantSessionStatus): str
     case 'excused':
       return 'Có phép';
 
+    case 'review':
+      return 'Đang xét duyệt';
+
+    case 'locked':
+      return 'Đã chốt';
+
     case 'closed':
       return 'Đã kết thúc';
 
@@ -88,6 +94,12 @@ function getCheckInButtonLabel(status: ParticipantSessionStatus): string {
     case 'late':
     case 'excused':
       return 'Đã điểm danh';
+
+    case 'review':
+      return 'Đang xét duyệt';
+
+    case 'locked':
+      return 'Đã chốt';
   }
 }
 
@@ -176,6 +188,7 @@ function getStatusStyle(status: ParticipantSessionStatus) {
       };
 
     case 'absent':
+    case 'review':
       return {
         container: styles.statusAbsent,
         text: styles.statusAbsentText,
@@ -188,6 +201,7 @@ function getStatusStyle(status: ParticipantSessionStatus) {
       };
 
     case 'closed':
+    case 'locked':
       return {
         container: styles.statusClosed,
         text: styles.statusClosedText,
@@ -238,7 +252,7 @@ export default function HomeScreen() {
     if (filter === 'active') {
       return sessions.filter((s) => {
         const st = getParticipantSessionStatus(s);
-        return st === 'absent' || st === 'pending';
+        return st === 'absent' || st === 'pending' || st === 'review';
       });
     }
     if (filter === 'history') {
@@ -249,6 +263,7 @@ export default function HomeScreen() {
           st === 'late' ||
           st === 'excused' ||
           st === 'closed' ||
+          st === 'locked' ||
           st === 'cancelled'
         );
       });
@@ -325,7 +340,7 @@ export default function HomeScreen() {
       setCheckingInId(sessionId);
 
       try {
-        const result = await attendanceApi.checkIn(sessionId, reviewSessionId === sessionId);
+        const result = await attendanceApi.checkIn(sessionId, undefined, reviewSessionId === sessionId);
         if (result.status === 'ACTION_REQUIRED') {
           setReviewSessionId(sessionId);
           showAlert('Cần xác nhận', getCheckInFailureMessage(result.reasons) + '\nBạn có thể gửi yêu cầu xét duyệt và gặp người tổ chức.');
@@ -548,7 +563,7 @@ export default function HomeScreen() {
         }
         renderItem={({ item }) => {
           const status = getParticipantSessionStatus(item);
-          const isCheckInAllowed = canCheckIn(status);
+          const isCheckInAllowed = canCheckIn(status, item.status);
           const isCheckingIn = checkingInId === item.id;
           const statusStyle = getStatusStyle(status);
           const sessionGeo = item as MyAttendanceSessionResponse & {

@@ -19,6 +19,7 @@ export type UseUnitsResult = {
   reload: () => Promise<void>;
   reloadTree: () => Promise<void>;
   createUnit: (request: CreateUnitRequest) => Promise<UnitResponse>;
+  deleteUnit: (id: number, confirmation: string) => Promise<void>;
   updateUnit: (id: number, request: UpdateUnitRequest) => Promise<UnitResponse>;
 };
 
@@ -77,7 +78,6 @@ export const useUnits = (): UseUnitsResult => {
     // Fetch khi mount; setState nằm sau `await` nên không gây cascading render.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void reload(false);
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     void reloadTree(false);
   }, [reload, reloadTree]);
 
@@ -102,6 +102,7 @@ export const useUnits = (): UseUnitsResult => {
   const updateUnit = useCallback(
     async (id: number, request: UpdateUnitRequest): Promise<UnitResponse> => {
       const updated = await unitsApi.update(id, {
+        confirmation: request.confirmation,
         ...(request.name !== undefined && { name: request.name.trim() }),
         ...(request.parentId !== undefined && { parentId: request.parentId }),
       });
@@ -130,5 +131,9 @@ export const useUnits = (): UseUnitsResult => {
     reloadTree,
     createUnit,
     updateUnit,
+    async deleteUnit(id, confirmation) {
+      await unitsApi.delete(id, confirmation);
+      await Promise.all([reload(), reloadTree()]);
+    },
   };
 };

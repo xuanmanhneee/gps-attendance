@@ -36,68 +36,6 @@ export const resolveSessionListScope = (
   return { scope: 'created-by', createdByUserId: selectedOrganizerUserId };
 };
 
-/** Một mục trong dropdown chọn organizer: id để gọi API, label để hiển thị. */
-export type OrganizerOption = {
-  userId: number;
-  label: string;
-};
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
-
-/**
- * `GET /v0/users` trả `User[]` gồm `id/code/role/fullname/...`.
- *
- * Chỉ giữ bản ghi organizer có đủ dữ liệu hiển thị; bản ghi lỗi shape bị bỏ
- * qua thay vì làm sập dropdown.
- */
-export const isOrganizerUser = (
-  value: unknown,
-): value is { id: number; code: string; fullname: string } => {
-  if (!isRecord(value)) return false;
-
-  return (
-    value.role === 'organizer' &&
-    typeof value.id === 'number' &&
-    Number.isInteger(value.id) &&
-    value.id > 0 &&
-    typeof value.fullname === 'string' &&
-    typeof value.code === 'string'
-  );
-};
-
-/**
- * Lọc danh sách user từ API users thành options cho dropdown organizer.
- *
- * - Chỉ role `organizer` (yêu cầu của task).
- * - Dedupe theo `id`, giữ thứ tự xuất hiện (không mutate input).
- * - Label ưu tiên `fullname (code)`, fallback về phần nào còn đọc được.
- */
-export const toOrganizerOptions = (users: unknown): OrganizerOption[] => {
-  if (!Array.isArray(users)) return [];
-
-  const seen = new Set<number>();
-  const options: OrganizerOption[] = [];
-
-  for (const user of users) {
-    if (!isOrganizerUser(user)) continue;
-    if (seen.has(user.id)) continue;
-
-    seen.add(user.id);
-
-    const fullname = user.fullname.trim();
-    const code = user.code.trim();
-    const label =
-      fullname && code
-        ? `${fullname} (${code})`
-        : (fullname || code);
-
-    options.push({ userId: user.id, label });
-  }
-
-  return options;
-};
-
 export type LoadTracker = {
   /** Mở một request mới, trả về id của request đó. */
   begin: () => number;

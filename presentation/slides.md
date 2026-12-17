@@ -1,394 +1,224 @@
 ---
 theme: default
-title: Hệ thống điểm danh theo vị trí
-colorSchema: dark
+title: Hệ thống Điểm danh dựa trên tín hiệu GPS
+colorSchema: light
 fonts:
   sans: 'Be Vietnam Pro'
   mono: 'Fira Code'
-transition: slide-left
-layout: center
-class: hero text-center
+transition: fade
+class: cover-clean
 mermaid:
-  theme: dark
+  theme: base
+  themeVariables:
+    primaryColor: '#eaf4ea'
+    primaryTextColor: '#26332a'
+    primaryBorderColor: '#7bae7f'
+    lineColor: '#5f9465'
+    secondaryColor: '#f6f9f5'
+    tertiaryColor: '#ffffff'
+    actorBkg: '#eaf4ea'
+    actorBorder: '#7bae7f'
+    actorTextColor: '#26332a'
+    noteBkgColor: '#f6f9f5'
+    noteBorderColor: '#7bae7f'
 ---
-
-## Đồ án chuyên ngành
-
-# Hệ thống điểm danh<br>dựa trên tín hiệu GPS
-
-> Điểm danh nhanh, chính xác, đúng người đúng thời điểm
-
-`📍 Geofencing` `⏱️ Theo phiên` `🗂️ Theo đơn vị`
-
-Nhóm 9 · 20/09/2026
-
+ 
+<img src="/logos/logo-dlu.png" alt="Logo Đại học Đà Lạt" class="dlu-logo" />
+ 
+## Trường Đại học Đà Lạt · Khoa Công nghệ Thông tin
+ 
+# Hệ thống Điểm danh<br>dựa trên tín hiệu GPS
+ 
+<p class="subtitle">Kiến trúc cốt lõi · Quyết định & Đánh đổi · Tích hợp Nghiệp vụ Học tập</p>
+ 
+<p class="meta">Đồ án chuyên ngành</p>
+ 
 ---
-class: cards cols-3 center
+ 
+## Bài toán & Mục tiêu
+ 
+# Lõi điểm danh độc lập, dễ tích hợp
+ 
+- **Bài toán:** điểm danh thủ công tốn thời gian, dễ điểm danh hộ, dữ liệu rời rạc; hệ thống dễ quá tải đầu giờ.
+- **Hướng tiếp cận:** mô hình trung tính (`admin`, `organizer`, `participant`), không gắn cứng *học kỳ*, *học phần*, *thời khóa biểu* vào dữ liệu lõi.
+- **Giá trị:** dùng độc lập cho lớp học, sự kiện; tích hợp với hệ thống học vụ (LMS) về sau.
+ 
 ---
-
-## Đội ngũ
-
-# Giới thiệu nhóm
-
-> 🎓 Giảng viên hướng dẫn: **TS. Trần Nhật Quang**
-
-- ![Phan Lê Xuân Mạnh](/avatars/xuanmanhneee.jpg) **Phan Lê Xuân Mạnh** MSSV: 2312686 *Trưởng nhóm*
-- ![Mai Quý Phước](/avatars/Noname1001101.jpg) **Mai Quý Phước** MSSV: 2312716 *Thành viên*
-- ![Phạm Nguyễn Ngọc Phước](/avatars/Bee-Max-Ne.jpg) **Phạm Nguyễn Ngọc Phước** MSSV: 2312718 *Thành viên*
-
----
-class: agenda
----
-
-## Nội dung
-
-# Nội dung trình bày
-
-1. Bối cảnh và giải pháp
-2. Tính năng
-3. Thiết kế hệ thống
-4. Công nghệ và giao diện
-5. Demo
-6. Tổng kết
-
----
-
-## Bối cảnh
-
-# Vấn đề hiện tại
-
-- **📝 Thủ công, tốn thời gian** Gọi tên, ký giấy mỗi buổi mất thời gian và dễ nhầm lẫn.
-- **🧑‍🤝‍🧑 Điểm danh hộ** Người vắng vẫn được báo có mặt, khó xác minh.
-- **📊 Dữ liệu phân tán** Danh sách rải rác giấy và Excel, khó tổng hợp, thống kê.
-- **🏢 Tổ chức nhiều cấp** Khoa, lớp, nhóm lồng nhau, khó quản lý đồng bộ.
-
----
-class: cards cols-2
----
-
-## Mục tiêu
-
-# Mục tiêu và phạm vi
-
-- **🎯 Mục tiêu** Số hóa điểm danh, đảm bảo người điểm danh có mặt thật, đúng nơi, đúng giờ.
-- **👥 Đối tượng** Admin, người quản lý phiên và người dùng điểm danh.
-- **📱 Nền tảng** Web và mobile (iOS, Android).
-- **🚧 Ngoài phạm vi** Sinh trắc học, điểm danh offline, tích hợp SSO và thời khóa biểu của trường.
-
----
-class: cards cols-3
----
-
-## Giải pháp
-
-# Điểm danh dựa trên vị trí địa lý
-
-- **📍 Xác thực vị trí** Chỉ điểm danh được khi nằm trong bán kính cho phép của phiên.
-- **⏱️ Đóng mở tự động** Phiên tự mở và đóng theo thời gian đã cài đặt.
-- **🛡️ Toàn vẹn thiết bị** Xác minh thiết bị và ứng dụng hợp lệ bằng App Integrity.
-- **🗂️ Quản lý tập trung** Phân nhóm người dùng theo đơn vị và thẻ (tag).
-- **📡 Theo dõi thời gian thực** Xem danh sách điểm danh ngay khi phiên đang diễn ra.
-- **🔐 Phân quyền theo vai trò** Admin, quản lý và người dùng có chức năng riêng.
-
----
-class: cards cols-3
----
-
-## Tính năng
-
-# Tính năng chính
-
-> Mỗi vai trò được cung cấp **giao diện và nhóm chức năng riêng**, phù hợp với nhu cầu sử dụng.
-
-- **🛡️ Quản trị viên**
-  - Quản lý tài khoản và người dùng
-  - Quản lý đơn vị nhiều cấp
-  - Phân quyền vai trò
-  - Khóa / mở khóa tài khoản
-- **🧑‍🏫 Quản lý**
-  - Tạo phiên: vị trí, bán kính, thời gian
-  - Quản lý thẻ để nhóm người dùng
-  - Theo dõi điểm danh theo thời gian thực
-  - Xem kết quả từng phiên
-- **🎓 Người dùng**
-  - Đăng nhập bằng tài khoản
-  - Xem các phiên đang mở
-  - Điểm danh bằng vị trí hiện tại
-  - Xem lại lịch sử điểm danh
-
----
-
-## Thiết kế hệ thống
-
-# Quy trình điểm danh
-
-```mermaid {scale: 0.7}
-%%{init: {"sequence": {"width": 180, "actorMargin": 220, "messageMargin": 40, "mirrorActors": false}}}%%
-sequenceDiagram
-    participant GV as Người quản lý
-    participant HT as Hệ thống
-    participant SV as Người điểm danh
-    GV->>HT: Tạo phiên (vị trí, bán kính, giờ mở/đóng)
-    SV->>HT: Gửi vị trí hiện tại
-    HT->>HT: Kiểm tra thời gian & khoảng cách
-    alt Hợp lệ
-        HT-->>SV: Điểm danh thành công
-    else Ngoài phạm vi hoặc hết giờ
-        HT-->>SV: Điểm danh không hợp lệ
-    end
-    HT-->>GV: Cập nhật danh sách điểm danh
-```
-
----
-
-## Thiết kế hệ thống
-
-# Cơ chế xác thực điểm danh
-
-<div class="h-full flex items-center justify-center -mt-12">
-
-```mermaid {scale: 0.7}
+ 
+## Thành phần cốt lõi
+ 
+# Kiến trúc tổng quan
+ 
+```mermaid {scale: 0.75}
 flowchart LR
-    A([Gửi yêu cầu điểm danh]) --> B{Phiên đang mở?}
-    B -- Không --> X[Từ chối]
-    B -- Có --> C{Thiết bị hợp lệ?}
-    C -- Không --> X
-    C -- Có --> D{Trong bán kính?}
-    D -- Không --> X
-    D -- Có --> OK([Ghi nhận thành công])
+    W[Admin Web<br/>React] --> API[Backend API<br/>Auth · Sessions · Check-in · Review]
+    M[Mobile App<br/>Expo Android] --> API
+    M -.-> PI[Play Integrity<br/>& Device Key]
+    API --> R[(Redis<br/>Buffer · Device Lock · Jobs)]
+    API --> DB[(PostgreSQL<br/>Roster · Records · AuditLog)]
 ```
-</div>
-
+ 
+- **Giao diện:** Web cho người tổ chức, Mobile cho người tham gia; dùng chung kiểu dữ liệu và API client.
+- **Máy chủ chia theo miền:** xác thực & phân quyền, phiên & địa điểm, GPS/QR, thiết bị, duyệt ngoại lệ, lập lịch.
+ 
 ---
-
-## Thiết kế hệ thống
-
-# Vòng đời của một phiên
-
-<div class="flex justify-center">
-
-```mermaid {scale: 0.9}
-stateDiagram-v2
-    direction LR
-    state "Pending" as pending
-    state "Open" as open
-    state "Closed" as closed
-    [*] --> pending: Tạo phiên
-    pending --> open: Đến giờ mở
-    open --> closed: Đến giờ đóng
-    closed --> [*]
+ 
+## Thành phần cốt lõi
+ 
+# Luồng điểm danh & xử lý tải đầu giờ
+ 
+```mermaid {scale: 0.8}
+flowchart LR
+    A["Trước mở 5 phút<br/>Chốt danh sách"] --> B["Trong phiên<br/>Điểm danh GPS / QR"]
+    B --> C["Sau đóng 10 phút<br/>Chốt kết quả vào DB"]
 ```
-
-</div>
-
-Phiên tự mở và tự đóng theo thời gian đã cài đặt, không cần thao tác thủ công.
-
+ 
+1. **Chốt danh sách:** lọc theo `Unit` / `Tag` / `Code`, lưu vào PostgreSQL và nạp vào Redis Hash.
+2. **Điểm danh nguyên tử:** kiểm tra GPS, QR, thiết bị; Lua script ghi kết quả và khóa `1 thiết bị / 1 phiên` để hạn chế điểm danh hộ.
+3. **Chốt bền vững:** hết hạn duyệt thì khóa buffer, đối soát, ghi cả phiên trong 1 transaction rồi dọn Redis.
+ 
+> Redis hấp thụ đột biến ghi; PostgreSQL giữ danh sách và kết quả chính thức.
+ 
 ---
-
-## Thiết kế hệ thống
-
-# Mô hình dữ liệu
-
-<div class="flex justify-center">
-  <img src="/diagrams/database-erd.svg" style="width:70%; max-width:900px;">
-</div>
-
+class: text-sm
+---
+ 
+## Quyết định thiết kế
+ 
+# 4 quyết định kiến trúc chính
+ 
+- **Luật rõ ràng, không chấm điểm trọng số:** kết quả là `VALID`, `REVIEW` hoặc `REJECTED`.
+  - Từ chối ngay: mock location, tọa độ cũ, ngoài vùng.
+  - GPS yếu (sai số ≤ 75 m) hoặc sát biên: bù bằng QR động hoặc duyệt thủ công.
+- **Đệm trên Redis, chốt 1 lần vào PostgreSQL:** tránh nghẽn kết nối DB khi hàng trăm sinh viên điểm danh cùng lúc.
+- **Tách `Account` và `User`:** `Account` giữ thông tin đăng nhập nội bộ; `User` giữ `code`, vai trò, đơn vị. LMS chỉ cần đồng bộ `User`.
+- **Tin cậy thiết bị nhiều lớp:** khóa theo phiên, chữ ký khóa thiết bị, Play Integrity, duyệt đổi máy, cờ rủi ro.
+ 
+---
+class: text-sm
+---
+ 
+## Đánh đổi thiết kế
+ 
+# Được gì và chấp nhận gì?
+ 
+| Quyết định | Lợi ích | Đánh đổi / Rủi ro |
+|---|---|---|
+| **Đệm Redis trước khi chốt DB** | Chịu tải đầu giờ, check-in nguyên tử | Sập máy có thể mất khoảng 1 giây ghi cuối (AOF `everysec`); hỏng ổ đĩa có thể mất cả buffer chưa chốt |
+| **Mô hình trung tính** | Gọn, dùng được cho nhiều tổ chức | Thời khóa biểu, chuyên cần, cấm thi cần LMS hoặc lớp ánh xạ |
+| **GPS + QR động + duyệt 10 phút** | Giảm từ chối nhầm trong phòng, vùng biên | Không chặn được 100% gian lận; hạn duyệt phải hợp với giảng viên |
+| **Giai đoạn 1: Android, trực tuyến** | Hoàn thiện luồng cốt lõi, dễ kiểm thử | Chưa có iOS App Attest, BLE, điểm danh offline |
+ 
+---
+class: text-sm
+---
+ 
+## Thiết kế dữ liệu linh hoạt
+ 
+# Ánh xạ Lớp, Học phần sang `Unit`, `Tag`, `Code`
+ 
+| Nghiệp vụ học tập | Trong hệ thống | Cách hoạt động |
+|---|---|---|
+| **Trường, Khoa, Lớp hành chính** | **`Unit`** (cây phân cấp) | `parentId`, `level`; chọn 1 Unit kéo theo Unit con |
+| **Lớp học phần, Nhóm, Ca thực hành** | **`Tag`** (GV quản lý) | Nhiều–nhiều, cắt ngang cây đơn vị |
+| **Thêm / bớt từng sinh viên** | **`Code`** (mã SV) | `include` hoặc `exclude` cho buổi học |
+ 
+**Công thức danh sách phiên** (`exclude` theo mã được áp dụng sau cùng):
+ 
+`((Unit_in − Unit_ex) ∪ (Tag_in − Tag_ex) ∪ Code_in) − Code_ex`
+ 
+> Danh sách được chốt trước giờ mở 5 phút, nên đổi lớp hoặc nhãn về sau không làm sai lịch sử.
+ 
 ---
 layout: two-cols
+class: text-sm
 ---
-
-## Thiết kế hệ thống
-
-# Đơn vị và thẻ
-
-<div class="mermaid-fit">
-
-```mermaid
-flowchart TD
-    T[Trường] --> K1[Khoa A]
-    T --> K2[Khoa B]
-    K1 --> L1[Lớp 1]
-    K1 --> L2[Lớp 2]
-    K2 --> L3[Lớp 3]
+ 
+## Mô phỏng ánh xạ
+ 
+# Buổi học Lập trình Web
+ 
+- Lớp `CTK47A`: 40 SV (chọn bằng **Unit**)
+- 5 SV `CTK47B` học ghép (gắn **Tag** `LTW-N01`)
+- Thêm SV khóa cũ `2212001` (**Code**)
+- Trừ SV bảo lưu `2312099` thuộc `CTK47A` (**Code**)
+ 
+```json
+{
+  "unitFilter": { "include": ["CTK47A"], "exclude": [] },
+  "tagFilter":  { "include": ["LTW-N01"], "exclude": [] },
+  "codeFilter": { "include": ["2212001"],
+                  "exclude": ["2312099"] }
+}
 ```
-
-</div>
-
+ 
 ::right::
-
-<div class="flex flex-col justify-center" style="height: 420px;">
-
-### Đơn vị
-
-Cấu trúc phân cấp từ trường, khoa đến lớp. Mỗi người dùng thuộc một đơn vị cụ thể.
-
-### Thẻ
-
-Nhóm người dùng linh hoạt, không phụ thuộc vào cấu trúc đơn vị. Một người có thể được gắn nhiều thẻ.
-
-</div>
-
-<style>
-.mermaid-fit {
-  height: 100px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.mermaid-fit .mermaid svg {
-  width: 100% !important;
-  height: 100% !important;
-  max-height: 420px;
-}
-</style>
-
----
-
-
-## Thiết kế hệ thống
-
-# Kiến trúc hệ thống
-
-```mermaid {scale: 0.85}
-flowchart LR
-    W[Web client<br/>ReactJS] --> API
-    M[Mobile client<br/>React Native + Expo] --> API
-    M -.-> G[Play Integrity<br/>App Attest]
-    subgraph Docker
-        API[Backend<br/>NestJS]
-        DB[(PostgreSQL)]
-        R[(Redis)]
-    end
-    API --> DB
-    API --> R
+ 
+<div class="pl-6 pt-12">
+ 
+```mermaid {scale: 0.75}
+flowchart TD
+    U["Unit CTK47A<br/>40 SV"] --> S["Hợp các nguồn<br/>40 + 5 + 1 = 46"]
+    T["Tag LTW-N01<br/>5 SV học ghép"] --> S
+    C["Code include<br/>2212001"] --> S
+    S --> R["Danh sách chốt<br/>45 sinh viên"]
+    E["Code exclude<br/>2312099"] -. trừ 1 .-> R
 ```
-
----
-class: cards cols-3 center
----
-
-## Công nghệ
-
-# Công nghệ sử dụng
-
-- **Web client**
-  ![ReactJS](/logos/react.svg)\
-  ReactJS
-- **Mobile client**
-  ![React Native](/logos/reactnative.svg) ![Expo](/logos/expo.svg)\
-  React Native + Expo
-- **Backend**
-  ![NestJS](/logos/nestjs.svg)\
-  NestJS
-- **Database**
-  ![PostgreSQL](/logos/postgresql.svg)\
-  PostgreSQL
-- **Cache**
-  ![Redis](/logos/redis.svg)\
-  Redis
-- **Containerization**
-  ![Docker](/logos/docker.svg)\
-  Docker
-
----
-
-## Giao diện
-
-# Web & Mobile
-
-<div class="grid grid-cols-2 gap-10 mt-8">
-
-<div>
-
-<img src="/screens/admin-dashboard.jpg" class="rounded-xl border border-white/10" style="width:100%; box-shadow:0 12px 30px rgba(0,0,0,0.4);">
-
-### Web client
-- Quản lý người dùng, đơn vị, thẻ
-- Tạo và theo dõi phiên điểm danh
-- Xem kết quả từng phiên
-
+ 
 </div>
-
-<div>
-
-<div class="flex items-center justify-center gap-4">
-<img src="/screens/moblie.jpg" class="rounded-xl border border-white/10" style="width:48%; height:300px; object-fit:contain; box-shadow:0 12px 30px rgba(0,0,0,0.4);">
-<img src="/screens/mobile1.jpg" class="rounded-xl border border-white/10" style="width:48%; height:300px; object-fit:contain; box-shadow:0 12px 30px rgba(0,0,0,0.4);">
-</div>
-
-### Mobile client
-- Xem các phiên đang mở
-- Điểm danh bằng vị trí hiện tại
-- Xem lại lịch sử điểm danh
-
-</div>
-
-</div>
-
+ 
 ---
-class: cards cols-3
+ 
+## Mô phỏng tích hợp
+ 
+# Kết nối với hệ thống Học vụ (LMS)
+ 
+Hai hệ thống **độc lập DB & Redis**, trao đổi qua **REST API (`/v1/integration`)** và **Webhook**:
+ 
+```mermaid {scale: 0.65}
+sequenceDiagram
+    participant LMS as Hệ thống Học vụ (LMS)
+    participant ATT as Hệ thống Điểm danh
+    participant SV as Sinh viên (Mobile)
+ 
+    LMS->>ATT: 1. PUT /units, PUT /users
+    LMS->>ATT: 2. POST /sessions (externalId, vị trí, giờ, studentCodes)
+    SV->>ATT: 3. Check-in GPS/QR (định danh LMS đã ký)
+    ATT-->>SV: VALID / REVIEW / REJECTED
+    Note over ATT: Hết hạn duyệt, chốt DB (finalized = true)
+    ATT->>LMS: 4. Webhook session.finalized (HMAC-SHA256, retry 8 lần)
+    LMS-->>ATT: 200 OK
+    opt Không nhận được webhook
+        LMS->>ATT: GET /sessions/{externalId}/records
+        ATT-->>LMS: Kết quả điểm danh
+    end
+```
+ 
 ---
-
-## Đội ngũ
-
-# Phân công công việc
-
-- **Phan Lê Xuân Mạnh**
-  - Phát triển Backend & API
-  - Thiết kế cơ sở dữ liệu & hệ thống
-
-- **Mai Quý Phước**
-  - Phát triển Admin Dashboard
-  - Quản lý phiên điểm danh & giao diện quản trị
-
-- **Phạm Nguyễn Ngọc Phước**
-  - Phát triển Mobile App
-  - Tích hợp GPS & chức năng điểm danh
-
+class: text-sm
 ---
-class: cards cols-3
+ 
+## Ranh giới trách nhiệm
+ 
+# Khi tích hợp, ai làm chủ phần nào?
+ 
+| Hệ thống Học vụ (LMS) | Hệ thống Điểm danh |
+|---|---|
+| Sinh viên, giảng viên, cây Trường / Khoa / Lớp | Phiên, tọa độ, bán kính, QR động |
+| Học phần, lớp tín chỉ, thời khóa biểu | Kiểm tra GPS, chống giả mạo, tin cậy thiết bị |
+| Đăng nhập SSO, ánh xạ vai trò (`GV` ↔ `organizer`) | Duyệt ngoại lệ (`REVIEW`), nhật ký (`AuditLog`) |
+| Điểm chuyên cần, cảnh báo vắng, cấm thi | Kết quả chính thức (`finalized = true`) |
+ 
+> Ranh giới rõ ràng giúp tích hợp với hệ thống học vụ mà hạn chế phải sửa lõi.
+ 
 ---
-
+ 
 ## Tổng kết
-
-# Kết quả và bài học
-
-* **✅ Kết quả**
-
-  * Hoàn thiện hệ thống điểm danh bằng GPS
-  * Hoàn thiện Backend, Admin Dashboard và Mobile App
-
-* **🧗 Khó khăn**
-
-  * Đồng bộ dữ liệu giữa các thành phần của hệ thống
-  * Xử lý xác thực và kiểm tra vị trí khi điểm danh
-
-* **💡 Bài học**
-
-  * Thiết kế kiến trúc rõ ràng giúp phát triển và bảo trì dễ dàng hơn
-  * Cần kiểm thử từng chức năng trước khi tích hợp toàn hệ thống
-
-
----
-class: cards cols-2
----
-
-## Tương lai
-
-# Hướng phát triển
-
-- **📱 Ứng dụng di động** Thông báo khi phiên mở.
-- **🛡️ Chống giả mạo vị trí** Phát hiện mock location.
-- **📈 Báo cáo, thống kê** Theo đơn vị và thẻ.
-- **📤 Xuất dữ liệu** Xuất ra Excel.
-
----
-layout: center
-class: hero text-center
----
-
-# Cảm ơn đã lắng nghe!
-
-> Câu hỏi & thảo luận
-
-[GitHub Repo](https://github.com/xuanmanhneee/gps-attendance)
+ 
+# Kết luận & Hướng phát triển
+ 
+- **Lõi trung tính:** chạy độc lập, tích hợp qua API và Webhook.
+- **Chịu tải đầu giờ:** đệm Redis, chốt bền vững vào PostgreSQL.
+- **Chống gian lận nhiều lớp:** GPS, QR động, thiết bị, duyệt thủ công.
+- **Hướng phát triển:** iOS App Attest, BLE, điểm danh offline.
+ 

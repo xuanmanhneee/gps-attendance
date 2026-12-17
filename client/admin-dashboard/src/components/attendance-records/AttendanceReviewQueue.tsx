@@ -167,6 +167,17 @@ export const AttendanceReviewQueue = ({
                         {candidate.student.code}
                       </span>
                     </p>
+                    {candidate.device && (
+                      <p
+                        className="mt-1 truncate text-[11px] text-muted"
+                        title={candidate.device.fingerprint}
+                      >
+                        {candidate.device.model} ·{' '}
+                        <code>
+                          {candidate.device.fingerprint.slice(0, 16)}…
+                        </code>
+                      </p>
+                    )}
                   </div>
                 </div>
 

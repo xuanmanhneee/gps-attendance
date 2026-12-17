@@ -5,10 +5,8 @@ import { vi } from '../../i18n/translations/vi.ts';
 import { en } from '../../i18n/translations/en.ts';
 import {
   createLoadTracker,
-  isOrganizerUser,
   isValidOrganizerUserId,
   resolveSessionListScope,
-  toOrganizerOptions,
 } from './session-filter.ts';
 
 describe('resolveSessionListScope', () => {
@@ -33,62 +31,6 @@ describe('resolveSessionListScope', () => {
     assert.equal(isValidOrganizerUserId(1), true);
     assert.equal(isValidOrganizerUserId('12'), false);
     assert.equal(isValidOrganizerUserId(null), false);
-  });
-});
-
-describe('toOrganizerOptions', () => {
-  const USERS = [
-    { id: 3, code: 'GV003', role: 'organizer', fullname: 'Lê Văn C' },
-    { id: 1, code: 'AD001', role: 'admin', fullname: 'Nguyễn A' },
-    { id: 2, code: 'SV002', role: 'participant', fullname: 'Trần B' },
-    { id: 5, code: 'GV005', role: 'organizer', fullname: 'Phạm E' },
-  ];
-
-  it('chỉ giữ user có role organizer', () => {
-    assert.deepEqual(
-      toOrganizerOptions(USERS).map((option) => option.userId),
-      [3, 5],
-    );
-  });
-
-  it('label gồm fullname và code', () => {
-    assert.deepEqual(toOrganizerOptions(USERS)[0], {
-      userId: 3,
-      label: 'Lê Văn C (GV003)',
-    });
-  });
-
-  it('dedupe theo id và không mutate mảng input', () => {
-    const input = [...USERS, { id: 3, code: 'GV003', role: 'organizer', fullname: 'Lê Văn C' }];
-    const before = JSON.stringify(input);
-
-    const options = toOrganizerOptions(input);
-
-    assert.equal(options.length, 2);
-    assert.equal(JSON.stringify(input), before);
-  });
-
-  it('bản ghi lỗi shape hoặc thiếu role bị bỏ qua, không throw', () => {
-    assert.deepEqual(
-      toOrganizerOptions([
-        null,
-        { id: 9 },
-        { id: -2, code: 'X', role: 'organizer', fullname: 'Y' },
-        { id: 7, code: 'GV007', role: 'organizer', fullname: '  ' },
-      ]),
-      [{ userId: 7, label: 'GV007' }],
-    );
-  });
-
-  it('input không phải mảng → rỗng', () => {
-    assert.deepEqual(toOrganizerOptions(undefined), []);
-    assert.deepEqual(toOrganizerOptions({}), []);
-  });
-
-  it('isOrganizerUser yêu cầu role organizer và id nguyên dương', () => {
-    assert.equal(isOrganizerUser(USERS[0]), true);
-    assert.equal(isOrganizerUser(USERS[1]), false);
-    assert.equal(isOrganizerUser({ id: 1, code: 'C', role: 'organizer' }), false);
   });
 });
 

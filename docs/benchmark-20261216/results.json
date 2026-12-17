@@ -1,0 +1,941 @@
+[
+  {
+    "name": "a300",
+    "rows": [
+      {
+        "sessionId": 1,
+        "students": 300,
+        "closeAt": "2026-12-16T09:06:17.588Z",
+        "dataPath": "/perf-data/load-data.json"
+      },
+      {
+        "label": "nat300",
+        "counts": { "challenge-429": 295, "OK": 5 },
+        "ms": 204,
+        "spread": 25,
+        "p50": 201.6,
+        "p95": 203.6,
+        "p99": 203.6,
+        "okPerSec": 24
+      },
+      {
+        "label": "read",
+        "counts": { "read-429": 180, "OK": 120 },
+        "ms": 315,
+        "spread": 6,
+        "p50": 282.3,
+        "p95": 310.4,
+        "p99": 312.4,
+        "okPerSec": 381
+      },
+      { "rows": 300, "present": 5, "accepted": 5 }
+    ],
+    "done": true,
+    "scenario": "nat"
+  },
+  {
+    "name": "b300",
+    "rows": [
+      {
+        "sessionId": 1,
+        "students": 300,
+        "initializationMs": 99,
+        "closeAt": "2026-12-16T09:06:36.254Z",
+        "dataPath": "/perf-data/load-data.json"
+      },
+      {
+        "label": "nat300",
+        "counts": { "OK": 300 },
+        "ms": 1117,
+        "spread": 24,
+        "p50": 1068.2,
+        "p95": 1090.4,
+        "p99": 1093.4,
+        "okPerSec": 269
+      },
+      {
+        "label": "read",
+        "counts": { "OK": 300 },
+        "ms": 371,
+        "spread": 9,
+        "p50": 305.8,
+        "p95": 361.1,
+        "p99": 362.3,
+        "okPerSec": 808
+      },
+      { "rows": 300, "present": 300, "accepted": 300 },
+      {
+        "sessionId": 1,
+        "phase": "before-flush",
+        "expected": 300,
+        "buffer": 300,
+        "bufferPresent": 300,
+        "postgres": 0,
+        "postgresPresent": 0
+      }
+    ],
+    "done": true,
+    "scenario": "nat"
+  },
+  {
+    "name": "acap",
+    "rows": [
+      {
+        "sessionId": 1,
+        "students": 2550,
+        "closeAt": "2026-12-16T09:06:54.237Z",
+        "dataPath": "/perf-data/load-data.json"
+      },
+      {
+        "label": "warm",
+        "counts": { "OK": 50 },
+        "ms": 137,
+        "spread": 8,
+        "p50": 129.5,
+        "p95": 130.5,
+        "p99": 132.9,
+        "okPerSec": 365
+      },
+      {
+        "label": "rate200",
+        "counts": { "OK": 1000 },
+        "ms": 5001,
+        "spread": 4999,
+        "p50": 3.3,
+        "p95": 18.2,
+        "p99": 32.4,
+        "okPerSec": 200
+      },
+      {
+        "label": "burst300",
+        "counts": { "OK": 300 },
+        "ms": 325,
+        "spread": 9,
+        "p50": 243.2,
+        "p95": 308.8,
+        "p99": 314.7,
+        "okPerSec": 923
+      },
+      {
+        "label": "burst1200",
+        "counts": { "OK": 1200 },
+        "ms": 2211,
+        "spread": 39,
+        "p50": 1065.3,
+        "p95": 2101.6,
+        "p99": 2164.7,
+        "okPerSec": 543
+      },
+      {
+        "label": "read",
+        "counts": { "read-429": 180, "OK": 120 },
+        "ms": 183,
+        "spread": 5,
+        "p50": 159.5,
+        "p95": 178.9,
+        "p99": 180,
+        "okPerSec": 658
+      },
+      { "rows": 2550, "present": 2550, "accepted": 2550 },
+      {
+        "sessionId": 1,
+        "sessionIds": [1],
+        "phase": "before-flush",
+        "scenario": "standard",
+        "expected": 2550,
+        "expectedRequests": 2550,
+        "expectedPresent": 2550,
+        "expectedAttempts": 2550,
+        "buffer": 2550,
+        "bufferPresent": 2550,
+        "bufferAbsent": 0,
+        "postgres": 0,
+        "postgresPresent": 0,
+        "postgresAbsent": 0,
+        "attemptResults": { "APPROVED": 2550 },
+        "duplicateRecords": 0,
+        "pendingAttempts": 0,
+        "queuedAttempts": 0,
+        "persistedAttempts": 2550,
+        "historyEvents": 5100,
+        "auditLogs": 5100,
+        "integrityChecks": 2550,
+        "finalizedSessions": 0,
+        "webhookDeliveries": 0,
+        "webhookRecordCount": 0,
+        "checkInDatabaseReads": 0
+      }
+    ],
+    "done": true,
+    "scenario": "capacity"
+  },
+  {
+    "name": "b",
+    "rows": [
+      {
+        "sessionId": 1,
+        "students": 2550,
+        "initializationMs": 134,
+        "closeAt": "2026-12-16T09:07:24.654Z",
+        "dataPath": "/perf-data/load-data.json"
+      },
+      {
+        "label": "warm",
+        "counts": { "OK": 50 },
+        "ms": 318,
+        "spread": 7,
+        "p50": 302.5,
+        "p95": 307,
+        "p99": 313.8,
+        "okPerSec": 157
+      },
+      {
+        "label": "rate200",
+        "counts": { "OK": 1000 },
+        "ms": 5005,
+        "spread": 4998,
+        "p50": 9.5,
+        "p95": 19.7,
+        "p99": 27.9,
+        "okPerSec": 200
+      },
+      {
+        "label": "burst300",
+        "counts": { "OK": 300 },
+        "ms": 885,
+        "spread": 8,
+        "p50": 756.9,
+        "p95": 871.6,
+        "p99": 876.5,
+        "okPerSec": 339
+      },
+      {
+        "label": "burst1200",
+        "counts": { "OK": 1200 },
+        "ms": 3788,
+        "spread": 37,
+        "p50": 1673.3,
+        "p95": 3553.6,
+        "p99": 3741.3,
+        "okPerSec": 317
+      },
+      {
+        "label": "read",
+        "counts": { "OK": 300 },
+        "ms": 303,
+        "spread": 5,
+        "p50": 243.5,
+        "p95": 294.3,
+        "p99": 297.2,
+        "okPerSec": 990
+      },
+      { "rows": 2550, "present": 2550, "accepted": 2550 },
+      {
+        "sessionId": 1,
+        "phase": "before-flush",
+        "expected": 2550,
+        "buffer": 2550,
+        "bufferPresent": 2550,
+        "postgres": 0,
+        "postgresPresent": 0
+      }
+    ],
+    "done": true,
+    "scenario": "capacity"
+  },
+  {
+    "name": "b",
+    "rows": [
+      {
+        "sessionId": 1,
+        "students": 2550,
+        "initializationMs": 127,
+        "closeAt": "2026-12-16T09:07:55.432Z",
+        "dataPath": "/perf-data/load-data.json"
+      },
+      {
+        "label": "warm",
+        "counts": { "OK": 50 },
+        "ms": 321,
+        "spread": 7,
+        "p50": 308.6,
+        "p95": 314.8,
+        "p99": 316.8,
+        "okPerSec": 156
+      },
+      {
+        "label": "rate200",
+        "counts": { "OK": 1000 },
+        "ms": 5005,
+        "spread": 4997,
+        "p50": 9.9,
+        "p95": 23.1,
+        "p99": 30.4,
+        "okPerSec": 200
+      },
+      {
+        "label": "burst300",
+        "counts": { "OK": 300 },
+        "ms": 791,
+        "spread": 14,
+        "p50": 712.3,
+        "p95": 757.4,
+        "p99": 776.6,
+        "okPerSec": 379
+      },
+      {
+        "label": "burst1200",
+        "counts": { "OK": 1200 },
+        "ms": 3706,
+        "spread": 38,
+        "p50": 1742,
+        "p95": 3504.9,
+        "p99": 3656,
+        "okPerSec": 324
+      },
+      {
+        "label": "read",
+        "counts": { "OK": 300 },
+        "ms": 314,
+        "spread": 9,
+        "p50": 253.8,
+        "p95": 302.2,
+        "p99": 305.2,
+        "okPerSec": 954
+      },
+      { "rows": 2550, "present": 2550, "accepted": 2550 },
+      {
+        "sessionId": 1,
+        "phase": "before-flush",
+        "expected": 2550,
+        "buffer": 2550,
+        "bufferPresent": 2550,
+        "postgres": 0,
+        "postgresPresent": 0
+      }
+    ],
+    "done": true,
+    "scenario": "capacity"
+  },
+  {
+    "name": "acap",
+    "rows": [
+      {
+        "sessionId": 1,
+        "students": 2550,
+        "closeAt": "2026-12-16T09:08:26.760Z",
+        "dataPath": "/perf-data/load-data.json"
+      },
+      {
+        "label": "warm",
+        "counts": { "OK": 50 },
+        "ms": 125,
+        "spread": 10,
+        "p50": 117.2,
+        "p95": 118.4,
+        "p99": 119.9,
+        "okPerSec": 400
+      },
+      {
+        "label": "rate200",
+        "counts": { "OK": 1000 },
+        "ms": 4999,
+        "spread": 4996,
+        "p50": 3.2,
+        "p95": 15.5,
+        "p99": 21.8,
+        "okPerSec": 200
+      },
+      {
+        "label": "burst300",
+        "counts": { "OK": 300 },
+        "ms": 480,
+        "spread": 12,
+        "p50": 165.7,
+        "p95": 395.5,
+        "p99": 468.4,
+        "okPerSec": 625
+      },
+      {
+        "label": "burst1200",
+        "counts": { "OK": 1200 },
+        "ms": 2249,
+        "spread": 39,
+        "p50": 976.9,
+        "p95": 2054,
+        "p99": 2209,
+        "okPerSec": 534
+      },
+      {
+        "label": "read",
+        "counts": { "read-429": 180, "OK": 120 },
+        "ms": 214,
+        "spread": 4,
+        "p50": 176.8,
+        "p95": 212.5,
+        "p99": 212.8,
+        "okPerSec": 560
+      },
+      { "rows": 2550, "present": 2550, "accepted": 2550 },
+      {
+        "sessionId": 1,
+        "sessionIds": [1],
+        "phase": "before-flush",
+        "scenario": "standard",
+        "expected": 2550,
+        "expectedRequests": 2550,
+        "expectedPresent": 2550,
+        "expectedAttempts": 2550,
+        "buffer": 2550,
+        "bufferPresent": 2550,
+        "bufferAbsent": 0,
+        "postgres": 0,
+        "postgresPresent": 0,
+        "postgresAbsent": 0,
+        "attemptResults": { "APPROVED": 2550 },
+        "duplicateRecords": 0,
+        "pendingAttempts": 0,
+        "queuedAttempts": 0,
+        "persistedAttempts": 2550,
+        "historyEvents": 5100,
+        "auditLogs": 5100,
+        "integrityChecks": 2550,
+        "finalizedSessions": 0,
+        "webhookDeliveries": 0,
+        "webhookRecordCount": 0,
+        "checkInDatabaseReads": 0
+      }
+    ],
+    "done": true,
+    "scenario": "capacity"
+  },
+  {
+    "name": "acap",
+    "rows": [
+      {
+        "sessionId": 1,
+        "students": 2550,
+        "closeAt": "2026-12-16T09:08:59.584Z",
+        "dataPath": "/perf-data/load-data.json"
+      },
+      {
+        "label": "warm",
+        "counts": { "OK": 50 },
+        "ms": 129,
+        "spread": 7,
+        "p50": 122.2,
+        "p95": 123.1,
+        "p99": 123.6,
+        "okPerSec": 387
+      },
+      {
+        "label": "rate200",
+        "counts": { "OK": 1000 },
+        "ms": 5000,
+        "spread": 4998,
+        "p50": 3.2,
+        "p95": 17.7,
+        "p99": 34.4,
+        "okPerSec": 200
+      },
+      {
+        "label": "burst300",
+        "counts": { "OK": 300 },
+        "ms": 295,
+        "spread": 10,
+        "p50": 216.5,
+        "p95": 275.1,
+        "p99": 284.5,
+        "okPerSec": 1018
+      },
+      {
+        "label": "burst1200",
+        "counts": { "OK": 1200 },
+        "ms": 2232,
+        "spread": 45,
+        "p50": 998,
+        "p95": 2122.6,
+        "p99": 2181.6,
+        "okPerSec": 538
+      },
+      {
+        "label": "read",
+        "counts": { "read-429": 180, "OK": 120 },
+        "ms": 226,
+        "spread": 5,
+        "p50": 201.1,
+        "p95": 221.3,
+        "p99": 222.9,
+        "okPerSec": 530
+      },
+      { "rows": 2550, "present": 2550, "accepted": 2550 },
+      {
+        "sessionId": 1,
+        "sessionIds": [1],
+        "phase": "before-flush",
+        "scenario": "standard",
+        "expected": 2550,
+        "expectedRequests": 2550,
+        "expectedPresent": 2550,
+        "expectedAttempts": 2550,
+        "buffer": 2550,
+        "bufferPresent": 2550,
+        "bufferAbsent": 0,
+        "postgres": 0,
+        "postgresPresent": 0,
+        "postgresAbsent": 0,
+        "attemptResults": { "APPROVED": 2550 },
+        "duplicateRecords": 0,
+        "pendingAttempts": 0,
+        "queuedAttempts": 0,
+        "persistedAttempts": 2550,
+        "historyEvents": 5100,
+        "auditLogs": 5100,
+        "integrityChecks": 2550,
+        "finalizedSessions": 0,
+        "webhookDeliveries": 0,
+        "webhookRecordCount": 0,
+        "checkInDatabaseReads": 0
+      }
+    ],
+    "done": true,
+    "scenario": "capacity"
+  },
+  {
+    "name": "b",
+    "rows": [
+      {
+        "sessionId": 1,
+        "students": 2550,
+        "initializationMs": 125,
+        "closeAt": "2026-12-16T09:09:27.618Z",
+        "dataPath": "/perf-data/load-data.json"
+      },
+      {
+        "label": "warm",
+        "counts": { "OK": 50 },
+        "ms": 311,
+        "spread": 7,
+        "p50": 294.7,
+        "p95": 304,
+        "p99": 307.3,
+        "okPerSec": 161
+      },
+      {
+        "label": "rate200",
+        "counts": { "OK": 1000 },
+        "ms": 5013,
+        "spread": 4998,
+        "p50": 33.6,
+        "p95": 67.3,
+        "p99": 79.3,
+        "okPerSec": 199
+      },
+      {
+        "label": "burst300",
+        "counts": { "OK": 300 },
+        "ms": 1024,
+        "spread": 9,
+        "p50": 740.9,
+        "p95": 998,
+        "p99": 1006.5,
+        "okPerSec": 293
+      },
+      {
+        "label": "burst1200",
+        "counts": { "OK": 1200 },
+        "ms": 3841,
+        "spread": 33,
+        "p50": 1817,
+        "p95": 3632.1,
+        "p99": 3796.4,
+        "okPerSec": 312
+      },
+      {
+        "label": "read",
+        "counts": { "OK": 300 },
+        "ms": 327,
+        "spread": 4,
+        "p50": 269.5,
+        "p95": 319.4,
+        "p99": 321.9,
+        "okPerSec": 919
+      },
+      { "rows": 2550, "present": 2550, "accepted": 2550 },
+      {
+        "sessionId": 1,
+        "phase": "before-flush",
+        "expected": 2550,
+        "buffer": 2550,
+        "bufferPresent": 2550,
+        "postgres": 0,
+        "postgresPresent": 0
+      }
+    ],
+    "done": true,
+    "scenario": "capacity"
+  },
+  {
+    "name": "b300",
+    "rows": [
+      {
+        "sessionId": 1,
+        "students": 300,
+        "initializationMs": 156,
+        "closeAt": "2026-12-16T09:10:06.301Z",
+        "dataPath": "/perf-data/load-data.json"
+      },
+      {
+        "label": "nat300",
+        "counts": { "OK": 300 },
+        "ms": 1041,
+        "spread": 23,
+        "p50": 997.7,
+        "p95": 1017.9,
+        "p99": 1019.8,
+        "okPerSec": 288
+      },
+      {
+        "label": "read",
+        "counts": { "OK": 300 },
+        "ms": 384,
+        "spread": 5,
+        "p50": 317.2,
+        "p95": 375.3,
+        "p99": 377.8,
+        "okPerSec": 782
+      },
+      { "rows": 300, "present": 300, "accepted": 300 },
+      {
+        "sessionId": 1,
+        "phase": "before-flush",
+        "expected": 300,
+        "buffer": 300,
+        "bufferPresent": 300,
+        "postgres": 0,
+        "postgresPresent": 0
+      }
+    ],
+    "done": true,
+    "scenario": "nat"
+  },
+  {
+    "name": "a300",
+    "rows": [
+      {
+        "sessionId": 1,
+        "students": 300,
+        "closeAt": "2026-12-16T09:10:23.785Z",
+        "dataPath": "/perf-data/load-data.json"
+      },
+      {
+        "label": "nat300",
+        "counts": { "challenge-429": 295, "OK": 5 },
+        "ms": 247,
+        "spread": 22,
+        "p50": 243.9,
+        "p95": 246.2,
+        "p99": 246.2,
+        "okPerSec": 20
+      },
+      {
+        "label": "read",
+        "counts": { "read-429": 180, "OK": 120 },
+        "ms": 267,
+        "spread": 6,
+        "p50": 238.4,
+        "p95": 262.4,
+        "p99": 264,
+        "okPerSec": 450
+      },
+      { "rows": 300, "present": 5, "accepted": 5 }
+    ],
+    "done": true,
+    "scenario": "nat"
+  },
+  {
+    "name": "a300",
+    "rows": [
+      {
+        "sessionId": 1,
+        "students": 300,
+        "closeAt": "2026-12-16T09:10:42.332Z",
+        "dataPath": "/perf-data/load-data.json"
+      },
+      {
+        "label": "nat300",
+        "counts": { "challenge-429": 295, "OK": 5 },
+        "ms": 230,
+        "spread": 27,
+        "p50": 206.6,
+        "p95": 210.4,
+        "p99": 210.4,
+        "okPerSec": 22
+      },
+      {
+        "label": "read",
+        "counts": { "read-429": 180, "OK": 120 },
+        "ms": 291,
+        "spread": 7,
+        "p50": 263.9,
+        "p95": 288.3,
+        "p99": 288.8,
+        "okPerSec": 412
+      },
+      { "rows": 300, "present": 5, "accepted": 5 }
+    ],
+    "done": true,
+    "scenario": "nat"
+  },
+  {
+    "name": "b300",
+    "rows": [
+      {
+        "sessionId": 1,
+        "students": 300,
+        "initializationMs": 99,
+        "closeAt": "2026-12-16T09:10:56.126Z",
+        "dataPath": "/perf-data/load-data.json"
+      },
+      {
+        "label": "nat300",
+        "counts": { "OK": 300 },
+        "ms": 1121,
+        "spread": 21,
+        "p50": 1072.6,
+        "p95": 1093.2,
+        "p99": 1099.8,
+        "okPerSec": 268
+      },
+      {
+        "label": "read",
+        "counts": { "OK": 300 },
+        "ms": 395,
+        "spread": 6,
+        "p50": 321.9,
+        "p95": 385.2,
+        "p99": 387.2,
+        "okPerSec": 759
+      },
+      { "rows": 300, "present": 300, "accepted": 300 },
+      {
+        "sessionId": 1,
+        "phase": "before-flush",
+        "expected": 300,
+        "buffer": 300,
+        "bufferPresent": 300,
+        "postgres": 0,
+        "postgresPresent": 0
+      }
+    ],
+    "done": true,
+    "scenario": "nat"
+  },
+  {
+    "name": "b",
+    "rows": [
+      {
+        "sessionId": 1,
+        "students": 2550,
+        "initializationMs": 136,
+        "closeAt": "2026-12-16T09:11:13.677Z",
+        "dataPath": "/perf-data/load-data.json"
+      },
+      {
+        "label": "warm",
+        "counts": { "OK": 50 },
+        "ms": 305,
+        "spread": 8,
+        "p50": 289.1,
+        "p95": 298.7,
+        "p99": 300,
+        "okPerSec": 164
+      },
+      {
+        "label": "rate200",
+        "counts": { "OK": 1000 },
+        "ms": 5378,
+        "spread": 4997,
+        "p50": 44.6,
+        "p95": 465.7,
+        "p99": 494.4,
+        "okPerSec": 186
+      },
+      {
+        "label": "burst300",
+        "counts": { "OK": 300 },
+        "ms": 989,
+        "spread": 10,
+        "p50": 946.8,
+        "p95": 961.5,
+        "p99": 972.7,
+        "okPerSec": 303
+      },
+      {
+        "label": "burst1200",
+        "counts": { "OK": 1200 },
+        "ms": 3757,
+        "spread": 35,
+        "p50": 1706.8,
+        "p95": 3553.2,
+        "p99": 3712.3,
+        "okPerSec": 319
+      },
+      {
+        "label": "read",
+        "counts": { "OK": 300 },
+        "ms": 312,
+        "spread": 5,
+        "p50": 257.1,
+        "p95": 304.2,
+        "p99": 306.6,
+        "okPerSec": 960
+      },
+      { "rows": 2550, "present": 2550, "accepted": 2550 },
+      {
+        "sessionId": 1,
+        "phase": "before-flush",
+        "expected": 2550,
+        "buffer": 2550,
+        "bufferPresent": 2550,
+        "postgres": 0,
+        "postgresPresent": 0
+      },
+      { "pass": 1, "matched": 2550 },
+      { "pass": 2, "matched": 2550 },
+      {
+        "sessionId": 1,
+        "phase": "after-flush",
+        "expected": 2550,
+        "buffer": 0,
+        "bufferPresent": 0,
+        "postgres": 2550,
+        "postgresPresent": 2550
+      }
+    ],
+    "done": true,
+    "scenario": "flush"
+  },
+  {
+    "name": "acap",
+    "rows": [
+      {
+        "sessionId": 1,
+        "students": 2550,
+        "closeAt": "2026-12-16T09:11:48.962Z",
+        "dataPath": "/perf-data/load-data.json"
+      },
+      {
+        "label": "warm",
+        "counts": { "OK": 50 },
+        "ms": 153,
+        "spread": 8,
+        "p50": 145.8,
+        "p95": 146.5,
+        "p99": 146.6,
+        "okPerSec": 326
+      },
+      {
+        "label": "rate200",
+        "counts": { "OK": 1000 },
+        "ms": 5002,
+        "spread": 4998,
+        "p50": 3.6,
+        "p95": 22,
+        "p99": 37,
+        "okPerSec": 200
+      },
+      {
+        "label": "burst300",
+        "counts": { "OK": 300 },
+        "ms": 316,
+        "spread": 10,
+        "p50": 230.7,
+        "p95": 297.2,
+        "p99": 305.5,
+        "okPerSec": 949
+      },
+      {
+        "label": "burst1200",
+        "counts": { "OK": 1200 },
+        "ms": 2064,
+        "spread": 52,
+        "p50": 664.9,
+        "p95": 1948.1,
+        "p99": 2007.2,
+        "okPerSec": 581
+      },
+      {
+        "label": "read",
+        "counts": { "read-429": 180, "OK": 120 },
+        "ms": 194,
+        "spread": 6,
+        "p50": 173,
+        "p95": 190.7,
+        "p99": 192.3,
+        "okPerSec": 618
+      },
+      { "rows": 2550, "present": 2550, "accepted": 2550 },
+      {
+        "sessionId": 1,
+        "sessionIds": [1],
+        "phase": "before-flush",
+        "scenario": "standard",
+        "expected": 2550,
+        "expectedRequests": 2550,
+        "expectedPresent": 2550,
+        "expectedAttempts": 2550,
+        "buffer": 2550,
+        "bufferPresent": 2550,
+        "bufferAbsent": 0,
+        "postgres": 0,
+        "postgresPresent": 0,
+        "postgresAbsent": 0,
+        "attemptResults": { "APPROVED": 2550 },
+        "duplicateRecords": 0,
+        "pendingAttempts": 0,
+        "queuedAttempts": 0,
+        "persistedAttempts": 2550,
+        "historyEvents": 5100,
+        "auditLogs": 5100,
+        "integrityChecks": 2550,
+        "finalizedSessions": 0,
+        "webhookDeliveries": 0,
+        "webhookRecordCount": 0,
+        "checkInDatabaseReads": 0
+      },
+      { "pass": 1, "matched": 2550 },
+      { "pass": 2, "matched": 2550 },
+      {
+        "sessionId": 1,
+        "sessionIds": [1],
+        "phase": "after-flush",
+        "scenario": "standard",
+        "expected": 2550,
+        "expectedRequests": 2550,
+        "expectedPresent": 2550,
+        "expectedAttempts": 2550,
+        "buffer": 0,
+        "bufferPresent": 0,
+        "bufferAbsent": 0,
+        "postgres": 2550,
+        "postgresPresent": 2550,
+        "postgresAbsent": 0,
+        "attemptResults": { "APPROVED": 2550 },
+        "duplicateRecords": 0,
+        "pendingAttempts": 0,
+        "queuedAttempts": 0,
+        "persistedAttempts": 2550,
+        "historyEvents": 5100,
+        "auditLogs": 5100,
+        "integrityChecks": 2550,
+        "finalizedSessions": 1,
+        "webhookDeliveries": 1,
+        "webhookRecordCount": 2550,
+        "checkInDatabaseReads": 0
+      }
+    ],
+    "done": true,
+    "scenario": "flush"
+  }
+]

@@ -1,6 +1,7 @@
 import type {
   CreateUnitRequest,
   UnitResponse,
+  UnitDeletePreview,
   UnitTreeResponse,
   UpdateUnitRequest,
 } from '@gps-attendance/shared';
@@ -64,6 +65,26 @@ export const unitsApi = {
     return (fresh ? httpClient.getFresh : httpClient.get)<UnitTreeResponse[]>(
       '/units/tree',
     );
+  },
+
+  async getById(id: number): Promise<UnitResponse | null> {
+    assertValidId(id);
+
+    const data = await httpClient.get<UnitResponse | null>(`/units/${id}`);
+
+    return data ?? null;
+  },
+
+  deletePreview(id: number) {
+    assertValidId(id);
+    return httpClient.getFresh<UnitDeletePreview>(
+      '/units/' + id + '/delete-preview',
+    );
+  },
+
+  delete(id: number, confirmation: string) {
+    assertValidId(id);
+    return httpClient.delete<{ id: number }>('/units/' + id, { confirmation });
   },
 
   create(request: CreateUnitRequest) {

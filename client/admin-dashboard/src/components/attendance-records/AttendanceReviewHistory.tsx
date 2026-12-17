@@ -83,8 +83,7 @@ export const AttendanceReviewHistory = ({
                 </p>
               </td>
               <td className="px-5 py-3 text-[12px] text-ink">
-                {item.session.title}{' '}
-                <span className="text-muted">#{item.session.id}</span>
+                {item.session.title}
               </td>
               <td className="px-5 py-3">
                 <span

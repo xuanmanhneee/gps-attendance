@@ -1,3 +1,4 @@
+import { serverNow, REVIEW_RESOLUTION_WINDOW_MS } from '@gps-attendance/shared';
 import type { AttendanceValidationReason } from '@gps-attendance/shared';
 
 import type { TranslationKey } from '../i18n/translation-keys';
@@ -8,12 +9,12 @@ export const ATTENDANCE_REVIEW_REASON_LABEL_KEYS: Record<
 > = {
   LOW_CONFIDENCE_SCORE: 'attendanceReview.reason.lowConfidence',
   MOCK_LOCATION: 'attendanceReview.reason.mockLocation',
+  UNCERTAIN_BOUNDARY: 'attendanceReview.reason.boundary',
   OUT_OF_RANGE: 'attendanceReview.reason.outOfRange',
   INVALID_LOCATION_TIMESTAMP: 'attendanceReview.reason.invalidTimestamp',
-  UNCERTAIN_BOUNDARY: 'attendanceReview.reason.UNCERTAIN_BOUNDARY',
-  RISK_REVIEW: 'attendanceReview.reason.RISK_REVIEW',
-  DEVICE_UNVERIFIED: 'attendanceReview.reason.DEVICE_UNVERIFIED',
   LOW_ACCURACY: 'attendanceReview.reason.lowAccuracy',
+  DEVICE_UNVERIFIED: 'attendanceReview.reason.deviceUnverified',
+  RISK_REVIEW: 'risk.review',
   DEVICE_SHARED: 'attendanceReview.reason.deviceShared',
   INTEGRITY_UNAVAILABLE: 'attendanceReview.reason.integrityUnavailable',
   INTEGRITY_FAILED: 'attendanceReview.reason.integrityFailed',
@@ -21,12 +22,10 @@ export const ATTENDANCE_REVIEW_REASON_LABEL_KEYS: Record<
 
 export type ReviewResolutionState = 'not-open' | 'open' | 'closed';
 
-const REVIEW_RESOLUTION_GRACE_MS = 10 * 60 * 1000;
-
 export const getReviewResolutionState = (
   openAt: string,
   closeAt: string,
-  nowMs = Date.now(),
+  nowMs = serverNow(),
 ): ReviewResolutionState => {
   const openAtMs = new Date(openAt).getTime();
   const closeAtMs = new Date(closeAt).getTime();
@@ -36,7 +35,7 @@ export const getReviewResolutionState = (
   }
 
   if (nowMs < openAtMs) return 'not-open';
-  if (nowMs > closeAtMs + REVIEW_RESOLUTION_GRACE_MS) return 'closed';
+  if (nowMs >= closeAtMs + REVIEW_RESOLUTION_WINDOW_MS) return 'closed';
 
   return 'open';
 };

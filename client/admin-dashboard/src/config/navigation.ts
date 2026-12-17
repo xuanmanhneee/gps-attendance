@@ -6,6 +6,9 @@ export type NavigationItemId =
   | 'overview'
   | 'adminManagement'
   | 'tags'
+  | 'devices'
+  | 'activity'
+  | 'risk'
   | 'attendanceSessions'
   | 'attendanceReviews'
   | 'statistics';
@@ -65,6 +68,24 @@ export const NAVIGATION_ITEMS: readonly NavigationItem[] = [
     descriptionKey: 'pages.attendanceReviews.description',
     path: ROUTE_PATHS.attendanceReviews,
     roles: ['organizer'],
+  },
+  {
+    id: 'devices',
+    labelKey: 'navigation.devices',
+    path: ROUTE_PATHS.devices,
+    roles: ['admin', 'organizer'],
+  },
+  {
+    id: 'risk',
+    labelKey: 'navigation.risk',
+    path: ROUTE_PATHS.risk,
+    roles: ['admin', 'organizer'],
+  },
+  {
+    id: 'activity',
+    labelKey: 'navigation.activity',
+    path: ROUTE_PATHS.activity,
+    roles: ['admin', 'organizer'],
   },
   {
     id: 'statistics',

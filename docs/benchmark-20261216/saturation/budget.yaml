@@ -1,0 +1,46 @@
+services:
+  postgres:
+    cpus: 0.75
+    mem_limit: 1536m
+    volumes: ["meter:/meter"]
+  redis:
+    cpus: 0.5
+    volumes: ["meter:/meter"]
+  api:
+    cpus: ${API_CPU}
+    mem_limit: ${API_RAM}
+    volumes: ["meter:/meter"]
+    environment:
+      APP_ROLE: ${ROLE}
+      DB_POOL_MAX: ${POOL}
+      INTEGRATION_API_KEY: only-local-saturation-fixture
+      VERIFY_TIMEOUT_MS: 60000
+  worker:
+    image: gpsbench16:a
+    cpus: 0.6
+    mem_limit: 768m
+    volumes: ["meter:/meter"]
+    environment:
+      APP_ROLE: worker
+      DATABASE_URL: postgresql://perf:perf@postgres:5432/gps_attendance_loadtest
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: temporary-benchmark-20261216-internal-only
+      NODE_ENV: production
+      UV_THREADPOOL_SIZE: 4
+      DB_POOL_MAX: 5
+  lms:
+    image: gpsbench16:lms
+    cpus: 0.6
+    mem_limit: 768m
+    volumes: ["meter:/meter"]
+    environment:
+      ATTENDANCE_INTEGRATION_URL: http://api:3000/v1/integration
+      INTEGRATION_API_KEY: only-local-saturation-fixture
+  driver:
+    command: node /bench/stress.cjs ${SIDE} ${PROFILE}
+    volumes: ["meter:/meter","./saturation:/bench:ro"]
+    mem_limit: 1g
+    cpus: 1
+volumes:
+  meter:

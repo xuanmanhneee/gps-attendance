@@ -13,7 +13,7 @@ export const PageHeading = ({
   description,
   action,
 }: PageHeadingProps) => (
-  <div className="mb-[26px] flex flex-wrap items-end justify-between gap-5">
+  <div className="mb-5 flex flex-wrap items-end justify-between gap-5">
     <div>
       {eyebrow && (
         <p className="mb-1.5 text-[10px] font-extrabold tracking-[0.13em] text-accent-strong uppercase">
@@ -21,9 +21,7 @@ export const PageHeading = ({
         </p>
       )}
 
-      <h1 className="font-display text-[28px] leading-[1.15] font-extrabold text-ink">
-        {title}
-      </h1>
+      <h1 className="font-display text-2xl font-semibold text-ink">{title}</h1>
 
       {description && (
         <p className="mt-1.5 text-[13px] text-muted">{description}</p>
