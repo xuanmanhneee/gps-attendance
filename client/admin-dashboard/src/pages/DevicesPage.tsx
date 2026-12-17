@@ -66,6 +66,7 @@ export default function DevicesPage() {
     let trusted = 0;
     let blocked = 0;
     for (const d of devices) {
+      if (!d.isActive) continue;
       if (d.trustStatus === 'UNVERIFIED') unverified++;
       else if (d.trustStatus === 'TRUSTED') trusted++;
       else if (d.trustStatus === 'BLOCKED') blocked++;
@@ -82,7 +83,7 @@ export default function DevicesPage() {
         ? 'Xác nhận DUYỆT TIN CẬY thiết bị này? Trạng thái TRUSTED sẽ miễn mọi lỗi attestation (kể cả nonce không hợp lệ hoặc phát hiện root/emulator); thiết bị BLOCKED vẫn bị từ chối. Nhập ghi chú nếu có:'
         : newStatus === 'BLOCKED'
           ? 'Xác nhận CHẶN thiết bị này? Nhập lý do chặn:'
-          : 'Chuyển về trạng thái CHƯA DUYỆT?';
+          : 'Xác nhận GỠ CHẶN thiết bị này? Thiết bị sẽ chuyển về UNVERIFIED, không được tin cậy tự động và vẫn cần xác minh. Nhập ghi chú nếu có:';
     const noteInput = window.prompt(promptMsg, '');
     if (noteInput === null) return;
 
@@ -94,7 +95,7 @@ export default function DevicesPage() {
           ? 'Đã duyệt tin cậy thiết bị thành công!'
           : newStatus === 'BLOCKED'
             ? 'Đã chặn thiết bị thành công!'
-            : 'Đã cập nhật trạng thái thiết bị.',
+            : 'Đã gỡ chặn thiết bị. Thiết bị chuyển sang trạng thái Chờ xác minh.',
       );
       void loadDevices();
     } catch (err) {
@@ -137,12 +138,11 @@ export default function DevicesPage() {
           newModel: newModel.trim() || undefined,
           newPlatform: newPlatform.trim() || undefined,
           newDeviceId: newDeviceId.trim() || undefined,
-          trustStatus: 'TRUSTED',
           note: note.trim() || undefined,
         };
         await deviceTrustApi.replaceDevice(selectedDevice.id, payload);
         toast.success(
-          `Đã cập nhật thiết bị mới và cấp quyền Tin cậy cho sinh viên ${selectedDevice.userFullname}!`,
+          `Đã thay thiết bị cho sinh viên ${selectedDevice.userFullname}. Thiết bị mới đang chờ xác minh; hãy duyệt Trust riêng sau khi kiểm tra.`,
         );
       }
       handleCloseModal();
@@ -334,25 +334,28 @@ export default function DevicesPage() {
 
                         {/* Status Badge */}
                         <td className="py-3 px-4 text-center">
-                          {!device.isActive && (
+                          {!device.isActive ? (
                             <span className="mb-1 inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-600">
-                              Đã gỡ khỏi tài khoản
+                              Lịch sử (đã gỡ khỏi tài khoản)
                             </span>
-                          )}
-                          {isTrusted && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-xs font-semibold text-emerald-800">
-                              ✓ Tin cậy (TRUSTED)
-                            </span>
-                          )}
-                          {isUnverified && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-semibold text-amber-800">
-                              ⏳ Chờ duyệt (UNVERIFIED)
-                            </span>
-                          )}
-                          {isBlocked && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-800">
-                              ✕ Đã chặn (BLOCKED)
-                            </span>
+                          ) : (
+                            <>
+                              {isTrusted && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-xs font-semibold text-emerald-800">
+                                  ✓ Tin cậy (TRUSTED)
+                                </span>
+                              )}
+                              {isUnverified && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-semibold text-amber-800">
+                                  ⏳ Chờ duyệt (UNVERIFIED)
+                                </span>
+                              )}
+                              {isBlocked && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-800">
+                                  ✕ Đã chặn (BLOCKED)
+                                </span>
+                              )}
+                            </>
                           )}
                         </td>
 
@@ -373,6 +376,16 @@ export default function DevicesPage() {
                               </span>
                             ) : (
                               <>
+                            {isBlocked && (
+                              <button
+                                type="button"
+                                disabled={updatingId === device.id}
+                                onClick={() => void handleTrustChange(device.id, 'UNVERIFIED')}
+                                className="rounded bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1 text-xs font-semibold text-amber-800 transition-colors disabled:opacity-50"
+                              >
+                                Gỡ chặn
+                              </button>
+                            )}
                             {/* Nút Trust */}
                             {!isTrusted && (
                               <button

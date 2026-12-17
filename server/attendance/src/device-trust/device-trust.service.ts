@@ -188,8 +188,12 @@ export class DeviceTrustService {
       });
     }
 
-    const newTrustStatus = dto.trustStatus ?? DeviceTrustStatus.TRUSTED;
     const newDeviceId = dto.newDeviceId?.trim() || existing.deviceId;
+    const newTrustStatus =
+      dto.trustStatus ??
+      (newDeviceId === existing.deviceId
+        ? existing.trustStatus
+        : DeviceTrustStatus.UNVERIFIED);
     const newModel = dto.newModel?.trim() || existing.model;
     const newPlatform = dto.newPlatform?.trim() || existing.platform;
 

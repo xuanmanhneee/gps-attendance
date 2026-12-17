@@ -8,7 +8,6 @@ import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.bluetooth.le.ScanCallback
-import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.BroadcastReceiver
@@ -20,12 +19,14 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
+import android.util.Log
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import kotlin.math.roundToInt
 
 private const val MAX_UNIQUE_SCAN_RESULTS = 128
+private const val TAG = "BleAttendance"
 
 class BleAttendanceModule : Module() {
   private data class ScanSample(
@@ -49,6 +50,11 @@ class BleAttendanceModule : Module() {
   private var scanTimeout: Runnable? = null
   private var stateReceiver: BroadcastReceiver? = null
   private val scanResults = linkedMapOf<String, ScanSample>()
+  private var scanCallbackCount = 0
+  private var serviceDataRecordCount = 0
+  private var rawServiceData128RecordCount = 0
+  private var matchingServiceUuidCount = 0
+  private var tenBytePayloadCount = 0
 
   override fun definition() = ModuleDefinition {
     Name("BleAttendance")
@@ -217,9 +223,38 @@ class BleAttendanceModule : Module() {
     stopScan()
     scanPromise = promise
     scanResults.clear()
+    scanCallbackCount = 0
+    serviceDataRecordCount = 0
+    rawServiceData128RecordCount = 0
+    matchingServiceUuidCount = 0
+    tenBytePayloadCount = 0
+    Log.d(TAG, "Starting BLE scan for service UUID ${uuid.uuid}")
     val callback = object : ScanCallback() {
       override fun onScanResult(callbackType: Int, result: ScanResult) {
-        val serviceData = result.scanRecord?.getServiceData(uuid) ?: return
+        scanCallbackCount += 1
+        val scanRecord = result.scanRecord ?: return
+        val rawBytes = scanRecord.bytes ?: return
+        val serviceDataEntries = scanRecord.serviceData
+        if (!serviceDataEntries.isNullOrEmpty()) serviceDataRecordCount += 1
+        val parsedServiceData = serviceDataEntries?.entries
+          ?.firstOrNull { (serviceUuid, _) ->
+            serviceUuid.uuid.toString().equals(uuid.uuid.toString(), ignoreCase = true)
+          }
+          ?.value
+        val rawServiceData = extractServiceData128(rawBytes, uuid.uuid.toString())
+        rawServiceData128RecordCount += rawServiceData.recordCount
+        val serviceData = parsedServiceData ?: rawServiceData.matchingPayload
+        if (result.rssi >= -45) {
+          Log.d(
+            TAG,
+            "Nearby BLE result: rssi=${result.rssi}, rawBytes=${rawBytes.size}, " +
+              "serviceData128=${rawServiceData.recordCount}, " +
+              "uuidMatch=${serviceData != null}, payloadBytes=${serviceData?.size ?: 0}",
+          )
+        }
+        if (serviceData == null) return
+        matchingServiceUuidCount += 1
+        if (serviceData.size == 10) tenBytePayloadCount += 1
         val serviceDataHex = serviceData.toHex()
         if (
           serviceDataHex !in scanResults &&
@@ -240,12 +275,11 @@ class BleAttendanceModule : Module() {
       }
     }
     scanCallback = callback
-    val filter = ScanFilter.Builder().setServiceUuid(uuid).build()
     val settings = ScanSettings.Builder()
       .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
       .build()
     try {
-      bleScanner.startScan(listOf(filter), settings, callback)
+      bleScanner.startScan(null, settings, callback)
       scanTimeout = Runnable { finishScan() }
       handler.postDelayed(scanTimeout!!, durationMs.coerceIn(500, 10_000).toLong())
     } catch (error: SecurityException) {
@@ -259,6 +293,12 @@ class BleAttendanceModule : Module() {
 
   private fun finishScan(errorCode: Int? = null, message: String? = null) {
     val promise = scanPromise ?: return
+    Log.d(
+      TAG,
+      "BLE scan summary: callbacks=$scanCallbackCount, serviceDataRecords=$serviceDataRecordCount, " +
+        "rawServiceData128=$rawServiceData128RecordCount, " +
+        "uuidMatches=$matchingServiceUuidCount, tenBytePayloads=$tenBytePayloadCount",
+    )
     stopScan()
     if (errorCode != null) {
       promise.reject("BLE_SCAN_FAILED", message ?: "BLE scan failed", null)
@@ -347,6 +387,45 @@ class BleAttendanceModule : Module() {
     } catch (_: NumberFormatException) {
       null
     }
+  }
+
+  private data class RawServiceData128(
+    val recordCount: Int,
+    val matchingPayload: ByteArray?,
+  )
+
+  private fun extractServiceData128(raw: ByteArray, targetUuid: String): RawServiceData128 {
+    var index = 0
+    var recordCount = 0
+    var matchingPayload: ByteArray? = null
+    while (index < raw.size) {
+      val length = raw[index].toInt() and 0xFF
+      if (length == 0) break
+      val nextIndex = index + 1 + length
+      if (nextIndex > raw.size) break
+      val type = raw[index + 1].toInt() and 0xFF
+      if (type == 0x21) {
+        recordCount += 1
+        if (length >= 17) {
+          val uuidBytes = raw.copyOfRange(index + 2, index + 18)
+          val parsedUuid = uuidBytesToStringLittleEndian(uuidBytes)
+          if (
+            matchingPayload == null &&
+            parsedUuid.equals(targetUuid, ignoreCase = true)
+          ) {
+            matchingPayload = raw.copyOfRange(index + 18, nextIndex)
+          }
+        }
+      }
+      index = nextIndex
+    }
+    return RawServiceData128(recordCount, matchingPayload)
+  }
+
+  private fun uuidBytesToStringLittleEndian(bytes: ByteArray): String {
+    val hex = bytes.reversedArray().toHex()
+    return "${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-" +
+      "${hex.substring(16, 20)}-${hex.substring(20, 32)}"
   }
 
   private fun ByteArray.toHex(): String =

@@ -51,7 +51,7 @@ export class DeviceTrustController {
     return { success: true, data };
   }
 
-  @ApiOperation({ summary: 'Duyệt (Trust) hoặc chặn (Block) thiết bị' })
+  @ApiOperation({ summary: 'Duyệt, chặn hoặc gỡ chặn thiết bị' })
   @Roles('admin', 'organizer')
   @Patch(':id/trust')
   async updateTrust(

@@ -11,15 +11,17 @@ This foreground Windows console app advertises the same rotating BLE payload as 
 
 ## Run
 
-From the repository root:
+Publish the Windows app once (for example, from a terminal in the repository root):
 
 ```powershell
-dotnet run --project client\windows-ble-broadcaster\windows-ble-broadcaster.csproj
+dotnet publish client\windows-ble-broadcaster\windows-ble-broadcaster.csproj -c Release -r win-x64 --self-contained false -o client\windows-ble-broadcaster\publish
 ```
 
-Enter an HTTPS backend URL, lecturer username, and password. HTTP is accepted only for loopback development addresses such as `http://127.0.0.1:3000`. The app lists open BLE sessions created by that account. Select one to start advertising; press `Ctrl+C` to stop.
+For first-time setup, double-click `publish\windows-ble-broadcaster.exe`. Enter the organizer username and password once; press Enter at the backend URL prompt to use `http://127.0.0.1:3000` with local Docker Compose. Non-loopback HTTP is rejected; use HTTPS for a remote backend. After a successful login, the app encrypts its settings with Windows DPAPI for the current Windows user and registers a hidden background launch at that user's next logon.
 
-The password is masked and used only for the login request. Access and refresh tokens remain in memory and are not written to disk. The app refreshes the rolling beacon token every 25 seconds and stops advertising if a refresh fails.
+After setup, no terminal or credentials are needed: Windows starts the host-agent hidden at logon. It checks every 5 seconds for BLE-enabled sessions created by the signed-in organizer account with a configured room floor (-5 through 120), and starts advertising when one opens. The agent retries if the backend is still starting. No backend-container changes are needed; the agent connects to the API and uses the host Bluetooth adapter.
+
+The app advertises one session at a time. It keeps advertising the current session while it remains open; otherwise, if several sessions are open, it selects the one closing soonest (then earliest opening time and lowest session ID). It stops advertising when the selected session closes and resumes monitoring for the next one. The password is masked at setup; credentials are stored DPAPI-encrypted in `%LOCALAPPDATA%\GpsAttendanceBle\agent.dat`, while access/refresh tokens stay in memory. The app refreshes the rolling beacon token every 25 seconds and writes background diagnostics to `%LOCALAPPDATA%\GpsAttendanceBle\agent.log`. Press `Ctrl+C` to stop the foreground app and advertising.
 
 ## BLE protocol
 

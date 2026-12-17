@@ -17,6 +17,64 @@ describe('DeviceTrustService device bindings', () => {
     user: { id: 12, code: 'S001', fullname: 'Student' },
   };
 
+  it('unblocks an active device as unverified and refreshes the trust cache', async () => {
+    const blockedDevice = {
+      ...activeDevice,
+      trustStatus: DeviceTrustStatus.BLOCKED,
+      blockedAt: new Date('2026-01-03T00:00:00.000Z'),
+    };
+    const update = jest.fn().mockResolvedValue({
+      ...blockedDevice,
+      trustStatus: DeviceTrustStatus.UNVERIFIED,
+      blockedAt: null,
+    });
+    const auditCreate = jest.fn().mockResolvedValue({});
+    const prisma = {
+      registeredDevice: { findUnique: jest.fn().mockResolvedValue(blockedDevice) },
+      $transaction: jest.fn((callback) =>
+        callback({
+          registeredDevice: { update },
+          auditLog: { create: auditCreate },
+        }),
+      ),
+    };
+    const redis = { del: jest.fn().mockResolvedValue(1), set: jest.fn() };
+    const service = new DeviceTrustService(prisma as never, redis as never);
+
+    await expect(
+      service.updateTrust(101, 3, {
+        trustStatus: DeviceTrustStatus.UNVERIFIED,
+        note: 'Unblocked for re-verification',
+      }),
+    ).resolves.toMatchObject({
+      trustStatus: DeviceTrustStatus.UNVERIFIED,
+      blockedAt: null,
+    });
+
+    expect(update).toHaveBeenCalledWith({
+      where: { id: 101 },
+      data: {
+        trustStatus: DeviceTrustStatus.UNVERIFIED,
+        blockedAt: null,
+      },
+    });
+    expect(auditCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'DEVICE_TRUST_UPDATED',
+        metadata: expect.objectContaining({
+          before: DeviceTrustStatus.BLOCKED,
+          after: DeviceTrustStatus.UNVERIFIED,
+          note: 'Unblocked for re-verification',
+        }),
+      }),
+    });
+    expect(redis.set).toHaveBeenCalledWith(
+      'attendance:device-trust:12:old-device',
+      DeviceTrustStatus.UNVERIFIED,
+      { ttlSec: 7200 },
+    );
+  });
+
   it('keeps the old device as inactive history when an admin replaces it', async () => {
     const registeredDevice = {
       findUnique: jest.fn().mockResolvedValue(null),
@@ -27,6 +85,7 @@ describe('DeviceTrustService device bindings', () => {
         id: 202,
         deviceId: 'new-device',
         isActive: true,
+        trustStatus: DeviceTrustStatus.UNVERIFIED,
       }),
     };
     const transaction = {
@@ -50,7 +109,7 @@ describe('DeviceTrustService device bindings', () => {
       id: 202,
       deviceId: 'new-device',
       isActive: true,
-      trustStatus: DeviceTrustStatus.TRUSTED,
+      trustStatus: DeviceTrustStatus.UNVERIFIED,
     });
 
     expect(registeredDevice.update).toHaveBeenCalledWith({
@@ -65,6 +124,32 @@ describe('DeviceTrustService device bindings', () => {
         userId: 12,
         deviceId: 'new-device',
         isActive: true,
+        trustStatus: DeviceTrustStatus.UNVERIFIED,
+      }),
+    });
+  });
+
+  it('preserves trust when an admin only updates metadata for the same device', async () => {
+    const updatedDevice = { ...activeDevice, model: 'Pixel 9' };
+    const update = jest.fn().mockResolvedValue(updatedDevice);
+    const prisma = {
+      registeredDevice: { findUnique: jest.fn().mockResolvedValue(activeDevice) },
+      $transaction: jest.fn((callback) =>
+        callback({
+          registeredDevice: { update },
+          auditLog: { create: jest.fn().mockResolvedValue({}) },
+        }),
+      ),
+    };
+    const redis = { del: jest.fn().mockResolvedValue(1), set: jest.fn() };
+    const service = new DeviceTrustService(prisma as never, redis as never);
+
+    await service.replaceDevice(101, 3, { newModel: 'Pixel 9' });
+
+    expect(update).toHaveBeenCalledWith({
+      where: { id: 101 },
+      data: expect.objectContaining({
+        model: 'Pixel 9',
         trustStatus: DeviceTrustStatus.TRUSTED,
       }),
     });

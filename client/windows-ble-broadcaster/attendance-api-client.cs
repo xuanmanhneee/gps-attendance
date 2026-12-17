@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace GpsAttendance.WindowsBleBroadcaster;
 
@@ -9,10 +11,15 @@ internal sealed class AttendanceApiClient : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web);
+    private static readonly Regex BeaconFloorPattern = new(
+        @"^(?:floor\s*|tầng\s*)?(-?\d+)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private readonly HttpClient _httpClient;
     private string? _accessToken;
     private string? _refreshToken;
+    private string? _username;
+    private string? _password;
     private bool _refreshInProgress;
 
     public AttendanceApiClient(Uri baseUri)
@@ -38,6 +45,8 @@ internal sealed class AttendanceApiClient : IDisposable
             cancellationToken);
         _accessToken = tokens.AccessToken;
         _refreshToken = tokens.RefreshToken;
+        _username = username;
+        _password = password;
     }
 
     public async Task<IReadOnlyList<AttendanceSession>> GetOpenBleSessionsAsync(
@@ -49,7 +58,8 @@ internal sealed class AttendanceApiClient : IDisposable
         return sessions
             .Where(session =>
                 session.Status == "open" &&
-                session.BleVerificationMode != "DISABLED")
+                session.BleVerificationMode != "DISABLED" &&
+                HasSupportedBeaconFloor(session.Location?.Room?.Floor))
             .ToArray();
     }
 
@@ -64,6 +74,19 @@ internal sealed class AttendanceApiClient : IDisposable
 
     public void Dispose() => _httpClient.Dispose();
 
+    private static bool HasSupportedBeaconFloor(string? floorText)
+    {
+        if (string.IsNullOrWhiteSpace(floorText)) return false;
+        var match = BeaconFloorPattern.Match(floorText.Trim());
+        return match.Success &&
+            int.TryParse(
+                match.Groups[1].Value,
+                NumberStyles.Integer,
+                CultureInfo.InvariantCulture,
+                out var floor) &&
+            floor is >= -5 and <= 120;
+    }
+
     private async Task<T> GetAuthenticatedAsync<T>(
         string path,
         CancellationToken cancellationToken)
@@ -74,16 +97,31 @@ internal sealed class AttendanceApiClient : IDisposable
         using var response = await _httpClient.SendAsync(request, cancellationToken);
         if (response.StatusCode == HttpStatusCode.Unauthorized)
         {
-            if (_refreshInProgress || string.IsNullOrWhiteSpace(_refreshToken))
+            if (_refreshInProgress)
             {
                 throw new InvalidOperationException(
-                    "Đăng nhập đã hết hạn. Hãy chạy lại ứng dụng và đăng nhập lại.");
+                    "Không thể làm mới phiên xác thực đồng thời.");
             }
 
             _refreshInProgress = true;
             try
             {
-                await RefreshAsync(cancellationToken);
+                if (string.IsNullOrWhiteSpace(_refreshToken))
+                {
+                    await ReloginAsync(cancellationToken);
+                }
+                else
+                {
+                    try
+                    {
+                        await RefreshAsync(cancellationToken);
+                    }
+                    catch (AttendanceApiException error) when (
+                        error.StatusCode == HttpStatusCode.Unauthorized)
+                    {
+                        await ReloginAsync(cancellationToken);
+                    }
+                }
             }
             finally
             {
@@ -111,6 +149,17 @@ internal sealed class AttendanceApiClient : IDisposable
         _refreshToken = tokens.RefreshToken;
     }
 
+    private Task ReloginAsync(CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(_username) || _password is null)
+        {
+            throw new InvalidOperationException(
+                "Không có thông tin đăng nhập để khôi phục phiên agent.");
+        }
+
+        return LoginAsync(_username, _password, cancellationToken);
+    }
+
     private async Task<T> PostAsync<T>(
         string path,
         object body,
@@ -131,7 +180,9 @@ internal sealed class AttendanceApiClient : IDisposable
         var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
-            throw new InvalidOperationException(
+            throw new AttendanceApiException(
+                response.StatusCode,
+                ReadErrorCode(responseBody),
                 ReadErrorMessage(responseBody) ??
                 $"Backend trả về HTTP {(int)response.StatusCode}.");
         }
@@ -173,6 +224,22 @@ internal sealed class AttendanceApiClient : IDisposable
         return null;
     }
 
+    private static string? ReadErrorCode(string responseBody)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(responseBody);
+            return document.RootElement.TryGetProperty("code", out var code) &&
+                code.ValueKind == JsonValueKind.String
+                ? code.GetString()
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     private sealed class ApiEnvelope<T>
     {
         public bool Success { get; init; }
@@ -187,12 +254,29 @@ internal sealed class AttendanceApiClient : IDisposable
     }
 }
 
+internal sealed class AttendanceApiException : Exception
+{
+    public AttendanceApiException(
+        HttpStatusCode statusCode,
+        string? code,
+        string message) : base(message)
+    {
+        StatusCode = statusCode;
+        Code = code;
+    }
+
+    public HttpStatusCode StatusCode { get; }
+    public string? Code { get; }
+}
+
 internal sealed class AttendanceSession
 {
     public int Id { get; init; }
     public string Title { get; init; } = string.Empty;
     public string Status { get; init; } = string.Empty;
     public string BleVerificationMode { get; init; } = string.Empty;
+    public DateTimeOffset OpenAt { get; init; }
+    public DateTimeOffset CloseAt { get; init; }
     public SessionLocation? Location { get; init; }
 }
 

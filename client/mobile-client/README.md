@@ -25,7 +25,7 @@ Mọi file trong `client/mobile-client/` thuộc app này: Expo Router `src/app/
 | HTTP | `fetch` tự viết (`src/api/api.ts`), timeout 30s |
 | Entry | `"main": "expo-router/entry"` |
 
-Quyền: iOS `NSLocationWhenInUseUsageDescription`; Android `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` (`app.json`).
+Quyền: iOS `NSLocationWhenInUseUsageDescription`, `NSBluetoothAlwaysUsageDescription`; Android location permissions plus `BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT`, and `BLUETOOTH_ADVERTISE` (`app.json`). Android requests Nearby devices permissions at runtime when BLE is used.
 
 ---
 
