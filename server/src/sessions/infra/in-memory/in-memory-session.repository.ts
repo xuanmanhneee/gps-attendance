@@ -98,9 +98,7 @@ export class InMemorySessionRepository implements ISessionRepository {
       ) ?? null
     );
   }
-  async create(
-    input: CreateSessionRecord,
-  ): Promise<AttendanceSession> {
+  async create(input: CreateSessionRecord): Promise<AttendanceSession> {
     const now = new Date();
     const session: AttendanceSession = {
       id: this.nextId++,
@@ -184,8 +182,12 @@ export class InMemorySessionRepository implements ISessionRepository {
       );
   }
 
-  async findAll(): Promise<AttendanceSession[]> {
-    return [...this.sessions.values()];
+  async findAll(
+    scope: import('../../../permissions/policy').SessionScope,
+  ): Promise<AttendanceSession[]> {
+    return [...this.sessions.values()].filter(
+      (s) => scope.all || (scope.own && scope.userId === s.createdBy),
+    );
   }
 
   async findById(id: number): Promise<AttendanceSession | null> {

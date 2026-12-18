@@ -1,3 +1,4 @@
+import { useAuth } from '../hooks/useAuth';
 import { useEffect, useMemo, useState } from 'react';
 import { serverNow } from '@gps-attendance/shared';
 import { MdFactCheck, MdHistory, MdRefresh } from 'react-icons/md';
@@ -40,6 +41,7 @@ type ReviewTab = 'current' | 'history';
 const AttendanceReviewsPage = () => {
   const { t } = useTranslation();
   const { locale } = useLocale();
+  const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<ReviewTab>('current');
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [now, setNow] = useState(() => serverNow());
@@ -62,7 +64,7 @@ const AttendanceReviewsPage = () => {
     isLoading: sessionsLoading,
     error: sessionsError,
     reload: reloadSessions,
-  } = useAttendanceSessions({ scope: 'created-by-me' });
+  } = useAttendanceSessions({ scope: user?.listOwn ? 'created-by-me' : 'all' });
 
   const orderedSessions = useMemo(
     () => sortSessionsByOpenAtDesc(sessions),
@@ -217,6 +219,11 @@ const AttendanceReviewsPage = () => {
               },
             ] as const
           ).map((tab) => {
+            if (
+              tab.id === 'history' &&
+              !user?.permissions.includes('review.history')
+            )
+              return null;
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             return (

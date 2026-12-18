@@ -10,7 +10,7 @@ import type { LoginRequest, UserProfileResponse } from '@gps-attendance/shared';
  * `react-refresh/only-export-components`.
  */
 export interface AuthContextValue {
-  user: UserProfileResponse | null;
+  user: DashboardUser | null;
   isLoading: boolean;
   login: (request: LoginRequest, rememberMe: boolean) => Promise<void>;
   logout: () => void;
@@ -18,3 +18,14 @@ export interface AuthContextValue {
 
 /** Context được AuthProvider cung cấp cho toàn bộ admin dashboard. */
 export const AuthContext = createContext<AuthContextValue | null>(null);
+
+export interface DashboardUser extends UserProfileResponse {
+  readRoles: boolean;
+  manageRoles: boolean;
+  assignRoles: boolean;
+  createAccount: boolean;
+  auditAll: boolean;
+  devicesAll: boolean;
+  riskAll: boolean;
+  listOwn: boolean;
+}

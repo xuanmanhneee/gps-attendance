@@ -25,7 +25,9 @@ export const UserFormModal = ({
   const codeRef = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState('');
   const [fullname, setFullname] = useState('');
-  const [role, setRole] = useState<'organizer' | 'participant'>('participant');
+  const [groupId, setGroupId] = useState<'organizer' | 'participant'>(
+    'participant',
+  );
   const [unitId, setUnitId] = useState<number | null>(units[0]?.id ?? null);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -58,7 +60,7 @@ export const UserFormModal = ({
     onSubmit({
       code: trimmedCode,
       fullname: trimmedFullname,
-      role,
+      groupId,
       unitId,
       username: trimmedUsername,
       password,
@@ -117,11 +119,11 @@ export const UserFormModal = ({
           />
         </label>
         <label className="flex flex-col gap-1.5 text-[12px] font-bold text-ink">
-          {t('users.role')}
+          {t('users.groupId')}
           <select
-            value={role}
+            value={groupId}
             onChange={(event) =>
-              setRole(event.target.value as 'organizer' | 'participant')
+              setGroupId(event.target.value as 'organizer' | 'participant')
             }
             disabled={isSubmitting}
             className={inputClass}

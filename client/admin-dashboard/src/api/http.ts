@@ -9,12 +9,15 @@ import { createGetCache } from './get-cache';
 
 const baseUrl = import.meta.env.VITE_API_BASE_URL;
 const authenticatedClient = createHttpClient(baseUrl, () => tokenService.get());
+const accessClient = createHttpClient('', () => tokenService.get());
+const clientFor = (path: string) =>
+  path.startsWith('/access/v2/') ? accessClient : authenticatedClient;
 const anonymousClient = createHttpClient(baseUrl);
 let refreshPromise: Promise<void> | null = null;
 const getCache = createGetCache();
 const getTtlMs = (path: string) =>
-  path.startsWith('/v0/attendance-sessions') ||
-  path.startsWith('/v0/attendance/sessions/')
+  path.startsWith('/v2/attendance-sessions') ||
+  path.startsWith('/v2/attendance/sessions/')
     ? 10_000
     : 60_000;
 
@@ -26,11 +29,11 @@ const get = <T>(path: string, fresh = false): Promise<T> => {
     path.includes('/live?') ||
     path.endsWith('/operations')
   )
-    return withRefresh(path, () => authenticatedClient.get<T>(path));
+    return withRefresh(path, () => clientFor(path).get<T>(path));
   getCache.setScope(tokenService.get());
   return getCache.get(
     path,
-    () => withRefresh(path, () => authenticatedClient.get<T>(path)),
+    () => withRefresh(path, () => clientFor(path).get<T>(path)),
     getTtlMs(path),
     fresh,
   );
@@ -51,7 +54,7 @@ const refreshAccessToken = (): Promise<void> => {
     if (!refreshToken) return Promise.reject(new Error('No refresh token'));
 
     refreshPromise = anonymousClient
-      .post<LoginResponse>('/v0/admin/auth/refresh', { refreshToken })
+      .post<LoginResponse>('/v2/admin/auth/refresh', { refreshToken })
       .then((tokens) => {
         if (tokenService.getRefresh() !== refreshToken) {
           throw new Error('Remembered login changed during refresh');
@@ -70,13 +73,30 @@ const withRefresh = async <T>(
   path: string,
   request: () => Promise<T>,
 ): Promise<T> => {
+  const send = async () => {
+    const token = tokenService.get();
+    try {
+      return await request();
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        error.status === 403 &&
+        tokenService.get() === token
+      ) {
+        clearGetCache();
+        if (path !== '/v2/users/me' && !path.endsWith('/v2/admin/auth/access'))
+          window.dispatchEvent(new Event('auth:forbidden'));
+      }
+      throw error;
+    }
+  };
   try {
-    return await request();
+    return await send();
   } catch (error) {
     if (
       !(error instanceof ApiError) ||
       error.status !== 401 ||
-      path.startsWith('/v0/admin/auth/') ||
+      path === '/v2/admin/auth/logout' ||
       !tokenService.getRefresh()
     ) {
       throw error;
@@ -86,15 +106,18 @@ const withRefresh = async <T>(
     try {
       await refreshAccessToken();
     } catch (refreshError) {
-      if (refreshError instanceof ApiError && refreshError.status === 401 &&
-          tokenService.getRefresh() === refreshToken) {
+      if (
+        refreshError instanceof ApiError &&
+        refreshError.status === 401 &&
+        tokenService.getRefresh() === refreshToken
+      ) {
         tokenService.remove();
         window.dispatchEvent(new Event('auth:expired'));
       }
       throw refreshError;
     }
 
-    return request();
+    return send();
   }
 };
 
@@ -102,15 +125,15 @@ export const httpClient = {
   get: <T>(path: string) => get<T>(path),
   getFresh: <T>(path: string) => get<T>(path, true),
   postQuery: <T>(path: string, body: unknown) =>
-    withRefresh(path, () => authenticatedClient.post<T>(path, body)),
+    withRefresh(path, () => clientFor(path).post<T>(path, body)),
   post: <T>(path: string, body?: unknown) =>
-    mutate(path, () => authenticatedClient.post<T>(path, body)),
+    mutate(path, () => clientFor(path).post<T>(path, body)),
   put: <T>(path: string, body?: unknown) =>
-    mutate(path, () => authenticatedClient.put<T>(path, body)),
+    mutate(path, () => clientFor(path).put<T>(path, body)),
   patch: <T>(path: string, body?: unknown) =>
-    mutate(path, () => authenticatedClient.patch<T>(path, body)),
+    mutate(path, () => clientFor(path).patch<T>(path, body)),
   delete: <T>(path: string, body?: unknown) =>
-    mutate(path, () => authenticatedClient.delete<T>(path, body)),
+    mutate(path, () => clientFor(path).delete<T>(path, body)),
 } satisfies HttpClient & {
   getFresh: HttpClient['get'];
   postQuery: HttpClient['post'];

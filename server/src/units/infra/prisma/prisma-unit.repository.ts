@@ -68,10 +68,24 @@ export class PrismaUnitRepository implements IUnitRepository {
       select: { _count: { select: { children: true, users: true } } },
     });
     if (!unit) return null;
-    const participants = await db.user.count({
-      where: { unitId: id, role: 'participant' },
-    });
-    return { ...unit._count, participants };
+    return {
+      ...unit._count,
+      participants:
+        this.prisma.sourceId === 1
+          ? await db.user.count({
+              where: {
+                unitId: id,
+                access: {
+                  grants: {
+                    array_contains: [
+                      { permission: 'attendance.checkin', scope: 'own' },
+                    ],
+                  },
+                },
+              },
+            })
+          : 0,
+    };
   }
 
   delete(id: number, ctx: ITransactionContext): Promise<void> {

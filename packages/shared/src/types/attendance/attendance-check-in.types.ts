@@ -114,6 +114,37 @@ export interface CheckInRequest {
   integrity: DeviceIntegrity;
 }
 
+/**
+ * Nội dung mà bằng chứng integrity phải gắn vào: dữ liệu điểm danh và nonce
+ * server cấp. Client và server cùng băm chuỗi serialize này làm `requestHash`.
+ */
+export type CheckInIntegrityInput = Pick<
+  CheckInRequest,
+  'sessionId' | 'location' | 'device'
+> & { nonce: string | null };
+
+export function serializeCheckInIntegrityInput(
+  input: CheckInIntegrityInput,
+): string {
+  return JSON.stringify({
+    version: 2,
+    nonce: input.nonce,
+    sessionId: input.sessionId,
+    location: {
+      latitude: input.location.latitude,
+      longitude: input.location.longitude,
+      accuracy: input.location.accuracy,
+      timestamp: input.location.timestamp,
+      isMockLocation: input.location.isMockLocation,
+    },
+    device: {
+      deviceId: input.device.deviceId,
+      platform: input.device.platform,
+      model: input.device.model,
+    },
+  });
+}
+
 export type CheckInResponse =
   | {
       status: 'VALID';

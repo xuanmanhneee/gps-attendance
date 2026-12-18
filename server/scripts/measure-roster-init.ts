@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { PrismaPg } from '@prisma/adapter-pg';
 import Redis from 'ioredis';
 
+import { loadTokens } from './load-tokens';
 import { PrismaClient } from '../src/prisma/generated/client';
 
 // Đo thời gian tạo phiên kèm khởi tạo roster qua API. openAt = hiện tại nên
@@ -24,21 +25,22 @@ const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
 });
 const redis = new Redis({
+  keyPrefix: 'source:1:',
   host: process.env.REDIS_HOST ?? 'localhost',
   port: Number(process.env.REDIS_PORT ?? 6370),
 });
 
 async function main(): Promise<void> {
   const student = await prisma.user.findUniqueOrThrow({
-    where: { code: 'LOAD000001' },
+    where: { sourceId_code: { sourceId: 1, code: 'LOAD000001' } },
   });
   const lecturer = await prisma.user.findUniqueOrThrow({
-    where: { code: 'LOAD_LECTURER' },
+    where: { sourceId_code: { sourceId: 1, code: 'LOAD_LECTURER' } },
   });
-  const token = new JwtService({ secret }).sign(
-    { sub: lecturer.id, username: 'load-lecturer', role: 'organizer' },
-    { expiresIn: '10m' },
-  );
+  const jwt = new JwtService({ secret, signOptions: { expiresIn: '10m' } });
+  const token = (
+    await loadTokens(prisma, jwt, [lecturer.id], 'dashboard.login')
+  ).get(lecturer.id)!;
   const headers = {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${token}`,
@@ -48,7 +50,7 @@ async function main(): Promise<void> {
   for (let run = 1; run <= runs; run += 1) {
     const now = Date.now();
     const started = performance.now();
-    const response = await fetch(`${apiUrl}/v0/attendance-sessions`, {
+    const response = await fetch(`${apiUrl}/v2/attendance-sessions`, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -69,7 +71,9 @@ async function main(): Promise<void> {
       data?: { id: number };
     };
     if (!response.ok || !body.success || !body.data) {
-      throw new Error(`Create failed: ${response.status} ${JSON.stringify(body)}`);
+      throw new Error(
+        `Create failed: ${response.status} ${JSON.stringify(body)}`,
+      );
     }
 
     const sessionId = body.data.id;
@@ -80,7 +84,7 @@ async function main(): Promise<void> {
     );
 
     // Huỷ để job flush không ghi roster thử nghiệm xuống PostgreSQL.
-    await fetch(`${apiUrl}/v0/attendance-sessions/${sessionId}/cancel`, {
+    await fetch(`${apiUrl}/v2/attendance-sessions/${sessionId}/cancel`, {
       method: 'PATCH',
       headers,
     });

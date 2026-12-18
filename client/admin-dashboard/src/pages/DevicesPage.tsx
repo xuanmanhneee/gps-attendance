@@ -212,7 +212,7 @@ export default function DevicesPage() {
 
   return (
     <PageContainer>
-      {user?.role === 'admin' && (
+      {user?.permissions.includes('device.request.decide') && (
         <RequestQueue revision={revision} refresh={refresh} />
       )}
       <Panel>
@@ -416,6 +416,7 @@ function ManageDevice({
   onSaved: () => void;
 }) {
   const { t } = useTranslation();
+  const { user } = useAuth();
   const [action, setAction] = useState<Action | ''>('');
   const [saving, setSaving] = useState(false);
   const label = (a: Action) =>
@@ -490,6 +491,9 @@ function ManageDevice({
             {(Object.keys(actions) as Action[])
               .filter(
                 (a) =>
+                  user?.permissions.includes(
+                    a === 'reset' ? 'device.reset' : 'device.trust',
+                  ) &&
                   a !== device.trustStatus &&
                   (a !== 'TRUSTED' || !!device.fingerprint) &&
                   (device.trustStatus !== 'BLOCKED' || a !== 'reset'),

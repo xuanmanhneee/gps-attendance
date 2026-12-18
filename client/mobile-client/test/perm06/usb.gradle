@@ -1,0 +1,7 @@
+beforeProject { p ->
+    if (p.path == ':app') {
+        p.plugins.withId('com.android.application') {
+            p.extensions.getByName("android").sourceSets.getByName("release").manifest.srcFile(p.file('../../test/perm06/AndroidManifest.xml'))
+        }
+    }
+}

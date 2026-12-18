@@ -5,6 +5,10 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "scripts": {
+    "build": "rimraf dist && tsc -p tsconfig.sdk.json && tsc-alias -p tsconfig.sdk.json && node sdk/stage.mjs",
+    "dev": "tsx watch --include \"src/**\" --include \"sdk/**\" --include \"../shared/src/**\" --include \"../../client/mobile-client/modules/attendance-key/android/src/**\" sdk/watch.mjs",
+    "clean": "rimraf dist",
+    "test:packed": "node sdk/check-package.mjs",
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
@@ -12,6 +16,8 @@
     "@gps-attendance/shared": "workspace:*"
   },
   "devDependencies": {
+    "rimraf": "^6.0.1",
+    "tsc-alias": "^1.9.5",
     "tsx": "^4.23.13",
     "typescript": "5.9.3"
   }

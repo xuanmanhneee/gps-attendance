@@ -13,7 +13,7 @@ import {
 } from '../components/ui/DataState';
 import { PageContainer } from '../components/ui/PageContainer';
 import { Panel, PanelBody, PanelFooter } from '../components/ui/Panel';
-import { useRole } from '../hooks/useRole';
+import { useAuth } from '../hooks/useAuth';
 import { useTranslation } from '../hooks/useTranslation';
 
 const initial: ActivityFilters = {
@@ -50,7 +50,7 @@ function tone(action: string) {
 
 export default function ActivityPage() {
   const { t, locale } = useTranslation();
-  const admin = useRole() === 'admin';
+  const auditAll = !!useAuth().user?.auditAll;
   const [filters, setFilters] = useState(initial);
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
@@ -77,11 +77,11 @@ export default function ActivityPage() {
       current = false;
       clearTimeout(timer);
     };
-  }, [filters, page, revision, invalid, admin]);
+  }, [filters, page, revision, invalid, auditAll]);
   return (
     <PageContainer>
       <Panel>
-        {!admin && (
+        {!auditAll && (
           <p className="px-5 pt-4 text-sm text-muted">{t('activity.scope')}</p>
         )}
         <div className="flex flex-wrap items-end gap-3 border-b border-line p-4">
@@ -95,7 +95,7 @@ export default function ActivityPage() {
               'until',
             ] as const
           ).map((key) => {
-            if (!admin && key === 'device') return null;
+            if (!auditAll && key === 'device') return null;
             const date = key === 'from' || key === 'until';
             return (
               <label
@@ -111,7 +111,7 @@ export default function ActivityPage() {
                   >
                     <option value="">{t('activity.all')}</option>
                     {actions
-                      .filter((a) => admin || organizerActions.includes(a))
+                      .filter((a) => auditAll || organizerActions.includes(a))
                       .map((a) => (
                         <option key={a} value={a}>
                           {t(`activity.${a}`)}
@@ -220,7 +220,7 @@ export default function ActivityPage() {
                             {t('activity.user', { id: user })}
                           </div>
                         )}
-                        {admin && row.device && (
+                        {auditAll && row.device && (
                           <div className="font-mono text-xs text-muted">
                             {row.device}
                           </div>
@@ -233,7 +233,7 @@ export default function ActivityPage() {
                             Integrity · {row.integrity}
                           </div>
                         )}
-                        {admin && play && (
+                        {auditAll && play && (
                           <details className="mt-1 text-xs">
                             <summary className="cursor-pointer text-accent-strong">
                               Play Integrity

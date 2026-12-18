@@ -7,6 +7,8 @@ import { attendanceSessionsApi } from '../../api/attendance-sessions.api';
 import { useLocale } from '../../hooks/useLocale';
 
 export function SessionQr({
+  canShow,
+  canClose,
   id,
   closeAt,
   summary,
@@ -14,6 +16,8 @@ export function SessionQr({
   open,
   refresh,
 }: {
+  canShow: boolean;
+  canClose: boolean;
   id: number;
   closeAt: string;
   onShow: () => void;
@@ -85,43 +89,47 @@ export function SessionQr({
   if (!open && !visible) return null;
   return (
     <div className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm font-semibold">
-      <button
-        type="button"
-        className="rounded-lg bg-accent-strong px-4 py-2 text-white"
-        onClick={() => {
-          setToken('');
-          setError(false);
-          if (!visible) onShow();
-          setVisible(!visible);
-        }}
-      >
-        {visible ? (vi ? 'Ẩn QR' : 'Hide QR') : vi ? 'Hiện QR' : 'Show QR'}
-      </button>
-      <button
-        type="button"
-        className="rounded-lg border border-line px-4 py-2"
-        onClick={async () => {
-          if (
-            !window.confirm(
-              vi
-                ? 'Đóng ngay và giữ kết quả? Bạn còn 10 phút để duyệt.'
-                : 'Close now and keep results? Reviews remain open for 10 minutes.',
+      {canShow && (
+        <button
+          type="button"
+          className="rounded-lg bg-accent-strong px-4 py-2 text-white"
+          onClick={() => {
+            setToken('');
+            setError(false);
+            if (!visible) onShow();
+            setVisible(!visible);
+          }}
+        >
+          {visible ? (vi ? 'Ẩn QR' : 'Hide QR') : vi ? 'Hiện QR' : 'Show QR'}
+        </button>
+      )}
+      {canClose && (
+        <button
+          type="button"
+          className="rounded-lg border border-line px-4 py-2"
+          onClick={async () => {
+            if (
+              !window.confirm(
+                vi
+                  ? 'Đóng ngay và giữ kết quả? Bạn còn 10 phút để duyệt.'
+                  : 'Close now and keep results? Reviews remain open for 10 minutes.',
+              )
             )
-          )
-            return;
-          try {
-            await attendanceSessionsApi.close(id);
-            setVisible(false);
-            await refresh();
-          } catch {
-            window.alert(
-              vi ? 'Không thể đóng phiên' : 'Unable to close session',
-            );
-          }
-        }}
-      >
-        {vi ? 'Đóng ngay' : 'Close now'}
-      </button>
+              return;
+            try {
+              await attendanceSessionsApi.close(id);
+              setVisible(false);
+              await refresh();
+            } catch {
+              window.alert(
+                vi ? 'Không thể đóng phiên' : 'Unable to close session',
+              );
+            }
+          }}
+        >
+          {vi ? 'Đóng ngay' : 'Close now'}
+        </button>
+      )}
       {visible &&
         createPortal(
           <Dialog

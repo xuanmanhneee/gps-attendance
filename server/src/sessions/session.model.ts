@@ -17,6 +17,9 @@ export interface AttendanceSession {
 }
 
 export interface CreateSessionRecord {
+  externalId?: string;
+  integrationDigest?: string;
+  createUnits?: number[];
   seriesId?: string;
   title: string;
   latitude: number;

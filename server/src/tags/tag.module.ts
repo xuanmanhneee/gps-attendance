@@ -16,6 +16,6 @@ import { TagController } from './tag.controller';
       useClass: PrismaTagRepository,
     },
   ],
-  exports: [TagService],
+  exports: [TagService, TAG_REPOSITORY],
 })
 export class TagModule {}

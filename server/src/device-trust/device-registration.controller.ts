@@ -1,3 +1,4 @@
+import { Require } from '../permissions/policy';
 import {
   BadRequestException,
   Body,
@@ -6,13 +7,9 @@ import {
   Controller,
   Get,
   Post,
-  UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { DeviceTrustErrorCode } from '@gps-attendance/shared';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { RolesGuard } from '../auth/guards/roles.guard';
-import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import { RegisterDeviceDto } from '../check-in/check-in.dto';
@@ -26,15 +23,14 @@ import { verifyDeviceProof } from './device-proof';
 
 @ApiTags('device-trust')
 @ApiBearerAuth()
-@Controller('v0/devices')
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Roles('participant')
+@Controller('v2/devices')
 export class DeviceRegistrationController {
   constructor(
     private readonly devices: DeviceTrustService,
     private readonly challenges: ChallengeService,
   ) {}
 
+  @Require('device.register')
   @Post('challenge')
   async challenge(@CurrentUser() { userId }: AuthenticatedUser) {
     return {
@@ -44,16 +40,19 @@ export class DeviceRegistrationController {
     };
   }
 
+  @Require('device.read', 'own')
   @Get('me')
   mine(@CurrentUser() { userId }: AuthenticatedUser) {
     return this.devices.mine(userId);
   }
 
+  @Require('device.request.read', 'own')
   @Get('requests')
   requests(@CurrentUser() { userId }: AuthenticatedUser) {
     return this.devices.requests(userId);
   }
 
+  @Require('device.request.create')
   @Post('requests')
   async submit(
     @CurrentUser() { userId }: AuthenticatedUser,
@@ -69,6 +68,7 @@ export class DeviceRegistrationController {
     );
   }
 
+  @Require('device.request.cancel')
   @Post('requests/:id/cancel')
   cancel(
     @CurrentUser() { userId }: AuthenticatedUser,
@@ -91,6 +91,7 @@ export class DeviceRegistrationController {
     });
   }
 
+  @Require('device.register')
   @Post('register')
   async register(
     @CurrentUser() { userId }: AuthenticatedUser,

@@ -1,6 +1,6 @@
-import { PrismaClient } from '#prisma/generated/client';
+import type { Prisma } from '#prisma/generated/client';
 
-export async function seedUnits(prisma: PrismaClient) {
+export async function seedUnits(prisma: Prisma.TransactionClient) {
   const dalatUniversity = await prisma.unit.create({
     data: {
       name: 'Đại học Đà Lạt',
@@ -90,7 +90,7 @@ export async function seedUnits(prisma: PrismaClient) {
     suPhamK45B,
     suPhamK46A,
     suPhamK46B,
-  ] = await prisma.$transaction([
+  ] = await Promise.all([
     prisma.unit.create({
       data: { name: 'Lớp CTK45A', parentId: cnttK45.id, level: 3 },
     }),

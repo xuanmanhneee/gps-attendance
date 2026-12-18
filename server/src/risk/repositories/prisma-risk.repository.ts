@@ -1,3 +1,4 @@
+import { has, hidden } from '../../permissions/policy';
 import { Injectable } from '@nestjs/common';
 import {
   AuditAction,
@@ -21,33 +22,36 @@ function sharedPair(metadata: Prisma.JsonValue) {
   if (typeof linkedUserId === 'number' && typeof loginUserId === 'number')
     return { linkedUserId, loginUserId };
 }
-function scope(actor: AuthenticatedUser): Prisma.RiskFlagWhereInput {
-  if (actor.role === 'admin') return {};
-  if (actor.role === 'organizer')
-    return { session: { createdBy: actor.userId } };
-  return { userId: actor.userId };
+function target(
+  actor: AuthenticatedUser,
+  action: RiskAction,
+): Prisma.RiskFlagWhereInput {
+  if (action === 'EXPLAIN') return { userId: actor.userId };
+  if (action === 'REFER') return { session: { createdBy: actor.userId } };
+  return {};
 }
-
 @Injectable()
 export class PrismaRiskRepository implements RiskRepository {
   constructor(private readonly db: PrismaService) {}
   async alerts(actor: AuthenticatedUser) {
+    const all = has(actor, 'risk.alerts', 'all');
+    const alerts = all ? {} : { session: { createdBy: actor.userId } };
     const active = activeRisk();
     const grouped = await this.db.riskFlag.groupBy({
       by: ['userId'],
-      where: { ...active, ...scope(actor) },
+      where: { ...active, ...alerts },
       _sum: { points: true },
       having: { points: { _sum: { gte: 20 } } },
     });
     return this.db.riskFlag.count({
       where: {
-        ...scope(actor),
+        ...alerts,
         createdAt: active.createdAt,
         status: 'OPEN',
         OR: [
           { kind: 'DEVICE_SHARED' },
           { userId: { in: grouped.map((g) => g.userId) } },
-          ...(actor.role === 'admin' ? [{ referral: { not: null } }] : []),
+          ...(all ? [{ referral: { not: null } }] : []),
         ],
       },
     });
@@ -63,10 +67,13 @@ export class PrismaRiskRepository implements RiskRepository {
     actor: AuthenticatedUser,
     { page, userId, view }: ListRiskDto,
   ): Promise<RiskPage> {
-    const admin = actor.role === 'admin';
+    const all = has(actor, 'risk.read', 'all');
+    const own = has(actor, 'risk.read', 'own');
+    const sessions = has(actor, 'risk.readSession');
+    const managed = all || sessions;
     const active = activeRisk();
     const priority =
-      admin && view === 'high'
+      all && view === 'high'
         ? await this.db.riskFlag.groupBy({
             by: ['userId'],
             where: active,
@@ -76,23 +83,33 @@ export class PrismaRiskRepository implements RiskRepository {
         : null;
     const rows = await this.db.riskFlag.findMany({
       where: {
-        ...scope(actor),
-        ...(actor.role !== 'participant' && userId ? { userId } : {}),
+        ...(all
+          ? {}
+          : {
+              OR: [
+                ...(own && view !== 'referred'
+                  ? [{ userId: actor.userId }]
+                  : []),
+                ...(sessions ? [{ session: { createdBy: actor.userId } }] : []),
+              ],
+            }),
+        ...(managed && userId ? { userId } : {}),
         ...(view === 'active' || priority ? active : {}),
         ...(priority
           ? { AND: { userId: { in: priority.map((r) => r.userId) } } }
           : {}),
-        ...(view === 'referred' && actor.role !== 'participant'
-          ? { referral: { not: null } }
-          : {}),
+        ...(view === 'referred' && managed ? { referral: { not: null } } : {}),
       },
       include: {
-        session: { select: { title: true } },
+        session: { select: { title: true, createdBy: true } },
         audit: { select: { metadata: true } },
         user: {
           select: {
             code: true,
-            account: { select: { username: true, status: true } },
+            account:
+              this.db.sourceId === 1
+                ? { select: { username: true, status: true } }
+                : false,
           },
         },
       },
@@ -104,14 +121,19 @@ export class PrismaRiskRepository implements RiskRepository {
       { userId: number; status: string; _sum: { points: number | null } }[],
       { device: string | null; _sum: { points: number | null } }[],
     ] = await Promise.all([
-      actor.role === 'organizer'
+      !all && !own
         ? []
         : this.db.riskFlag.groupBy({
             by: ['userId', 'status'],
-            where: { userId: { in: rows.map((r) => r.userId) }, ...active },
+            where: {
+              userId: {
+                in: all ? rows.map((r) => r.userId) : [actor.userId],
+              },
+              ...active,
+            },
             _sum: { points: true },
           }),
-      !admin
+      !all
         ? []
         : this.db.riskFlag.groupBy({
             by: ['device'],
@@ -137,33 +159,37 @@ export class PrismaRiskRepository implements RiskRepository {
         active:
           r.createdAt > active.createdAt.gt &&
           active.status.in.includes(r.status),
-        device: admin ? r.device : null,
+        device: all ? r.device : null,
         deviceScore:
-          admin && r.device
+          all && r.device
             ? (devices.find((d) => d.device === r.device)?._sum.points ?? 0)
             : null,
         score:
-          actor.role === 'organizer'
+          !all && !(own && r.userId === actor.userId)
             ? null
             : accounts.reduce(
                 (sum, a) =>
                   sum + (a.userId === r.userId ? (a._sum.points ?? 0) : 0),
                 0,
               ),
-        confirmedScore: admin
+        confirmedScore: all
           ? (accounts.find(
               (a) => a.userId === r.userId && a.status === 'CONFIRMED',
             )?._sum.points ?? 0)
           : null,
-        auditId: admin ? r.auditId.toString() : null,
+        auditId: all ? r.auditId.toString() : null,
         sharedLogin:
-          actor.role === 'participant'
+          !all && !(sessions && r.session.createdBy === actor.userId)
             ? undefined
             : sharedPair(r.audit.metadata),
-        explanation: actor.role === 'organizer' ? null : r.explanation,
-        referral: actor.role === 'participant' ? null : r.referral,
-        decision: admin ? r.decision : null,
-        locked: admin && r.user.account?.status === 'locked',
+        explanation:
+          !all && !(own && r.userId === actor.userId) ? null : r.explanation,
+        referral:
+          !all && !(sessions && r.session.createdBy === actor.userId)
+            ? null
+            : r.referral,
+        decision: all ? r.decision : null,
+        locked: all && r.user.account?.status === 'locked',
       })),
     };
   }
@@ -178,9 +204,9 @@ export class PrismaRiskRepository implements RiskRepository {
     return this.db.$transaction(
       async (tx) => {
         const flag = await tx.riskFlag.findFirst({
-          where: { id, ...scope(actor) },
+          where: { id, ...target(actor, action) },
         });
-        if (!flag) return false;
+        if (!flag) hidden();
         const { userId } = flag;
         if (action === 'LOCK' || action === 'UNLOCK') {
           const lock = action === 'LOCK';
@@ -191,15 +217,16 @@ export class PrismaRiskRepository implements RiskRepository {
             });
             if ((sum._sum.points ?? 0) < 100) return false;
           }
-          const result = await tx.account.updateMany({
+          if (this.db.sourceId !== 1) return false;
+          const changed = await tx.account.updateMany({
             where: {
               userId,
-              user: { role: 'participant' },
+              user: { access: { riskLockable: true } },
               status: lock ? 'active' : 'locked',
             },
             data: { status: lock ? 'locked' : 'active' },
           });
-          if (!result.count) return false;
+          if (!changed.count) return false;
           if (lock)
             await tx.refreshSession.updateMany({
               where: { account: { userId }, revokedAt: null },
@@ -223,7 +250,7 @@ export class PrismaRiskRepository implements RiskRepository {
           const result = await tx.riskFlag.updateMany({
             where: {
               id,
-              ...scope(actor),
+              ...target(actor, action),
               ...activeRisk(),
               ...(action === 'CONFIRM' || action === 'DISMISS'
                 ? { status: 'OPEN' }

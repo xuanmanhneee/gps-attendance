@@ -1,4 +1,7 @@
+import { createHash } from 'node:crypto';
+
 import { Inject, Injectable } from '@nestjs/common';
+import { serializeCheckInIntegrityInput } from '@gps-attendance/shared';
 import { verifyDeviceProof } from '../../device-trust/device-proof';
 import type { Device, DeviceIntegrity, Location } from '@gps-attendance/shared';
 
@@ -43,6 +46,7 @@ export class CheckInSignalsService {
   ) {}
 
   async collect(input: {
+    bindPayload?: boolean;
     score: number;
     userId: number;
     sessionId: number;
@@ -50,7 +54,7 @@ export class CheckInSignalsService {
     integrity: DeviceIntegrity;
     location: Location;
   }): Promise<CollectSignalsResult> {
-    const { userId, sessionId, device, integrity } = input;
+    const { userId, sessionId, location, device, integrity } = input;
     let verdict: CheckInValidationSignals['integrity'] = 'skipped';
 
     if (
@@ -81,6 +85,18 @@ export class CheckInSignalsService {
         platform: device.platform,
         token: integrity.integrityToken,
         nonce: integrity.nonce,
+        requestHash: input.bindPayload
+          ? createHash('sha256')
+              .update(
+                serializeCheckInIntegrityInput({
+                  sessionId,
+                  location,
+                  device,
+                  nonce: integrity.nonce,
+                }),
+              )
+              .digest('hex')
+          : undefined,
         userId,
         sessionId,
       });

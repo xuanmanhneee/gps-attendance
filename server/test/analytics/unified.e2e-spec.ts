@@ -1,3 +1,4 @@
+import { authenticated } from '../security/actor';
 import { randomUUID } from 'node:crypto';
 import { Test } from '@nestjs/testing';
 import Redis from 'ioredis';
@@ -26,7 +27,7 @@ integration(
       .useValue(redis)
       .compile();
     const db = app.get(PrismaService);
-    const analytics = app.get(AnalyticsService);
+    const analytics = authenticated(app.get(AnalyticsService));
 
     const now = Date.now();
     const minute = (n: number) => new Date(now + n * 60000);
@@ -36,13 +37,12 @@ integration(
       const unit = await db.unit.create({ data: { name: prefix, level: 0 } });
       try {
         const people = await Promise.all(
-          ['owner', 'other', 'A', 'B', 'C'].map((code, i) =>
+          ['owner', 'other', 'A', 'B', 'C'].map((code) =>
             db.user.create({
               data: {
                 unitId: unit.id,
                 code: prefix + code,
                 fullname: code,
-                role: i < 2 ? 'organizer' : 'participant',
               },
             }),
           ),
@@ -50,10 +50,11 @@ integration(
         const [owner, other, a, b, c] = people;
         const users = [a, b, c];
         const viewer = {
-          role: 'organizer',
+          sourceId: 1,
+          grants: [{ permission: 'analytics.read', scope: 'own' } as const],
           userId: owner.id,
           username: owner.code,
-        } as const;
+        };
         async function create(
           close: number,
           flushed: boolean,
@@ -131,7 +132,7 @@ integration(
             checkedInAt: null,
           }),
         );
-        const where = { sessionId: { in: [done, open, closing, foreign] } };
+        const where = { sessionId: { in: [done, open, closing] } };
         const totals = {
           scope: 'all',
           where,
@@ -147,14 +148,23 @@ integration(
             completionRate: true,
           },
         };
-        expect(
-          await analytics.query(viewer, {
+        await expect(
+          analytics.query(viewer, {
             ...totals,
             where: { sessionId: { equals: foreign } },
           }),
-        ).toMatchObject({ rows: [{ total: 0 }], provisional: false });
+        ).rejects.toMatchObject({ status: 404 });
         expect(
-          await analytics.query({ ...viewer, role: 'admin' }, totals),
+          await analytics.query(
+            {
+              ...viewer,
+              grants: [{ permission: 'analytics.read', scope: 'all' }],
+            },
+            {
+              ...totals,
+              where: { sessionId: { in: [done, open, closing, foreign] } },
+            },
+          ),
         ).toMatchObject({ rows: [{ total: 12, present: 5 }] });
         const byCode = (code: string) =>
           analytics.query(viewer, {
@@ -390,7 +400,6 @@ integration(
             code: prefix + i,
             fullname: String(i),
             unitId: large.id,
-            role: 'participant' as const,
           });
           const members = await db.user.createManyAndReturn({
             data: Array.from({ length: 1000 }, (_, i) => participant(i)),

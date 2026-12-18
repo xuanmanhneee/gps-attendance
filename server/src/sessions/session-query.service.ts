@@ -1,16 +1,26 @@
-import type { AttendanceNotice, AttendanceParticipantResponse } from '@gps-attendance/shared';
+import {
+  SessionProjection,
+  authorize,
+  hidden,
+  sessionActions,
+} from '../permissions/policy';
+import type {
+  AttendanceNotice,
+  AttendanceParticipantResponse,
+} from '@gps-attendance/shared';
 import type { MySessionsDto, SessionRangeDto } from './dto/session-query.dto';
 import {
   BadRequestException,
   ServiceUnavailableException,
-  ForbiddenException,
+  Inject,
   Injectable,
 } from '@nestjs/common';
 import { SessionsService } from './sessions.service';
 import { ReviewsService } from '../reviews/reviews.service';
 import { isReviewWindowOpen } from '../reviews/review.constants';
 import { RecordsService } from '../records/records.service';
-import { UsersService } from '../users/users.service';
+import type { IUserRepository } from '#user/user.repository';
+import { USER_REPOSITORY } from '#user/user.repository.token';
 import { UserFilterService } from '../users/user-filter.service';
 import { AttendanceSession } from './session.model';
 import { AttendanceRecord } from '../records/record.model';
@@ -49,24 +59,26 @@ export class SessionQueryService {
   constructor(
     private readonly sessionsService: SessionsService,
     private readonly recordsService: RecordsService,
-    private readonly usersService: UsersService,
+    @Inject(USER_REPOSITORY) private readonly usersService: IUserRepository,
     private readonly userFilterService: UserFilterService,
     private readonly reviewsService: ReviewsService,
   ) {}
 
+  @SessionProjection('detail')
   async getDetail(
     sessionId: number,
     viewer: AuthenticatedUser,
-  ): Promise<AttendanceSessionDetailResponse> {
-    const session = await this.sessionsService.findById(sessionId, true);
+    action: 'session.read' | 'record.read' | 'session.live' = 'session.read',
+  ) {
+    authorize(action, viewer.userId);
+    const session = await this.sessionsService.findById(
+      sessionId,
+      true,
+      action,
+    );
 
-    if (viewer.role === 'organizer' && session.createdBy !== viewer.userId) {
-      throw new ForbiddenException({
-        code: AttendanceSessionErrorCode.FORBIDDEN,
-        message: 'Organizer không có quyền xem phiên của người khác',
-      });
-    }
-
+    const allowedActions = await sessionActions(session);
+    if (!allowedActions.includes(action)) hidden();
     const criteria = await this.sessionsService.getPendingCriteria(sessionId);
     if (criteria && session.status === 'pending') {
       const userIds = await this.userFilterService.resolveUserIds(criteria);
@@ -74,10 +86,11 @@ export class SessionQueryService {
 
       return {
         ...this.toSessionBase(session),
+        allowedActions,
         participants: [],
         plannedParticipants: users.map((user) => ({
           code: user.code,
-          role: user.role,
+
           fullname: user.fullname,
         })),
       };
@@ -122,14 +135,22 @@ export class SessionQueryService {
         else if (session.status === 'open') row.reviewState = 'unmarked';
       });
     }
-    return detail;
+    return { ...detail, allowedActions };
   }
 
   private toDetail(
     session: AttendanceSession,
     records: AttendanceRecord[],
     users: User[],
-  ): AttendanceSessionDetailResponse {
+  ): Omit<
+    AttendanceSessionDetailResponse,
+    'participants' | 'plannedParticipants' | 'allowedActions'
+  > & {
+    plannedParticipants: null;
+    participants: (Omit<AttendanceParticipantResponse, 'user'> & {
+      user: { id: number; code: string; fullname: string };
+    })[];
+  } {
     const usersById = new Map(users.map((user) => [user.id, user]));
 
     return {
@@ -147,7 +168,7 @@ export class SessionQueryService {
           user: {
             id: user.id,
             code: user.code,
-            role: user.role,
+
             fullname: user.fullname,
           },
           status: record.status,
@@ -158,7 +179,9 @@ export class SessionQueryService {
     };
   }
 
+  @SessionProjection('notice')
   async notices(userId: number): Promise<AttendanceNotice[]> {
+    authorize('notice.read', userId);
     const now = Date.now();
     const [previous, decisions, calendar] = await Promise.all([
       this.sessionsService.noticeState(userId),
@@ -252,10 +275,12 @@ export class SessionQueryService {
     );
   }
 
+  @SessionProjection('mine')
   async getMySessions(
     userId: number,
     query: MySessionsDto = {},
   ): Promise<MyAttendanceSessionResponse[]> {
+    authorize('session.mine', userId);
     if (query.scope) {
       if (query.scope === 'report') validateReportRange(query);
       if (

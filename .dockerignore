@@ -11,3 +11,11 @@ client
 presentation
 docs
 *.log
+**/.worktrees
+**/logs
+**/*.jsonl
+**/*.sqlite*
+**/*.pem
+**/*.key
+**/src/prisma/generated
+.lms-fixture

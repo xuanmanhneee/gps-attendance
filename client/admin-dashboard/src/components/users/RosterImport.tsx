@@ -1,3 +1,4 @@
+import { useAuth } from '../../hooks/useAuth';
 import { useState } from 'react';
 import { usersApi } from '../../api/users.api';
 import { tagsApi } from '../../api/tags.api';
@@ -15,12 +16,17 @@ export function RosterImport({
   units?: { id: number; name: string }[];
   reload?: () => Promise<void>;
 }) {
+  const { user } = useAuth();
   const vi = useLocale().locale === 'vi';
   const [rows, setRows] = useState<ReturnType<typeof previewRoster>>([]);
   const [busy, setBusy] = useState(false);
+  const canAssign = user?.permissions.includes(
+    tags ? 'tag.assign' : 'user.assignUnit',
+  );
+  if (!canAssign && (tags || !user?.createAccount)) return null;
   const header = tags
     ? ['code', 'tagId']
-    : ['code', 'unitId', 'fullname', 'username', 'password', 'role'];
+    : ['code', 'unitId', 'fullname', 'username', 'password', 'groupId'];
   async function preview(file: File) {
     setRows([]);
     setBusy(true);
@@ -69,11 +75,12 @@ export function RosterImport({
       for (const row of rows) {
         if (row.error) continue;
         try {
+          if (row.account ? !user?.createAccount : !canAssign) throw Error();
           if (row.account) await usersApi.createAccountWithUser(row.account);
           else if (tags) await tagsApi.assignUser(row.target, row.userId);
           else
             await httpClient.patch(
-              '/v0/users/' + row.userId + '/unit/' + row.target,
+              '/v2/users/' + row.userId + '/unit/' + row.target,
             );
           row.error = 'OK';
         } catch {

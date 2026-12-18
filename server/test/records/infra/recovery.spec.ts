@@ -1,3 +1,4 @@
+import { authenticated } from '../../security/actor';
 import { randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
 import { RedisJobSchedulerService } from '../../../src/job-scheduler/redis-job-scheduler.service';
@@ -30,9 +31,11 @@ integration(
     const redis = new RedisService(client);
     const buffer = new RedisRecordBuffer(redis);
     const repository = new PrismaRecordRepository(db);
-    const records = new RecordsService(repository, buffer, {
-      create: () => ({ log: jest.fn() }),
-    } as never);
+    const records = authenticated(
+      new RecordsService(repository, buffer, {
+        create: () => ({ log: jest.fn() }),
+      } as never),
+    );
     const sessions = new PrismaSessionRepository(db);
     try {
       if (await client.dbsize())
@@ -45,7 +48,6 @@ integration(
       const [owner, a, b] = await db.user.createManyAndReturn({
         data: (['organizer', 'participant', 'participant'] as const).map(
           (role) => ({
-            role,
             unitId: unit.id,
             fullname: role,
             code: randomUUID(),
@@ -73,14 +75,16 @@ integration(
         } as never;
         const scheduler = new RedisJobSchedulerService(redis, logger);
         const reviews = new RedisReviewRepository(redis);
-        const service = new SessionsService(
-          sessions,
-          {} as never,
-          records,
-          reviews as never,
-          redis,
-          scheduler,
-          logger,
+        const service = authenticated(
+          new SessionsService(
+            sessions,
+            {} as never,
+            records,
+            reviews as never,
+            redis,
+            scheduler,
+            logger,
+          ),
         );
         await redis.set(criteriaKeyFor(id), '{}');
         const now = Date.now();

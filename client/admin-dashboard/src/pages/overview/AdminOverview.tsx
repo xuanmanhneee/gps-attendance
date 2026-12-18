@@ -97,7 +97,10 @@ export const AdminOverview = () => {
               to={ROUTE_PATHS.statistics}
               className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-line bg-surface px-3.5 text-[13px] font-medium text-ink shadow-xs transition hover:bg-surface-subtle"
             >
-              <MdBarChart aria-hidden="true" className="text-[16px] text-muted" />
+              <MdBarChart
+                aria-hidden="true"
+                className="text-[16px] text-muted"
+              />
               {t('navigation.statistics')}
             </Link>
             <Link
@@ -192,7 +195,7 @@ function Operations() {
     let active = true;
     async function load() {
       const value = await httpClient
-        .getFresh<AttendanceOperations>('/v0/attendance-sessions/operations')
+        .getFresh<AttendanceOperations>('/v2/attendance-sessions/operations')
         .catch(() => null);
       if (active) setData(value);
     }
@@ -342,24 +345,36 @@ function Operations() {
       {hasAlerts && (
         <div className="space-y-1.5 border-t border-line bg-warning-soft/50 px-5 py-3 text-[13px]">
           {!scheduler && (
-            <p role="alert" className="flex items-center gap-2 font-medium text-danger">
+            <p
+              role="alert"
+              className="flex items-center gap-2 font-medium text-danger"
+            >
               <MdErrorOutline aria-hidden="true" className="size-4 shrink-0" />
               {vi ? 'Kiểm tra kết nối Redis' : 'Check Redis connection'}
             </p>
           )}
           {!!scheduler?.retrying.length && (
-            <p role="alert" className="flex items-center gap-2 font-medium text-warning">
+            <p
+              role="alert"
+              className="flex items-center gap-2 font-medium text-warning"
+            >
               <MdWarningAmber aria-hidden="true" className="size-4 shrink-0" />
               <span>
                 {vi
                   ? 'Kiểm tra Redis, PostgreSQL và nhật ký tác vụ đang thử lại'
                   : 'Check Redis, PostgreSQL and retry logs'}{' '}
-                · <span className="font-mono">{scheduler.retrying.join(', ')}</span>
+                ·{' '}
+                <span className="font-mono">
+                  {scheduler.retrying.join(', ')}
+                </span>
               </span>
             </p>
           )}
           {data.overdue.length > 0 && (
-            <p role="alert" className="flex items-center gap-2 font-semibold text-warning">
+            <p
+              role="alert"
+              className="flex items-center gap-2 font-semibold text-warning"
+            >
               <MdWarningAmber aria-hidden="true" className="size-4 shrink-0" />
               <span>
                 {vi

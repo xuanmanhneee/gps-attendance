@@ -1,6 +1,7 @@
+import { matchPath } from 'react-router-dom';
 import type { TranslationKey } from '../i18n/translation-keys';
-import { ROUTE_PATHS } from '../routes/paths';
-import type { UserRole } from '../types/user-role';
+import { ROUTE_PATHS } from '../routes/paths.ts';
+import type { DashboardUser } from '../context/auth-context-value';
 
 export type NavigationItemId =
   | 'overview'
@@ -20,15 +21,15 @@ export type NavigationItem = {
   /**
    * Translation key cho mô tả ngắn dưới tiêu đề page.
    *
-   * Bỏ trống khi page tự dựng heading theo role (vd Tổng quan).
+   * Bỏ trống khi page tự dựng heading theo quyền (vd Tổng quan).
    */
   descriptionKey?: TranslationKey;
   path: string;
-  roles: readonly UserRole[];
+  allowed: (user: DashboardUser) => boolean;
 };
 
 /**
- * Menu theo vai trò.
+ * Menu theo quyền.
  *
  * `path` đồng thời là route được phép truy cập, nên menu và route không thể
  * lệch nhau. Route con (vd `/sessions/:id`) kế thừa quyền của route cha.
@@ -38,92 +39,87 @@ export const NAVIGATION_ITEMS: readonly NavigationItem[] = [
     id: 'overview',
     labelKey: 'navigation.overview',
     path: ROUTE_PATHS.overview,
-    roles: ['admin'],
+    allowed: (user) => user.permissions.includes('operations.read'),
   },
   {
     id: 'adminManagement',
     labelKey: 'navigation.adminManagement',
     descriptionKey: 'pages.adminManagement.description',
     path: ROUTE_PATHS.adminManagement,
-    roles: ['admin'],
+    allowed: (user) =>
+      user.readRoles ||
+      user.createAccount ||
+      user.permissions.includes('user.assignUnit') ||
+      user.permissions.includes('unit.update'),
   },
   {
     id: 'tags',
     labelKey: 'navigation.tags',
     descriptionKey: 'pages.tags.description',
     path: ROUTE_PATHS.tags,
-    roles: ['organizer'],
+    allowed: (user) => user.permissions.includes('tag.read'),
   },
   {
     id: 'attendanceSessions',
     labelKey: 'navigation.attendanceSessions',
     descriptionKey: 'sessions.page.description',
     path: ROUTE_PATHS.attendanceSessions,
-    roles: ['organizer'],
+    allowed: (user) => user.permissions.includes('session.list'),
   },
   {
     id: 'attendanceReviews',
     labelKey: 'navigation.attendanceReviews',
     descriptionKey: 'pages.attendanceReviews.description',
     path: ROUTE_PATHS.attendanceReviews,
-    roles: ['organizer'],
+    allowed: (user) => user.permissions.includes('review.read'),
   },
   {
     id: 'devices',
     labelKey: 'navigation.devices',
     path: ROUTE_PATHS.devices,
-    roles: ['admin', 'organizer'],
+    allowed: (user) => user.devicesAll,
   },
   {
     id: 'risk',
     labelKey: 'navigation.risk',
     path: ROUTE_PATHS.risk,
-    roles: ['admin', 'organizer'],
+    allowed: (user) =>
+      user.riskAll || user.permissions.includes('risk.readSession'),
   },
   {
     id: 'activity',
     labelKey: 'navigation.activity',
     path: ROUTE_PATHS.activity,
-    roles: ['admin', 'organizer'],
+    allowed: (user) => user.permissions.includes('audit.read'),
   },
   {
     id: 'statistics',
     labelKey: 'navigation.statistics',
     descriptionKey: 'pages.statistics.description',
     path: ROUTE_PATHS.statistics,
-    roles: ['organizer'],
+    allowed: (user) => user.permissions.includes('analytics.read'),
   },
 ];
 
-export const NAVIGATION_GROUP_LABEL_KEYS: Record<UserRole, TranslationKey> = {
-  admin: 'navigation.group.admin',
-  organizer: 'navigation.group.organizer',
+export const getNavigation = (user: DashboardUser) =>
+  NAVIGATION_ITEMS.filter((item) => item.allowed(user));
+
+export const getDefaultRoute = (user: DashboardUser) => {
+  const items = getNavigation(user);
+  return (
+    items.find(
+      (item) => item.id === 'overview' || item.id === 'attendanceSessions',
+    )?.path ??
+    items[0]?.path ??
+    ROUTE_PATHS.login
+  );
 };
-
-export const DEFAULT_ROUTE_BY_ROLE: Record<UserRole, string> = {
-  admin: ROUTE_PATHS.overview,
-  organizer: ROUTE_PATHS.attendanceSessions,
-};
-
-/**
- * Trang mặc định của vai trò. Nhận `string` vì vai trò từ API có thể nằm ngoài
- * `UserRole` (vd `participant` không dùng dashboard này); vai trò lạ về trang login.
- */
-export const getDefaultRoute = (role: string | undefined): string =>
-  role !== undefined && role in DEFAULT_ROUTE_BY_ROLE
-    ? DEFAULT_ROUTE_BY_ROLE[role as UserRole]
-    : ROUTE_PATHS.login;
-
-export const getNavigationForRole = (
-  role: UserRole,
-): readonly NavigationItem[] =>
-  NAVIGATION_ITEMS.filter((item) => item.roles.includes(role));
 
 /** Route con của `itemPath` cũng được coi là đang active. */
 export const isNavigationItemActive = (
   itemPath: string,
   pathname: string,
-): boolean => pathname === itemPath || pathname.startsWith(`${itemPath}/`);
+): boolean => !!matchPath({ path: itemPath, end: false }, pathname);
 
 export const findNavigationItem = (
   pathname: string,
@@ -133,10 +129,12 @@ export const findNavigationItem = (
 export const isKnownPath = (pathname: string): boolean =>
   findNavigationItem(pathname) !== undefined;
 
-export const isPathAllowedForRole = (
-  pathname: string,
-  role: UserRole,
-): boolean =>
-  getNavigationForRole(role).some((item) =>
-    isNavigationItemActive(item.path, pathname),
-  );
+export function canVisit(user: DashboardUser, path: string) {
+  if (matchPath(ROUTE_PATHS.attendanceSessionCreate, path))
+    return user.permissions.includes('session.create');
+  if (matchPath(ROUTE_PATHS.attendanceSessionEdit, path))
+    return user.permissions.includes('session.update');
+  if (matchPath(ROUTE_PATHS.attendanceSessionDetail, path))
+    return user.permissions.includes('session.read');
+  return findNavigationItem(path)?.allowed(user) ?? false;
+}

@@ -10,19 +10,19 @@ import {
 
 const participants: AttendanceParticipantResponse[] = [
   {
-    user: { code: 'SV001', fullname: 'Nguyễn An', role: 'participant' },
+    user: { code: 'SV001', fullname: 'Nguyễn An' },
     status: 'present',
     checkedInAt: '2026-10-27T01:00:00.000Z',
     updatedAt: '2026-10-27T01:00:00.000Z',
   },
   {
-    user: { code: 'SV002', fullname: 'Trần Bình', role: 'participant' },
+    user: { code: 'SV002', fullname: 'Trần Bình' },
     status: 'absent',
     checkedInAt: null,
     updatedAt: '2026-10-27T01:00:00.000Z',
   },
   {
-    user: { code: 'SV003', fullname: 'Lê An', role: 'participant' },
+    user: { code: 'SV003', fullname: 'Lê An' },
     status: 'late',
     checkedInAt: '2026-10-27T01:05:00.000Z',
     updatedAt: '2026-10-27T01:05:00.000Z',

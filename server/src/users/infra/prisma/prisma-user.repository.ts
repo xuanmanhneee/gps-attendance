@@ -7,6 +7,11 @@ import type { ITransactionContext } from '#common/unit-of-work/unit-of-work.inte
 import { PrismaTransactionContext } from '#common/unit-of-work/prisma-transaction-context';
 import { CreateUserDto } from '#user/dto/create-user.dto';
 
+function profile(user: User): User {
+  const { id, code, fullname, unitId, createdAt, updatedAt } = user;
+  return { id, code, fullname, unitId, createdAt, updatedAt };
+}
+
 @Injectable()
 export class PrismaUserRepository implements IUserRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -23,7 +28,9 @@ export class PrismaUserRepository implements IUserRepository {
     return result.count === 1;
   }
   updateName(id: number, fullname: string) {
-    return this.prisma.user.update({ where: { id }, data: { fullname } });
+    return this.prisma.user
+      .update({ where: { id }, data: { fullname } })
+      .then(profile);
   }
 
   async findById(
@@ -34,13 +41,13 @@ export class PrismaUserRepository implements IUserRepository {
       where: { id },
     });
 
-    return user ?? undefined;
+    return user ? profile(user) : undefined;
   }
 
   async findByIds(ids: number[], ctx?: ITransactionContext): Promise<User[]> {
-    return this.client(ctx).user.findMany({
-      where: { id: { in: ids } },
-    });
+    return this.client(ctx)
+      .user.findMany({ where: { id: { in: ids } } })
+      .then((rows) => rows.map(profile));
   }
 
   async findByCode(
@@ -48,10 +55,10 @@ export class PrismaUserRepository implements IUserRepository {
     ctx?: ITransactionContext,
   ): Promise<User | undefined> {
     const user = await this.client(ctx).user.findUnique({
-      where: { code },
+      where: { sourceId_code: { sourceId: this.prisma.sourceId, code } },
     });
 
-    return user ?? undefined;
+    return user ? profile(user) : undefined;
   }
 
   async findByAccountId(
@@ -63,24 +70,33 @@ export class PrismaUserRepository implements IUserRepository {
       include: { user: true },
     });
 
-    return account?.user ?? undefined;
+    return account ? profile(account.user) : undefined;
   }
 
   async findByUnitIds(unitIds: number[]): Promise<User[]> {
-    return this.prisma.user.findMany({
-      where: {
-        unitId: {
-          in: unitIds,
+    return this.prisma.user
+      .findMany({
+        where: {
+          unitId: {
+            in: unitIds,
+          },
         },
-      },
-    });
+      })
+      .then((rows) => rows.map(profile));
   }
 
   async findAll(ctx?: ITransactionContext): Promise<User[]> {
-    return this.client(ctx).user.findMany();
+    return this.client(ctx)
+      .user.findMany({})
+      .then((rows) => rows.map(profile));
   }
 
   async create(data: CreateUserDto, ctx?: ITransactionContext): Promise<User> {
-    return this.client(ctx).user.create({ data });
+    const { code, fullname, unitId } = data;
+    return this.client(ctx)
+      .user.create({
+        data: { code, fullname, unitId, sourceId: this.prisma.sourceId },
+      })
+      .then(profile);
   }
 }

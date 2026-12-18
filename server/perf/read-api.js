@@ -22,10 +22,10 @@ const p95Ms = Number(__ENV.P95_MS || 1000);
 const sessionId = fixture.sessionId;
 
 const organizerPaths = [
-  ['created-by-me', '/v0/attendance-sessions/created-by-me'],
-  ['session-detail', `/v0/attendance-sessions/${sessionId}`],
-  ['session-reviews', `/v0/attendance/sessions/${sessionId}/reviews`],
-  ['reviews-history', '/v0/attendance/reviews/history'],
+  ['created-by-me', '/v2/attendance-sessions/created-by-me'],
+  ['session-detail', `/v2/attendance-sessions/${sessionId}`],
+  ['session-reviews', `/v2/attendance/sessions/${sessionId}/reviews`],
+  ['reviews-history', '/v2/attendance/reviews/history'],
 ];
 
 const arrival = (rate, exec) => ({
@@ -69,7 +69,7 @@ function get(path, token, endpoint) {
 // Màn hình chính của sinh viên: danh sách phiên của mình.
 export function participant() {
   const user = users[exec.scenario.iterationInTest % users.length];
-  get('/v0/attendance-sessions/me', user.token, 'my-sessions');
+  get('/v2/attendance-sessions/me', user.token, 'my-sessions');
 }
 
 export function organizer() {

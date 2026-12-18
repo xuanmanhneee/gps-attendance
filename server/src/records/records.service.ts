@@ -1,22 +1,21 @@
+import {
+  authorize,
+  authorizeAny,
+  authorizeRecords,
+  requireReview,
+  current,
+  sessionScope,
+  hidden,
+} from '../permissions/policy';
 import { Inject, Injectable } from '@nestjs/common';
 
-import {
-  Correction,
-  AttendanceRecord,
-  MarkPresentInput,
-} from './record.model';
+import { Correction, AttendanceRecord, MarkPresentInput } from './record.model';
 import { LOGGER_FACTORY } from '../common/logging/logger.token';
 import { ILogger } from '../common/logging/logger.interface';
 import type { ILoggerFactory } from '../common/logging/logger.factory';
 import type { IRecordRepository } from './record.repository';
-import {
-  RECORD_BUFFER,
-  RECORD_REPOSITORY,
-} from './record.token';
-import type {
-  IRecordBuffer,
-  MarkPresentResult,
-} from './record.buffer';
+import { RECORD_BUFFER, RECORD_REPOSITORY } from './record.token';
+import type { IRecordBuffer, MarkPresentResult } from './record.buffer';
 
 @Injectable()
 export class RecordsService {
@@ -42,13 +41,9 @@ export class RecordsService {
   async flushSessionToDb(
     sessionId: number,
   ): Promise<'persisted' | 'cancelled'> {
-    const records =
-      await this.recordBuffer.beginSessionFlush(sessionId);
+    const records = await this.recordBuffer.beginSessionFlush(sessionId);
 
-    const result = await this.recordRepository.bulkUpsert(
-      records,
-      sessionId,
-    );
+    const result = await this.recordRepository.bulkUpsert(records, sessionId);
     if (result === 'cancelled') return result;
     await this.recordBuffer.completeSessionFlush(sessionId);
 
@@ -63,8 +58,7 @@ export class RecordsService {
   // kế nếu job flush trót chạy trước khi bị cancel kịp.
   async clearSessionBuffer(sessionId: number): Promise<void> {
     // Không xóa quyết định chưa ghi được lịch sử khi hủy phiên.
-    const records =
-      await this.recordBuffer.beginSessionFlush(sessionId);
+    const records = await this.recordBuffer.beginSessionFlush(sessionId);
     if (records.some((record) => record.review)) {
       await this.recordRepository.saveReviews(records);
     }
@@ -102,9 +96,16 @@ export class RecordsService {
   }
 
   async correct(change: Correction) {
+    const actor = authorize('record.correct', change.actorId);
+    if (
+      !(await current().repository.visible(
+        change.sessionId,
+        sessionScope(actor, 'record.correct'),
+      ))
+    )
+      hidden();
     const result = await this.recordBuffer.correct(change);
-    if (result === 'missing')
-      return this.recordRepository.correct(change);
+    if (result === 'missing') return this.recordRepository.correct(change);
     return result === 'saved';
   }
 
@@ -113,6 +114,7 @@ export class RecordsService {
     deviceId: string,
     deviceTtlSeconds: number,
   ): Promise<MarkPresentResult> {
+    authorize('attendance.checkin', input.userId);
     return this.recordBuffer.tryMarkPresentAndClaimDevice(
       input,
       deviceId,
@@ -129,6 +131,7 @@ export class RecordsService {
     device?: { fingerprint: string; reviewId: string },
     review?: AttendanceRecord['review'],
   ) {
+    requireReview(sessionId, userId, resolverId);
     return this.recordBuffer.resolveReviewRecord(
       sessionId,
       userId,
@@ -147,21 +150,24 @@ export class RecordsService {
     sessionId: number,
     userId: number,
   ): Promise<AttendanceRecord | null> {
-    const buffered = await this.recordBuffer.getRecord(
-      sessionId,
-      userId,
-    );
-    return (
-      buffered ?? this.recordRepository.getRecord(sessionId, userId)
-    );
+    authorizeAny(['session.mine', 'notice.read', 'attendance.checkin'], userId);
+    const buffered = await this.recordBuffer.getRecord(sessionId, userId);
+    return buffered ?? this.recordRepository.getRecord(sessionId, userId);
   }
 
   async bufferedSessionIds(userId: number): Promise<number[]> {
+    authorizeAny(['session.mine', 'notice.read'], userId);
     const records = await this.recordBuffer.findByUser(userId);
     return records.map((r) => r.sessionId);
   }
 
   async findBySessionId(sessionId: number): Promise<AttendanceRecord[]> {
+    await authorizeRecords(sessionId, [
+      'record.read',
+      'session.read',
+      'session.live',
+      'review.read',
+    ]);
     const buffered = await this.recordBuffer.findBySession(sessionId);
     return buffered.length > 0
       ? buffered
@@ -172,6 +178,7 @@ export class RecordsService {
   // vừa ở session đã đóng (repository) CÙNG LÚC — cần gộp cả 2, không phải
   // fallback đơn thuần.
   async findByUser(userId: number): Promise<AttendanceRecord[]> {
+    authorize('session.mine', userId);
     const [buffered, persisted] = await Promise.all([
       this.recordBuffer.findByUser(userId),
       this.recordRepository.findByUser(userId),

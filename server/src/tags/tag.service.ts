@@ -1,9 +1,5 @@
-import {
-  ForbiddenException,
-  Inject,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { authorize, hidden, current, unitScope } from '../permissions/policy';
+import { Inject, Injectable } from '@nestjs/common';
 
 import { ITagRepository } from './tag.repository';
 import { TAG_REPOSITORY } from './tag.repository.token';
@@ -17,25 +13,24 @@ export class TagService {
   ) {}
 
   create(name: string, ownerId: number): Promise<Tag> {
+    authorize('tag.create', ownerId);
     return this.tagRepository.create({ name, ownerId });
   }
 
   async delete(id: number, requesterId: number): Promise<void> {
+    authorize('tag.delete', requesterId);
     const tag = await this.ensureOwnership(id, requesterId);
 
     await this.tagRepository.delete(tag.id);
   }
 
-  findById(id: number): Promise<Tag | null> {
-    return this.tagRepository.findById(id);
-  }
-
-  /** Lấy tag nếu requester là chủ sở hữu; ném 404/403 nếu không. */
   getOwned(id: number, requesterId: number): Promise<Tag> {
+    authorize('tag.read', requesterId);
     return this.ensureOwnership(id, requesterId);
   }
 
   findByOwner(ownerId: number): Promise<Tag[]> {
+    authorize('tag.read', ownerId);
     return this.tagRepository.findByOwner(ownerId);
   }
 
@@ -44,9 +39,12 @@ export class TagService {
     userId: number,
     requesterId: number,
   ): Promise<void> {
+    authorize('tag.assign', requesterId);
+    const units = await unitScope('roster.preview');
+    await current().repository.checkUser(userId, units);
     await this.ensureOwnership(tagId, requesterId);
 
-    await this.tagRepository.assignToUser(tagId, userId);
+    await this.tagRepository.assignToUser(tagId, userId, units);
   }
 
   async unassignFromUser(
@@ -54,37 +52,34 @@ export class TagService {
     userId: number,
     requesterId: number,
   ): Promise<void> {
+    authorize('tag.unassign', requesterId);
+    await current().repository.checkUser(
+      userId,
+      await unitScope('roster.preview'),
+    );
     await this.ensureOwnership(tagId, requesterId);
 
     await this.tagRepository.unassignFromUser(tagId, userId);
   }
 
-  /**
-   * Query operation.
-   * Authorization should be handled by the caller/business boundary.
-   */
   async getUserIdsByTag(tagId: number, requesterId: number): Promise<number[]> {
+    authorize('tag.members', requesterId);
     await this.ensureOwnership(tagId, requesterId);
-
-    return this.tagRepository.findUserIdsByTag(tagId);
+    return this.tagRepository.findUserIdsByTag(
+      tagId,
+      await unitScope('roster.preview'),
+    );
   }
 
-  findUserIdsByTag(tagId: number): Promise<number[]> {
-    return this.tagRepository.findUserIdsByTag(tagId);
-  }
-
-  findTagsByUser(userId: number): Promise<Tag[]> {
-    return this.tagRepository.findTagsByUser(userId);
-  }
-
-  /**
-   * Tag của `userId` nhưng chỉ những tag do requester sở hữu — tag của người
-   * khác là dữ liệu riêng của họ, không lộ qua id của user.
-   */
   async findTagsByUserOwnedBy(
     userId: number,
     requesterId: number,
   ): Promise<Tag[]> {
+    authorize('tag.read', requesterId);
+    await current().repository.checkUser(
+      userId,
+      await unitScope('roster.preview'),
+    );
     const tags = await this.tagRepository.findTagsByUser(userId);
     return tags.filter((tag) => tag.ownerId === requesterId);
   }
@@ -95,14 +90,7 @@ export class TagService {
   ): Promise<Tag> {
     const tag = await this.tagRepository.findById(tagId);
 
-    if (!tag) {
-      throw new NotFoundException(`Tag ${tagId} not found`);
-    }
-
-    if (tag.ownerId !== requesterId) {
-      throw new ForbiddenException('You do not own this tag');
-    }
-
+    if (!tag || tag.ownerId !== requesterId) hidden();
     return tag;
   }
 }

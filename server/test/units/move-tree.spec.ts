@@ -1,3 +1,4 @@
+import { authenticated } from '../security/actor';
 import { UnitService } from '../../src/units/units.service';
 import { PrismaUnitRepository } from '../../src/units/infra/prisma/prisma-unit.repository';
 import { PrismaUnitOfWork } from '../../src/common/unit-of-work/prisma-unit-of-work';
@@ -13,7 +14,9 @@ integration(
     if (url) process.env.DATABASE_URL = url;
     else delete process.env.DATABASE_URL;
     const repo = new PrismaUnitRepository(db);
-    const service = new UnitService(repo, new PrismaUnitOfWork(db));
+    const service = authenticated(
+      new UnitService(repo, new PrismaUnitOfWork(db)),
+    );
     const confirmation = 'xac-nhan';
     const ids: number[] = [];
     const create = async (parentId?: number) => {

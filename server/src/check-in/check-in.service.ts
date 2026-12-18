@@ -1,10 +1,16 @@
+import {
+  SessionProjection,
+  authorize,
+  withAssignment,
+  denied,
+  rejectGrants,
+} from '../permissions/policy';
 import { verifyQr } from '../sessions/dynamic-qr.service';
 import { randomUUID } from 'node:crypto';
 import { DeviceTrustService } from '../device-trust/device-trust.service';
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Inject,
   Injectable,
 } from '@nestjs/common';
@@ -12,8 +18,6 @@ import {
   type ResolveAttendanceReviewRequest,
   CommonErrorCode,
   AttendanceReviewErrorCode,
-  AttendanceReviewCandidateResponse,
-  AttendanceReviewHistoryResponse,
   AttendanceSessionErrorCode,
   CheckInChallengeResponse,
   CheckInResponse,
@@ -25,7 +29,8 @@ import {
   CheckInValidationService,
 } from '../check-in-validation/check-in-validation.service';
 import { RecordsService } from '../records/records.service';
-import { UsersService } from '../users/users.service';
+import type { IUserRepository } from '#user/user.repository';
+import { USER_REPOSITORY } from '#user/user.repository.token';
 import { LOGGER_FACTORY } from '../common/logging/logger.token';
 import { track } from '../audit-log/request-activity';
 import { RiskService } from '../risk/risk.service';
@@ -51,7 +56,7 @@ export class CheckInService {
     private readonly recordsService: RecordsService,
     private readonly reviewsService: ReviewsService,
     private readonly attemptCheck: AttemptCheck,
-    private readonly usersService: UsersService,
+    @Inject(USER_REPOSITORY) private readonly usersService: IUserRepository,
     @Inject(LOGGER_FACTORY) loggerFactory: ILoggerFactory,
     private readonly signals: CheckInSignalsService,
     private readonly devices: DeviceTrustService,
@@ -65,7 +70,12 @@ export class CheckInService {
     sessionId: number,
     userId: number,
   ): Promise<CheckInChallengeResponse> {
-    const session = await this.sessionsService.findById(sessionId);
+    authorize('attendance.checkin', userId);
+    const session = await this.sessionsService.findById(
+      sessionId,
+      false,
+      'attendance.checkin',
+    );
     if (session.status !== 'open') {
       throw new BadRequestException({
         code: AttendanceSessionErrorCode.INVALID_TIME_RANGE,
@@ -96,8 +106,14 @@ export class CheckInService {
     dto: CheckInRequestDto,
     userId: number,
   ): Promise<CheckInResponse> {
+    const actor = authorize('attendance.checkin', userId);
+    rejectGrants(dto);
     const checkedInAt = new Date();
-    const session = await this.sessionsService.findById(dto.sessionId);
+    const session = await this.sessionsService.findById(
+      dto.sessionId,
+      false,
+      'attendance.checkin',
+    );
 
     if (session.status !== 'open') {
       throw new BadRequestException({
@@ -143,6 +159,7 @@ export class CheckInService {
 
     const score = await this.risk.score(userId);
     const collected = await this.signals.collect({
+      bindPayload: actor.sourceId !== 1,
       score,
       userId,
       sessionId: dto.sessionId,
@@ -178,7 +195,11 @@ export class CheckInService {
     }
 
     // Phiên có thể vừa bị đóng trong lúc chờ xác thực thiết bị.
-    const current = await this.sessionsService.findById(dto.sessionId);
+    const current = await this.sessionsService.findById(
+      dto.sessionId,
+      false,
+      'attendance.checkin',
+    );
     if (current.status !== 'open')
       throw new BadRequestException({
         code: AttendanceSessionErrorCode.INVALID_TIME_RANGE,
@@ -312,11 +333,12 @@ export class CheckInService {
     return { status: 'VALID' };
   }
 
-  async listReviewCandidates(
-    sessionId: number,
-    lecturerId: number,
-  ): Promise<AttendanceReviewCandidateResponse[]> {
-    const session = await this.assertReviewOwner(sessionId, lecturerId);
+  async listReviewCandidates(sessionId: number, lecturerId: number) {
+    const session = await this.reviewSession(
+      sessionId,
+      lecturerId,
+      'review.read',
+    );
     if (session.status === 'cancelled') {
       throw new BadRequestException({
         code: AttendanceSessionErrorCode.INVALID_TIME_RANGE,
@@ -349,7 +371,7 @@ export class CheckInService {
           userId: record.userId,
           student: {
             code: student.code,
-            role: student.role,
+
             fullname: student.fullname,
           },
           reasons: record.reasons,
@@ -366,9 +388,9 @@ export class CheckInService {
     });
   }
 
-  async listReviewHistory(
-    resolverId: number,
-  ): Promise<AttendanceReviewHistoryResponse[]> {
+  @SessionProjection('history')
+  async listReviewHistory(resolverId: number) {
+    authorize('review.history', resolverId);
     const history = await this.reviewsService.findHistoryByResolver(resolverId);
 
     const [sessions, users] = await Promise.all([
@@ -396,7 +418,7 @@ export class CheckInService {
           session: { id: session.id, title: session.title },
           student: {
             code: student.code,
-            role: student.role,
+
             fullname: student.fullname,
           },
           decision: item.decision,
@@ -414,13 +436,20 @@ export class CheckInService {
     resolverId: number,
     request: ResolveAttendanceReviewRequest,
   ): Promise<void | { deviceTrusted: boolean }> {
+    authorize('review.decide', resolverId);
+    rejectGrants(request);
+    if (userId === resolverId) denied();
     const { decision, reviewId, reason, trustDeviceReviewId } = request;
     if (decision === 'approve' && request.confirmedInPerson !== true)
       throw new BadRequestException({
         code: CommonErrorCode.VALIDATION_ERROR,
         message: 'Cần xác nhận đã gặp trực tiếp',
       });
-    const session = await this.assertReviewOwner(sessionId, resolverId);
+    const session = await this.reviewSession(
+      sessionId,
+      resolverId,
+      'review.decide',
+    );
     if (!isReviewWindowOpen(session)) {
       throw new BadRequestException({
         code: AttendanceReviewErrorCode.RESOLUTION_WINDOW_CLOSED,
@@ -428,80 +457,89 @@ export class CheckInService {
       });
     }
 
-    const result = await this.reviewsService.resolveReview(
-      sessionId,
-      userId,
-      decision,
-      resolverId,
-      trustDeviceReviewId,
-      reason,
-      reviewId,
-      request.confirmedInPerson,
-    );
-    if (result.status !== 'resolved') {
-      this.throwForReviewMutationFailure(result.status);
-      return;
-    }
-
-    const historyEntry = {
-      sessionId,
-      userId,
-      resolverId,
-      decision,
-      reasons: result.candidate.reasons,
-      reviewId,
-      confirmedInPerson:
-        decision === 'approve' && request.confirmedInPerson === true,
-      reason,
-      resolvedAt: result.record.updatedAt,
-      previousStatus: result.previousStatus,
-      resolvedStatus: result.record.status,
-    };
-
-    try {
-      await this.reviewsService.recordHistory(historyEntry);
-    } catch (error) {
-      // Flush sẽ ghi lại quyết định từ snapshot Redis.
-      this.logger.error(
-        `Chưa ghi được lịch sử duyệt phiên ${sessionId}, người dùng ${userId}`,
-        error instanceof Error ? error.stack : String(error),
-      );
-    }
-    let deviceTrusted: boolean | undefined;
-    if (
-      trustDeviceReviewId &&
-      result.candidate.reasons.includes('DEVICE_UNVERIFIED') &&
-      decision === 'approve' &&
-      result.candidate.device?.registeredDeviceId != null
-    ) {
-      const { registeredDeviceId, fingerprint, reviewId } =
-        result.candidate.device;
-      try {
-        await this.devices.trustFromReview(registeredDeviceId, resolverId, {
-          userId,
+    if (trustDeviceReviewId) authorize('device.trustFromReview', resolverId);
+    return withAssignment(
+      session,
+      trustDeviceReviewId
+        ? ['review.decide', 'device.trustFromReview']
+        : ['review.decide'],
+      async () => {
+        const result = await this.reviewsService.resolveReview(
           sessionId,
-          fingerprint,
+          userId,
+          decision,
+          resolverId,
+          trustDeviceReviewId,
+          reason,
           reviewId,
-        });
-        deviceTrusted = true;
-      } catch (error) {
-        // Redis đã chốt lượt điểm danh. Báo riêng lỗi cấp quyền ở PostgreSQL.
-        this.logger.error(
-          `Không thể duyệt thiết bị cho review ${reviewId}`,
-          String(error),
+          request.confirmedInPerson,
         );
-        deviceTrusted = false;
-      }
-    }
-    if (
-      decision === 'approve' &&
-      result.candidate.device?.registeredDeviceId != null
-    )
-      await this.countSuccess(
-        result.candidate.device.registeredDeviceId,
-        sessionId,
-      );
-    if (deviceTrusted !== undefined) return { deviceTrusted };
+        if (result.status !== 'resolved') {
+          this.throwForReviewMutationFailure(result.status);
+          return;
+        }
+
+        const historyEntry = {
+          sessionId,
+          userId,
+          resolverId,
+          decision,
+          reasons: result.candidate.reasons,
+          reviewId,
+          confirmedInPerson:
+            decision === 'approve' && request.confirmedInPerson === true,
+          reason,
+          resolvedAt: result.record.updatedAt,
+          previousStatus: result.previousStatus,
+          resolvedStatus: result.record.status,
+        };
+
+        try {
+          await this.reviewsService.recordHistory(historyEntry);
+        } catch (error) {
+          // Flush sẽ ghi lại quyết định từ snapshot Redis.
+          this.logger.error(
+            `Chưa ghi được lịch sử duyệt phiên ${sessionId}, người dùng ${userId}`,
+            error instanceof Error ? error.stack : String(error),
+          );
+        }
+        let deviceTrusted: boolean | undefined;
+        if (
+          trustDeviceReviewId &&
+          result.candidate.reasons.includes('DEVICE_UNVERIFIED') &&
+          decision === 'approve' &&
+          result.candidate.device?.registeredDeviceId != null
+        ) {
+          const { registeredDeviceId, fingerprint, reviewId } =
+            result.candidate.device;
+          try {
+            await this.devices.trustFromReview(registeredDeviceId, resolverId, {
+              userId,
+              sessionId,
+              fingerprint,
+              reviewId,
+            });
+            deviceTrusted = true;
+          } catch (error) {
+            // Redis đã chốt lượt điểm danh. Báo riêng lỗi cấp quyền ở PostgreSQL.
+            this.logger.error(
+              `Không thể duyệt thiết bị cho review ${reviewId}`,
+              String(error),
+            );
+            deviceTrusted = false;
+          }
+        }
+        if (
+          decision === 'approve' &&
+          result.candidate.device?.registeredDeviceId != null
+        )
+          await this.countSuccess(
+            result.candidate.device.registeredDeviceId,
+            sessionId,
+          );
+        if (deviceTrusted !== undefined) return { deviceTrusted };
+      },
+    );
   }
 
   private async countSuccess(id: number, sessionId: number) {
@@ -515,14 +553,18 @@ export class CheckInService {
     }
   }
 
-  private async assertReviewOwner(sessionId: number, userId: number) {
-    const session = await this.sessionsService.findById(sessionId);
-    if (session.createdBy !== userId) {
-      throw new ForbiddenException({
-        code: AttendanceSessionErrorCode.FORBIDDEN,
-        message: 'Chỉ người tạo phiên mới được xử lý review',
-      });
-    }
+  private async reviewSession(
+    sessionId: number,
+    userId: number,
+    action: 'review.read' | 'review.decide',
+  ) {
+    authorize(action, userId);
+    const session = await this.sessionsService.findById(
+      sessionId,
+      false,
+      action,
+    );
+
     return session;
   }
 

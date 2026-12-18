@@ -84,7 +84,6 @@ export class InMemoryUserRepository implements IUserRepository {
     const user: User = {
       id: this.nextId++,
       code: data.code,
-      role: data.role,
       unitId: data.unitId,
       fullname: data.fullname,
       createdAt: now,

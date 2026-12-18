@@ -34,7 +34,7 @@ package — nơi ghi các quyết định gần nhất như wizard `/sessions/ne
 | HTTP | `createHttpClient` từ `@gps-attendance/shared`; Vite alias `@gps-attendance/shared` → `packages/shared/src` (dùng source trực tiếp, không build package) |
 | i18n | Tự viết trong `src/i18n`: 2 locale `vi`/`en`, mỗi dictionary 276 key; `TranslationKey` suy ra từ dictionary `vi` nên sai key bị bắt lúc compile |
 | Test | `node --test --experimental-strip-types "src/**/*.test.ts"`: 16 file, 115 test case, 42 suite, không cần thư viện test nào thêm |
-| Biến môi trường | `VITE_API_BASE_URL` (ví dụ: `http://localhost:3000`) — không có proxy dev, không có biến khác |
+| Biến môi trường | `VITE_API_BASE_URL` (ví dụ: `http://localhost:3000`) và proxy /access/v2/ tới adapter quản lý quyền trên 127.0.0.1:38083 |
 | Script | `dev`, `build` (`tsc -b && vite build`), `test`, `clean` |
 | HTML shell | `index.html` — `lang="vi"`, title "GPS Attendance — Dashboard", favicon `/favicon.svg` |
 
@@ -67,14 +67,12 @@ Provider tree (`src/App.tsx`):
         <AppRoutes />
 ```
 
-`LocaleProvider` và `ThemeProvider` độc lập với auth; role hiển thị không có provider riêng mà suy ra
-từ auth context qua `useRole()` (`src/hooks/useRole.ts`) — nhờ vậy không thể tồn tại "role giả" lưu
-trong localStorage.
+Dashboard lấy hồ sơ và quyền từ API v2 khi đăng nhập và khôi phục phiên. Xem mục 5.
 
 Luồng render và luồng import (một chiều, từ trên xuống):
 
 ```
-AppRoutes                     routes/AppRoutes.tsx  + ProtectedRoute + RoleGuard
+AppRoutes                     routes/AppRoutes.tsx  + ProtectedRoute
   └── DashboardLayout         components/layout/     sidebar + topbar + <main><Outlet/></main>
         └── pages/*           state cục bộ của trang, ghép hook + component + điều hướng
               ├── components/ui/*            UI kit thuần props (không gọi API, không biết domain)
@@ -111,11 +109,10 @@ Quy ước "state injection" đáng chú ý: `UnitsPage` truyền `unitsState = 
 |---|---|---|
 | Entry | `src/main.tsx` | `createRoot` + `StrictMode`, import `index.css` |
 | Root component | `src/App.tsx` | Xếp provider: `BrowserRouter` → `LocaleProvider` → `ThemeProvider` → `AuthProvider`, kèm `ToastContainer` |
-| Route table | `src/routes/AppRoutes.tsx` | Khai báo toàn bộ route, guard theo role, `LandingRedirect` cho `/`, catch-all `*` → `NotFoundPage` (nằm trong layout) |
+| Route table | `src/routes/AppRoutes.tsx` | Khai báo toàn bộ route, guard theo quyền, `LandingRedirect` cho `/`, catch-all `*` → `NotFoundPage` (nằm trong layout) |
 | Route constants | `src/routes/paths.ts` | `ROUTE_PATHS` — nguồn duy nhất của chuỗi route (không hard-code rải rác) + `buildSessionDetailPath(id)` |
 | Auth gate | `src/routes/ProtectedRoute.tsx` | `isLoading` → `LoadingState` toàn màn hình; chưa có user → `Navigate('/login')` |
-| Role gate | `src/routes/RoleGuard.tsx` | Nhận `allowedRoles`; role không nằm trong danh sách → `Navigate(DEFAULT_ROUTE_BY_ROLE[role])` (hiện cả hai role đều về `/dashboard`) |
-| Nav config | `src/config/navigation.ts` | `NAVIGATION_ITEMS` (id, `labelKey`, `descriptionKey`, `path`, `roles`), `getNavigationForRole`, `isNavigationItemActive`, `findNavigationItem`, `DEFAULT_ROUTE_BY_ROLE`, `NAVIGATION_GROUP_LABEL_KEYS`. `isKnownPath` / `isPathAllowedForRole` hiện **không ai dùng** (xem mục 8) |
+| Nav config | src/config/navigation.ts | getNavigation, getDefaultRoute và canVisit dùng chung NAVIGATION_ITEMS. |
 | Session status config | `src/config/session-status.ts` | `SESSION_STATUS_ORDER` (open → pending → closed), `SESSION_STATUS_LABEL_KEYS`, `SESSION_STATUS_DOT_CLASS` (màu chỉ là lớp nhấn, nhãn chữ mới là nguồn thông tin) |
 | Attendance status config | `src/config/attendance-status.ts` | Label key + tone class cho trạng thái participant (`present/absent/late/excused`) và `PARTICIPANT_ROLE_LABEL_KEYS` |
 | Design token / CSS toàn cục | `src/index.css` | Token trong `@theme` (font, màu `oklch`, `--shadow-panel`) sinh utility `bg-surface`, `text-ink`…; dark theme ghi đè cùng bộ token trong `[data-theme='dark']`; `@layer base` cho `body`, `:focus-visible`, heading; fix `.leaflet-container img { max-width: none }` cho preflight Tailwind |
@@ -126,12 +123,12 @@ Chi tiết route (đường dẫn → element → guard):
 | Path (`ROUTE_PATHS`) | Element | Guard |
 |---|---|---|
 | `/login` | `LoginPage` | công khai (không nằm trong layout) |
-| `/` | `LandingRedirect` | redirect `/dashboard` nếu đã login, ngược lại `/login` |
-| `/dashboard` | `DashboardPage` → `AdminOverview` / `OrganizerOverview` | `ProtectedRoute` + layout |
-| `/users`, `/units`, `/tags` | `UsersPage` (placeholder), `UnitsPage`, `TagsPage` | `RoleGuard ['admin']` |
-| `/sessions`, `/attendance-records`, `/statistics` | `SessionsPage`, `AttendanceRecordsPage`, `StatisticsPage` (placeholder) | `RoleGuard ['admin','organizer']` |
-| `/sessions/new` | `SessionCreatePage` | `RoleGuard ['organizer']` |
-| `/sessions/:id` | `SessionDetailPage` | `RoleGuard ['admin','organizer']` |
+| / | LandingRedirect | getDefaultRoute(user) hoặc /login |
+| /dashboard | AdminOverview | operations.read |
+| /tags | TagsPage | tag.read |
+| /sessions, /statistics | SessionsPage, StatisticsPage | session.list, analytics.read tương ứng |
+| /sessions/new, /sessions/:id/edit | SessionCreatePage, SessionEditPage | session.create, session.update tương ứng |
+| /sessions/:id | SessionDetailPage | session.read |
 | `*` | `NotFoundPage` | trong layout |
 
 Ghi chú: `/sessions/new` khai báo trước `/sessions/:id` (react-router 7 vẫn ưu tiên route khớp cụ thể
@@ -142,13 +139,12 @@ hơn nên thứ tự không phải điều kiện đúng — comment trong `AppR
 | Thành phần | Vị trí | Mục đích |
 |---|---|---|
 | Khung dashboard | `components/layout/DashboardLayout.tsx` | Sidebar cố định + `Topbar` + `<main className="max-w-[1440px]">` chứa `Outlet`; giữ callback logout (`logout()` rồi `navigate('/login', { replace: true })`) và truyền `user`/`onLogout` xuống sidebar |
-| Sidebar | `components/DashboardSidebar.tsx` | **Đặt ở `components/` gốc chứ không nằm trong `layout/`**: ghép `Brand` + `RoleStatus` + `SidebarNav` + `HelpCard` + profile (chữ cái đầu của `fullname`, tên role, nút logout); responsive `w-16` → `md:w-[220px]` → `lg:w-64` |
+| Sidebar | `components/DashboardSidebar.tsx` | **Đặt ở `components/` gốc chứ không nằm trong `layout/`**: ghép `Brand` + `SidebarNav` + `HelpCard` + profile (chữ cái đầu của `fullname`, mã người dùng, nút logout); responsive `w-16` → `md:w-[220px]` → `lg:w-64` |
 | Brand | `components/layout/Brand.tsx` | Logo + tên app (`app.brandPrimary` / `app.brandSecondary`) |
-| Menu theo role | `components/layout/SidebarNav.tsx` | `getNavigationForRole(role)` → `NavLink`; `nav` có `aria-label`; nhãn nhóm lấy `NAVIGATION_GROUP_LABEL_KEYS[role]`; icon lấy từ `NAVIGATION_ICONS` |
+| Menu | components/layout/SidebarNav.tsx | getNavigation(user) xác định các mục hiển thị. |
 | Icon menu | `components/layout/navigation-icons.ts` | Map `NavigationItemId` → `IconType`, tách khỏi config để config thuần dữ liệu |
-| Khối vai trò | `components/layout/RoleStatus.tsx` | Hiển thị role read-only (`aria-live="polite"`), **không có dropdown đổi vai trò** |
 | Thẻ trợ giúp | `components/layout/HelpCard.tsx` | Nội dung tĩnh lấy từ prototype, chỉ hiện từ breakpoint `md` |
-| Topbar | `components/layout/Topbar.tsx` | Breadcrumb nhỏ (`findNavigationItem(pathname)` + `topbar.context.<role>`), ngày hiện tại format theo locale, `LocaleToggle` + `ThemeToggle` |
+| Topbar | `components/layout/Topbar.tsx` | Breadcrumb nhỏ (`findNavigationItem(pathname)`), ngày hiện tại format theo locale, `LocaleToggle` + `ThemeToggle` |
 | Đổi ngôn ngữ | `components/layout/LocaleToggle.tsx` | `IconButton` đảo `vi` ⇄ `en` qua `useLocale` |
 | Đổi theme | `components/layout/ThemeToggle.tsx` | `IconButton` xoay vòng `light → dark → system` qua `useTheme().cycleMode` |
 
@@ -196,16 +192,16 @@ Nhóm này là "hợp đồng hình thức" của dashboard: chỉ nhận props 
 
 | Thành phần | Vị trí | Mục đích |
 |---|---|---|
-| Cổng dashboard | `pages/DashboardPage.tsx` | Route `/dashboard`: `role === 'organizer'` → `OrganizerOverview`, còn lại → `AdminOverview`. Thân page chỉ 3 dòng logic |
-| Tổng quan admin | `pages/overview/AdminOverview.tsx` | 4 `SummaryCard` (tổng/đang mở/chờ/đã đóng từ `GET /v0/attendance-sessions`), panel "phiên gần đây" (5 phiên) dùng `SessionTable`, `StatusDistribution`, và `UnavailableMetricsPanel` cho user/unit/tag (chưa có API) |
+| Tổng quan | pages/DashboardPage.tsx | Hiển thị AdminOverview khi có operations.read. |
+| Tổng quan admin | `pages/overview/AdminOverview.tsx` | 4 `SummaryCard` (tổng/đang mở/chờ/đã đóng từ `GET /v2/attendance-sessions`), panel "phiên gần đây" (5 phiên) dùng `SessionTable`, `StatusDistribution`, và `UnavailableMetricsPanel` cho user/unit/tag (chưa có API) |
 | Tổng quan organizer | `pages/overview/OrganizerOverview.tsx` | Cùng cấu trúc nhưng scope `created-by-me`, thêm chỉ số "phiên mở hôm nay" (`countSessionsOpenedOn`), CTA `PrimaryButton` sang `/sessions/new`, `UnavailableState` cho tỉ lệ điểm danh |
-| Danh sách phiên | `pages/SessionsPage.tsx` | Hai view nội bộ: `AdminSessionsView` (toàn bộ phiên + dropdown lọc theo organizer, `enabled: false` khi lựa chọn không hợp lệ nên không gọi API) và `OrganizerSessionsView` (phiên của mình + nút tạo). Page chọn view theo `useRole()` |
+| Danh sách phiên | pages/SessionsPage.tsx | Quyền session.list xác định phạm vi danh sách. |
 | Tạo phiên (wizard) | `pages/SessionCreatePage.tsx` | File lớn nhất package (**748 dòng**): wizard 2 bước trên một `useForm`, validate theo bước bằng `trigger(DETAILS_STEP_FIELDS)`, kiểm tra liên field `closeAt > openAt`, chọn vị trí bằng map hoặc nhập toạ độ (`LocationMode`), lấy vị trí hiện tại bằng `navigator.geolocation`, submit gọi `attendanceSessionsApi.create` trực tiếp rồi `toast.success` + `navigate('/sessions')`. Helper nội bộ: `NumberInput` (giữ buffer text để gõ được dấu thập phân), `CoordinateNumberInput`, `CoordinateReadout` |
-| Chi tiết phiên | `pages/SessionDetailPage.tsx` | Parse `:id` bằng `parseSessionId`, guard shape `isAttendanceSessionDetail`; phân biệt lỗi id sai (`errorKey = sessionDetail.invalidId`) với lỗi API; refresh danh sách participant riêng (`isRefreshing`/`hasRefreshError`) không phá dữ liệu đang xem; link Google Maps theo toạ độ; `backPath` phụ thuộc role (organizer → `/sessions`, admin → `/dashboard` vì admin không có mục menu phiên) |
+| Chi tiết phiên | `pages/SessionDetailPage.tsx` | Parse `:id` bằng `parseSessionId`, guard shape `isAttendanceSessionDetail`; phân biệt lỗi id sai (`errorKey = sessionDetail.invalidId`) với lỗi API; refresh danh sách participant riêng (`isRefreshing`/`hasRefreshError`) không phá dữ liệu đang xem; link Google Maps theo toạ độ |
 | Đăng nhập | `pages/LoginPage.tsx` | `react-hook-form` + `toast`; map `AuthErrorCode` sang message tiếng Việt hard-code. Đây là page **lệch khỏi design system** (xem mức P1 ở mục 8) |
 | Page giữ chỗ | `pages/PlaceholderPage.tsx` | Đọc `findNavigationItem(pathname)` để lấy tiêu đề/mô tả nên label chỉ khai báo một chỗ; nội dung là `DataState` variant `unavailable` ("sắp có") — không giả lập dữ liệu backend |
 | Wrapper giữ chỗ | `pages/UsersPage.tsx`, `pages/StatisticsPage.tsx` | Mỗi file 1 dòng `return <PlaceholderPage />`, chỉ để route + menu không trỏ vào chỗ chết |
-| Bản ghi điểm danh | `pages/AttendanceRecordsPage.tsx` | Chọn phiên theo role, tải detail có race guard, tổng hợp trạng thái, tìm theo tên/mã và lọc trạng thái; bảng nằm ở `components/attendance-records/AttendanceRecordsTable.tsx` |
+| Bản ghi điểm danh | `pages/AttendanceRecordsPage.tsx` | Chọn phiên theo quyền, tải detail có race guard, tổng hợp trạng thái, tìm theo tên/mã và lọc trạng thái; bảng nằm ở `components/attendance-records/AttendanceRecordsTable.tsx` |
 | Nối Units | `pages/UnitsPage.tsx` | `useUnits()` → `<UnitsPanel unitsState={...} />` |
 | Nối Tags | `pages/TagsPage.tsx` | `useTags()` + `useTagAssignment()` → `<TagsPanel ... onToastSuccess={(m) => toast.success(m)} />` (page là nơi duy nhất biết tới toast) |
 | Trang thông báo | `pages/MessagePage.tsx` | Một thông báo (empty/error/unavailable) + một hành động thoát ra; tái sử dụng `DataState` |
@@ -216,22 +212,20 @@ Nhóm này là "hợp đồng hình thức" của dashboard: chỉ nhận props 
 | Thành phần | Vị trí | Mục đích |
 |---|---|---|
 | Xác thực | `hooks/useAuth.ts` | `useContext(AuthContext)`, throw nếu dùng ngoài `AuthProvider` |
-| Vai trò | `hooks/useRole.ts` | `resolveUserRole(user?.role)` — read-only, không giữ state nên refresh không thể tạo role giả |
 | i18n / locale / theme | `hooks/useTranslation.ts`, `hooks/useLocale.ts`, `hooks/useTheme.ts` | Context hook tương ứng, đều throw khi thiếu provider |
 | Phiên điểm danh | `hooks/useAttendanceSessions.ts` | Hook phức tạp nhất: 3 scope `all` / `created-by-me` / `created-by`, option `enabled` (lọc chưa hợp lệ thì **không gọi API**, `isLoading` suy ra từ `enabled`), `createLoadTracker` chặn stale response, `scopeKeyRef` xoá dữ liệu khi đổi phạm vi, `parseAttendanceSessionList` kiểm shape trước khi ghi state. Có `createSession`/`isCreating` nhưng hiện **không nơi nào dùng** (xem mục 8) |
 | Tags | `hooks/useTags.ts` | `reload` (tải đầu/tải tay: lỗi ⇒ danh sách rỗng + `error`) tách khỏi `refresh` (sau mutation: lỗi ⇒ giữ danh sách cũ + `refreshError`), mutation qua `runTagMutation` |
 | Gán user cho tag | `hooks/useTagAssignment.ts` | `selectedTag`, `assignedUserIds`, `directory` + `directoryError`, `pendingUserIds`; race guard bằng `createRequestScope` (`isCurrent(token)` trước mọi commit), `normalizeDirectory` tự chuẩn hoá payload thừa field |
 | Đơn vị | `hooks/useUnits.ts` | Danh sách và cây có `isLoading`/`error` **riêng** để UI không báo "thành công giả" khi một trong hai nguồn còn tải/lỗi; `createUnit`/`updateUnit` chỉ success khi response có `id` hợp lệ rồi reload cả list + tree |
-| Directory organizer | `hooks/useOrganizers.ts` | `GET /v0/users` → `toOrganizerOptions` (chỉ `role === 'organizer'`, dedupe theo id); stale guard bằng `loadIdRef` |
 
 ### 3.7 API client (`src/api/`)
 
 | Thành phần | Vị trí | Mục đích |
 |---|---|---|
 | HTTP client | `api/http.ts` | `createHttpClient(VITE_API_BASE_URL, () => localStorage.getItem('token'))`; đọc token trực tiếp từ storage để `api/` không phụ thuộc vòng vào `AuthProvider` |
-| Auth | `api/auth.api.ts` | `POST /v0/admin/auth/login` → `LoginResponse.accessToken` |
-| Users | `api/users.api.ts` | `GET /v0/users/me` (khôi phục phiên), `GET /v0/users` (directory cho dropdown organizer + panel gán tag) |
-| Attendance sessions | `api/attendance-sessions.api.ts` | `create`, `getAll`, `getCreatedByMe` (backend yêu cầu role organizer), `getCreatedBy(userId)` (backend yêu cầu role admin), `getDetail`; `assertSessionId` chặn id không hợp lệ trước khi ghép URL |
+| Auth | `api/auth.api.ts` | `POST /v2/admin/auth/login` → `LoginResponse.accessToken` |
+| Users | `api/users.api.ts` | `GET /v2/users/me` (khôi phục phiên), `GET /v2/users` (directory cho dropdown organizer + panel gán tag) |
+| Attendance sessions | `api/attendance-sessions.api.ts` | `create`, `getAll`, `getCreatedByMe` (session.list với scope own), `getCreatedBy(userId)` (session.listByCreator), `getDetail`; `assertSessionId` chặn id không hợp lệ trước khi ghép URL |
 | Tags | `api/tags.api.ts` | `getAll`/`create`/`remove` + `getAssignedUserIds`/`assignUser`/`unassignUser`; validate name (`validateTagName`) và id; **không có update** vì backend chưa expose `PATCH /tags/:id` |
 | Units | `api/units.api.ts` | `getAll`, `getTree`, `getById` (hiện chưa dùng), `create`, `update`. `update` dùng hàm `patchUnit` tự viết bằng `fetch` vì `httpClient` của shared chưa expose `patch` — có comment giải thích, và giữ nguyên shape `{ success, data }` + `ApiError` |
 
@@ -241,7 +235,6 @@ Types (`src/types/`):
 
 | Thành phần | Vị trí | Mục đích |
 |---|---|---|
-| Vai trò dashboard | `types/user-role.ts` | `UserRole = 'admin' \| 'organizer'`, `DEFAULT_USER_ROLE = 'admin'` (lưới an toàn, backend đã chặn role khác ở login admin), `resolveUserRole` |
 | Phiên điểm danh | `types/attendance-session.ts` | `CreateSessionFormData` (= `CreateAttendanceSessionRequest` của shared nên không thể lệch field), `parseSessionId`, và các **shape guard**: `isAttendanceSession`, `parseAttendanceSessionList` (bỏ item lệch + `console.warn`, chỉ trả `null` khi payload không phải mảng), `isAttendanceSessionDetail`, `isAttendanceParticipant` |
 | Tag | `types/tag.ts` | `Tag`, `DirectoryUser`, `MAX_TAG_NAME_LENGTH = 100`, `validateTagName` (thuần), guard `isTag`/`isTagList`/`isUserIdList`/`isDirectoryUser`/`isDirectoryUserList`, `parseUserIdInput` |
 | Locale | `types/locale.ts` | `SupportedLocale`, `DEFAULT_LOCALE = 'vi'`, `isSupportedLocale` |
@@ -289,7 +282,7 @@ mount → AuthProvider.loadUser()
   token có, getMe lỗi   → tokenService.remove() + user=null → về /login
 
 /login → LoginPage.handleLogin(data)
-  authApi.login → POST /v0/admin/auth/login → tokenService.set(accessToken)
+  authApi.login → POST /v2/admin/auth/login → tokenService.set(accessToken)
   → usersApi.getMe() lấy profile → navigate('/dashboard', { replace: true })
   lỗi ApiError → toast theo AuthErrorCode, ở lại trang login
 ```
@@ -300,8 +293,8 @@ Logout không gọi backend: `logout()` xoá token + `setUser(null)`, `Dashboard
 ### 4.2 Xem danh sách phiên
 
 - **organizer** (`SessionsPage.OrganizerSessionsView`, `OrganizerOverview`): `useAttendanceSessions({ scope: 'created-by-me' })`
-  → `GET /v0/attendance-sessions/created-by-me`.
-- **admin** (`SessionsPage.AdminSessionsView`): mặc định `scope: 'all'` → `GET /v0/attendance-sessions`;
+  → `GET /v2/attendance-sessions/created-by-me`.
+- **admin** (`SessionsPage.AdminSessionsView`): mặc định `scope: 'all'` → `GET /v2/attendance-sessions`;
   chọn một organizer → `resolveSessionListScope` → `scope: 'created-by'` → `GET .../created-by?userId=...`.
   Lựa chọn sai → `scopeSelection === null` → `enabled: false` (không gọi API) + `ErrorState`
   "organizer không hợp lệ".
@@ -313,7 +306,7 @@ lại (`shouldShowSessionStaleError`).
 ### 4.3 Tạo phiên (wizard 2 bước, chỉ organizer)
 
 ```
-/sessions/new (RoleGuard ['organizer'])
+/sessions/new (session.create)
   bước 1 (DETAILS_STEP_INDEX): title, vị trí, bán kính, thời gian
     - chọn vị trí: LocationMode 'map' (SessionLocationMap) | 'manual' (nhập toạ độ)
     - "Lấy vị trí hiện tại": navigator.geolocation.getCurrentPosition → ghi lat/long vào form;
@@ -349,7 +342,7 @@ Tạo tag:  TagFormModal (validateTagName) → createTag(name)
             → POST /tags thành công ⇒ cập nhật list ngay + refresh; lỗi refresh hiển thị riêng
 Xoá tag:  TagDeleteDialog (focus nút Huỷ) → deleteTag(id) → DELETE /tags/:id + refresh
 Gán user: mở panel cho tag ⇒ useTagAssignment.openFor(tag)
-            → scope.begin(tag.id) → GET /tags/:tagId/users (+ directory GET /v0/users)
+            → scope.begin(tag.id) → GET /tags/:tagId/users (+ directory GET /v2/users)
             → assign/unassign: POST|DELETE /tags/:tagId/users/:userId, pending theo userId,
               single-flight (disable toàn bộ control khi còn mutation), sau đó refresh assignment
             → đổi tag/đóng panel: scope.invalidate() ⇒ mọi response cũ bị bỏ
@@ -371,35 +364,9 @@ UnitsPage: useUnits() → UnitsPanel
 
 ## 5. Phân quyền
 
-Ba lớp, theo thứ tự từ "quyết định thật" tới "chỉ để UX":
+GET /v2/users/me trả mã, họ tên và quyền Core. GET /access/v2/admin/auth/access qua adapter trả các cờ quản lý nhóm và tài khoản. Khi adapter không hoạt động, dashboard lấy phạm vi dữ liệu từ GET /v2/admin/auth/access trên Attendance Server và ẩn quản trị nhóm. ProtectedRoute kiểm tra URL theo cùng cấu hình với menu. Chi tiết phiên dùng allowedActions để hiện từng thao tác. Server xác minh lại quyền trên mỗi request.
 
-1. **Backend (nguồn quyết định thật)** — mọi endpoint tự kiểm tra role; `api/*.api.ts` ghi rõ điều này
-   trong comment (`created-by-me` yêu cầu `organizer`, `created-by` yêu cầu `admin`, tạo phiên chỉ `organizer`).
-2. **`ProtectedRoute`** — đã đăng nhập hay chưa; chưa có user → `/login`.
-3. **`RoleGuard`** — `allowedRoles`; role không hợp lệ → `DEFAULT_ROUTE_BY_ROLE[role]`. Nhờ vậy URL
-   luôn khớp quyền thật kể cả khi vào bằng deep link hoặc F5, không hiện màn hình rỗng/403 khó hiểu.
-
-Role hiển thị (`useRole`, `RoleStatus`) là **read-only**, suy trực tiếp từ `auth-context` — không có
-state riêng, không lưu localStorage, nên không thể tồn tại "role giả". `SidebarNav` dùng
-`getNavigationForRole(role)` để render menu.
-
-Đối chiếu menu và route hiện tại:
-
-| Path | Menu (`NAVIGATION_ITEMS[].roles`) | Route (`RoleGuard`) | Hệ quả |
-|---|---|---|---|
-| `/dashboard` | `admin`, `organizer` | chỉ `ProtectedRoute` | khớp |
-| `/users` | `admin` | `['admin']` | khớp |
-| `/units` | `admin` | `['admin']` | khớp |
-| `/tags` | `admin` | `['admin']` | khớp |
-| `/sessions` | **`organizer`** | `['admin','organizer']` | admin vào được bằng URL nhưng **không có mục menu** ⇒ `AdminSessionsView` (bộ lọc theo organizer) không thể mở từ UI |
-| `/attendance-records` | `admin`, `organizer` | `['admin','organizer']` | khớp; organizer chỉ đọc phiên do mình tạo (backend kiểm tra ownership) |
-| `/statistics` | **`organizer`** | `['admin','organizer']` | như trên |
-| `/sessions/new` | không có mục menu (đi từ CTA "Tạo phiên") | `['organizer']` | khớp |
-| `/sessions/:id` | không có mục menu (đi từ bảng phiên) | `['admin','organizer']` | khớp |
-
-Hai nguồn quyền này (`NAVIGATION_ITEMS[].roles` và `RoleGuard allowedRoles`) là hai khai báo độc lập,
-nên có thể lệch nhau — comment trong `config/navigation.ts` ("menu và route không thể lệch nhau") hiện
-không còn đúng. Chi tiết và đề xuất ở mục 8 (P1).
+Khi nhận 403, client xóa cache GET và nạp lại quyền. Đăng xuất hoặc đổi tài khoản cũng xóa cache. Tạo tài khoản và nhập CSV dùng groupId của Standalone Adapter.
 
 ## 6. Các mẫu thiết kế đáng học
 
@@ -513,24 +480,6 @@ bằng cách truyền state giả. `onToastSuccess` cũng là callback từ page
 - Lưu ý: file này cũng là nơi duy nhất còn hard-code vài chuỗi CSS màu (`hover:bg-[oklch(45%_0.17_220)]`)
   trong khi phần còn lại dùng token; khi tách file có thể thay bằng token tương ứng.
 
-**P1.2 Hai nguồn quyền có thể lệch nhau: menu (`NAVIGATION_ITEMS[].roles`) vs route (`RoleGuard`).**
-
-Bằng chứng (đã kiểm tra bằng tìm kiếm trong `src/`):
-
-- `config/navigation.ts` vẫn khai `/sessions`, `/statistics` là `['organizer']`, trong khi
-  `AppRoutes.tsx` cho cả `admin` và `organizer` vào hai route này. `/attendance-records` đã dùng chung
-  `['admin','organizer']` ở menu và route.
-- Hệ quả 1: `SessionsPage.AdminSessionsView` (bộ lọc theo organizer) **không thể mở từ menu** vì admin
-  không có mục "Phiên điểm danh"; muốn dùng phải gõ URL `/sessions`.
-- Hệ quả 2: `/statistics` hiện `PlaceholderPage` cho admin qua URL, nhưng admin không biết là có trang đó.
-- Hệ quả 3: `isPathAllowedForRole` và `isKnownPath` trong `config/navigation.ts` **không có nơi nào dùng**
-  (dead code) trong khi chúng chính là thứ sẽ gom hai nguồn quyền về một chỗ.
-- Comment trong `config/navigation.ts` ("`path` đồng thời là route được phép truy cập, nên menu và route
-  không thể lệch nhau") đã không còn đúng ⇒ dễ khiến người sau tin sai.
-- Đề xuất (theo hướng nhỏ → lớn): (a) sửa `NAVIGATION_ITEMS[].roles` cho đúng ý định sản phẩm rồi để
-  route lấy từ config; (b) hoặc gom về một nguồn: tạo map `path → allowedRoles` và cho `AppRoutes` +
-  `SidebarNav` cùng đọc nó, xoá helper đang chết. Nên chọn (a) nếu muốn giữ thay đổi nhỏ.
-
 **P1.3 `pages/LoginPage.tsx` lệch khỏi design system và còn code chết.**
 
 - Hard-code màu/khung ngoài token: `bg-black`, `bg-gray-800`, `bg-green-600`, `text-[#ddd]`,
@@ -552,7 +501,7 @@ Bằng chứng (đã kiểm tra bằng tìm kiếm trong `src/`):
   `React.lazy`/`Suspense` (0 kết quả) ⇒ một lỗi render ở bất kỳ page nào làm trắng toàn app, và
   **Leaflet + react-leaflet** (`SessionLocationMap`, dùng ở đúng một page) nằm trong bundle chính.
 - Đề xuất tối thiểu: thêm một `ErrorBoundary` bọc `<Outlet />` trong `DashboardLayout` (kèm nút "Tải
-  lại"), và `React.lazy` cho `SessionCreatePage` — vì route này đã có `RoleGuard ['organizer']` nên
+  lại"), và `React.lazy` cho `SessionCreatePage` — vì route này đã có `session.create` nên
   admin không bao giờ tải map, tách ra là lợi rõ ràng và chỉ tốn một `Suspense` với `LoadingState`.
 - Lưu ý: sau khi tách lazy, kiểm tra lại `build` để chắc chunk Leaflet không lọt vào entry.
 
@@ -605,7 +554,7 @@ một kiểu: `createLoadTracker`, `loadIdRef`, `scopeKeyRef`, `createRequestSco
 | Dependency có thể thừa | không có `import` nào của `xlsx` trong `src/`; `axios` chỉ dùng gián tiếp qua shared | Rà lại `package.json`, xoá nếu thật sự không dùng để giảm bề mặt cài đặt |
 | Asset không ai import | `src/assets/hero.png`, `src/assets/react.svg`, `src/assets/vite.svg` | Xoá cùng lúc với việc dọn asset thừa |
 | `DEFAULT_USER_ROLE = 'admin'` là lưới an toàn khá rộng | `types/user-role.ts`: role lạ (vd `participant`) bị quy về `admin` ⇒ menu admin hiện ra nhưng API sẽ 403 | Cân nhắc trạng thái "role không hỗ trợ" (màn hình thông báo) thay vì mặc định admin |
-| Prefix API không nhất quán | `/v0/auth`, `/v0/users`, `/v0/attendance-sessions` có prefix; `/tags`, `/units` không có (đã ghi comment trong `api/*.api.ts`) | Là ràng buộc backend — chỉ thống nhất khi backend cho phép; hiện giữ comment là đủ |
+| Prefix API không nhất quán | `/v2/auth`, `/v2/users`, `/v2/attendance-sessions` có prefix; `/tags`, `/units` không có (đã ghi comment trong `api/*.api.ts`) | Là ràng buộc backend — chỉ thống nhất khi backend cho phép; hiện giữ comment là đủ |
 | A11y/perf nhỏ | map Leaflet không thao tác được bằng bàn phím (đã có fallback nhập toạ độ); `SessionTable` sort và `StatusDistribution` tính % lại mỗi render | Ghi nhận, chưa cần sửa: dữ liệu nhỏ, fallback đã có; nếu danh sách lớn thì `useMemo` |
 
 ## 9. Ghi chú và việc đề xuất tiếp theo

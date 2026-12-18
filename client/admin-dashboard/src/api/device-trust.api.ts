@@ -6,7 +6,7 @@ import type {
 } from '@gps-attendance/shared';
 import { httpClient } from './http';
 
-const path = '/v0/admin/devices';
+const path = '/v2/admin/devices';
 
 export const deviceTrustApi = {
   requests() {

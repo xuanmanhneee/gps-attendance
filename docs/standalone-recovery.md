@@ -1,6 +1,10 @@
 # Vận hành standalone Android
 
-## Nâng cấp
+## Nâng cấp lên v2
+
+Dùng [quy trình PERM-06](../plans/perm-06.md) và [cấu hình nguồn](integration/permissions-v2.md). Migration PERM-02 yêu cầu database mới. Giữ nguyên kho dữ liệu cũ để đối soát.
+
+## Nâng cấp nội bộ bản v0 (lưu trữ)
 
 1. Sao lưu PostgreSQL và Redis cùng thời điểm. Đợi phiên cũ đã chốt danh sách ghi xong và kiểm tra số người trước khi đổi API. Tránh chạy đồng thời worker cũ và mới.
 2. Chạy `pnpm install --frozen-lockfile`, `pnpm -C server exec prisma generate`, `pnpm build` và `pnpm -C server exec prisma migrate deploy` với đúng DATABASE_URL. Migration 20261216020000 thêm cột, không suy diễn danh sách từ các bản ghi có thể thiếu. Phiên cũ có roster_user_ids hoặc flushed_at NULL cần đối soát với nguồn gốc trước khi điền lại. Nếu thiếu bằng chứng, giữ nguyên và tạm dừng hiệu chỉnh phiên đó.
@@ -26,7 +30,7 @@ Sau khi xác minh, chỉ đặt schedule_pending = true cho ID cần dựng lạ
 
 ## Kiểm tra trước phát hành
 
-Dùng PostgreSQL và Redis riêng như [.github/workflows/standalone.yml](../.github/workflows/standalone.yml). Không trỏ URL test vào dữ liệu thật. Đã thử restart Redis AOF và kiểm tra lại 5 khóa mẫu gồm cờ, kết quả, hàng chờ và hai khóa lịch. Bộ test [recovery](../server/test/records/infra/recovery.spec.ts) kiểm tra mất dữ liệu phiên, lỗi ghi và chạy lại trên PostgreSQL và Redis riêng.
+Dùng PostgreSQL và Redis riêng như [.github/workflows/attendance.yml](../.github/workflows/attendance.yml). Không trỏ URL test vào dữ liệu thật. Đã thử restart Redis AOF và kiểm tra lại 5 khóa mẫu gồm cờ, kết quả, hàng chờ và hai khóa lịch. Bộ test [recovery](../server/test/records/infra/recovery.spec.ts) kiểm tra mất dữ liệu phiên, lỗi ghi và chạy lại trên PostgreSQL và Redis riêng.
 
 Bản cài nội bộ dùng profile preview trong client/mobile-client/eas.json. Trước phát hành cần kiểm tra khóa ký, API đích, cấu hình Play Integrity và thử trên Android thật. Thử đổi tài khoản, khởi động lại với hai lựa chọn ghi nhớ, GPS vùng biên, từ chối camera, mất mạng, quét lặp và duyệt đồng thời. Đóng, đợi flush, hiệu chỉnh và so lịch sử với Excel.
 

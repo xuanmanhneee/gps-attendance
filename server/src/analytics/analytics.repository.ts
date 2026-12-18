@@ -6,6 +6,6 @@ export interface IAnalyticsRepository {
   query(
     query: AttendanceAnalyticsQuery,
     asOf: Date,
-    creatorId: number | null,
+    creatorId: number | null | import('../permissions/policy').SessionScope,
   ): Promise<AttendanceAnalyticsResult>;
 }

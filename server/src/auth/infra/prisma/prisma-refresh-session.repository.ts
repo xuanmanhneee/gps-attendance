@@ -20,10 +20,12 @@ export class PrismaRefreshSessionRepository implements IRefreshSessionRepository
     accountId: number,
     tokenHash: string,
     expiresAt: Date,
-  ): Promise<void> {
-    await this.prisma.refreshSession.create({
-      data: { accountId, tokenHash, expiresAt },
+    audience: string,
+  ): Promise<string> {
+    const session = await this.prisma.refreshSession.create({
+      data: { accountId, tokenHash, expiresAt, audience },
     });
+    return session.id;
   }
 
   async revoke(tokenHash: string): Promise<void> {
@@ -52,13 +54,14 @@ export class PrismaRefreshSessionRepository implements IRefreshSessionRepository
     currentHash: string,
     nextHash: string,
     nextExpiresAt: Date,
+    audience: string,
     ctx: ITransactionContext,
-  ): Promise<number | undefined> {
+  ): Promise<{ accountId: number; sid: string } | undefined> {
     const tx = this.client(ctx);
     const current = await tx.refreshSession.findUnique({
       where: { tokenHash: currentHash },
     });
-    if (!current) return undefined;
+    if (!current || current.audience !== audience) return undefined;
 
     const result = await tx.refreshSession.updateMany({
       where: {
@@ -70,13 +73,14 @@ export class PrismaRefreshSessionRepository implements IRefreshSessionRepository
     });
     if (result.count !== 1) return undefined;
 
-    await tx.refreshSession.create({
+    const next = await tx.refreshSession.create({
       data: {
         accountId: current.accountId,
+        audience,
         tokenHash: nextHash,
         expiresAt: nextExpiresAt,
       },
     });
-    return current.accountId;
+    return { accountId: current.accountId, sid: next.id };
   }
 }

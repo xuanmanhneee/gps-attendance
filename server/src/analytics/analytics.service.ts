@@ -1,4 +1,5 @@
-import { Inject, Injectable, ForbiddenException } from '@nestjs/common';
+import { sessionScope, rejectGrants, authorize } from '../permissions/policy';
+import { Inject, Injectable } from '@nestjs/common';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import type { IAnalyticsRepository } from './analytics.repository';
 import { ANALYTICS_REPOSITORY } from './analytics.repository.token';
@@ -11,13 +12,18 @@ export class AnalyticsService {
     private readonly repository: IAnalyticsRepository,
   ) {}
   query(viewer: AuthenticatedUser, body: unknown) {
-    if (viewer.role !== 'admin' && viewer.role !== 'organizer')
-      throw new ForbiddenException();
+    const actor = authorize('analytics.read', viewer.userId);
+    const scope = sessionScope(actor, 'analytics.read');
+    rejectGrants(body);
     validateAnalyticsQuery(body);
     return this.repository.query(
       body,
       new Date(),
-      viewer.role === 'admin' ? null : viewer.userId,
+      scope.all
+        ? null
+        : scope.assigned.length || scope.units.length
+          ? scope
+          : viewer.userId,
     );
   }
 }

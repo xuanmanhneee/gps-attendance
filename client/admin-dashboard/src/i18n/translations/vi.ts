@@ -572,7 +572,7 @@ export const vi = {
   'users.createHint': 'Tạo tài khoản đăng nhập cho người dùng mới.',
   'users.code': 'Mã người dùng',
   'users.fullname': 'Họ và tên',
-  'users.role': 'Vai trò',
+  'users.groupId': 'Nhóm tài khoản',
   'users.unit': 'Đơn vị',
   'users.username': 'Tên đăng nhập',
   'users.password': 'Mật khẩu',
@@ -592,7 +592,6 @@ export const vi = {
   'users.total': 'Tổng người dùng',
   'users.organizers': 'Người tổ chức',
   'users.participants': 'Người tham gia',
-  'users.filterAllRoles': 'Tất cả vai trò',
   'users.filterAllUnits': 'Tất cả đơn vị',
 
   // ---- Units (vi) ----

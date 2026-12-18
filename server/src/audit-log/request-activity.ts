@@ -3,6 +3,11 @@ import type { ActivityItem } from '@gps-attendance/shared';
 import type { IntegrityVerdict } from '../integrity/integrity-verifier';
 
 export interface RequestActivity {
+  operation?: string;
+  sourceId?: number;
+  subject?: string;
+  connectionId?: string;
+  resource?: string;
   userId?: number;
   sessionId?: number;
   member?: boolean;

@@ -3,7 +3,13 @@ import type { Account } from './account.model';
 import type { AuthenticatedUser } from '#auth/types/authenticated-user.type';
 
 export interface IAccountRepository {
-  findActiveUsers(userIds: number[]): Promise<AuthenticatedUser[]>;
+  findActiveUsers(
+    sessionIds: string[],
+  ): Promise<(AuthenticatedUser & { sid: string })[]>;
+  findAccess(
+    userId: number,
+    ctx?: ITransactionContext,
+  ): Promise<AuthenticatedUser | undefined>;
 
   findById(id: number, ctx?: ITransactionContext): Promise<Account | undefined>;
 

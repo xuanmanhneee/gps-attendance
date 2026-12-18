@@ -1,3 +1,4 @@
+import { authenticated } from '../security/actor';
 import { ReviewsService } from '../../src/reviews/reviews.service';
 import { InMemoryReviewRepository } from '../../src/reviews/infra/in-memory/in-memory-review.repository';
 import { InMemoryReviewHistoryRepository } from '../../src/reviews/infra/in-memory/in-memory-review-history.repository';
@@ -45,10 +46,12 @@ describe('ReviewsService', () => {
         ),
     };
     const repository = new InMemoryReviewRepository();
-    const service = new ReviewsService(
-      repository,
-      new InMemoryReviewHistoryRepository(),
-      recordService as never,
+    const service = authenticated(
+      new ReviewsService(
+        repository,
+        new InMemoryReviewHistoryRepository(),
+        recordService as never,
+      ),
     );
 
     return { records, repository, service };
@@ -160,10 +163,12 @@ describe('ReviewsService', () => {
         record: { ...absent, status: 'present', updateBy: 99 },
       }),
     };
-    const service = new ReviewsService(
-      repository as never,
-      new InMemoryReviewHistoryRepository(),
-      records as never,
+    const service = authenticated(
+      new ReviewsService(
+        repository as never,
+        new InMemoryReviewHistoryRepository(),
+        records as never,
+      ),
     );
 
     await expect(
@@ -179,10 +184,10 @@ describe('ReviewsService', () => {
       .fn()
       .mockResolvedValueOnce(absent)
       .mockResolvedValueOnce({ ...absent, status: 'present', updateBy: 2 });
-    const service = new ReviewsService(
-      repository,
-      new InMemoryReviewHistoryRepository(),
-      { getBySessionAndUser } as never,
+    const service = authenticated(
+      new ReviewsService(repository, new InMemoryReviewHistoryRepository(), {
+        getBySessionAndUser,
+      } as never),
     );
 
     await expect(

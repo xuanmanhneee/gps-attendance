@@ -1,3 +1,5 @@
+import type { SessionScope } from '../../../permissions/policy';
+import { visibleSessions } from '../../../permissions/prisma-permission.repository';
 import type { AttendancePlace } from '@gps-attendance/shared';
 import type { MySessionsDto } from '../../dto/session-query.dto';
 import { AttendanceSessionErrorCode } from '@gps-attendance/shared';
@@ -100,10 +102,20 @@ export class PrismaSessionRepository implements ISessionRepository {
     return row ? this.toDomain(row) : null;
   }
 
-  async create(
-    input: CreateSessionRecord,
-  ): Promise<AttendanceSession> {
+  async create(input: CreateSessionRecord): Promise<AttendanceSession> {
+    const owner = await this.prisma.user.findUniqueOrThrow({
+      where: {
+        id: input.createdBy,
+        active: true,
+        ...(input.createUnits ? { unitId: { in: input.createUnits } } : {}),
+      },
+      select: { unitId: true },
+    });
     const data = {
+      externalId: input.externalId,
+      integrationDigest: input.integrationDigest,
+      unitId: owner.unitId,
+      sourceId: this.prisma.sourceId,
       seriesId: input.seriesId,
       occurrence: input.seriesId ? input.openAt : null,
       schedulePending: true,
@@ -134,12 +146,14 @@ export class PrismaSessionRepository implements ISessionRepository {
     data: UpdateSessionRecord,
     beforeCommit?: () => Promise<void>,
     expected?: AttendanceSession,
+    scope?: SessionScope,
   ): Promise<AttendanceSession> {
     const now = new Date();
     // Đối chiếu phiên ngay trong lệnh ghi, kể cả khi thao tác khác vừa đóng hoặc hủy.
     const args = {
       where: {
         id,
+        ...(scope && visibleSessions(scope)),
         ...(expected && {
           updatedAt: expected.updatedAt,
           status: { not: 'cancelled' as const },
@@ -251,8 +265,9 @@ export class PrismaSessionRepository implements ISessionRepository {
     return rows.map((row) => this.toDomain(row));
   }
 
-  async findAll(): Promise<AttendanceSession[]> {
+  async findAll(scope: SessionScope): Promise<AttendanceSession[]> {
     const records = await this.prisma.attendanceSession.findMany({
+      where: visibleSessions(scope),
       omit: { rosterUserIds: true },
     });
     return records.map((r) => this.toDomain(r));

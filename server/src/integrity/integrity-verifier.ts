@@ -16,6 +16,12 @@ export interface IntegrityVerifyInput {
   token: string | null;
   /** Challenge server đã cấp cho lần điểm danh này. */
   nonce: string;
+  /**
+   * SHA-256 của `serializeCheckInIntegrityInput` (dữ liệu điểm danh + nonce).
+   * Verifier thật đối chiếu với requestHash trong bằng chứng để token không
+   * gắn được sang vị trí hay thiết bị khác.
+   */
+  requestHash?: string;
   userId: number;
   sessionId: number;
 }

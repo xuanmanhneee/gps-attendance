@@ -1,6 +1,6 @@
 import IUnitRepository from '../../unit.repository';
 import { Unit } from '../../unit.model';
-import { mockUsers } from '#common/mock-data/users.mock';
+import { mockUsers, mockParticipantIds } from '#common/mock-data/users.mock';
 import { mockUnits } from '#common/mock-data/units.mock';
 
 export class InMemoryUnitRepository implements IUnitRepository {
@@ -90,7 +90,8 @@ export class InMemoryUnitRepository implements IUnitRepository {
     return {
       children: this.units.filter((unit) => unit.parentId === id).length,
       users: users.length,
-      participants: users.filter((user) => user.role === 'participant').length,
+      participants: users.filter((user) => mockParticipantIds.has(user.id))
+        .length,
     };
   }
 

@@ -10,7 +10,7 @@ import { PageContainer } from '../components/ui/PageContainer';
 import { Panel } from '../components/ui/Panel';
 import { PrimaryButton } from '../components/ui/PrimaryButton';
 import { useAttendanceSessions } from '../hooks/useAttendanceSessions';
-import { useRole } from '../hooks/useRole';
+import { useAuth } from '../hooks/useAuth';
 import { useScrollToAnchor } from '../hooks/useScrollToAnchor';
 import { useSessionStatusFilter } from '../hooks/useSessionStatusFilter';
 import { useTranslation } from '../hooks/useTranslation';
@@ -28,6 +28,7 @@ import {
 
 const OrganizerSessionsView = () => {
   const { t, locale } = useTranslation();
+  const { user } = useAuth();
   const navigate = useNavigate();
 
   const [includeCancelled, setIncludeCancelled] = useState(false);
@@ -116,11 +117,13 @@ const OrganizerSessionsView = () => {
             )}
           </div>
 
-          <PrimaryButton
-            label={t('dashboard.createSession')}
-            icon={MdAdd}
-            onClick={() => navigate(ROUTE_PATHS.attendanceSessionCreate)}
-          />
+          {user?.permissions.includes('session.create') && (
+            <PrimaryButton
+              label={t('dashboard.createSession')}
+              icon={MdAdd}
+              onClick={() => navigate(ROUTE_PATHS.attendanceSessionCreate)}
+            />
+          )}
         </div>
       </PageActionBarPortal>
 
@@ -139,7 +142,12 @@ const OrganizerSessionsView = () => {
                   key={group.dateKey}
                   group={group}
                   ref={idx === anchorIndex ? anchorRef : undefined}
-                  onCancel={handleCancel}
+                  canEdit={user?.permissions.includes('session.update')}
+                  onCancel={
+                    user?.permissions.includes('session.cancel')
+                      ? handleCancel
+                      : undefined
+                  }
                   cancellingId={cancellingId}
                 />
               ))}
@@ -224,11 +232,11 @@ const AdminSessionsView = () => {
 };
 
 const SessionsPage = () => {
-  const role = useRole();
+  const { user } = useAuth();
 
   return (
     <PageContainer>
-      {role === 'admin' ? <AdminSessionsView /> : <OrganizerSessionsView />}
+      {!user?.listOwn ? <AdminSessionsView /> : <OrganizerSessionsView />}
     </PageContainer>
   );
 };

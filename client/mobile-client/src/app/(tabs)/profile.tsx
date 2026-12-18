@@ -12,8 +12,6 @@ import {
   View,
 } from 'react-native';
 
-import type { Role } from '@gps-attendance/shared';
-
 import { getRefreshToken } from '../../services/token';
 import { userApi } from '../../api/user.api';
 import { DeviceTrustCard } from '../../components/device-trust-card';
@@ -21,12 +19,6 @@ import { RiskCard } from '../../components/risk-card';
 import { useAuth } from '../../context/auth-context';
 import { restoreDevMode, setDevMode } from '../../services/dev-mode';
 import { colors } from '../../../theme';
-
-const ROLE_LABELS: Record<Role, string> = {
-  participant: 'Người tham gia',
-  organizer: 'Người tổ chức',
-  admin: 'Quản trị viên',
-};
 
 export default function Profile() {
   const { user, logout, setUser } = useAuth();
@@ -36,7 +28,6 @@ export default function Profile() {
 
   const fullname = user?.fullname ?? 'Người dùng';
   const initial = fullname.trim().charAt(0).toUpperCase() || '?';
-  const roleLabel = user ? ROLE_LABELS[user.role] : '—';
 
   // Khôi phục cờ dev mode đã lưu (mặc định tắt).
   useEffect(() => {
@@ -87,58 +78,66 @@ export default function Profile() {
           </Text>
 
           <Text style={styles.meta}>Mã số: {user?.code ?? '—'}</Text>
-
-          <Text style={styles.meta}>Vai trò: {roleLabel}</Text>
         </View>
       </View>
 
-      {draft === null ? (
-        <Pressable onPress={() => setDraft(fullname)}>
-          <Text style={{ color: colors.primary, fontWeight: '700' }}>
-            Sửa họ tên
-          </Text>
-        </Pressable>
-      ) : (
-        <View style={{ gap: 12 }}>
-          <TextInput
-            accessibilityLabel="Họ tên"
-            style={{ backgroundColor: 'white', padding: 14, borderRadius: 10 }}
-            maxLength={100}
-            value={draft}
-            onChangeText={setDraft}
-          />
-          <View style={{ flexDirection: 'row', gap: 24 }}>
-            <Pressable
-              disabled={saving || !draft.trim()}
-              onPress={async () => {
-                setSaving(true);
-                const token = getRefreshToken();
-                try {
-                  const profile = await userApi.updateProfile(draft.trim());
-                  if (token && getRefreshToken() === token) setUser(profile);
-                  setDraft(null);
-                } catch {
-                  Alert.alert(
-                    'Không lưu được họ tên',
-                    'Hãy kiểm tra kết nối và thử lại.',
-                  );
-                } finally {
-                  setSaving(false);
-                }
+      {user?.permissions.includes('user.update') &&
+        (draft === null ? (
+          <Pressable onPress={() => setDraft(fullname)}>
+            <Text style={{ color: colors.primary, fontWeight: '700' }}>
+              Sửa họ tên
+            </Text>
+          </Pressable>
+        ) : (
+          <View style={{ gap: 12 }}>
+            <TextInput
+              accessibilityLabel="Họ tên"
+              style={{
+                backgroundColor: 'white',
+                padding: 14,
+                borderRadius: 10,
               }}
-            >
-              <Text style={{ color: colors.primary, fontWeight: '700' }}>
-                {saving ? 'Đang lưu…' : 'Lưu'}
-              </Text>
-            </Pressable>
-            <Pressable disabled={saving} onPress={() => setDraft(null)}>
-              <Text>Hủy</Text>
-            </Pressable>
+              maxLength={100}
+              value={draft}
+              onChangeText={setDraft}
+            />
+            <View style={{ flexDirection: 'row', gap: 24 }}>
+              <Pressable
+                disabled={saving || !draft.trim()}
+                onPress={async () => {
+                  setSaving(true);
+                  const token = getRefreshToken();
+                  try {
+                    const profile = await userApi.updateProfile(draft.trim());
+                    if (token && getRefreshToken() === token) setUser(profile);
+                    setDraft(null);
+                  } catch {
+                    Alert.alert(
+                      'Không lưu được họ tên',
+                      'Hãy kiểm tra kết nối và thử lại.',
+                    );
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              >
+                <Text style={{ color: colors.primary, fontWeight: '700' }}>
+                  {saving ? 'Đang lưu…' : 'Lưu'}
+                </Text>
+              </Pressable>
+              <Pressable disabled={saving} onPress={() => setDraft(null)}>
+                <Text>Hủy</Text>
+              </Pressable>
+            </View>
           </View>
-        </View>
+        ))}
+      {user?.permissions.includes('device.read') &&
+        user.permissions.includes('device.register') && (
+          <DeviceTrustCard key={user.code} />
+        )}
+      {user?.permissions.includes('risk.read') && (
+        <RiskCard key={'risk-' + user.code} />
       )}
-      {user?.role === 'participant' && <DeviceTrustCard key={user.code} />}
-      {user?.role === 'participant' && <RiskCard key={'risk-' + user.code} />}
 
       <View style={[styles.card, styles.devSection]}>
         <View style={styles.devRow}>

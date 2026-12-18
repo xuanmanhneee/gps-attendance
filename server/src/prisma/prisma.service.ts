@@ -2,6 +2,25 @@ import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { PrismaClient } from './generated/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 
+import { runtimeSource } from './runtime-source';
+export function sourceAdapter(sourceId: number) {
+  if (!Number.isSafeInteger(sourceId) || sourceId < 1)
+    throw new Error('Invalid source');
+  const url = new URL(process.env.DATABASE_URL!);
+  const principal =
+    sourceId === 1 ? 'gps_attendance_local' : 'gps_attendance_core';
+  url.searchParams.set(
+    'options',
+    `-c role=${principal} -c gps.source_id=${sourceId}`,
+  );
+  return new PrismaPg({
+    connectionString: url.toString(),
+    max: readPoolMax(),
+    connectionTimeoutMillis: 5_000,
+    idleTimeoutMillis: 30_000,
+  });
+}
+
 const DEFAULT_DB_POOL_MAX = 15;
 
 // Giới hạn số kết nối mỗi instance mở tới PostgreSQL. Khi chạy nhiều instance
@@ -23,15 +42,9 @@ export class PrismaService
   extends PrismaClient
   implements OnModuleInit, OnModuleDestroy
 {
+  readonly sourceId: number = runtimeSource();
   constructor() {
-    const adapter = new PrismaPg({
-      connectionString: process.env.DATABASE_URL!,
-      max: readPoolMax(),
-      // Báo lỗi sớm khi pool cạn thay vì để request treo vô thời hạn.
-      connectionTimeoutMillis: 5_000,
-      idleTimeoutMillis: 30_000,
-    });
-    super({ adapter });
+    super({ adapter: sourceAdapter(runtimeSource()) });
   }
 
   async onModuleInit() {

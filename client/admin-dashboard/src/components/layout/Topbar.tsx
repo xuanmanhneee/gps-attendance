@@ -1,11 +1,7 @@
 import { MdLogout, MdMenu, MdMenuOpen } from 'react-icons/md';
 import { matchPath, useLocation } from 'react-router-dom';
 
-import {
-  findNavigationItem,
-  NAVIGATION_GROUP_LABEL_KEYS,
-} from '../../config/navigation';
-import { useRole } from '../../hooks/useRole';
+import { findNavigationItem } from '../../config/navigation';
 import { useTranslation } from '../../hooks/useTranslation';
 import { ROUTE_PATHS } from '../../routes/paths';
 import { ThemeToggle } from './ThemeToggle';
@@ -24,7 +20,6 @@ export const Topbar = ({
   onToggleSidebar,
 }: TopbarProps) => {
   const { t } = useTranslation();
-  const role = useRole();
   const { pathname } = useLocation();
 
   const currentItem = findNavigationItem(pathname);
@@ -64,7 +59,7 @@ export const Topbar = ({
           className="flex min-w-0 items-center gap-1.5 truncate text-[13.5px]"
         >
           <span className="hidden shrink-0 text-muted-soft lg:inline">
-            {t(NAVIGATION_GROUP_LABEL_KEYS[role])}
+            {t('app.primaryNavAria')}
           </span>
           <span aria-hidden="true" className="hidden text-line lg:inline">
             /

@@ -3,10 +3,7 @@ import { MdAccessTime, MdBlock, MdEdit, MdOutlinePlace } from 'react-icons/md';
 import { Link } from 'react-router-dom';
 
 import { useTranslation } from '../../hooks/useTranslation';
-import {
-  buildSessionEditPath,
-  ROUTE_PATHS,
-} from '../../routes/paths';
+import { buildSessionEditPath, ROUTE_PATHS } from '../../routes/paths';
 import { StatusBadge } from '../ui/StatusBadge';
 
 const formatTime = (iso: string): string => {
@@ -29,14 +26,14 @@ const TOOLTIP_CLASS =
 type Props = {
   session: AttendanceSessionResponse;
   /** true khi người xem là organizer tạo phiên này */
-  canManage?: boolean;
+  canEdit?: boolean;
   isCancelling?: boolean;
   onCancel?: (session: AttendanceSessionResponse) => void;
 };
 
 export const SessionCard = ({
   session,
-  canManage = false,
+  canEdit = false,
   isCancelling = false,
   onCancel,
 }: Props) => {
@@ -45,7 +42,8 @@ export const SessionCard = ({
 
   // Chỉ pending/open mới sửa hoặc huỷ được; closed/cancelled backend trả 409.
   const showActions =
-    canManage && (session.status === 'pending' || session.status === 'open');
+    (canEdit || onCancel) &&
+    (session.status === 'pending' || session.status === 'open');
 
   const editLabel = t('sessions.card.edit');
   const cancelLabel = isCancelling
@@ -102,32 +100,36 @@ export const SessionCard = ({
         {showActions && (
           // z-10 để nằm trên lớp link phủ toàn card
           <div className="relative z-10 flex shrink-0 items-center gap-1.5">
-            <div className="group relative">
-              <Link
-                to={buildSessionEditPath(session.id)}
-                aria-label={editLabel}
-                className={`${ICON_BUTTON_CLASS} text-muted hover:bg-surface-subtle hover:text-ink`}
-              >
-                <MdEdit aria-hidden="true" className="text-[15px]" />
-              </Link>
-              <span role="tooltip" className={TOOLTIP_CLASS}>
-                {editLabel}
-              </span>
-            </div>
-            <div className="group relative">
-              <button
-                type="button"
-                disabled={isCancelling}
-                onClick={() => onCancel?.(session)}
-                aria-label={cancelLabel}
-                className={`${ICON_BUTTON_CLASS} text-danger hover:border-danger/40 hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-50`}
-              >
-                <MdBlock aria-hidden="true" className="text-[15px]" />
-              </button>
-              <span role="tooltip" className={TOOLTIP_CLASS}>
-                {cancelLabel}
-              </span>
-            </div>
+            {canEdit && (
+              <div className="group relative">
+                <Link
+                  to={buildSessionEditPath(session.id)}
+                  aria-label={editLabel}
+                  className={`${ICON_BUTTON_CLASS} text-muted hover:bg-surface-subtle hover:text-ink`}
+                >
+                  <MdEdit aria-hidden="true" className="text-[15px]" />
+                </Link>
+                <span role="tooltip" className={TOOLTIP_CLASS}>
+                  {editLabel}
+                </span>
+              </div>
+            )}
+            {onCancel && (
+              <div className="group relative">
+                <button
+                  type="button"
+                  disabled={isCancelling}
+                  onClick={() => onCancel?.(session)}
+                  aria-label={cancelLabel}
+                  className={`${ICON_BUTTON_CLASS} text-danger hover:border-danger/40 hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-50`}
+                >
+                  <MdBlock aria-hidden="true" className="text-[15px]" />
+                </button>
+                <span role="tooltip" className={TOOLTIP_CLASS}>
+                  {cancelLabel}
+                </span>
+              </div>
+            )}
           </div>
         )}
       </div>

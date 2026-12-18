@@ -22,6 +22,6 @@ export const activityApi = {
         query.set(key, date.toISOString());
       } else query.set(key, value.trim());
     }
-    return httpClient.getFresh<ActivityPage>('/v0/audit-logs?' + query);
+    return httpClient.getFresh<ActivityPage>('/v2/audit-logs?' + query);
   },
 };

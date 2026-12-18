@@ -4,7 +4,7 @@ import { httpClient } from '../../api/http';
 import { toast } from 'react-toastify';
 import { useLocale } from '../../hooks/useLocale';
 
-const path = '/v0/attendance-sessions/places';
+const path = '/v2/attendance-sessions/places';
 const blank = { name: '', address: '', notes: '', active: true };
 export function Places({
   latitude,

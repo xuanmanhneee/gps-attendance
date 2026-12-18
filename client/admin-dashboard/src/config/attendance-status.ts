@@ -1,4 +1,4 @@
-import type { AttendanceStatus, Role } from '@gps-attendance/shared';
+import type { AttendanceStatus } from '@gps-attendance/shared';
 
 import type { TranslationKey } from '../i18n/translation-keys';
 
@@ -23,11 +23,4 @@ export const ATTENDANCE_STATUS_TONE_CLASS: Record<AttendanceStatus, string> = {
   absent: 'bg-surface-subtle text-muted',
   late: 'bg-warning-soft text-warning',
   excused: 'bg-accent-soft text-accent-strong',
-};
-
-/** Nhãn vai trò của participant, dùng chung key `roles.*` với profile. */
-export const PARTICIPANT_ROLE_LABEL_KEYS: Record<Role, TranslationKey> = {
-  admin: 'roles.admin',
-  organizer: 'roles.organizer',
-  participant: 'roles.participant',
 };

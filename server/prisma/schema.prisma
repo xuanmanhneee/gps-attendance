@@ -19,10 +19,42 @@ enum AccountStatus {
   disabled
 }
 
-enum UserRole {
-  admin
-  organizer
-  participant
+model AttendanceSource {
+  keys IntegrationKey[]
+  id                 Int        @id @default(autoincrement())
+  code               String     @unique
+  active             Boolean    @default(true)
+  machinePermissions String[]   @default([]) @map("machine_permissions")
+  delegationLimits   Json       @default("[]") @map("delegation_limits")
+  units              Unit[]
+  logs               AuditLog[]
+
+  @@map("attendance_sources")
+}
+
+model UserAccess {
+  userId Int @id @map("user_id")
+  sourceId Int @default(1) @map("source_id")
+  permissions String[] @default([])
+  grants Json @default("[]")
+  riskLockable Boolean @default(false) @map("risk_lockable")
+  user User @relation(fields: [sourceId,userId], references: [sourceId,id], onDelete: Cascade)
+
+  @@unique([sourceId,userId])
+  @@map("user_access")
+}
+
+model SessionAssignment {
+  sourceId  Int               @map("source_id")
+  sessionId Int               @map("session_id")
+  userId    Int               @map("user_id")
+  expiresAt DateTime?         @map("expires_at")
+  session   AttendanceSession @relation(fields: [sourceId, sessionId], references: [sourceId, id], onDelete: Cascade, onUpdate: NoAction)
+  user      User              @relation(fields: [sourceId, userId], references: [sourceId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([sessionId, userId])
+  @@index([sourceId, userId])
+  @@map("session_assignments")
 }
 
 enum SessionStatus {
@@ -40,6 +72,7 @@ enum AttendanceStatus {
 }
 
 model Account {
+  sourceId     Int           @default(1) @map("source_id")
   id           Int           @id @default(autoincrement()) @map("id")
   username     String        @unique @map("username")
   passwordHash String        @map("password_hash")
@@ -48,15 +81,17 @@ model Account {
   updatedAt    DateTime      @updatedAt @map("updated_at")
 
   userId Int  @unique @map("user_id")
-  user   User @relation(fields: [userId], references: [id])
+  user   User @relation(fields: [sourceId, userId], references: [sourceId, id])
 
   refreshSessions RefreshSession[]
 
+  @@unique([sourceId, userId])
   @@map("accounts")
 }
 
 model RefreshSession {
   id        String    @id @default(uuid()) @db.Uuid
+  audience  String
   tokenHash String    @unique @map("token_hash") @db.Char(64)
   accountId Int       @map("account_id")
   expiresAt DateTime  @map("expires_at")
@@ -71,23 +106,29 @@ model RefreshSession {
 }
 
 model Tag {
-  id        Int      @id @default(autoincrement()) @map("id")
-  name      String   @map("name") @db.VarChar(100)
-  ownerId   Int      @map("owner_id")
-  createdAt DateTime @default(now()) @map("created_at")
+  sourceId   Int      @default(dbgenerated("COALESCE(NULLIF(current_setting('gps.source_id', true), '')::integer, 1)")) @map("source_id")
+  externalId String?  @map("external_id") @db.VarChar(100)
+  owner      User     @relation(fields: [sourceId, ownerId], references: [sourceId, id], onDelete: Restrict, onUpdate: NoAction)
+  id         Int      @id @default(autoincrement()) @map("id")
+  name       String   @map("name") @db.VarChar(100)
+  ownerId    Int      @map("owner_id")
+  createdAt  DateTime @default(now()) @map("created_at")
 
   users UserTag[]
 
+  @@unique([sourceId, id])
+  @@unique([sourceId, externalId])
   @@index([ownerId])
   @@map("tags")
 }
 
 model UserTag {
-  tagId  Int @map("tag_id")
-  userId Int @map("user_id")
+  sourceId Int @default(dbgenerated("COALESCE(NULLIF(current_setting('gps.source_id', true), '')::integer, 1)")) @map("source_id")
+  tagId    Int @map("tag_id")
+  userId   Int @map("user_id")
 
-  tag  Tag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tag  Tag  @relation(fields: [sourceId, tagId], references: [sourceId, id], onDelete: Cascade)
+  user User @relation(fields: [sourceId, userId], references: [sourceId, id], onDelete: Cascade)
 
   @@id([tagId, userId])
   @@index([userId])
@@ -95,92 +136,117 @@ model UserTag {
 }
 
 model Unit {
-  id       Int    @id @default(autoincrement()) @map("id")
-  parentId Int?   @map("parent_id")
-  name     String @db.VarChar(150)
-  level    Int
+  sourceId   Int                 @default(dbgenerated("COALESCE(NULLIF(current_setting('gps.source_id', true), '')::integer, 1)")) @map("source_id")
+  externalId String?             @map("external_id") @db.VarChar(100)
+  source     AttendanceSource    @relation(fields: [sourceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  sessions   AttendanceSession[]
+  id         Int                 @id @default(autoincrement()) @map("id")
+  parentId   Int?                @map("parent_id")
+  name       String              @db.VarChar(150)
+  level      Int
 
-  parent   Unit?  @relation("UnitHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  parent   Unit?  @relation("UnitHierarchy", fields: [sourceId, parentId], references: [sourceId, id], onDelete: Restrict)
   children Unit[] @relation("UnitHierarchy")
   users    User[]
 
+  @@unique([sourceId, id])
+  @@unique([sourceId, externalId])
   @@index([parentId])
   @@index([level])
   @@map("units")
 }
 
 model User {
-  notices AttendanceNotice[]
-  places AttendancePlace[]
-  id        Int      @id @default(autoincrement()) @map("id")
-  code      String   @unique @map("code")
-  role      UserRole @map("role")
-  fullname  String   @map("fullname")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  sourceId    Int                    @default(dbgenerated("COALESCE(NULLIF(current_setting('gps.source_id', true), '')::integer, 1)")) @map("source_id")
+  active      Boolean                @default(true)
+  access UserAccess?
+  assignments SessionAssignment[]
+  ownedTags   Tag[]
+  notices     AttendanceNotice[]
+  places      AttendancePlace[]
+  id          Int                    @id @default(autoincrement()) @map("id")
+  code        String                 @map("code")
+  fullname    String                 @map("fullname")
+  createdAt   DateTime               @default(now()) @map("created_at")
+  updatedAt   DateTime               @updatedAt @map("updated_at")
 
   unitId Int  @map("unit_id")
-  unit   Unit @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  unit   Unit @relation(fields: [sourceId, unitId], references: [sourceId, id], onDelete: Restrict)
 
-  account Account?
+  account           Account?
   registeredDevices RegisteredDevice[]
 
   createdSessions   AttendanceSession[] @relation("SessionCreator")
   attendanceRecords AttendanceRecord[]
   updatedRecords    AttendanceRecord[]  @relation("RecordUpdater")
+  deviceRequests    DeviceRequest[]     @relation("Requester")
+  decisions         DeviceRequest[]     @relation("Decision")
+  auditEvents       AuditLog[]
   tags              UserTag[]
+  riskFlags         RiskFlag[]
 
-  @@index([role])
+  @@unique([sourceId, id])
+  @@unique([sourceId, code])
   @@index([unitId])
-  riskFlags RiskFlag[]
   @@map("users")
 }
 
 model AttendancePlace {
- id Int @id @default(autoincrement())
- ownerId Int @map("owner_id")
- owner User @relation(fields:[ownerId], references:[id],onDelete:Cascade,onUpdate:NoAction)
- name String
- address String
- notes String
- active Boolean
- latitude Float
- longitude Float
- radius Float
- @@index([ownerId])
- @@map("attendance_places")
+  sourceId  Int     @default(dbgenerated("COALESCE(NULLIF(current_setting('gps.source_id', true), '')::integer, 1)")) @map("source_id")
+  id        Int     @id @default(autoincrement())
+  ownerId   Int     @map("owner_id")
+  owner     User    @relation(fields: [sourceId, ownerId], references: [sourceId, id], onDelete: Cascade, onUpdate: NoAction)
+  name      String
+  address   String
+  notes     String
+  active    Boolean
+  latitude  Float
+  longitude Float
+  radius    Float
+
+  @@index([ownerId])
+  @@map("attendance_places")
 }
 
 model AttendanceSession {
-    notices AttendanceNotice[]
-    seriesId String? @map("series_id")
-    occurrence DateTime?
-    @@unique([createdBy, seriesId, occurrence])
-  rosterUserIds Json? @map("roster_user_ids")
-  flushedAt DateTime? @map("flushed_at")
-  schedulePending Boolean @default(false) @map("schedule_pending")
-  id        Int           @id @default(autoincrement())
-  title     String        @db.VarChar(255)
-  latitude  Decimal       @db.Decimal(10, 7)
-  longitude Decimal       @db.Decimal(10, 7)
-  radius    Decimal       @db.Decimal(8, 2)
-  openAt    DateTime      @map("open_at")
-  closeAt   DateTime      @map("close_at")
-  status    SessionStatus @default(pending)
-  createdBy Int           @map("created_by")
-  createdAt DateTime      @default(now()) @map("created_at")
-  updatedAt DateTime      @updatedAt @map("updated_at")
+  sourceId        Int                 @default(dbgenerated("COALESCE(NULLIF(current_setting('gps.source_id', true), '')::integer, 1)")) @map("source_id")
+  externalId      String?             @map("external_id") @db.VarChar(100)
+  assignments     SessionAssignment[]
+  unitId          Int?                @map("unit_id")
+  unit            Unit?               @relation(fields: [sourceId, unitId], references: [sourceId, id], onDelete: Restrict, onUpdate: NoAction)
+  notices         AttendanceNotice[]
+  seriesId        String?             @map("series_id")
+  occurrence      DateTime?
+  integrationDigest String? @map("integration_digest")
+  rosterUserIds   Json?               @map("roster_user_ids")
+  flushedAt       DateTime?           @map("flushed_at")
+  schedulePending Boolean             @default(false) @map("schedule_pending")
+  id              Int                 @id @default(autoincrement())
+  title           String              @db.VarChar(255)
+  latitude        Decimal             @db.Decimal(10, 7)
+  longitude       Decimal             @db.Decimal(10, 7)
+  radius          Decimal             @db.Decimal(8, 2)
+  openAt          DateTime            @map("open_at")
+  closeAt         DateTime            @map("close_at")
+  status          SessionStatus       @default(pending)
+  createdBy       Int                 @map("created_by")
+  createdAt       DateTime            @default(now()) @map("created_at")
+  updatedAt       DateTime            @updatedAt @map("updated_at")
 
-  creator           User               @relation("SessionCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  creator           User               @relation("SessionCreator", fields: [sourceId, createdBy], references: [sourceId, id], onDelete: Restrict)
   attendanceRecords AttendanceRecord[]
+  riskFlags         RiskFlag[]
 
+  @@unique([sourceId, id])
+  @@unique([sourceId, externalId])
+  @@unique([createdBy, seriesId, occurrence])
   @@index([createdBy])
   @@index([openAt, closeAt])
-  riskFlags RiskFlag[]
   @@map("attendance_sessions")
 }
 
 model AttendanceRecord {
+  sourceId       Int              @default(dbgenerated("COALESCE(NULLIF(current_setting('gps.source_id', true), '')::integer, 1)")) @map("source_id")
   id             Int              @id @default(autoincrement())
   sessionId      Int              @map("session_id")
   userId         Int              @map("user_id")
@@ -195,9 +261,9 @@ model AttendanceRecord {
   createdAt      DateTime         @default(now()) @map("created_at")
   updatedAt      DateTime         @updatedAt @map("updated_at")
 
-  session AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  user    User              @relation(fields: [userId], references: [id], onDelete: Restrict)
-  updater User?             @relation("RecordUpdater", fields: [updatedBy], references: [id], onDelete: SetNull)
+  session AttendanceSession @relation(fields: [sourceId, sessionId], references: [sourceId, id], onDelete: Cascade)
+  user    User              @relation(fields: [sourceId, userId], references: [sourceId, id], onDelete: Restrict)
+  updater User?             @relation("RecordUpdater", fields: [sourceId, updatedBy], references: [sourceId, id], onDelete: SetNull, onUpdate: NoAction)
 
   @@unique([sessionId, userId])
   @@index([userId, updatedAt])
@@ -211,12 +277,15 @@ enum DeviceTrustStatus {
 }
 
 model DeviceRequest {
+  sourceId     Int               @default(dbgenerated("COALESCE(NULLIF(current_setting('gps.source_id', true), '')::integer, 1)")) @map("source_id")
   id           Int               @id @default(autoincrement())
   userId       Int               @map("user_id")
+  requester    User              @relation("Requester", fields: [sourceId, userId], references: [sourceId, id], onDelete: Cascade, onUpdate: NoAction)
+  resolver     User?             @relation("Decision", fields: [sourceId, resolvedBy], references: [sourceId, id], onDelete: SetNull, onUpdate: NoAction)
   targetId     Int               @map("target_id")
   previousId   Int?              @map("previous_id")
-  target       RegisteredDevice  @relation("target", fields: [targetId], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  previous     RegisteredDevice? @relation("previous", fields: [previousId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  target       RegisteredDevice  @relation("target", fields: [sourceId, targetId], references: [sourceId, id], onDelete: Cascade, onUpdate: NoAction)
+  previous     RegisteredDevice? @relation("previous", fields: [sourceId, previousId], references: [sourceId, id], onDelete: Cascade, onUpdate: NoAction)
   reason       String            @db.VarChar(500)
   status       String            @default("PENDING") @db.VarChar(16)
   decisionNote String?           @map("decision_note") @db.VarChar(500)
@@ -230,28 +299,30 @@ model DeviceRequest {
 }
 
 model RegisteredDevice {
-  candidate          Boolean         @default(false)
-  requests           DeviceRequest[] @relation("target")
-  replacements       DeviceRequest[] @relation("previous")
-  approved           Boolean         @default(false)
-  successfulSessions Int[]           @default([]) @map("successful_sessions")
-  id          Int               @id @default(autoincrement())
-  userId      Int               @map("user_id")
-  deviceId    String            @map("device_id") @db.VarChar(255)
-  platform    String            @db.VarChar(20)
-  model       String?           @db.VarChar(150)
-  publicKey   String?           @map("public_key") @db.VarChar(124)
-  fingerprint String?           @db.Char(64)
-  resetAt     DateTime?         @map("reset_at")
-  trustStatus DeviceTrustStatus @default(UNVERIFIED) @map("trust_status")
-  firstSeenAt DateTime          @default(now()) @map("first_seen_at")
-  lastSeenAt  DateTime          @default(now()) @map("last_seen_at")
-  blockedAt   DateTime?         @map("blocked_at")
-  createdAt   DateTime          @default(now()) @map("created_at")
-  updatedAt   DateTime          @updatedAt @map("updated_at")
+  sourceId           Int               @default(dbgenerated("COALESCE(NULLIF(current_setting('gps.source_id', true), '')::integer, 1)")) @map("source_id")
+  candidate          Boolean           @default(false)
+  requests           DeviceRequest[]   @relation("target")
+  replacements       DeviceRequest[]   @relation("previous")
+  approved           Boolean           @default(false)
+  successfulSessions Int[]             @default([]) @map("successful_sessions")
+  id                 Int               @id @default(autoincrement())
+  userId             Int               @map("user_id")
+  deviceId           String            @map("device_id") @db.VarChar(255)
+  platform           String            @db.VarChar(20)
+  model              String?           @db.VarChar(150)
+  publicKey          String?           @map("public_key") @db.VarChar(124)
+  fingerprint        String?           @db.Char(64)
+  resetAt            DateTime?         @map("reset_at")
+  trustStatus        DeviceTrustStatus @default(UNVERIFIED) @map("trust_status")
+  firstSeenAt        DateTime          @default(now()) @map("first_seen_at")
+  lastSeenAt         DateTime          @default(now()) @map("last_seen_at")
+  blockedAt          DateTime?         @map("blocked_at")
+  createdAt          DateTime          @default(now()) @map("created_at")
+  updatedAt          DateTime          @updatedAt @map("updated_at")
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [sourceId, userId], references: [sourceId, id], onDelete: Cascade)
 
+  @@unique([sourceId, id])
   @@index([userId, deviceId])
   @@index([deviceId])
   @@index([fingerprint])
@@ -260,56 +331,73 @@ model RegisteredDevice {
 }
 
 model AuditLog {
-  reviewKey String? @unique @map("review_key")
-  id         BigInt   @id @default(autoincrement())
-  entityType String   @map("entity_type") @db.VarChar(100)
-  entityId   String   @map("entity_id") @db.VarChar(255)
-  action     String   @db.VarChar(100)
-  actorId    Int?     @map("actor_id")
-  reason     String?  @db.VarChar(500)
-  oldValue   Json?    @map("old_value")
-  newValue   Json?    @map("new_value")
+  sourceId   Int              @default(dbgenerated("COALESCE(NULLIF(current_setting('gps.source_id', true), '')::integer, 1)")) @map("source_id")
+  source     AttendanceSource @relation(fields: [sourceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  reviewKey  String?          @map("review_key")
+  id         BigInt           @id @default(autoincrement())
+  entityType String           @map("entity_type") @db.VarChar(100)
+  entityId   String           @map("entity_id") @db.VarChar(255)
+  action     String           @db.VarChar(100)
+  actor      User?            @relation(fields: [sourceId, actorId], references: [sourceId, id], onDelete: SetNull, onUpdate: NoAction)
+  actorId    Int?             @map("actor_id")
+  reason     String?          @db.VarChar(500)
+  oldValue   Json?            @map("old_value")
+  newValue   Json?            @map("new_value")
   metadata   Json?
-  createdAt  DateTime @default(now()) @map("created_at")
+  createdAt  DateTime         @default(now()) @map("created_at")
+  riskFlags  RiskFlag[]
 
+  @@unique([sourceId, id])
+  @@unique([sourceId, reviewKey])
   @@index([entityType, entityId, createdAt])
   @@index([actorId, createdAt])
-  riskFlags RiskFlag[]
   @@map("audit_logs")
 }
 
 model RiskFlag {
-  id Int @id @default(autoincrement())
-  userId Int @map("user_id")
-  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
-  sessionId Int @map("session_id")
-  session AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
-  auditId BigInt @map("audit_id")
-  audit AuditLog @relation(fields: [auditId], references: [id], onDelete: Restrict)
-  device String? @db.VarChar(16)
-  kind String @db.VarChar(48)
-  points Int
-  status String @default("OPEN") @db.VarChar(16)
-  explanation String? @db.VarChar(500)
-  referral String? @db.VarChar(500)
-  decision String? @db.VarChar(500)
-  createdAt DateTime @default(now()) @map("created_at")
+  sourceId    Int               @default(dbgenerated("COALESCE(NULLIF(current_setting('gps.source_id', true), '')::integer, 1)")) @map("source_id")
+  id          Int               @id @default(autoincrement())
+  userId      Int               @map("user_id")
+  user        User              @relation(fields: [sourceId, userId], references: [sourceId, id], onDelete: Restrict)
+  sessionId   Int               @map("session_id")
+  session     AttendanceSession @relation(fields: [sourceId, sessionId], references: [sourceId, id], onDelete: Restrict)
+  auditId     BigInt            @map("audit_id")
+  audit       AuditLog          @relation(fields: [sourceId, auditId], references: [sourceId, id], onDelete: Restrict)
+  device      String?           @db.VarChar(16)
+  kind        String            @db.VarChar(48)
+  points      Int
+  status      String            @default("OPEN") @db.VarChar(16)
+  explanation String?           @db.VarChar(500)
+  referral    String?           @db.VarChar(500)
+  decision    String?           @db.VarChar(500)
+  createdAt   DateTime          @default(now()) @map("created_at")
 
-  @@unique([userId,sessionId,kind])
-  @@index([userId,createdAt])
-  @@index([device,createdAt])
+  @@unique([userId, sessionId, kind])
+  @@index([userId, createdAt])
+  @@index([device, createdAt])
   @@index([sessionId])
   @@map("risk_flags")
 }
 
 model AttendanceNotice {
- userId Int @map("user_id")
- sessionId Int @map("session_id")
- user User @relation(fields:[userId],references:[id],onDelete:Cascade,onUpdate:NoAction)
- session AttendanceSession @relation(fields:[sessionId],references:[id],onDelete:Cascade,onUpdate:NoAction)
- version String
- kind String
- seen Boolean @default(false)
- @@id([userId,sessionId])
- @@map("attendance_notices")
+  sourceId  Int               @default(dbgenerated("COALESCE(NULLIF(current_setting('gps.source_id', true), '')::integer, 1)")) @map("source_id")
+  userId    Int               @map("user_id")
+  sessionId Int               @map("session_id")
+  user      User              @relation(fields: [sourceId, userId], references: [sourceId, id], onDelete: Cascade, onUpdate: NoAction)
+  session   AttendanceSession @relation(fields: [sourceId, sessionId], references: [sourceId, id], onDelete: Cascade, onUpdate: NoAction)
+  version   String
+  kind      String
+  seen      Boolean           @default(false)
+
+  @@id([userId, sessionId])
+  @@map("attendance_notices")
+}
+
+model IntegrationKey {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sourceId Int @map("source_id")
+  digest String @unique
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz
+  source AttendanceSource @relation(fields:[sourceId], references:[id], onDelete:Restrict, onUpdate:NoAction)
+  @@map("integration_keys")
 }

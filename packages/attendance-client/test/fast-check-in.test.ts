@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createAttendanceClient, type CheckInMetrics } from '../src';
+import {
+  createAttendanceClient,
+  type CheckInMetrics,
+  type CheckInResponse,
+} from '../src';
 
-function fixture() {
+function fixture(response: CheckInResponse = { status: 'VALID' }) {
   const logs: CheckInMetrics[] = [];
   const signed: string[] = [];
   const state = {
     version: 1,
     time: 0,
     accuracy: 5,
+    isMockLocation: false,
 
     reads: 0,
     challenges: 0,
@@ -40,7 +45,7 @@ function fixture() {
         state.manual =
           (body as { requestReview?: boolean }).requestReview === true;
         if (state.timeout) throw new Error('timeout');
-        return { status: 'VALID' } as T;
+        return response as T;
       },
     },
     {
@@ -59,7 +64,7 @@ function fixture() {
           latitude: 11,
           longitude: 22,
           accuracy: state.accuracy,
-          isMockLocation: false,
+          isMockLocation: state.isMockLocation,
           timestamp: Date.now(),
         };
       },
@@ -78,6 +83,49 @@ function fixture() {
   );
   return { client, state, logs, signed };
 }
+
+test('giữ nguyên bước tiếp theo, lý do và kết quả, không tự gửi lại', async () => {
+  const responses: CheckInResponse[] = [
+    { status: 'VALID' },
+    {
+      status: 'ACTION_REQUIRED',
+      nextStep: 'SCAN_QR',
+      reasons: ['UNCERTAIN_BOUNDARY'],
+    },
+    {
+      status: 'ACTION_REQUIRED',
+      nextStep: 'MEET_ORGANIZER',
+      reasons: ['INTEGRITY_UNAVAILABLE'],
+    },
+    { status: 'REVIEW', reasons: ['RISK_REVIEW', 'LOW_ACCURACY'] },
+    {
+      status: 'REJECTED',
+      reasons: ['MOCK_LOCATION', 'INVALID_LOCATION_TIMESTAMP'],
+    },
+    { status: 'REJECTED', reasons: ['INTEGRITY_FAILED'] },
+  ];
+  for (const response of responses) {
+    const { client, state, logs } = fixture(structuredClone(response));
+    assert.deepEqual(await client.checkIn(7), response);
+    assert.equal(state.challenges, 1);
+    assert.equal(state.posts, 1);
+    assert.deepEqual(
+      logs.map((log) => log.outcome),
+      [response.status],
+    );
+  }
+});
+
+test('GPS giả lập không gợi ý QR và vẫn mang cờ mock trong payload', async () => {
+  const { client, state } = fixture();
+  state.accuracy = 65;
+  state.isMockLocation = true;
+  client.openSession(7, 'home');
+  assert.equal((await client.prepareSession(7)).suggestQr, false);
+  const payload = await client.buildCheckInPayload(7);
+  assert.equal(payload.location.isMockLocation, true);
+  assert.equal(state.posts, 0);
+});
 
 test('mở ứng dụng chuẩn bị nhưng không ký hay gửi, gặp giảng viên dùng lượt mới', async () => {
   const { client, state, signed } = fixture();

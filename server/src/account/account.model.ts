@@ -1,5 +1,3 @@
-import { Role } from '@gps-attendance/shared';
-
 export type AccountStatus = 'active' | 'locked' | 'disabled';
 
 export interface Account {
@@ -21,7 +19,6 @@ export interface CreateAccountInput {
 export interface CreateAccountWithUserInput {
   code: string;
   fullname: string;
-  role: Role;
   unitId: number;
   username: string;
   password: string;

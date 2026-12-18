@@ -15,7 +15,7 @@ Là **pnpm workspace monorepo** — dùng chung 1 `pnpm-lock.yaml` ở root.
 
 | Thành phần | Package                  | Công nghệ                              | Vai trò                                    |
 | ---------- | ------------------------ | -------------------------------------- | ------------------------------------------ |
-| Backend    | `server`                 | NestJS + Prisma 7 (PostgreSQL) + Redis | API, prefix `/v0`                          |
+| Backend    | `server`                 | NestJS + Prisma 7 (PostgreSQL) + Redis | API, prefix `/v2`                          |
 | Admin      | `client/admin-dashboard` | React + Vite + TS                      | Giảng viên/quản trị tạo phiên, xem kết quả |
 | Mobile     | `client/mobile-client`   | Expo SDK 54 (React Native 0.81)        | Sinh viên điểm danh                        |
 | Shared     | `packages/shared`        | TypeScript thuần                       | Type/DTO + HTTP client dùng chung          |
@@ -33,7 +33,7 @@ admin đọc trực tiếp file `.ts` nguồn (bundler); server đọc bản bui
 
 - `src/types/` — `Location`, `Device`, `DeviceIntegrity`, `CheckInRequest`,
   `CheckInResponse`, `MyAttendanceSessionResponse`, `UserProfileResponse`,
-  `LoginResponse`, `Role`, `SessionStatus`, `AttendanceStatus`...
+  `LoginResponse`, `PermissionGrant`, `SessionStatus`, `AttendanceStatus`...
 - `src/api/` — `createHttpClient()` tạo `FetchHttpClient`:
   - `baseUrl` + `getToken()` (inject `Authorization: Bearer`).
   - Timeout 30s, parse response theo `ApiResponse<T>` (discriminated union).
@@ -102,11 +102,11 @@ Screen (app/**)
   → api/attendance.api.ts (platform adapter + httpClient)
   → @gps-attendance/attendance-client
   → @gps-attendance/shared (type + FetchHttpClient)
-  → Backend (/v0/...)
+  → Backend (/v2/...)
 ```
 
 - **Auth**: `AuthProvider` khôi phục token từ secure storage lúc khởi động,
-  gọi `GET /v0/users/me` để lấy profile; `isSignedIn = !!user`. Chỉ lỗi xác
+  gọi `GET /v2/users/me` để lấy profile; `isSignedIn = !!user`. Chỉ lỗi xác
   thực (401 sau khi refresh thất bại) mới xoá token. Lỗi tạm thời
   (`isRetryableApiError`: timeout, mất mạng, 429/502/503/504) được thử lại
   tối đa 3 lần với backoff luỹ thừa + jitter (500 ms × 2^n × 0.5–1.5); nếu
@@ -114,12 +114,12 @@ Screen (app/**)
   `app/index.tsx` hiện màn hình "Thử lại" (`retryProfile()`) thay vì đẩy về
   `/login`.
 - **Refresh token**: `api/http.ts` bọc mọi request đã đăng nhập bằng
-  `requestWithRefresh`. Gặp 401 thì gọi `/v0/user/auth/refresh` một lần (các
+  `requestWithRefresh`. Gặp 401 thì gọi `/v2/user/auth/refresh` một lần (các
   request đồng thời dùng chung một lần refresh) rồi thử lại; refresh thất bại
   thì xoá token, nhưng chỉ khi refresh bị từ chối bằng 401 (hoặc không còn
   refresh token); lỗi mạng/5xx/timeout khi refresh giữ nguyên token.
 - **Check-in**: package `attendance-client` điều phối location + device, gọi
-  adapter integrity → build `CheckInRequest` → `POST /v0/attendance/check-in`.
+  adapter integrity → build `CheckInRequest` → `POST /v2/attendance/check-in`.
   Package sở hữu API contract và attendance types; app chỉ cung cấp HTTP,
   location, device và integrity adapter theo nền tảng.
 
@@ -127,11 +127,11 @@ Screen (app/**)
 
 | #   | Method | Path                             | Guard                             | Response type (shared)          |
 | --- | ------ | -------------------------------- | --------------------------------- | ------------------------------- |
-| 1   | POST   | `/v0/user/auth/login`            | LocalAuthGuard; chỉ `participant` | `LoginResponse`                 |
-| 2   | POST   | `/v0/user/auth/refresh`          | Public, kiểm tra refresh token    | `LoginResponse`                 |
-| 3   | GET    | `/v0/users/me`                   | JWT                               | `UserProfileResponse`           |
-| 4   | GET    | `/v0/attendance-sessions/me`     | JWT                               | `MyAttendanceSessionResponse[]` |
-| 5   | POST   | `/v0/attendance/check-in`        | JWT                               | `CheckInResponse`               |
+| 1   | POST   | `/v2/user/auth/login`            | LocalAuthGuard và `mobile.login` | `LoginResponse`                 |
+| 2   | POST   | `/v2/user/auth/refresh`          | Public, kiểm tra refresh token    | `LoginResponse`                 |
+| 3   | GET    | `/v2/users/me`                   | JWT                               | `UserProfileResponse`           |
+| 4   | GET    | `/v2/attendance-sessions/me`     | JWT                               | `MyAttendanceSessionResponse[]` |
+| 5   | POST   | `/v2/attendance/check-in`        | JWT                               | `CheckInResponse`               |
 
 `CheckInResponse` là discriminated union: `{ status: 'VALID' }` hoặc
 `{ status: 'REVIEW' | 'REJECTED', reasons: [...] }`. Khi nhận `REVIEW`, server
@@ -146,7 +146,7 @@ Danh sách đầy đủ endpoint, payload, quyền và error code nằm tại
 Đã có:
 
 - Login → lưu token → lấy profile → vào tab Home.
-- `GET /v0/attendance-sessions/me` → render danh sách phiên + trạng thái
+- `GET /v2/attendance-sessions/me` → render danh sách phiên + trạng thái
   (`getStudentSessionStatus`: pending/absent/present/late/excused/closed/cancelled
   — nhánh `cancelled` xét TRƯỚC để không bị tính đè thành `absent`).
 - Lỗi tạm thời (timeout, mất mạng, server quá tải) ở màn đăng nhập, tải danh

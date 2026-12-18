@@ -1,0 +1,691 @@
+openapi: 3.1.0
+info:
+  title: GPS Attendance · Hợp đồng phân quyền
+  version: 2.0.0
+  description: |
+    Phạm vi PERM-01. Đặc tả xác thực, ủy quyền, hồ sơ và lỗi quyền của API đích.
+    Chỉ mô tả phần dữ liệu liên quan tới quyền. DTO nghiệp vụ theo từng domain.
+    Máy chủ suy ra nguồn từ khóa kết nối. Không chấp nhận x-user-code.
+    Không ghi credential hoặc dữ liệu ủy quyền vào log.
+components:
+  securitySchemes:
+    Connection:
+      type: apiKey
+      in: header
+      name: x-api-key
+    Standalone:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    Delegation:
+      in: header
+      name: X-Attendance-Delegation
+      required: true
+      description: Một giá trị JSON gọn, escape ký tự ngoài ASCII. Chỉ backend đã xác thực được dựng header.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Delegation' }
+          example:
+            subject: U01
+            grants: [{ permission: session.read, scope: assigned, sessionId: S01 }]
+    ExternalId:
+      in: path
+      name: externalId
+      required: true
+      schema: { $ref: '#/components/schemas/ExternalId' }
+  schemas:
+    ExternalId: { type: string, minLength: 1, maxLength: 100, pattern: '^\S(?:[\s\S]*\S)?$' }
+    Subject: { type: string, minLength: 1, maxLength: 50, pattern: '^\S(?:[\s\S]*\S)?$' }
+    Delegation:
+      type: object
+      additionalProperties: false
+      required: [subject, grants]
+      properties:
+        subject: { $ref: '#/components/schemas/Subject' }
+        grants:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { $ref: '#/components/schemas/Grant' }
+    Grant:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [permission, scope]
+          properties:
+            scope: { const: own }
+            permission:
+              enum:
+                - analytics.read
+                - audit.read
+                - attendance.checkin
+                - review.history
+                - review.read
+                - review.decide
+                - device.register
+                - device.read
+                - device.request.read
+                - device.request.create
+                - device.request.cancel
+                - device.trustFromReview
+                - risk.alerts
+                - risk.read
+                - risk.readSession
+                - risk.explain
+                - risk.refer
+                - place.read
+                - place.create
+                - place.update
+                - notice.read
+                - notice.ack
+                - session.create
+                - session.cancel
+                - session.live
+                - session.qr
+                - session.finalize
+                - session.update
+                - session.list
+                - session.mine
+                - record.correct
+                - record.read
+                - session.read
+                - roster.criteria
+                - tag.create
+                - tag.read
+                - tag.members
+                - tag.assign
+                - tag.unassign
+                - tag.delete
+                - user.update
+                - user.read
+        - type: object
+          additionalProperties: false
+          required: [permission, scope, sessionId]
+          properties:
+            scope: { const: assigned }
+            sessionId: { $ref: '#/components/schemas/ExternalId' }
+            permission:
+              enum:
+                - analytics.read
+                - review.read
+                - review.decide
+                - device.trustFromReview
+                - session.live
+                - session.qr
+                - session.update
+                - session.list
+                - record.read
+                - session.read
+        - type: object
+          additionalProperties: false
+          required: [permission, scope, unitId]
+          properties:
+            scope: { const: unit }
+            unitId: { $ref: '#/components/schemas/ExternalId' }
+            permission:
+              enum:
+                - analytics.read
+                - session.create
+                - session.list
+                - record.read
+                - session.read
+                - unit.read
+                - user.list
+                - user.read
+                - roster.preview
+        - type: object
+          additionalProperties: false
+          required: [permission, scope]
+          properties:
+            scope: { const: all }
+            permission:
+              enum:
+                - analytics.read
+                - audit.read
+                - device.read
+                - device.request.read
+                - device.request.decide
+                - device.trust
+                - device.replace
+                - device.reset
+                - risk.alerts
+                - risk.read
+                - risk.confirm
+                - risk.dismiss
+                - risk.clear
+                - risk.lock
+                - risk.unlock
+                - operations.read
+                - session.list
+                - session.listByCreator
+                - record.read
+                - session.read
+                - unit.read
+                - unit.preview
+                - unit.delete
+                - unit.create
+                - unit.update
+                - user.list
+                - user.read
+                - user.assignUnit
+                - roster.preview
+    Permission:
+      type: string
+      enum:
+        - analytics.read
+        - audit.read
+        - attendance.checkin
+        - review.history
+        - review.read
+        - review.decide
+        - device.register
+        - device.read
+        - device.request.read
+        - device.request.create
+        - device.request.cancel
+        - device.request.decide
+        - device.trust
+        - device.trustFromReview
+        - device.replace
+        - device.reset
+        - risk.alerts
+        - risk.read
+        - risk.readSession
+        - risk.explain
+        - risk.refer
+        - risk.confirm
+        - risk.dismiss
+        - risk.clear
+        - risk.lock
+        - risk.unlock
+        - operations.read
+        - place.read
+        - place.create
+        - place.update
+        - notice.read
+        - notice.ack
+        - session.create
+        - session.cancel
+        - session.live
+        - session.qr
+        - session.finalize
+        - session.update
+        - session.list
+        - session.listByCreator
+        - session.mine
+        - record.correct
+        - record.read
+        - session.read
+        - roster.criteria
+        - tag.create
+        - tag.read
+        - tag.members
+        - tag.assign
+        - tag.unassign
+        - tag.delete
+        - unit.read
+        - unit.preview
+        - unit.delete
+        - unit.create
+        - unit.update
+        - user.list
+        - user.update
+        - user.read
+        - user.assignUnit
+        - roster.preview
+    Identity:
+      type: object
+      additionalProperties: false
+      required: [code, fullname]
+      properties:
+        code: { $ref: '#/components/schemas/Subject' }
+        fullname: { type: string, minLength: 1, maxLength: 150 }
+    Profile:
+      type: object
+      additionalProperties: false
+      required: [code, fullname, permissions]
+      properties:
+        code: { $ref: '#/components/schemas/Subject' }
+        fullname: { type: string, minLength: 1, maxLength: 150 }
+        permissions: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/Permission' } }
+      example: { code: U01, fullname: An, permissions: [session.read, session.mine] }
+    ResourcePermissions:
+      type: object
+      required: [allowedActions]
+      properties:
+        allowedActions: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/Permission' } }
+    SyncUsers:
+      type: object
+      additionalProperties: false
+      required: [users]
+      properties:
+        users:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            type: object
+            additionalProperties: false
+            required: [code, fullname, unitCode]
+            properties:
+              code: { $ref: '#/components/schemas/Subject' }
+              fullname: { type: string, minLength: 1, maxLength: 150 }
+              unitCode: { $ref: '#/components/schemas/ExternalId' }
+      example: { users: [{ code: U01, fullname: An, unitCode: D01 }] }
+    Login:
+      type: object
+      additionalProperties: false
+      required: [username, password]
+      properties:
+        username: { type: string, minLength: 1, maxLength: 64 }
+        password: { type: string, minLength: 1, maxLength: 128 }
+    Refresh:
+      type: object
+      additionalProperties: false
+      required: [refreshToken]
+      properties:
+        refreshToken: { type: string, minLength: 1, maxLength: 128 }
+    Tokens:
+      type: object
+      additionalProperties: false
+      required: [accessToken, refreshToken]
+      properties:
+        accessToken: { type: string, description: 'JWT ver=2, sub=User.id, không role hay grants' }
+        refreshToken: { type: string }
+    Success:
+      type: object
+      additionalProperties: false
+      required: [success, data]
+      properties:
+        success: { const: true }
+        data: {}
+    Error:
+      type: object
+      additionalProperties: false
+      required: [success, code, message]
+      properties:
+        success: { const: false }
+        code: { type: string }
+        message: { type: string }
+  responses:
+    Identity:
+      description: Backend đối tác bổ sung quyền UI từ chính sách của mình.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/Success' }
+              - properties:
+                  data: { $ref: '#/components/schemas/Identity' }
+    Success:
+      description: Thành công
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Success' }
+    Profile:
+      description: Thành công
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/Success' }
+              - properties:
+                  data: { $ref: '#/components/schemas/Profile' }
+    Tokens:
+      description: Thành công
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/Success' }
+              - properties:
+                  data: { $ref: '#/components/schemas/Tokens' }
+    Logout:
+      description: Thành công
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/Success' }
+              - properties:
+                  data: { type: 'null' }
+    Invalid:
+      description: Ngữ cảnh ủy quyền không hợp lệ
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/Error' }
+              - properties: { code: { const: PERMISSION_INVALID_DELEGATION } }
+          example: { success: false, code: PERMISSION_INVALID_DELEGATION, message: 'Ngữ cảnh ủy quyền không hợp lệ' }
+    Unauthorized:
+      description: Xác thực không hợp lệ
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/Error' }
+              - properties: { code: { const: PERMISSION_UNAUTHENTICATED } }
+          example: { success: false, code: PERMISSION_UNAUTHENTICATED, message: 'Xác thực không hợp lệ' }
+    Forbidden:
+      description: Thiếu quyền
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/Error' }
+              - properties: { code: { const: PERMISSION_FORBIDDEN } }
+          example: { success: false, code: PERMISSION_FORBIDDEN, message: 'Thiếu quyền' }
+    Missing:
+      description: Không tìm thấy tài nguyên
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/Error' }
+              - properties: { code: { const: PERMISSION_NOT_FOUND } }
+          example: { success: false, code: PERMISSION_NOT_FOUND, message: 'Không tìm thấy tài nguyên' }
+paths:
+  /v2/admin/auth/access:
+    get:
+      security: [{ Standalone: [] }]
+      x-permission: dashboard.login
+      responses:
+        '200':
+          description: Quyền hiển thị bổ sung của dashboard Standalone
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Success' }
+                  - properties:
+                      data:
+                        type: object
+                        additionalProperties: false
+                        required: [readRoles, manageRoles, assignRoles, createAccount, auditAll, devicesAll, riskAll, listOwn]
+                        properties:
+                          readRoles: { type: boolean }
+                          manageRoles: { type: boolean }
+                          assignRoles: { type: boolean }
+                          createAccount: { type: boolean }
+                          auditAll: { type: boolean }
+                          devicesAll: { type: boolean }
+                          riskAll: { type: boolean }
+                          listOwn: { type: boolean }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v2/admin/auth/login:
+    post:
+      security: []
+      x-permission: dashboard.login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Login' }
+      responses:
+        '200': { $ref: '#/components/responses/Tokens' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v2/admin/auth/refresh:
+    post:
+      security: []
+      x-permission: dashboard.login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Refresh' }
+      responses:
+        '200': { $ref: '#/components/responses/Tokens' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v2/admin/auth/logout:
+    post:
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Refresh' }
+      responses:
+        '200': { $ref: '#/components/responses/Logout' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v2/user/auth/login:
+    post:
+      security: []
+      x-permission: mobile.login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Login' }
+      responses:
+        '200': { $ref: '#/components/responses/Tokens' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v2/user/auth/refresh:
+    post:
+      security: []
+      x-permission: mobile.login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Refresh' }
+      responses:
+        '200': { $ref: '#/components/responses/Tokens' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v2/user/auth/logout:
+    post:
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Refresh' }
+      responses:
+        '200': { $ref: '#/components/responses/Logout' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v2/users/me:
+    get:
+      security: [{ Standalone: [] }]
+      x-permission: user.read
+      responses:
+        '200': { $ref: '#/components/responses/Profile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+  /v2/integration/analytics/query:
+    post:
+      security: [{ Connection: [] }]
+      x-permission: analytics.read
+      x-principal: delegated
+      parameters:
+        - { $ref: '#/components/parameters/Delegation' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { $ref: '#/components/responses/Success' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+  /v2/integration/units:
+    put:
+      security: [{ Connection: [] }]
+      x-permission: integration.units.sync
+      x-principal: machine
+      description: Không nhận header ủy quyền.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { $ref: '#/components/responses/Success' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v2/integration/users:
+    put:
+      security: [{ Connection: [] }]
+      x-permission: integration.users.sync
+      x-principal: machine
+      description: Không nhận header ủy quyền.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SyncUsers' }
+      responses:
+        '200': { $ref: '#/components/responses/Success' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v2/integration/tags:
+    put:
+      security: [{ Connection: [] }]
+      x-permission: integration.tags.sync
+      x-principal: machine
+      description: Không nhận header ủy quyền.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { $ref: '#/components/responses/Success' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v2/integration/sessions:
+    post:
+      security: [{ Connection: [] }]
+      x-permission: session.create
+      x-principal: delegated
+      parameters:
+        - { $ref: '#/components/parameters/Delegation' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { $ref: '#/components/responses/Success' }
+        '201': { $ref: '#/components/responses/Success' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+  /v2/integration/sessions/{externalId}:
+    get:
+      security: [{ Connection: [] }]
+      x-permission: session.read
+      x-principal: delegated
+      parameters:
+        - { $ref: '#/components/parameters/Delegation' }
+        - { $ref: '#/components/parameters/ExternalId' }
+      responses:
+        '200': { $ref: '#/components/responses/Success' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+  /v2/integration/sessions/{externalId}/records:
+    get:
+      security: [{ Connection: [] }]
+      x-permission: record.read
+      x-principal: delegated
+      parameters:
+        - { $ref: '#/components/parameters/Delegation' }
+        - { $ref: '#/components/parameters/ExternalId' }
+      responses:
+        '200': { $ref: '#/components/responses/Success' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+  /v2/integration/sessions/{externalId}/cancel:
+    post:
+      security: [{ Connection: [] }]
+      x-permission: session.cancel
+      x-principal: delegated
+      parameters:
+        - { $ref: '#/components/parameters/Delegation' }
+        - { $ref: '#/components/parameters/ExternalId' }
+      responses:
+        '201': { $ref: '#/components/responses/Success' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+  /v2/integration/mobile/users/me:
+    get:
+      security: [{ Connection: [] }]
+      x-permission: user.read
+      x-principal: delegated
+      parameters:
+        - { $ref: '#/components/parameters/Delegation' }
+      responses:
+        '200': { $ref: '#/components/responses/Identity' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+  /v2/integration/mobile/attendance-sessions/me:
+    get:
+      security: [{ Connection: [] }]
+      x-permission: session.mine
+      x-principal: delegated
+      parameters:
+        - { $ref: '#/components/parameters/Delegation' }
+      responses:
+        '200': { $ref: '#/components/responses/Success' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+  /v2/integration/mobile/attendance/challenge:
+    post:
+      security: [{ Connection: [] }]
+      x-permission: attendance.checkin
+      x-principal: delegated
+      parameters:
+        - { $ref: '#/components/parameters/Delegation' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '201': { $ref: '#/components/responses/Success' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+  /v2/integration/mobile/attendance/check-in:
+    post:
+      security: [{ Connection: [] }]
+      x-permission: attendance.checkin
+      x-principal: delegated
+      parameters:
+        - { $ref: '#/components/parameters/Delegation' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '201': { $ref: '#/components/responses/Success' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }

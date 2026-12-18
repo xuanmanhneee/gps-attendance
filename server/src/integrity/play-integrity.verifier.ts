@@ -10,7 +10,50 @@ import type {
   IntegrityVerifyInput,
 } from './integrity-verifier';
 
+const MAX_TOKEN_AGE_MS = 2 * 60_000;
+const MAX_FUTURE_SKEW_MS = 30_000;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
+
+export function isTrustedPlayIntegrityVerdict(
+  value: unknown,
+  expectedPackageName: string,
+  expectedRequestHash: string,
+  nowMs = Date.now(),
+): boolean {
+  if (!isRecord(value) || !isRecord(value.tokenPayloadExternal)) return false;
+
+  const payload = value.tokenPayloadExternal;
+  const request = payload.requestDetails;
+  const app = payload.appIntegrity;
+  const device = payload.deviceIntegrity;
+  if (!isRecord(request) || !isRecord(app) || !isRecord(device)) return false;
+
+  const timestampMs = Number(request.timestampMillis);
+  const deviceVerdicts = device.deviceRecognitionVerdict;
+
+  return (
+    request.requestPackageName === expectedPackageName &&
+    request.requestHash === expectedRequestHash &&
+    Number.isFinite(timestampMs) &&
+    timestampMs >= nowMs - MAX_TOKEN_AGE_MS &&
+    timestampMs <= nowMs + MAX_FUTURE_SKEW_MS &&
+    app.appRecognitionVerdict === 'PLAY_RECOGNIZED' &&
+    app.packageName === expectedPackageName &&
+    Array.isArray(deviceVerdicts) &&
+    deviceVerdicts.includes('MEETS_DEVICE_INTEGRITY')
+  );
+}
+
 function serviceAccount() {
+  if (
+    !process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON &&
+    process.env.GOOGLE_APPLICATION_CREDENTIALS
+  )
+    return new auth.GoogleAuth({
+      scopes: ['https://www.googleapis.com/auth/playintegrity'],
+    });
   try {
     const credentials = JSON.parse(
       process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON ?? '',
@@ -44,7 +87,9 @@ function serviceAccount() {
 export class PlayIntegrityVerifier implements IntegrityVerifier {
   readonly requiresChallenge = true;
   private readonly packageName =
-    process.env.GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME?.trim() ?? '';
+    process.env.GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME?.trim() ||
+    process.env.PLAY_INTEGRITY_PACKAGE_NAME?.trim() ||
+    '';
   private readonly client: ReturnType<typeof playintegrity>;
   private readonly sideloadDigest?: string;
 
@@ -82,6 +127,7 @@ export class PlayIntegrityVerifier implements IntegrityVerifier {
     platform,
     token,
     nonce,
+    requestHash,
   }: IntegrityVerifyInput): Promise<IntegrityVerdict> {
     const trace = (result: NonNullable<ActivityItem['play']>) => {
       track({ play: result });
@@ -117,14 +163,15 @@ export class PlayIntegrityVerifier implements IntegrityVerifier {
         app: app?.appRecognitionVerdict ?? undefined,
         device: payload?.deviceIntegrity?.deviceRecognitionVerdict ?? undefined,
         license: payload?.accountDetails?.appLicensingVerdict ?? undefined,
-        challengeMatch: (details?.requestHash ?? details?.nonce) === nonce,
+        challengeMatch:
+          (details?.requestHash ?? details?.nonce) === (requestHash ?? nonce),
         packageMatch: app?.packageName === this.packageName,
         certMatch: this.sideloadDigest ? certMatch : undefined,
       });
       if (
         details?.requestPackageName !== this.packageName ||
         !/^\d+$/.test(details.timestampMillis ?? '') ||
-        (details.requestHash ?? details.nonce) !== nonce
+        (details.requestHash ?? details.nonce) !== (requestHash ?? nonce)
       ) {
         return 'invalid';
       }
@@ -157,6 +204,11 @@ export class PlayIntegrityVerifier implements IntegrityVerifier {
         }
         return 'valid';
       }
+      if (
+        requestHash &&
+        !isTrustedPlayIntegrityVerdict(data, this.packageName, requestHash)
+      )
+        return 'invalid';
       return app?.appRecognitionVerdict === 'PLAY_RECOGNIZED' &&
         payload?.accountDetails?.appLicensingVerdict === 'LICENSED'
         ? 'valid'

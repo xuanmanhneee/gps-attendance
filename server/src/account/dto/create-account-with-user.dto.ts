@@ -1,13 +1,11 @@
 // create-account-with-user.dto.ts
 import {
   IsString,
-  IsNotEmpty,
-  IsIn,
   IsInt,
+  IsNotEmpty,
   MinLength,
   MaxLength,
 } from 'class-validator';
-import { Role } from '@gps-attendance/shared';
 
 export class CreateAccountWithUserDto {
   @IsString()
@@ -17,10 +15,6 @@ export class CreateAccountWithUserDto {
   @IsString()
   @IsNotEmpty()
   fullname!: string;
-
-  // Tài khoản admin chỉ được cấp qua seed hoặc thao tác trực tiếp trên server.
-  @IsIn(['organizer', 'participant'])
-  role!: Exclude<Role, 'admin'>;
 
   @IsInt()
   unitId!: number;

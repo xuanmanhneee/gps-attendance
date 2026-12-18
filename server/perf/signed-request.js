@@ -30,7 +30,7 @@ export async function signedRequest(
   };
   const sessionId = fixture.sessionId;
   const response = http.post(
-    `${__ENV.API_URL}/v0/${path}/challenge`,
+    `${__ENV.API_URL}/v2/${path}/challenge`,
     JSON.stringify(register ? {} : { sessionId }),
     { headers },
   );
@@ -94,7 +94,7 @@ export async function signedRequest(
     : { device, integrity, sessionId, location };
   return [
     'POST',
-    `${__ENV.API_URL}/v0/${path}/${register ? 'register' : 'check-in'}`,
+    `${__ENV.API_URL}/v2/${path}/${register ? 'register' : 'check-in'}`,
     JSON.stringify(body),
     { headers, tags: { endpoint: register ? 'register' : 'check-in' } },
   ];

@@ -19,7 +19,7 @@ const assertValidId = (id: number, label: string) => {
 export const tagsApi = {
   getAll(fresh = false) {
     return (fresh ? httpClient.getFresh : httpClient.get)<TagResponse[]>(
-      '/tags',
+      '/v2/tags',
     );
   },
 
@@ -36,7 +36,7 @@ export const tagsApi = {
       );
     }
 
-    return httpClient.post<TagResponse>('/tags', {
+    return httpClient.post<TagResponse>('/v2/tags', {
       name: result.value,
     });
   },
@@ -44,14 +44,14 @@ export const tagsApi = {
   remove(id: number) {
     assertValidId(id, 'tag id');
 
-    return httpClient.delete<void>(`/tags/${id}`);
+    return httpClient.delete<void>(`/v2/tags/${id}`);
   },
 
   getAssignedUserIds(tagId: number, fresh = false) {
     assertValidId(tagId, 'tag id');
 
     return (fresh ? httpClient.getFresh : httpClient.get)<number[]>(
-      `/tags/${tagId}/users`,
+      `/v2/tags/${tagId}/users`,
     );
   },
 
@@ -59,13 +59,13 @@ export const tagsApi = {
     assertValidId(tagId, 'tag id');
     assertValidId(userId, 'user id');
 
-    return httpClient.post<void>(`/tags/${tagId}/users/${userId}`);
+    return httpClient.post<void>(`/v2/tags/${tagId}/users/${userId}`);
   },
 
   unassignUser(tagId: number, userId: number) {
     assertValidId(tagId, 'tag id');
     assertValidId(userId, 'user id');
 
-    return httpClient.delete<void>(`/tags/${tagId}/users/${userId}`);
+    return httpClient.delete<void>(`/v2/tags/${tagId}/users/${userId}`);
   },
 };

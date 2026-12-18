@@ -72,7 +72,7 @@ Screen (app/**)
   → api/attendance.api.ts (platform adapter + httpClient)
   → @gps-attendance/attendance-client (orchestration điểm danh)
   → @gps-attendance/shared (type + FetchHttpClient)
-  → Backend Server (/v0/...)
+  → Backend Server (/v2/...)
 ```
 
 ## 🎯 Key Features
@@ -98,7 +98,7 @@ Screen (app/**)
 - Redirects to `/home` on success
 
 #### Home (`app/(tabs)/home.tsx`)
-- Danh sách phiên điểm danh (`GET /v0/attendance-sessions/me`)
+- Danh sách phiên điểm danh (`GET /v2/attendance-sessions/me`)
 - Trạng thái từng phiên + nút điểm danh (chỉ enable khi trạng thái là `absent`)
 - Nhãn nút theo trạng thái: `absent` → "Điểm danh ngay"; `pending`/`closed`/`cancelled`
   → "Chưa mở"/"Đã kết thúc"/"Đã huỷ"; `present`/`late`/`excused` → "Đã điểm danh"
@@ -172,7 +172,7 @@ await authApi.refreshToken(refreshToken)
 await userApi.getProfile()
 ```
 
-Khi đăng xuất, ứng dụng gửi refresh token tới `/v0/user/auth/logout` để thu hồi
+Khi đăng xuất, ứng dụng gửi refresh token tới `/v2/user/auth/logout` để thu hồi
 phiên. Ứng dụng vẫn xóa token cục bộ nếu không liên lạc được với máy chủ.
 
 ### `attendanceSessionsApi` / `attendanceCheckInApi`

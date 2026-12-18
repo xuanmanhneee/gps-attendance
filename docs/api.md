@@ -1,7 +1,10 @@
-# API hiện tại
+# API v2
 
-Tài liệu này phản ánh controller và contract đang có trong repo. Swagger chạy tại
-`GET /api-docs` khi phát triển. Ở production, chỉ bật khi đặt `ENABLE_SWAGGER=true`.
+Xem [hợp đồng phân quyền](integration/permissions-v2.openapi.yaml) và [hướng dẫn vận hành](integration/permissions-v2.md). Swagger tại `/api-docs` liệt kê các đường dẫn của bản đang chạy. Đăng nhập lại để nhận JWT v2.
+
+# Lưu trữ API v0
+
+Các mục bên dưới mô tả bản trước PERM-01. Chỉ dùng để đối chiếu khi chuyển phiên bản.
 
 ## Quy ước chung
 

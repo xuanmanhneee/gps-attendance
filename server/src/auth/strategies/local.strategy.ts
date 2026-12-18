@@ -3,15 +3,11 @@ import { PassportStrategy } from '@nestjs/passport';
 import { Strategy } from 'passport-local';
 
 import { AuthService } from './../auth.service';
-import { LoginAttemptLimiter } from '../login-attempt.limiter';
 import { AuthenticatedUser } from '../types/authenticated-user.type';
 
 @Injectable()
 export class LocalStrategy extends PassportStrategy(Strategy) {
-  constructor(
-    private readonly authService: AuthService,
-    private readonly loginAttempts: LoginAttemptLimiter,
-  ) {
+  constructor(private readonly authService: AuthService) {
     super({
       usernameField: 'username',
       passwordField: 'password',
@@ -22,10 +18,6 @@ export class LocalStrategy extends PassportStrategy(Strategy) {
     username: string,
     password: string,
   ): Promise<AuthenticatedUser> {
-    await this.loginAttempts.beginAttempt(username);
-
-    const user = await this.authService.validateUser(username, password);
-    await this.loginAttempts.recordSuccess(username);
-    return user;
+    return this.authService.validateUser(username, password);
   }
 }

@@ -1,15 +1,15 @@
+import { Require } from '../../permissions/policy';
 import {
   Body,
   Controller,
   HttpCode,
   HttpStatus,
   Post,
-  UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiTags } from '@nestjs/swagger';
 
-import { AuthErrorCode, type LoginResponse } from '@gps-attendance/shared';
+import { type LoginResponse } from '@gps-attendance/shared';
 
 import { AuthService } from '../auth.service';
 import { CurrentUser } from '../decorators/current-user.decorator';
@@ -19,37 +19,33 @@ import { LoginDto } from '../dto/login.dto';
 import { RefreshTokenDto } from '../dto/refresh-token.dto';
 
 @ApiTags('user-auth')
-@Controller('v0/user/auth')
+@Controller('v2/user/auth')
 export class UserAuthController {
   constructor(private readonly authService: AuthService) {}
 
   @ApiOperation({
     summary: 'User đăng nhập, trả về access token và refresh token',
   })
+  @Require('public')
   @Post('login')
   @UseGuards(LocalAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiBody({ type: LoginDto })
   async login(@CurrentUser() user: AuthenticatedUser): Promise<LoginResponse> {
-    if (user.role !== 'participant') {
-      throw new UnauthorizedException({
-        code: AuthErrorCode.ROLE_NOT_ALLOWED,
-        message: 'Tài khoản không được phép đăng nhập bằng user endpoint',
-      });
-    }
-
-    return this.authService.login(user);
+    return this.authService.login(user, 'mobile.login');
   }
 
   @ApiOperation({ summary: 'Đổi refresh token lấy cặp token mới' })
+  @Require('public')
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
   @ApiBody({ type: RefreshTokenDto })
   refresh(@Body() request: RefreshTokenDto): Promise<LoginResponse> {
-    return this.authService.refresh(request.refreshToken);
+    return this.authService.refresh(request.refreshToken, 'mobile.login');
   }
 
   @ApiOperation({ summary: 'Đăng xuất: thu hồi refresh token hiện tại' })
+  @Require('public')
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   @ApiBody({ type: RefreshTokenDto })

@@ -1,3 +1,5 @@
+import { RolePanel } from '../components/users/RolePanel';
+import { useAuth } from '../hooks/useAuth';
 import { RosterImport } from '../components/users/RosterImport';
 import { useSearchParams } from 'react-router-dom';
 import { ScrollArea } from '../components/layout/ScrollArea';
@@ -10,8 +12,10 @@ import { useUsers } from '../hooks/useUsers';
 import { useTranslation } from '../hooks/useTranslation';
 
 const AdminManagementPage = () => {
-  const { t } = useTranslation();
+  const { user } = useAuth();
+  const { t, locale } = useTranslation();
   const [params, setParams] = useSearchParams();
+  const roles = user?.readRoles && params.get('tab') === 'roles';
   const showUnits = params.get('tab') === 'units';
   const usersState = useUsers();
   const unitsState = useUnits();
@@ -23,7 +27,7 @@ const AdminManagementPage = () => {
       <div className="mb-6 inline-flex w-full shrink-0 gap-1 rounded-xl border border-line bg-surface-subtle/75 p-1 sm:w-auto">
         <button
           type="button"
-          aria-pressed={!showUnits}
+          aria-pressed={!showUnits && !roles}
           onClick={() => setParams({})}
           className={`flex-1 rounded-lg px-3.5 py-1.5 text-[13.5px] font-medium transition-all sm:flex-none ${
             !showUnits
@@ -45,9 +49,21 @@ const AdminManagementPage = () => {
         >
           {t('adminManagement.unitsTab')}
         </button>
+        {user?.readRoles && (
+          <button
+            type="button"
+            className="px-4 py-2 text-sm font-semibold aria-pressed:bg-surface"
+            aria-pressed={roles}
+            onClick={() => setParams({ tab: 'roles' })}
+          >
+            {locale === 'vi' ? 'Nhóm quyền' : 'Permission groups'}
+          </button>
+        )}
       </div>
 
-      {showUnits ? (
+      {roles ? (
+        <RolePanel users={usersState.users} units={unitsState.units} />
+      ) : showUnits ? (
         <UnitsPanel unitsState={unitsState} />
       ) : (
         <>

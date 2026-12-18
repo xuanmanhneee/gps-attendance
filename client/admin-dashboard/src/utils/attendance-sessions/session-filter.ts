@@ -1,5 +1,5 @@
 /**
- * Logic thuần cho bộ lọc organizer trên trang danh sách phiên (role admin).
+ * Logic thuần cho bộ lọc organizer trên trang danh sách phiên.
  *
  * Tách khỏi component/hook để có thể kiểm tra bằng `node:test` mà không cần
  * DOM, và để quy tắc "không gọi API khi dữ liệu lọc không hợp lệ" được kiểm
@@ -8,8 +8,7 @@
 
 /** Kết quả chọn organizer trên UI: null id nghĩa là "Tất cả organizer". */
 export type SessionListScopeSelection =
-  | { scope: 'all' }
-  | { scope: 'created-by'; createdByUserId: number };
+  { scope: 'all' } | { scope: 'created-by'; createdByUserId: number };
 
 /** id organizer hợp lệ: số nguyên dương (khớp guard ở API client). */
 export const isValidOrganizerUserId = (value: unknown): value is number =>
@@ -18,8 +17,8 @@ export const isValidOrganizerUserId = (value: unknown): value is number =>
 /**
  * Quyết định phạm vi tải danh sách phiên theo lựa chọn trên UI.
  *
- * - `null` (Tất cả organizer) → dùng `GET /v0/attendance-sessions` (toàn bộ).
- * - id hợp lệ → dùng `GET /v0/attendance-sessions/created-by?userId=...`.
+ * - `null` (Tất cả organizer) → dùng `GET /v2/attendance-sessions` (toàn bộ).
+ * - id hợp lệ → dùng `GET /v2/attendance-sessions/created-by?userId=...`.
  * - id không hợp lệ → trả `null`: caller KHÔNG được gọi API nào cả.
  */
 export const resolveSessionListScope = (

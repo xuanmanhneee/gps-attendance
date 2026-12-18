@@ -1,3 +1,5 @@
+import { PrismaClient } from '../src/prisma/generated/client';
+import { PrismaPg } from '@prisma/adapter-pg';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { requestAudit } from '../src/audit-log/request-audit';
 import { AuditLogService } from '../src/audit-log/audit-log.service';
@@ -22,6 +24,9 @@ const integration =
 integration(
   'QR dùng chung, duyệt, đóng, hiệu chỉnh và đối soát lịch sử cá nhân',
   async () => {
+    const setup = new PrismaClient({
+      adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+    });
     const keyPrefix = randomUUID() + ':';
     const redis = new Redis(process.env.REDIS_BUFFER_TEST_URL!, { keyPrefix });
     const module = await Test.createTestingModule({ imports: [AppModule] })
@@ -37,7 +42,7 @@ integration(
     const db = app.get(PrismaService);
     const jwt = new JwtService({ secret: process.env.JWT_SECRET });
     const http = request(app.getHttpServer());
-    const base = '/v0/attendance-sessions';
+    const base = '/v2/attendance-sessions';
     const prefix = randomUUID();
     try {
       expect(await redis.dbsize()).toBe(0);
@@ -46,48 +51,206 @@ integration(
       const unit = await db.unit.create({ data: { level: 0, name: prefix } });
       const people = await Promise.all(
         ['owner', 'other', 'admin', 'a', 'b', 'c'].map(async (name) => {
-          const role =
-            name === 'admin'
-              ? 'admin'
-              : name.length === 1
-                ? 'participant'
-                : 'organizer';
+          const mobile = name.length === 1;
+          const audience = mobile ? 'mobile.login' : 'dashboard.login';
+          const own = mobile
+            ? [
+                'session.mine',
+                'user.update',
+                'user.read',
+                'attendance.checkin',
+                'device.register',
+                'device.read',
+                'device.request.read',
+                'device.request.create',
+                'device.request.cancel',
+                'risk.read',
+                'risk.explain',
+                'notice.read',
+                'notice.ack',
+              ]
+            : name === 'admin'
+              ? ['session.mine', 'user.read', 'user.update']
+              : [
+                  'session.mine',
+                  'user.update',
+                  'user.read',
+                  'analytics.read',
+                  'audit.read',
+                  'review.history',
+                  'review.read',
+                  'review.decide',
+                  'device.trustFromReview',
+                  'risk.alerts',
+                  'risk.readSession',
+                  'risk.refer',
+                  'place.read',
+                  'place.create',
+                  'place.update',
+                  'session.create',
+                  'session.cancel',
+                  'session.live',
+                  'session.qr',
+                  'session.finalize',
+                  'session.update',
+                  'session.list',
+                  'record.correct',
+                  'session.read',
+                  'roster.criteria',
+                  'tag.create',
+                  'tag.read',
+                  'tag.members',
+                  'tag.assign',
+                  'tag.unassign',
+                  'tag.delete',
+                ];
+          const all = mobile
+            ? []
+            : name === 'admin'
+              ? [
+                  'analytics.read',
+                  'audit.read',
+                  'device.read',
+                  'device.request.read',
+                  'device.request.decide',
+                  'device.trust',
+                  'device.replace',
+                  'device.reset',
+                  'risk.alerts',
+                  'risk.read',
+                  'risk.confirm',
+                  'risk.dismiss',
+                  'risk.clear',
+                  'risk.lock',
+                  'risk.unlock',
+                  'operations.read',
+                  'session.list',
+                  'session.listByCreator',
+                  'session.read',
+                  'unit.read',
+                  'unit.preview',
+                  'unit.delete',
+                  'unit.create',
+                  'unit.update',
+                  'user.list',
+                  'user.assignUnit',
+                  'user.read',
+                  'roster.preview',
+                ]
+              : [
+                  'device.read',
+                  'device.trust',
+                  'device.reset',
+                  'session.list',
+                  'unit.read',
+                  'user.list',
+                  'user.read',
+                  'roster.preview',
+                ];
           const username = prefix + name;
           const user = await db.user.create({
             data: {
               fullname: name,
-              role,
               code: username,
               unitId: unit.id,
               account: { create: { username, passwordHash: 'unused' } },
             },
           });
-          const token = jwt.sign({ sub: user.id, username, role });
-          return { ...user, token };
+          const access = {
+            userId: user.id,
+            permissions: [audience],
+            riskLockable: mobile,
+            grants: [
+              ...own.map((permission) => ({ permission, scope: 'own' })),
+              ...all.map((permission) => ({ permission, scope: 'all' })),
+            ],
+          };
+          await setup.userAccess.create({ data: access });
+          const { accessToken: token } = await app
+            .get(AuthService)
+            .login({ userId: user.id }, audience);
+          return { ...user, token, audience, access } as const;
         }),
       );
       const [owner, other, administrator, ...students] = people;
       try {
         for (const [authPath, person] of [
-          ['/v0/user/auth', students[0]],
-          ['/v0/admin/auth', owner],
+          ['/v2/user/auth', students[0]],
+          ['/v2/admin/auth', owner],
         ] as const) {
-          const { refreshToken } = await app.get(AuthService).login({
-            userId: person.id,
-            username: person.code,
-            role: person.role,
-          });
+          const { refreshToken } = await app
+            .get(AuthService)
+            .login({ userId: person.id }, person.audience);
           const refresh = (token: string) =>
             http.post(authPath + '/refresh').send({ refreshToken: token });
+          const wrongPath =
+            authPath === '/v2/user/auth' ? '/v2/admin/auth' : '/v2/user/auth';
+          await http
+            .post(wrongPath + '/refresh')
+            .send({ refreshToken })
+            .expect(401);
           const rotated = await refresh(refreshToken).expect(200);
           await refresh(refreshToken).expect(401);
+          const payload = jwt.verify(rotated.body.data.accessToken);
+          expect(payload).toMatchObject({
+            sub: person.id,
+            ver: 2,
+            sid: expect.any(String),
+          });
+          expect(payload).not.toHaveProperty('role');
+          expect(payload).not.toHaveProperty('grants');
           const next = rotated.body.data.refreshToken;
+          const access = {
+            Authorization: 'Bearer ' + rotated.body.data.accessToken,
+          };
+          const profile = await http
+            .get('/v2/users/me')
+            .set(access)
+            .expect(200);
+          expect(Object.keys(profile.body.data).sort()).toEqual([
+            'code',
+            'fullname',
+            'permissions',
+          ]);
+          expect(profile.body.data.permissions).toContain('session.mine');
+          const catalog = await http
+            .get('/v2/permissions')
+            .set(access)
+            .expect(200);
+          expect(catalog.body.data['session.update']).toEqual([
+            'own',
+            'assigned',
+          ]);
+          expect(catalog.body.data).not.toHaveProperty('role.manage');
           await http
             .post(authPath + '/logout')
             .send({ refreshToken: next })
             .expect(200);
           await refresh(next).expect(401);
+          await http.get('/v2/users/me').set(access).expect(401);
         }
+        await http.get('/v2/permissions').expect(401);
+        const otherAuth = { Authorization: 'Bearer ' + other.token };
+        await http.get(base).set(otherAuth).expect(200);
+        await setup.userAccess.delete({ where: { userId: other.id } });
+        await http.get(base).set(otherAuth).expect(401);
+        const adminHeaders = { Authorization: 'Bearer ' + administrator.token };
+        await http.get('/v2/users').set(adminHeaders).expect(200);
+        await http.get('/v2/admin/roles').set(adminHeaders).expect(404);
+        await setup.userAccess.create({
+          data: {
+            userId: other.id,
+            permissions: ['dashboard.login'],
+            grants: [{ permission: 'session.list', scope: 'all' }],
+          },
+        });
+        await http.get(base).set(otherAuth).expect(200);
+        await http.post(base).set(otherAuth).send({}).expect(403);
+        await setup.userAccess.update({
+          where: { userId: other.id },
+          data: other.access,
+        });
+        await http.get(base).set(otherAuth).expect(200);
         const devices = await Promise.all(
           students.map(async (user) => {
             const pair = generateKeyPairSync('ec', {
@@ -138,16 +301,16 @@ integration(
           .set(organizer)
           .expect(403);
         await http
-          .patch('/v0/users/' + students[0].id + '/unit/' + unit.id)
+          .patch('/v2/users/' + students[0].id + '/unit/' + unit.id)
           .set(organizer)
           .expect(403);
-        const requestPath = '/v0/devices/requests';
-        const queue = '/v0/admin/devices/requests';
+        const requestPath = '/v2/devices/requests';
+        const queue = '/v2/admin/devices/requests';
         await http.get(queue).set(organizer).expect(403);
         await http.get(queue).set(a).expect(403);
         const proof = async () => {
           const { nonce } = (
-            await http.post('/v0/devices/challenge').set(a).expect(201)
+            await http.post('/v2/devices/challenge').set(a).expect(201)
           ).body.data;
           const { device, publicKey, privateKey } = devices[0];
           const payload = JSON.stringify([
@@ -188,7 +351,7 @@ integration(
           .post(requestPath + '/' + pending.id + '/cancel')
           .set(a)
           .expect(409);
-        const mine = await http.get('/v0/devices/me').set(a).expect(200);
+        const mine = await http.get('/v2/devices/me').set(a).expect(200);
         expect(mine.body.data[0].approved).toBe(true);
         const location = {
           name: 'A',
@@ -210,7 +373,7 @@ integration(
           .patch(base + '/places/' + place.id)
           .set(auth(other.token))
           .send(location)
-          .expect(403);
+          .expect(404);
         expect(
           (
             await http
@@ -220,18 +383,29 @@ integration(
           ).body.data,
         ).toEqual([]);
         await http
-          .patch('/v0/users/me')
+          .patch('/v2/users/me')
           .set(a)
           .send({ fullname: ' ' })
           .expect(400);
         await http
-          .patch('/v0/users/me')
+          .patch('/v2/users/me')
           .set(a)
-          .send({ fullname: ' An ', role: 'admin' })
+          .send({ fullname: 'Fake', role: 'admin' })
+          .expect(400);
+        await http
+          .patch('/v2/users/me')
+          .set(a)
+          .send({ fullname: ' An ' })
           .expect(200);
         expect(
-          await db.user.findUniqueOrThrow({ where: { id: students[0].id } }),
-        ).toMatchObject({ fullname: 'An', role: 'participant' });
+          await db.user.findUniqueOrThrow({
+            where: { id: students[0].id },
+            include: { access: true },
+          }),
+        ).toMatchObject({
+          fullname: 'An',
+          access: { permissions: ['mobile.login'] },
+        });
         for (const invalid of [
           { title: '  ' },
           { radius: 0.001 },
@@ -279,24 +453,24 @@ integration(
           .expect(400);
         const temporary = (
           await http
-            .post('/units')
+            .post('/v2/units')
             .set(admin)
             .send({ name: prefix + '-new', parentId: unit.id, level: 9 })
             .expect(201)
         ).body.data;
         expect(temporary).toMatchObject({ parentId: unit.id, level: 1 });
-        const childPath = '/units/' + temporary.id;
+        const childPath = '/v2/units/' + temporary.id;
         const filter = async (exclude: number[] = []) =>
           (
             await http
-              .post('/v0/users/test-filter')
+              .post('/v2/users/test-filter')
               .set(organizer)
               .send({ unitFilter: { include: [unit.id], exclude } })
               .expect(201)
           ).body.data;
         const changeUnit = (unitId: number) =>
           http
-            .patch('/v0/users/' + students[0].id + '/unit/' + unitId)
+            .patch('/v2/users/' + students[0].id + '/unit/' + unitId)
             .set(admin)
             .expect(200);
         try {
@@ -315,7 +489,7 @@ integration(
             .send({ confirmation: 'xac-nha' })
             .expect(400);
           const blocked = await http
-            .delete('/units/' + unit.id)
+            .delete('/v2/units/' + unit.id)
             .set(admin)
             .send({ confirmation: '  xac-nhan  ' })
             .expect(409);
@@ -342,7 +516,7 @@ integration(
             .send({ parentId: null })
             .expect(403);
           await http
-            .patch('/units/' + unit.id)
+            .patch('/v2/units/' + unit.id)
             .set(admin)
             .send({ parentId: temporary.id, confirmation })
             .expect(400);
@@ -431,7 +605,7 @@ integration(
         await http
           .get(session + '/live')
           .set(auth(other.token))
-          .expect(403);
+          .expect(404);
         const notices = async (token = students[0].token) =>
           (
             await http
@@ -455,7 +629,7 @@ integration(
         await http
           .get(session + '/qr')
           .set(auth(other.token))
-          .expect(403);
+          .expect(404);
         const qr = await http
           .get(session + '/qr')
           .set(organizer)
@@ -474,7 +648,7 @@ integration(
           const user = students[index],
             headers = auth(user.token);
           const challenge = await http
-            .post('/v0/attendance/challenge')
+            .post('/v2/attendance/challenge')
             .set(headers)
             .send({ sessionId })
             .expect(201);
@@ -508,7 +682,7 @@ integration(
             privateKey,
           ).toString('base64');
           const response = await http
-            .post('/v0/attendance/check-in')
+            .post('/v2/attendance/check-in')
             .set(headers)
             .send({
               sessionId,
@@ -550,7 +724,7 @@ integration(
         const reviewsFor = async (sid: number) =>
           (
             await http
-              .get('/v0/attendance/sessions/' + sid + '/reviews')
+              .get('/v2/attendance/sessions/' + sid + '/reviews')
               .set(organizer)
               .expect(200)
           ).body.data as { userId: number; reviewId: string }[];
@@ -569,7 +743,7 @@ integration(
         ) =>
           http
             .patch(
-              '/v0/attendance/sessions/' + id + '/reviews/' + students[2].id,
+              '/v2/attendance/sessions/' + id + '/reviews/' + students[2].id,
             )
             .set(organizer)
             .send({
@@ -597,7 +771,7 @@ integration(
         expect(JSON.stringify(metrics)).not.toContain(qr.body.data.token);
         const analytics = (where: object, grouped = false) =>
           http
-            .post('/v0/attendance/analytics/query')
+            .post('/v2/attendance/analytics/query')
             .set(organizer)
             .send({
               scope: 'all',
@@ -635,13 +809,18 @@ integration(
           .set(organizer)
           .expect(409);
         await http
-          .post('/v0/attendance/challenge')
+          .post('/v2/attendance/challenge')
           .set(a)
           .send({ sessionId: id })
           .expect(400);
         await app.get(RecordsService).flushSessionToDb(id);
         const reviewLog = await db.auditLog.findUniqueOrThrow({
-          where: { reviewKey: id + ':' + students[2].id },
+          where: {
+            sourceId_reviewKey: {
+              sourceId: 1,
+              reviewKey: id + ':' + students[2].id,
+            },
+          },
         });
         expect(reviewLog.metadata).toMatchObject({
           reviewId: latest.reviewId,
@@ -690,7 +869,7 @@ integration(
           provisional: false,
         });
         const attempts =
-          '/v0/audit-logs?sessionId=' + id + '&participantId=' + students[2].id;
+          '/v2/audit-logs?sessionId=' + id + '&participantId=' + students[2].id;
         const logs = (await http.get(attempts).set(organizer).expect(200)).body
           .data.items;
         expect(logs).toContainEqual(
@@ -836,7 +1015,7 @@ integration(
           [0, 2].map((i) =>
             http
               .patch(
-                '/v0/attendance/sessions/' +
+                '/v2/attendance/sessions/' +
                   manual +
                   '/reviews/' +
                   students[i].id,
@@ -866,7 +1045,7 @@ integration(
         expect(await reviewsFor(retry)).toEqual([]);
         await http
           .patch(
-            '/v0/attendance/sessions/' + retry + '/reviews/' + students[0].id,
+            '/v2/attendance/sessions/' + retry + '/reviews/' + students[0].id,
           )
           .set(organizer)
           .send({ decision: 'reject', reviewId: priorReview.reviewId })
@@ -942,6 +1121,7 @@ integration(
           await redis.del(...keys.map((key) => key.slice(keyPrefix.length)));
       }
     } finally {
+      await setup.$disconnect();
       await app.close();
     }
   },

@@ -1,7 +1,6 @@
 /**
  * Domain type cho Tags (frontend).
  *
- * Backend `TagController` là `@Controller('tags')` (không prefix `/v0`),
  * `createdAt` là `Date` ở server nên qua JSON thành chuỗi ISO.
  * Không import model server để tránh lệ thuộc shape backend.
  */
@@ -19,7 +18,7 @@ export type CreateTagRequest = {
 /**
  * User tối thiểu để hiển thị khi gán tag.
  *
- * Lấy từ `GET /v0/users` (admin hoặc organizer). Nếu directory
+ * Lấy từ `GET /v2/users` (admin hoặc organizer). Nếu directory
  * không tải được, UI fallback hiển thị `ID {id}` thay vì bịa tên.
  */
 export type DirectoryUser = {
@@ -34,8 +33,7 @@ export const MAX_TAG_NAME_LENGTH = 100;
 export type TagNameErrorKey = 'tags.nameRequired' | 'tags.nameTooLong';
 
 export type TagNameValidation =
-  | { ok: true; value: string }
-  | { ok: false; error: TagNameErrorKey };
+  { ok: true; value: string } | { ok: false; error: TagNameErrorKey };
 
 /** Pure validator: trim, chặn rỗng và chặn vượt 100 ký tự trước khi gửi. */
 export const validateTagName = (input: string): TagNameValidation => {
@@ -72,7 +70,7 @@ export const isTag = (value: unknown): value is Tag => {
 export const isTagList = (value: unknown): value is Tag[] =>
   Array.isArray(value) && value.every(isTag);
 
-/** Payload `GET /tags/:tagId/users` là `number[]` user ID. */
+/** Payload `GET /v2/tags/:tagId/users` là `number[]` user ID. */
 export const isUserIdList = (value: unknown): value is number[] =>
   Array.isArray(value) &&
   value.every(
@@ -92,9 +90,7 @@ export const isDirectoryUser = (value: unknown): value is DirectoryUser => {
   );
 };
 
-export const isDirectoryUserList = (
-  value: unknown,
-): value is DirectoryUser[] =>
+export const isDirectoryUserList = (value: unknown): value is DirectoryUser[] =>
   Array.isArray(value) && value.every(isDirectoryUser);
 
 /**

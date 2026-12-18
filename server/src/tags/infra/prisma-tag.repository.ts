@@ -1,3 +1,4 @@
+import { hidden } from '../../permissions/policy';
 // prisma-tag.repository.ts
 import { Injectable } from '@nestjs/common';
 import { Tag, CreateTagRecord, UpdateTagRecord } from '../tag.model';
@@ -45,11 +46,20 @@ export class PrismaTagRepository implements ITagRepository {
 
   // ---- Quan hệ n-n qua bảng join UserTag ----
 
-  async assignToUser(tagId: number, userId: number): Promise<void> {
-    await this.prisma.userTag.upsert({
-      where: { tagId_userId: { tagId, userId } },
-      create: { tagId, userId },
-      update: {}, // đã tồn tại thì không làm gì, tránh lỗi unique constraint
+  async assignToUser(
+    tagId: number,
+    userId: number,
+    units?: number[] | null,
+  ): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const [user] = await tx.$queryRaw<
+        { unit_id: number }[]
+      >`SELECT unit_id FROM users WHERE id=${userId} AND active FOR SHARE`;
+      if (!user || (units && !units.includes(user.unit_id))) hidden();
+      await tx.userTag.createMany({
+        data: [{ sourceId: this.prisma.sourceId, tagId, userId }],
+        skipDuplicates: true,
+      });
     });
   }
 
@@ -59,9 +69,12 @@ export class PrismaTagRepository implements ITagRepository {
     });
   }
 
-  async findUserIdsByTag(tagId: number): Promise<number[]> {
+  async findUserIdsByTag(
+    tagId: number,
+    units?: number[] | null,
+  ): Promise<number[]> {
     const rows = await this.prisma.userTag.findMany({
-      where: { tagId },
+      where: { tagId, ...(units ? { user: { unitId: { in: units } } } : {}) },
       select: { userId: true },
     });
     return rows.map((r) => r.userId);

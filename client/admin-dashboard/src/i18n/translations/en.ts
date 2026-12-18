@@ -578,7 +578,7 @@ export const en: Record<TranslationKey, string> = {
   'users.createHint': 'Create the user and login account in one transaction.',
   'users.code': 'User code',
   'users.fullname': 'Full name',
-  'users.role': 'Role',
+  'users.groupId': 'Account group',
   'users.unit': 'Unit',
   'users.username': 'Username',
   'users.password': 'Password',
@@ -598,7 +598,6 @@ export const en: Record<TranslationKey, string> = {
   'users.total': 'Total users',
   'users.organizers': 'Organizers',
   'users.participants': 'Participants',
-  'users.filterAllRoles': 'All roles',
   'users.filterAllUnits': 'All units',
 
   // ---- Units ----

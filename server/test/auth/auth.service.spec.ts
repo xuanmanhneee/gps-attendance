@@ -3,8 +3,12 @@ import { UnauthorizedException } from '@nestjs/common';
 import { AuthService } from '../../src/auth/auth.service';
 
 describe('AuthService.refresh', () => {
-  const accounts = { findById: jest.fn(), findByUserId: jest.fn() };
-  const users = { findById: jest.fn() };
+  const accounts = {
+    findAccess: jest.fn(),
+    findById: jest.fn(),
+    findByUserId: jest.fn(),
+  };
+
   const jwt = { sign: jest.fn(() => 'new-access') };
   const refreshSessions = { rotate: jest.fn(), create: jest.fn() };
   const unitOfWork = {
@@ -14,10 +18,10 @@ describe('AuthService.refresh', () => {
   };
   const service = new AuthService(
     accounts as never,
-    users as never,
     jwt as never,
     refreshSessions as never,
     unitOfWork as never,
+    {} as never,
   );
 
   beforeEach(() => {
@@ -26,7 +30,8 @@ describe('AuthService.refresh', () => {
       (work: (ctx: object) => Promise<unknown>) => work({}),
     );
     jwt.sign.mockReturnValue('new-access');
-    refreshSessions.rotate.mockResolvedValue(2);
+    refreshSessions.rotate.mockResolvedValue({ accountId: 2, sid: 'next' });
+    refreshSessions.create.mockResolvedValue('current');
     accounts.findById.mockResolvedValue({
       id: 2,
       userId: 7,
@@ -39,26 +44,25 @@ describe('AuthService.refresh', () => {
       username: 'organizer',
       status: 'active',
     });
-    users.findById.mockResolvedValue({ id: 7, role: 'organizer' });
+    accounts.findAccess.mockResolvedValue({
+      userId: 7,
+      permissions: ['dashboard.login'],
+    });
   });
 
   it('đăng nhập luôn trả một LoginResponse có đủ hai token', async () => {
-    const result = await service.login({
-      userId: 7,
-      username: 'organizer',
-      role: 'organizer',
-    });
+    const result = await service.login({ userId: 7 }, 'dashboard.login');
+    expect(jwt.sign).toHaveBeenCalledWith({ sub: 7, ver: 2, sid: 'current' });
 
     expect(result.accessToken).toBe('new-access');
     expect(result.refreshToken).toEqual(expect.any(String));
     expect(refreshSessions.create).toHaveBeenCalledTimes(1);
   });
 
-  it('cho làm mới phiên dashboard khi role là organizer', async () => {
-    const result = await service.refresh('current-refresh', [
-      'admin',
-      'organizer',
-    ]);
+  it('cho làm mới phiên dashboard khi có quyền dashboard.login', async () => {
+    const result = await service.refresh('current-refresh', 'dashboard.login');
+    expect(accounts.findById).toHaveBeenCalledWith(2, {});
+    expect(jwt.sign).toHaveBeenCalledWith({ sub: 7, ver: 2, sid: 'next' });
 
     expect(result.accessToken).toBe('new-access');
     expect(result.refreshToken).toEqual(expect.any(String));
@@ -66,8 +70,8 @@ describe('AuthService.refresh', () => {
   });
 
   it('endpoint user không chấp nhận refresh token của organizer', async () => {
-    await expect(service.refresh('current-refresh')).rejects.toThrow(
-      UnauthorizedException,
-    );
+    await expect(
+      service.refresh('current-refresh', 'mobile.login'),
+    ).rejects.toThrow(UnauthorizedException);
   });
 });

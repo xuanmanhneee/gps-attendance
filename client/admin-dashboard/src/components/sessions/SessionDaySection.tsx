@@ -15,12 +15,13 @@ const formatDay = (date: Date): string =>
 
 type Props = {
   group: SessionDayGroup;
+  canEdit?: boolean;
   onCancel?: (session: AttendanceSessionResponse) => void;
   cancellingId?: number | null;
 };
 
 export const SessionDaySection = forwardRef<HTMLElement, Props>(
-  ({ group, onCancel, cancellingId }, ref) => {
+  ({ group, canEdit, onCancel, cancellingId }, ref) => {
     return (
       <section
         ref={ref}
@@ -46,7 +47,7 @@ export const SessionDaySection = forwardRef<HTMLElement, Props>(
             <SessionCard
               key={s.id}
               session={s}
-              canManage={Boolean(onCancel)}
+              canEdit={canEdit}
               isCancelling={cancellingId === s.id}
               onCancel={onCancel}
             />

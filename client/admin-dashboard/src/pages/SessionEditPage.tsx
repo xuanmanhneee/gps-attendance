@@ -1,3 +1,4 @@
+import { useAuth } from '../hooks/useAuth';
 import { useCallback, useEffect, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import {
@@ -78,6 +79,7 @@ const toFormValues = (
 };
 
 const SessionEditPage = () => {
+  const { user } = useAuth();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { t, locale } = useTranslation();
@@ -222,6 +224,7 @@ const SessionEditPage = () => {
 
     try {
       if (
+        user?.listOwn &&
         session.seriesId &&
         session.status === 'pending' &&
         window.confirm(
@@ -316,14 +319,23 @@ const SessionEditPage = () => {
     );
   }
 
-  if (session.status === 'closed' || session.status === 'cancelled') {
+  const canEdit = session.allowedActions.includes('session.update');
+  if (
+    !canEdit ||
+    session.status === 'closed' ||
+    session.status === 'cancelled'
+  ) {
     return (
       <>
         {actionBar}
         <MessagePage
           variant="error"
           title={t('sessions.edit.unavailableTitle')}
-          description={t('sessions.error.updateInvalidStatus')}
+          description={t(
+            canEdit
+              ? 'sessions.error.updateInvalidStatus'
+              : 'sessions.error.forbidden',
+          )}
           actionLabel={t('sessions.edit.backToDetail')}
           onAction={() => navigate(buildSessionDetailPath(session.id))}
         />

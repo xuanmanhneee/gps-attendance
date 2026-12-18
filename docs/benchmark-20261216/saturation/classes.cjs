@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { setTimeout: wait } = require('node:timers/promises');
-const { users, request, run, readRecords } = require('/load.cjs');
+const { apiPrefix, users, request, run, readRecords } = require('/load.cjs');
 const { classes } = require('/perf-data/load-data.json');
 
 module.exports = async function classesLoad(profile) {
@@ -109,7 +109,7 @@ module.exports = async function classesLoad(profile) {
           password: 'performance-test-only',
         };
         const data = client
-          ? await client.post('/v0/user/auth/login', credentials)
+          ? await client.post(apiPrefix + '/user/auth/login', credentials)
           : await getData(null, 'user/auth/login', credentials);
         assert.ok(data.accessToken);
         return data;

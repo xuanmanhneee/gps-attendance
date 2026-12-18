@@ -1,21 +1,31 @@
+import {
+  sessionProjection,
+  authorize,
+  unitScope,
+  rejectGrants,
+} from '../permissions/policy';
 // users/user-filter.service.ts
 
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import {
   AttendanceSessionErrorCode,
   type UserFilterCriteria,
 } from '@gps-attendance/shared';
 
-import { UsersService } from './users.service';
-import { TagService } from '../tags/tag.service';
-import { UnitService } from '#units/units.service';
+import type { IUserRepository } from '#user/user.repository';
+import { USER_REPOSITORY } from '#user/user.repository.token';
+import { TAG_REPOSITORY } from '../tags/tag.repository.token';
+import type { ITagRepository } from '../tags/tag.repository';
+import { UNIT_REPOSITORY } from '#units/unit.repository.token';
+import type IUnitRepository from '#units/unit.repository';
+import { UnitForest } from '#units/unit-tree.model';
 
 @Injectable()
 export class UserFilterService {
   constructor(
-    private readonly usersService: UsersService,
-    private readonly tagService: TagService,
-    private readonly unitService: UnitService,
+    @Inject(USER_REPOSITORY) private readonly usersService: IUserRepository,
+    @Inject(TAG_REPOSITORY) private readonly tagService: ITagRepository,
+    @Inject(UNIT_REPOSITORY) private readonly unitService: IUnitRepository,
   ) {}
 
   /**
@@ -51,11 +61,31 @@ export class UserFilterService {
     }
   }
 
-  async resolveUserIds(criteria: UserFilterCriteria): Promise<number[]> {
+  async preview(criteria: UserFilterCriteria) {
+    const actor = authorize('roster.preview');
+    rejectGrants(criteria);
+    await this.assertTagsOwnedBy(criteria, actor.userId);
+    const ids = await this.resolve(criteria);
+    const scope = await unitScope('roster.preview');
+    if (!scope) return ids;
+    return (await this.usersService.findByIds(ids))
+      .filter((u) => scope.includes(u.unitId))
+      .map((u) => u.id);
+  }
+  async resolveUserIds(
+    criteria: UserFilterCriteria & { rosterUnitIds?: number[] },
+  ): Promise<number[]> {
+    if (!sessionProjection('detail', 'mine', 'notice', 'roster'))
+      return this.preview(criteria);
+    return this.resolve(criteria);
+  }
+  private async resolve(
+    criteria: UserFilterCriteria & { rosterUnitIds?: number[] },
+  ) {
     const result = new Set<number>();
 
     const forest = criteria.unitFilter
-      ? await this.unitService.getForest()
+      ? new UnitForest(await this.unitService.findAll())
       : null;
     if (forest && criteria.unitFilter?.include.length) {
       const unitIds = forest.subtreeIds(criteria.unitFilter.include);
@@ -101,6 +131,12 @@ export class UserFilterService {
       userIds.forEach((id) => result.delete(id));
     }
 
+    if (criteria.rosterUnitIds) {
+      const units = new Set(criteria.rosterUnitIds);
+      return (await this.usersService.findByIds([...result]))
+        .filter((u) => units.has(u.unitId))
+        .map((u) => u.id);
+    }
     return Array.from(result);
   }
 

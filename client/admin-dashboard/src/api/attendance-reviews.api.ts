@@ -18,14 +18,14 @@ export const attendanceReviewsApi = {
   history(fresh = false) {
     return (fresh ? httpClient.getFresh : httpClient.get)<
       AttendanceReviewHistoryResponse[]
-    >('/v0/attendance/reviews/history');
+    >('/v2/attendance/reviews/history');
   },
 
   list(sessionId: number, fresh = false) {
     return (fresh ? httpClient.getFresh : httpClient.get)<
       AttendanceReviewCandidateResponse[]
     >(
-      `/v0/attendance/sessions/${assertPositiveId(sessionId, 'session id')}/reviews`,
+      `/v2/attendance/sessions/${assertPositiveId(sessionId, 'session id')}/reviews`,
     );
   },
 
@@ -35,7 +35,7 @@ export const attendanceReviewsApi = {
     request: ResolveAttendanceReviewRequest,
   ) {
     return httpClient.patch<{ deviceTrusted: boolean } | undefined>(
-      `/v0/attendance/sessions/${assertPositiveId(sessionId, 'session id')}/reviews/${assertPositiveId(userId, 'user id')}`,
+      `/v2/attendance/sessions/${assertPositiveId(sessionId, 'session id')}/reviews/${assertPositiveId(userId, 'user id')}`,
       request,
     );
   },

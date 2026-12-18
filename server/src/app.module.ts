@@ -1,7 +1,10 @@
+import { IntegrationModule } from './integration/integration.module';
+import { runtimeSource } from './prisma/runtime-source';
+import { AuthModule } from './auth/auth.module';
+import { PermissionsModule } from './permissions/permissions.module';
 import { Module } from '@nestjs/common';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
-import { AuthModule } from './auth/auth.module';
 import { ConfigModule } from '@nestjs/config';
 import { UsersModule } from './users/users.module';
 import { GeoModule } from './geo/geo.module';
@@ -25,7 +28,9 @@ import { HealthModule } from './health/health.module';
     ConfigModule.forRoot({
       isGlobal: true,
     }),
-    AuthModule,
+    PermissionsModule,
+    ...(runtimeSource() === 1 ? [AuthModule] : []),
+    IntegrationModule,
     UsersModule,
     SessionsModule,
     AnalyticsModule,

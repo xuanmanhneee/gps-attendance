@@ -40,7 +40,8 @@ const status = {
 };
 
 export function DeviceTrustCard() {
-  const { registration, retryRegistration } = useAuth();
+  const { user, registration, retryRegistration } = useAuth();
+  const permissions = user?.permissions;
   const device = registration?.device;
   const [devices, setDevices] = useState<MyDevice[] | null>();
   const [expanded, setExpanded] = useState(false);
@@ -59,7 +60,10 @@ export function DeviceTrustCard() {
     setReason('');
     if (!focused || !device) return;
     let active = true;
-    void Promise.all([getMyDevices(), myRequests()]).then(
+    void Promise.all([
+      getMyDevices(),
+      permissions?.includes('device.request.read') ? myRequests() : [],
+    ]).then(
       ([rows, history]) => {
         if (active) {
           setDevices(rows);
@@ -73,7 +77,7 @@ export function DeviceTrustCard() {
     return () => {
       active = false;
     };
-  }, [device, focused, revision]);
+  }, [device, focused, revision, permissions]);
 
   const current =
     device &&
@@ -189,36 +193,38 @@ export function DeviceTrustCard() {
               {latest.decisionNote ? ' · ' + latest.decisionNote : ''}
             </Text>
           )}
-          {(!current || !inUse(current.id)) && !choice && (
-            <>
-              {current && !current.approved && (
-                <Button
-                  size="medium"
-                  title="Đăng ký thiết bị tin cậy"
-                  onPress={() => setChoice('add')}
-                />
-              )}
-              {canSwap &&
-                others
-                  .filter(
-                    (row) => row.trustStatus !== 'BLOCKED' && !inUse(row.id),
-                  )
-                  .map((row) => (
-                    <Button
-                      key={row.id}
-                      size="medium"
-                      variant="outline"
-                      title={
-                        'Xin đổi từ ' +
-                        (row.model || row.platform) +
-                        ' · #' +
-                        row.id
-                      }
-                      onPress={() => setChoice(row)}
-                    />
-                  ))}
-            </>
-          )}
+          {permissions?.includes('device.request.create') &&
+            (!current || !inUse(current.id)) &&
+            !choice && (
+              <>
+                {current && !current.approved && (
+                  <Button
+                    size="medium"
+                    title="Đăng ký thiết bị tin cậy"
+                    onPress={() => setChoice('add')}
+                  />
+                )}
+                {canSwap &&
+                  others
+                    .filter(
+                      (row) => row.trustStatus !== 'BLOCKED' && !inUse(row.id),
+                    )
+                    .map((row) => (
+                      <Button
+                        key={row.id}
+                        size="medium"
+                        variant="outline"
+                        title={
+                          'Xin đổi từ ' +
+                          (row.model || row.platform) +
+                          ' · #' +
+                          row.id
+                        }
+                        onPress={() => setChoice(row)}
+                      />
+                    ))}
+              </>
+            )}
           {choice && (
             <>
               <Text style={styles.model}>
@@ -272,13 +278,15 @@ export function DeviceTrustCard() {
             {row.target.model} #{row.target.id}
           </Text>
           <Text style={styles.hint}>{row.reason}</Text>
-          <Button
-            title="Hủy yêu cầu"
-            variant="outline"
-            size="small"
-            disabled={saving}
-            onPress={() => void save(row.id)}
-          />
+          {permissions?.includes('device.request.cancel') && (
+            <Button
+              title="Hủy yêu cầu"
+              variant="outline"
+              size="small"
+              disabled={saving}
+              onPress={() => void save(row.id)}
+            />
+          )}
         </View>
       ))}
       {!!error && (

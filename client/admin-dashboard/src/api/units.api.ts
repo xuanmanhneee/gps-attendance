@@ -43,13 +43,12 @@ const patchUnit = async (
 ): Promise<UnitResponse> => {
   assertValidId(id);
 
-  return httpClient.patch<UnitResponse>(`/units/${id}`, request);
+  return httpClient.patch<UnitResponse>(`/v2/units/${id}`, request);
 };
 
 /**
  * Client cho domain Units.
  *
- * Backend controller là `@Controller('units')` (không có prefix `/v0`),
  * response thô được `ResponseInterceptor` bọc thành `{ success: true, data }`
  * và `httpClient` đã tự unwrap `data`, nên client chỉ làm việc với type
  * `UnitResponse`/`UnitTreeResponse` từ `@gps-attendance/shared`.
@@ -57,20 +56,20 @@ const patchUnit = async (
 export const unitsApi = {
   getAll(fresh = false) {
     return (fresh ? httpClient.getFresh : httpClient.get)<UnitResponse[]>(
-      '/units',
+      '/v2/units',
     );
   },
 
   getTree(fresh = false) {
     return (fresh ? httpClient.getFresh : httpClient.get)<UnitTreeResponse[]>(
-      '/units/tree',
+      '/v2/units/tree',
     );
   },
 
   async getById(id: number): Promise<UnitResponse | null> {
     assertValidId(id);
 
-    const data = await httpClient.get<UnitResponse | null>(`/units/${id}`);
+    const data = await httpClient.get<UnitResponse | null>(`/v2/units/${id}`);
 
     return data ?? null;
   },
@@ -78,20 +77,22 @@ export const unitsApi = {
   deletePreview(id: number) {
     assertValidId(id);
     return httpClient.getFresh<UnitDeletePreview>(
-      '/units/' + id + '/delete-preview',
+      '/v2/units/' + id + '/delete-preview',
     );
   },
 
   delete(id: number, confirmation: string) {
     assertValidId(id);
-    return httpClient.delete<{ id: number }>('/units/' + id, { confirmation });
+    return httpClient.delete<{ id: number }>('/v2/units/' + id, {
+      confirmation,
+    });
   },
 
   create(request: CreateUnitRequest) {
     const name = assertValidName(request.name);
     assertValidParentId(request.parentId);
 
-    return httpClient.post<UnitResponse>('/units', {
+    return httpClient.post<UnitResponse>('/v2/units', {
       name,
       ...(request.parentId !== undefined && { parentId: request.parentId }),
     });

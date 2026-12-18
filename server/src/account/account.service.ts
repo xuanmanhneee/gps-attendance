@@ -1,17 +1,17 @@
+import { authorize, rejectGrants } from '../permissions/policy';
 // src/account/account.service.ts
 import { Injectable, Inject } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { UNIT_OF_WORK } from '#common/unit-of-work/unit-of-work.token';
-import { IUnitOfWork } from '#common/unit-of-work/unit-of-work.interface';
+import {
+  IUnitOfWork,
+  type ITransactionContext,
+} from '#common/unit-of-work/unit-of-work.interface';
 import { USER_REPOSITORY } from '#user/user.repository.token';
 import { ACCOUNT_REPOSITORY } from './account.repository.token';
 import type { IAccountRepository } from './account.repository';
 
-import type {
-  CreateAccountInput,
-  Account,
-  CreateAccountWithUserInput,
-} from './account.model';
+import type { Account, CreateAccountWithUserInput } from './account.model';
 import type { User } from '../users/user.model';
 import { IUserRepository } from '#user/user.repository';
 
@@ -31,6 +31,8 @@ export class AccountService {
   async createAccountWithUser(
     input: CreateAccountWithUserInput,
   ): Promise<{ user: User; account: Account }> {
+    authorize('account.create');
+    rejectGrants(input);
     const passwordHash = await bcrypt.hash(input.password, 10);
 
     return this.unitOfWork.runInTransaction(async (ctx) => {
@@ -38,14 +40,18 @@ export class AccountService {
         {
           code: input.code,
           fullname: input.fullname,
-          role: input.role,
+
           unitId: input.unitId,
         },
         ctx,
       );
 
       const account = await this.accountRepository.create(
-        { userId: user.id, username: input.username, passwordHash },
+        {
+          userId: user.id,
+          username: input.username,
+          passwordHash,
+        },
         ctx,
       );
 
@@ -57,12 +63,20 @@ export class AccountService {
     return this.accountRepository.findByUsername(username);
   }
 
-  findActiveUsers(userIds: number[]) {
-    return this.accountRepository.findActiveUsers(userIds);
+  findAccess(userId: number, ctx?: ITransactionContext) {
+    return this.accountRepository.findAccess(userId, ctx);
   }
 
-  async findById(id: number): Promise<Account | undefined> {
-    return this.accountRepository.findById(id);
+  findActiveUsers(sessionIds: string[]) {
+    return this.accountRepository.findActiveUsers(sessionIds);
+  }
+
+  async findById(
+    id: number,
+    ctx?: ITransactionContext,
+  ): Promise<Account | undefined> {
+    if (!ctx) authorize('account.read');
+    return this.accountRepository.findById(id, ctx);
   }
 
   async findByUserId(userId: number): Promise<Account | undefined> {

@@ -1,3 +1,4 @@
+import { authenticated } from '../security/actor';
 // sessions.service.spec.ts
 import {
   BadRequestException,
@@ -131,14 +132,16 @@ describe('SessionsService', () => {
       updateSessionExpiry: jest.fn(),
     };
 
-    service = new SessionsService(
-      repo,
-      userFilter as never,
-      records as never,
-      reviews as never,
-      redis as never,
-      scheduler as never,
-      { create: () => ({ warn: jest.fn() }) } as never,
+    service = authenticated(
+      new SessionsService(
+        repo,
+        userFilter as never,
+        records as never,
+        reviews as never,
+        redis as never,
+        scheduler as never,
+        { create: () => ({ warn: jest.fn() }) } as never,
+      ),
     );
     service.onModuleInit();
   });
@@ -169,14 +172,16 @@ describe('SessionsService', () => {
         logger as never,
       );
       scheduler.onJob.mockClear();
-      const sessions = new SessionsService(
-        repo,
-        userFilter as never,
-        realRecords,
-        reviews as never,
-        redis as never,
-        scheduler as never,
-        logger as never,
+      const sessions = authenticated(
+        new SessionsService(
+          repo,
+          userFilter as never,
+          realRecords,
+          reviews as never,
+          redis as never,
+          scheduler as never,
+          logger as never,
+        ),
       );
       sessions.onModuleInit();
       const { id } = await seed(min(-60), min(-5));
@@ -356,7 +361,13 @@ describe('SessionsService', () => {
           await expect(create(min(2), min(60))).rejects.toThrow(
             'Lỗi giữa hai lô',
           );
-          const [session] = await repo.findAll();
+          const [session] = await repo.findAll({
+            userId: 1,
+            all: true,
+            own: true,
+            units: [],
+            assigned: [],
+          });
           await runInit(session.id);
         } else {
           await create(min(2), min(60));
@@ -377,7 +388,13 @@ describe('SessionsService', () => {
           'Redis lỗi',
         );
 
-        const [session] = await repo.findAll();
+        const [session] = await repo.findAll({
+          userId: 1,
+          all: true,
+          own: true,
+          units: [],
+          assigned: [],
+        });
         expect(await service.getPendingCriteria(session.id)).toEqual({
           codeFilter: { include: ['S1'] },
         });
@@ -787,17 +804,19 @@ describe('SessionsService', () => {
     expect((await service.findById(id)).status).toBe(
       action === 'cancel' ? 'cancelled' : 'pending',
     );
-    const checkIn = new CheckInService(
-      service,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      { create: () => ({}) } as never,
-      {} as never,
-      {} as never,
-      {} as never,
+    const checkIn = authenticated(
+      new CheckInService(
+        service,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        { create: () => ({}) } as never,
+        {} as never,
+        {} as never,
+        {} as never,
+      ),
     );
     expect(
       await codeOf(checkIn.checkIn({ sessionId: id } as never, OTHER)),

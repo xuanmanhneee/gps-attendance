@@ -1,20 +1,8 @@
-import { Role } from '../auth';
+import type { AttendanceIdentity, PermissionProfile } from '../../api/permissions';
 
-export interface UserResponse {
-  code: string;
-  role: Role;
-  fullname: string;
-}
+export type UserResponse = AttendanceIdentity;
+export type UserProfileResponse = PermissionProfile;
 
-export interface UserProfileResponse {
-  code: string;
-  role: Role;
-  fullname: string;
-}
-
-export interface CreateUserRequest {
-  code: string;
-  role: Role;
-  fullname: string;
+export interface CreateUserRequest extends AttendanceIdentity {
   unitId: number;
 }

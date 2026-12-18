@@ -12,7 +12,7 @@ const [fixture] = new SharedArray('sessions', () => {
   return [{ users: users.slice(0, 50), organizer, latitude, longitude }];
 });
 const count = Number(__ENV.SESSIONS || 3);
-const base = __ENV.API_URL + '/v0/attendance-sessions';
+const base = __ENV.API_URL + '/v2/attendance-sessions';
 const headers = ({ token }) => ({
   headers: {
     Authorization: 'Bearer ' + token,

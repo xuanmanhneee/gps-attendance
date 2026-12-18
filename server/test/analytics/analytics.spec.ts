@@ -1,8 +1,14 @@
+import { authenticated } from '../security/actor';
 import { AnalyticsService } from '../../src/analytics/analytics.service';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 const repository = { query: jest.fn() };
-const service = new AnalyticsService(repository);
-const viewer = { userId: 11, username: 'test', role: 'organizer' } as const;
+const service = authenticated(new AnalyticsService(repository));
+const viewer = {
+  userId: 11,
+  username: 'test',
+  sourceId: 1,
+  grants: [{ permission: 'analytics.read', scope: 'own' } as const],
+};
 const openAt = { gte: '2026-01-01T00:00:00Z', lt: '2027-01-01T00:00:00Z' };
 const query = { select: { total: true }, where: { openAt } };
 it.each<Record<string, unknown>>([
@@ -51,12 +57,15 @@ it.each<Record<string, unknown>>([
   expect(repository.query).not.toHaveBeenCalled();
 });
 it('enforces creator scope', async () => {
-  expect(() =>
-    service.query({ ...viewer, role: 'participant' }, query),
-  ).toThrow(ForbiddenException);
+  expect(() => service.query({ ...viewer, grants: [] }, query)).toThrow(
+    ForbiddenException,
+  );
   await service.query(viewer, query);
   expect(repository.query).toHaveBeenCalledWith(query, expect.any(Date), 11);
-  await service.query({ ...viewer, role: 'admin' }, query);
+  await service.query(
+    { ...viewer, grants: [{ permission: 'analytics.read', scope: 'all' }] },
+    query,
+  );
   expect(repository.query).toHaveBeenLastCalledWith(
     query,
     expect.any(Date),

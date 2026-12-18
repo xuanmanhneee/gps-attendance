@@ -1,3 +1,4 @@
+import { useAuth } from '../../hooks/useAuth';
 import { useMemo, useRef, useState } from 'react';
 import { IoClose } from 'react-icons/io5';
 
@@ -43,6 +44,7 @@ export const TagUserAssignmentPanel = ({
   onUnassign,
 }: TagUserAssignmentPanelProps) => {
   const { t } = useTranslation();
+  const permissions = useAuth().user?.permissions;
   const [userIdInput, setUserIdInput] = useState('');
   const [inputError, setInputError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -133,7 +135,9 @@ export const TagUserAssignmentPanel = ({
               <button
                 type="button"
                 onClick={() => handleUnassign(row.userId)}
-                disabled={hasPendingMutation}
+                disabled={
+                  !permissions?.includes('tag.unassign') || hasPendingMutation
+                }
                 aria-busy={isPending}
                 aria-label={`${t('tags.unassignUser')}: ${row.title}`}
                 className="rounded-lg border border-transparent px-3 py-1.5 text-[12px] font-bold text-danger transition-colors hover:border-danger/40 hover:bg-danger-soft disabled:opacity-50"
@@ -166,7 +170,9 @@ export const TagUserAssignmentPanel = ({
             <button
               type="button"
               onClick={() => void runAssign(user.id)}
-              disabled={hasPendingMutation}
+              disabled={
+                !permissions?.includes('tag.assign') || hasPendingMutation
+              }
               aria-busy={isPending}
               aria-label={`${t('tags.assignUser')}: ${userName}`}
               className="rounded-lg border border-transparent px-3 py-1.5 text-[12px] font-bold text-accent-strong transition-colors hover:border-accent-strong/40 hover:bg-accent-soft disabled:opacity-50"
@@ -244,7 +250,9 @@ export const TagUserAssignmentPanel = ({
                   type="button"
                   onClick={handleManualAssign}
                   disabled={
-                    hasPendingMutation || userIdInput.trim().length === 0
+                    !permissions?.includes('tag.assign') ||
+                    hasPendingMutation ||
+                    userIdInput.trim().length === 0
                   }
                   className="rounded-lg border border-accent-strong bg-accent-strong px-4 py-2 text-[12px] font-bold text-white transition-opacity disabled:opacity-50"
                 >

@@ -8,6 +8,12 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     port: 38081,
+    proxy: {
+      '/access/v2/': {
+        target: 'http://127.0.0.1:38083',
+        rewrite: (path) => path.slice('/access'.length),
+      },
+    },
     strictPort: true,
     allowedHosts: ['gps.imxuanmanh.io.vn'],
   },

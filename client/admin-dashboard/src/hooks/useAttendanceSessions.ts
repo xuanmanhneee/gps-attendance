@@ -14,13 +14,6 @@ import {
   toError,
 } from '../utils/attendance-sessions/session-list';
 
-/**
- * `all` — toàn bộ phiên (route admin, mặc định).
- * `created-by-me` — chỉ phiên do user hiện tại tạo; chỉ dùng ở page organizer vì
- * endpoint phía sau yêu cầu role organizer.
- * `created-by` — phiên do một organizer cụ thể tạo; chỉ dùng khi UI admin cần
- * lọc theo organizer vì endpoint phía sau yêu cầu role admin.
- */
 type AttendanceSessionScope = 'all' | 'created-by-me' | 'created-by';
 
 interface UseAttendanceSessionsOptions {

@@ -1,3 +1,4 @@
+import { useAuth } from '../hooks/useAuth';
 import { SessionAttempts } from '../components/sessions/SessionAttempts';
 import { httpClient } from '../api/http';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -12,7 +13,6 @@ import { AttendanceRecordsTable } from '../components/attendance-records/Attenda
 import {
   ATTENDANCE_STATUS_LABEL_KEYS,
   ATTENDANCE_STATUS_TONE_CLASS,
-  PARTICIPANT_ROLE_LABEL_KEYS,
 } from '../config/attendance-status';
 import { EmptyState, LoadingState } from '../components/ui/DataState';
 import { PageActionBarPortal } from '../components/layout/page-action-bar';
@@ -21,7 +21,6 @@ import { StatusBadge } from '../components/ui/StatusBadge';
 import { LOCALE_TAGS } from '../i18n';
 import type { TranslationKey } from '../i18n/translation-keys';
 import { useLocale } from '../hooks/useLocale';
-import { useRole } from '../hooks/useRole';
 import { useTranslation } from '../hooks/useTranslation';
 import { buildSessionEditPath, ROUTE_PATHS } from '../routes/paths';
 import {
@@ -63,27 +62,19 @@ const SessionDetailPage = () => {
   const navigate = useNavigate();
   const { t } = useTranslation();
   const { locale } = useLocale();
-  const role = useRole();
-
-  /**
-   * Admin không có route `/sessions` riêng nên quay về overview của mình;
-   * organizer quay về danh sách phiên của mình. Cả hai route đều thuộc role.
-   */
-  const backPath =
-    role === 'organizer'
-      ? ROUTE_PATHS.attendanceSessions
-      : ROUTE_PATHS.overview;
+  const { user } = useAuth();
+  const backPath = ROUTE_PATHS.attendanceSessions;
 
   const [session, setSession] =
     useState<AttendanceSessionDetailResponse | null>(null);
+  const actions = session?.allowedActions ?? [];
+  const canLive = actions.includes('session.live');
   const [isLoading, setIsLoading] = useState(true);
   /** Key dịch của lỗi tải phiên: id sai khác với lỗi gọi API. */
   const [errorKey, setErrorKey] = useState<TranslationKey | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasRefreshError, setHasRefreshError] = useState(false);
-  const [isAutoRefreshEnabled, setIsAutoRefreshEnabled] = useState(
-    role === 'organizer',
-  );
+  const [isAutoRefreshEnabled, setIsAutoRefreshEnabled] = useState(true);
   const [autoRefreshMinutesInput, setAutoRefreshMinutesInput] = useState('1');
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] =
@@ -113,6 +104,7 @@ const SessionDetailPage = () => {
         setSession((current) => (current?.id === data.id ? data : current));
         if (
           download &&
+          data.allowedActions.includes('session.read') &&
           data.plannedParticipants === null &&
           (data.status === 'open' || data.status === 'closed')
         ) {
@@ -131,7 +123,7 @@ const SessionDetailPage = () => {
     [sessionId],
   );
 
-  const live = role === 'organizer' && session?.status === 'open';
+  const live = canLive && session?.status === 'open';
   useEffect(() => {
     if (!live || !sessionId || !isAutoRefreshEnabled) return;
     let active = true,
@@ -144,7 +136,7 @@ const SessionDetailPage = () => {
         const result = await httpClient.getFresh<{
           version: string;
           detail: AttendanceSessionDetailResponse | null;
-        }>('/v0/attendance-sessions/' + sessionId + '/live?version=' + version);
+        }>('/v2/attendance-sessions/' + sessionId + '/live?version=' + version);
         if (!active || refreshInFlightRef.current) return;
         version = result.version;
         if (result.detail && isAttendanceSessionDetail(result.detail))
@@ -174,7 +166,7 @@ const SessionDetailPage = () => {
 
   useEffect(() => {
     if (
-      role === 'organizer' ||
+      canLive ||
       !isAutoRefreshEnabled ||
       !session ||
       session.status !== 'open'
@@ -189,7 +181,7 @@ const SessionDetailPage = () => {
     return () => window.clearInterval(interval);
   }, [
     autoRefreshMinutes,
-    role,
+    canLive,
     handleRefreshParticipants,
     isAutoRefreshEnabled,
     session,
@@ -206,8 +198,10 @@ const SessionDetailPage = () => {
       }
 
       try {
-        const fetched: unknown =
-          await attendanceSessionsApi.getDetail(sessionId);
+        const fetched: unknown = await attendanceSessionsApi.getDetail(
+          sessionId,
+          true,
+        );
 
         // Không ghi state "thành công giả" khi backend trả payload khác contract.
         if (!isAttendanceSessionDetail(fetched)) {
@@ -229,7 +223,7 @@ const SessionDetailPage = () => {
   const localeTag = LOCALE_TAGS[locale];
   const canEdit =
     session !== null &&
-    role === 'organizer' &&
+    actions.includes('session.update') &&
     (session.status === 'pending' || session.status === 'open');
   const actionBar = (
     <PageActionBarPortal>
@@ -423,7 +417,8 @@ const SessionDetailPage = () => {
           </dl>
 
           <div className="flex shrink-0 items-center gap-2">
-            {!isPlanned &&
+            {actions.includes('session.read') &&
+              !isPlanned &&
               session.status !== 'cancelled' &&
               session.status !== 'pending' && (
                 <button
@@ -454,10 +449,13 @@ const SessionDetailPage = () => {
           </div>
         </div>
 
-        {role === 'organizer' && (
+        {(actions.includes('session.qr') ||
+          actions.includes('session.finalize')) && (
           <SessionQr
+            canShow={actions.includes('session.qr')}
+            canClose={actions.includes('session.finalize')}
             open={session.status === 'open'}
-            key={`qr-${session.id}`}
+            key={`qr-${session.id}-${actions.includes('session.qr')}`}
             id={session.id}
             onShow={() => setIsAutoRefreshEnabled(true)}
             summary={summary}
@@ -465,7 +463,7 @@ const SessionDetailPage = () => {
             refresh={handleRefreshParticipants}
           />
         )}
-        {role === 'organizer' && !isPlanned && (
+        {user?.permissions.includes('audit.read') && !isPlanned && (
           <SessionAttempts key={`attempts-${session.id}`} session={session} />
         )}
         {!isPlanned && (
@@ -576,8 +574,7 @@ const SessionDetailPage = () => {
 
                     <p className="mt-0.5 text-[11px] text-muted">
                       {t('sessionDetail.participantCode')}:{' '}
-                      {participant.user.code} ·{' '}
-                      {t(PARTICIPANT_ROLE_LABEL_KEYS[participant.user.role])}
+                      {participant.user.code}
                     </p>
                   </div>
 
@@ -602,7 +599,8 @@ const SessionDetailPage = () => {
           ) : (
             <AttendanceRecordsTable
               correctionSession={
-                role === 'organizer' && session.status === 'closed'
+                actions.includes('record.correct') &&
+                session.status === 'closed'
                   ? session.id
                   : undefined
               }

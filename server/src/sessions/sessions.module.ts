@@ -34,6 +34,6 @@ import { ReviewsModule } from '../reviews/reviews.module';
     },
     SessionQueryService,
   ],
-  exports: [SessionsService],
+  exports: [SessionsService, SessionQueryService],
 })
 export class SessionsModule {}

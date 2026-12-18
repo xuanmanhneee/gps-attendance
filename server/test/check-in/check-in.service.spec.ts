@@ -1,3 +1,4 @@
+import { authenticated } from '../security/actor';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import {
   AttendanceReviewErrorCode,
@@ -107,28 +108,32 @@ describe('CheckInService concurrent requests', () => {
       new InMemoryReviewHistoryRepository(),
       recordsService as never,
     );
-    service = new CheckInService(
-      {
-        findById: jest.fn().mockResolvedValue(session),
-        findByIds: jest.fn().mockResolvedValue([]),
-      } as never,
-      { validate: validate.mockReturnValue({ status: 'VALID' }) } as never,
-      recordsService as never,
-      reviews,
-      { evaluate: jest.fn().mockResolvedValue({ isTooMany: false }) } as never,
-      { findByIds: jest.fn().mockResolvedValue([]) } as never,
-      {
-        create: jest.fn().mockReturnValue({
-          log,
-          warn: jest.fn(),
-          error: jest.fn(),
-          debug: jest.fn(),
-          verbose: jest.fn(),
-        }),
-      } as never,
-      signals as never,
-      { recordSuccess: jest.fn() } as never,
-      risk as never,
+    service = authenticated(
+      new CheckInService(
+        {
+          findById: jest.fn().mockResolvedValue(session),
+          findByIds: jest.fn().mockResolvedValue([]),
+        } as never,
+        { validate: validate.mockReturnValue({ status: 'VALID' }) } as never,
+        recordsService as never,
+        reviews,
+        {
+          evaluate: jest.fn().mockResolvedValue({ isTooMany: false }),
+        } as never,
+        { findByIds: jest.fn().mockResolvedValue([]) } as never,
+        {
+          create: jest.fn().mockReturnValue({
+            log,
+            warn: jest.fn(),
+            error: jest.fn(),
+            debug: jest.fn(),
+            verbose: jest.fn(),
+          }),
+        } as never,
+        signals as never,
+        { recordSuccess: jest.fn() } as never,
+        risk as never,
+      ),
     );
   });
 
@@ -167,7 +172,7 @@ describe('CheckInService concurrent requests', () => {
       nextStep,
       reasons: [reason],
     });
-    expect(await reviews.findBySession(1)).toEqual([]);
+    expect(await authenticated(reviews).findBySession(1)).toEqual([]);
     expect((await records.getRecord(1, 1))?.status).toBe('absent');
   });
 
@@ -175,15 +180,18 @@ describe('CheckInService concurrent requests', () => {
     [75, 'SCAN_QR'],
     [76, 'MEET_ORGANIZER'],
     [0, 'MEET_ORGANIZER'],
-  ] as const)('chỉ gợi ý QR khi có thể bù sai số %i m', async (accuracy, nextStep) => {
-    validate.mockReturnValue({ status: 'REVIEW', reasons: ['LOW_ACCURACY'] });
-    const request = requestFor('weak-gps');
-    request.location.accuracy = accuracy;
-    expect(await service.checkIn(request, 1)).toMatchObject({
-      status: 'ACTION_REQUIRED',
-      nextStep,
-    });
-  });
+  ] as const)(
+    'chỉ gợi ý QR khi có thể bù sai số %i m',
+    async (accuracy, nextStep) => {
+      validate.mockReturnValue({ status: 'REVIEW', reasons: ['LOW_ACCURACY'] });
+      const request = requestFor('weak-gps');
+      request.location.accuracy = accuracy;
+      expect(await service.checkIn(request, 1)).toMatchObject({
+        status: 'ACTION_REQUIRED',
+        nextStep,
+      });
+    },
+  );
 
   it('chuyển sang duyệt từ 40 điểm, không tự đánh dấu có mặt', async () => {
     risk.score.mockResolvedValueOnce(40);
@@ -192,7 +200,7 @@ describe('CheckInService concurrent requests', () => {
       nextStep: 'MEET_ORGANIZER',
       reasons: ['RISK_REVIEW'],
     });
-    expect(await reviews.findBySession(1)).toEqual([]);
+    expect(await authenticated(reviews).findBySession(1)).toEqual([]);
     expect((await records.getRecord(1, 1))?.status).toBe('absent');
     risk.score.mockResolvedValueOnce(39);
     expect(await service.checkIn(requestFor('clean'), 2)).toEqual({
@@ -258,7 +266,7 @@ describe('CheckInService concurrent requests', () => {
         ),
       ).toMatchObject({ status: 'ACTION_REQUIRED', nextStep: 'SCAN_QR' });
     }
-    expect(await reviews.findBySession(1)).toHaveLength(0);
+    expect(await authenticated(reviews).findBySession(1)).toHaveLength(0);
   });
 
   it('lưu REVIEW candidate riêng, giữ record absent và không giữ thiết bị', async () => {
@@ -281,7 +289,7 @@ describe('CheckInService concurrent requests', () => {
       status: 'absent',
       updateBy: null,
     });
-    expect(await reviews.findBySession(1)).toEqual([
+    expect(await authenticated(reviews).findBySession(1)).toEqual([
       expect.objectContaining({
         userId: 1,
         reasons: ['LOW_CONFIDENCE_SCORE'],
@@ -300,7 +308,7 @@ describe('CheckInService concurrent requests', () => {
     await expect(service.checkIn(requestFor('device-1'), 1)).resolves.toEqual({
       status: 'VALID',
     });
-    expect(await reviews.findBySession(1)).toHaveLength(0);
+    expect(await authenticated(reviews).findBySession(1)).toHaveLength(0);
   });
 
   it('không ghi buffer khi validation trả REJECTED', async () => {
@@ -351,7 +359,6 @@ describe('CheckInService concurrent requests', () => {
         id: 2,
         code: 'PAR0002',
         fullname: 'Trần Minh Anh',
-        role: 'participant',
       },
     ]);
 
@@ -362,7 +369,6 @@ describe('CheckInService concurrent requests', () => {
         student: {
           code: 'PAR0002',
           fullname: 'Trần Minh Anh',
-          role: 'participant',
         },
         decision: 'approve',
         reasons: ['OUT_OF_RANGE'],

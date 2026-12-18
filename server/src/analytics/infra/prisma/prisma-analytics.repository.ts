@@ -1,3 +1,4 @@
+import { hidden, type SessionScope } from '../../../permissions/policy';
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import {
   AttendanceAnalyticsErrorCode,
@@ -78,7 +79,7 @@ export class PrismaAnalyticsRepository implements IAnalyticsRepository {
   async query(
     q: AttendanceAnalyticsQuery,
     asOf: Date,
-    creatorId: number | null,
+    creatorId: number | null | SessionScope,
   ): Promise<AttendanceAnalyticsResult> {
     const {
       select,
@@ -111,7 +112,39 @@ export class PrismaAnalyticsRepository implements IAnalyticsRepository {
     if (mode === 'finalized')
       sessions.push(sql`s.flushed_at IS NOT NULL AND s.close_at <= ${cutoff}`);
     if (mode === 'provisional') sessions.push(sql`s.flushed_at IS NULL`);
-    if (creatorId !== null) sessions.push(sql`s.created_by=${creatorId}`);
+    const access: Prisma.Sql[] = [];
+    if (typeof creatorId === 'number')
+      access.push(sql`s.created_by=${creatorId}`);
+    else if (creatorId) {
+      if (creatorId.own) access.push(sql`s.created_by=${creatorId.userId}`);
+      if (creatorId.units.length)
+        access.push(
+          sql`s.unit_id IN (SELECT id FROM units WHERE external_id IN (${join(creatorId.units)}))`,
+        );
+      if (creatorId.assigned.length)
+        access.push(
+          sql`(s.external_id IN (${join(creatorId.assigned)}) AND EXISTS (SELECT 1 FROM session_assignments a WHERE a.session_id=s.id AND a.user_id=${creatorId.userId} AND (a.expires_at IS NULL OR a.expires_at>clock_timestamp())))`,
+        );
+      if (!access.length) hidden();
+    }
+    const permitted = access.length
+      ? sql`(${join(access, ' OR ')})`
+      : sql`TRUE`;
+    sessions.push(permitted);
+    if (where.sessionId) {
+      const ids = [
+        ...new Set([
+          ...(where.sessionId.in ?? []),
+          ...(where.sessionId.equals === undefined
+            ? []
+            : [where.sessionId.equals]),
+        ]),
+      ];
+      const rows = await this.prisma.$queryRaw<
+        { id: number }[]
+      >`SELECT s.id FROM attendance_sessions s WHERE s.id IN (${join(ids)}) AND ${permitted}`;
+      if (rows.length !== ids.length) hidden();
+    }
     const users: Prisma.Sql[] = [];
     const aggregate: Prisma.Sql[] = [];
     for (const key of attendanceDimensions) {
@@ -226,6 +259,9 @@ export class PrismaAnalyticsRepository implements IAnalyticsRepository {
           AS b(session_id int,user_id int,status text,locked boolean,pending boolean)
         JOIN attendance_sessions s ON s.id=b.session_id`
           : empty;
+        // PostgreSQL ước lượng jsonb_to_recordset chỉ 100 dòng, tránh quét lặp khi ghép lô lớn.
+        if (records.length >= 1000)
+          await tx.$executeRaw`SET LOCAL enable_nestloop = off`;
         const rows = await tx.$queryRaw<
           Partial<
             Record<AttendanceColumn, number | number[] | bigint | string | null>

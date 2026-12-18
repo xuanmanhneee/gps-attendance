@@ -1,3 +1,4 @@
+import { authenticated } from '../security/actor';
 import {
   DeviceHistoryService,
   suspensionKey,
@@ -32,7 +33,9 @@ it('bỏ cache cũ khi thu hồi trong lúc nạp hoặc ghi lastSeenAt và khi 
       recordSeen: jest.fn(),
     };
     const redis = { eval: jest.fn() };
-    const service = new DeviceTrustService(repository as never, redis as never);
+    const service = authenticated(
+      new DeviceTrustService(repository as never, redis as never),
+    );
     const read = () => service.register(2, device, key, 3);
     const preload = () => service.preload(3, [2]);
     await preload();
@@ -106,7 +109,7 @@ integration(
     const client = new Redis(process.env.REDIS_BUFFER_TEST_URL!);
     const redis = new RedisService(client);
     const repo = new PrismaDeviceTrustRepository(db);
-    const service = new DeviceTrustService(repo, redis);
+    const service = authenticated(new DeviceTrustService(repo, redis));
     const key = { fingerprint: 'a'.repeat(64), publicKey: 'b'.repeat(124) };
     const device = {
       deviceId: 'cache-test',
@@ -135,7 +138,6 @@ integration(
       const user = await db.user.create({
         data: {
           unitId: unit.id,
-          role: 'participant',
           code: 'cache-test-' + unit.id,
           fullname: 'test',
         },

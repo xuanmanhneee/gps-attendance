@@ -1,3 +1,4 @@
+import { useAuth } from '../../hooks/useAuth';
 import { useMemo, useState } from 'react';
 import { MdAdd } from 'react-icons/md';
 import { toast } from 'react-toastify';
@@ -17,12 +18,10 @@ type UsersPanelProps = {
 };
 
 export const UsersPanel = ({ usersState, units }: UsersPanelProps) => {
+  const { user } = useAuth();
   const { t } = useTranslation();
   const { users, isLoading, error, reload, createAccountWithUser } = usersState;
   const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState<
-    'all' | 'admin' | 'organizer' | 'participant'
-  >('all');
   const [unitFilter, setUnitFilter] = useState<'all' | number>('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -33,14 +32,13 @@ export const UsersPanel = ({ usersState, units }: UsersPanelProps) => {
   );
   const filteredUsers = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
-    if (!query && roleFilter === 'all' && unitFilter === 'all') return users;
+    if (!query && unitFilter === 'all') return users;
     return users.filter(
       (user) =>
         `${user.code} ${user.fullname}`.toLocaleLowerCase().includes(query) &&
-        (roleFilter === 'all' || user.role === roleFilter) &&
         (unitFilter === 'all' || user.unitId === unitFilter),
     );
-  }, [roleFilter, search, unitFilter, users]);
+  }, [search, unitFilter, users]);
 
   const handleCreate = async (request: CreateAccountWithUserRequest) => {
     setIsSubmitting(true);
@@ -68,14 +66,16 @@ export const UsersPanel = ({ usersState, units }: UsersPanelProps) => {
           action={
             <>
               {' '}
-              <PrimaryButton
-                label={t('users.create')}
-                icon={MdAdd}
-                onClick={() => {
-                  setFormError(null);
-                  setIsModalOpen(true);
-                }}
-              />{' '}
+              {user?.createAccount && (
+                <PrimaryButton
+                  label={t('users.create')}
+                  icon={MdAdd}
+                  onClick={() => {
+                    setFormError(null);
+                    setIsModalOpen(true);
+                  }}
+                />
+              )}{' '}
               <button
                 type="button"
                 onClick={() => void reload()}
@@ -86,7 +86,7 @@ export const UsersPanel = ({ usersState, units }: UsersPanelProps) => {
             </>
           }
         />
-        <div className="grid gap-2 border-b border-line px-5 py-3 sm:grid-cols-[minmax(0,1fr)_12rem_12rem]">
+        <div className="grid gap-2 border-b border-line px-5 py-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
           <input
             type="search"
             value={search}
@@ -95,19 +95,6 @@ export const UsersPanel = ({ usersState, units }: UsersPanelProps) => {
             aria-label={t('users.searchPlaceholder')}
             className="w-full rounded-lg border border-line bg-surface-subtle px-3 py-2 text-[12px] text-ink outline-none focus:border-accent-strong"
           />
-          <select
-            value={roleFilter}
-            onChange={(event) =>
-              setRoleFilter(event.target.value as typeof roleFilter)
-            }
-            aria-label={t('users.role')}
-            className="rounded-lg border border-line bg-surface-subtle px-3 py-2 text-[12px] text-ink outline-none focus:border-accent-strong"
-          >
-            <option value="all">{t('users.filterAllRoles')}</option>
-            <option value="admin">{t('roles.admin')}</option>
-            <option value="organizer">{t('roles.organizer')}</option>
-            <option value="participant">{t('roles.participant')}</option>
-          </select>
           <select
             value={unitFilter}
             onChange={(event) =>
@@ -138,7 +125,7 @@ export const UsersPanel = ({ usersState, units }: UsersPanelProps) => {
         ) : filteredUsers.length === 0 ? (
           <EmptyState
             description={
-              search || roleFilter !== 'all' || unitFilter !== 'all'
+              search || unitFilter !== 'all'
                 ? t('users.searchEmpty')
                 : t('users.empty')
             }
@@ -150,7 +137,6 @@ export const UsersPanel = ({ usersState, units }: UsersPanelProps) => {
                 <tr>
                   <th className="px-5 py-3">{t('users.code')}</th>
                   <th className="px-5 py-3">{t('users.fullname')}</th>
-                  <th className="px-5 py-3">{t('users.role')}</th>
                   <th className="px-5 py-3">{t('users.unit')}</th>
                 </tr>
               </thead>
@@ -164,9 +150,6 @@ export const UsersPanel = ({ usersState, units }: UsersPanelProps) => {
                       {user.code}
                     </td>
                     <td className="px-5 py-3 text-ink">{user.fullname}</td>
-                    <td className="px-5 py-3 text-muted">
-                      {t(`roles.${user.role}`)}
-                    </td>
                     <td className="px-5 py-3 text-muted">
                       {unitById.get(user.unitId) ?? '—'}
                     </td>

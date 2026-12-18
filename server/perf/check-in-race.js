@@ -24,7 +24,7 @@ export default async function () {
     .request(...(await signedRequest(fixture, second, first, true)))
     .json().data;
   const trusted = http.patch(
-    `${__ENV.API_URL}/v0/admin/devices/${shared.id}/trust`,
+    `${__ENV.API_URL}/v2/admin/devices/${shared.id}/trust`,
     JSON.stringify({ trustStatus: 'TRUSTED' }),
     {
       headers: {

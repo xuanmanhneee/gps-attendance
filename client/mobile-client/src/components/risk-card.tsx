@@ -23,7 +23,7 @@ const statuses: Record<RiskStatus, string> = {
 };
 export function RiskCard() {
   const focused = useIsFocused();
-  const { registration } = useAuth();
+  const { user, registration } = useAuth();
   const [data, setData] = useState<RiskPage | null>();
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
@@ -35,7 +35,7 @@ export function RiskCard() {
     let live = true;
     setData(undefined);
     httpClient
-      .get<RiskPage>('/v0/risk-flags?page=' + page)
+      .get<RiskPage>('/v2/risk-flags?page=' + page)
       .then((d) => {
         if (live) setData(d);
       })
@@ -50,7 +50,7 @@ export function RiskCard() {
     if (saving || !note.trim()) return;
     setSaving(true);
     try {
-      await httpClient.patch('/v0/risk-flags/' + id, {
+      await httpClient.patch('/v2/risk-flags/' + id, {
         action: 'EXPLAIN',
         note: note.trim(),
       });
@@ -102,6 +102,7 @@ export function RiskCard() {
                   Giải trình của bạn: {item.explanation}
                 </Text>
               ) : (
+                user?.permissions.includes('risk.explain') &&
                 item.active &&
                 (edit === item.id ? (
                   <>

@@ -1,5 +1,9 @@
 # Lộ trình hoàn thiện GPS Attendance
 
+Kế hoạch riêng cho [SDK điểm danh dùng chung giữa Standalone và LMS](sdk-diem-danh.md) gồm phạm vi tích hợp, kiểm thử tương thích và cách quay lui.
+
+[Permission thuần trong Attendance Core](phan-quyen-sdk.md) quy định cách kiểm tra quyền và phạm vi dữ liệu. Standalone Adapter hoặc hệ thống ngoài tự quản lý role và chuyển thành quyền cho từng yêu cầu. Chốt PERM-01 trước khi cố định hợp đồng SDK.
+
 > Ảnh chụp hiện trạng: 2026-10-28. Đây là kế hoạch triển khai, chưa phải cam kết lịch phát hành. Mỗi file `phase-*.md` là một nhóm công việc có thể chia tiếp thành issue/PR. Khi bắt đầu một phase, xác nhận lại hiện trạng vì code có thể đã thay đổi.
 
 ## Mục tiêu hoàn thành

@@ -25,6 +25,7 @@ import { RedisCheckInDeviceUsageRepository } from './infra/redis/redis-check-in-
 import { CheckInSignalsService } from './signals/check-in-signals.service';
 
 @Module({
+  exports: [CheckInService],
   imports: [
     DeviceTrustModule,
     RiskModule,

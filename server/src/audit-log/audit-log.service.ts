@@ -1,3 +1,4 @@
+import { authorize, has } from '../permissions/policy';
 import { Inject, Injectable } from '@nestjs/common';
 import type {
   AuditEntry,
@@ -16,15 +17,24 @@ export class AuditLogService {
     private readonly auditLogRepository: IAuditLogRepository,
   ) {}
 
-  list(query: ListActivityDto, ownerId: number | null) {
+  list(
+    query: ListActivityDto,
+    user: import('../auth/types/authenticated-user.type').AuthenticatedUser,
+  ) {
+    const actor = authorize('audit.read', user.userId);
+    const ownerId = has(actor, 'audit.read', 'all') ? null : actor.userId;
     return this.auditLogRepository.list(query, ownerId);
   }
 
-  record(entry: AuditEntry): Promise<void> {
-    return this.auditLogRepository.create({
-      ...entry,
-      reason: entry.reason?.slice(0, 500),
+  record(entry: AuditEntry, ...related: AuditEntry[]): Promise<void> {
+    const truncate = (event: AuditEntry) => ({
+      ...event,
+      reason: event.reason?.slice(0, 500),
     });
+    return this.auditLogRepository.create(
+      truncate(entry),
+      ...related.map(truncate),
+    );
   }
 
   find(query: AuditLogQuery): Promise<AuditLogRecord[]> {
