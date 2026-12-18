@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { FinalizedReport } from '../components/sessions/FinalizedReport';
 import { AttendanceSessionErrorCode } from '@gps-attendance/shared';
 import { getSessionApiErrorCode } from '../components/sessions/session-errors';
 import { useTranslation } from '../hooks/useTranslation';
@@ -29,6 +30,7 @@ const metricDotClass = (index: number) => {
 export default function StatisticsPage() {
   const vi = useLocale().locale === 'vi';
   const [threshold, setThreshold] = useState(1);
+  const [finalized, setFinalized] = useState(false);
   const [query, setQuery] = useState(new URLSearchParams());
   const [report, setReport] =
     useState<Awaited<ReturnType<typeof attendanceSessionsApi.statistics>>>();
@@ -36,6 +38,7 @@ export default function StatisticsPage() {
   const [failure, setFailure] = useState<string | null>(null);
 
   useEffect(() => {
+    if (query.has('finalized')) return;
     let active = true;
     attendanceSessionsApi
       .statistics(query)
@@ -95,12 +98,18 @@ export default function StatisticsPage() {
                 e.preventDefault();
                 const data = new FormData(e.currentTarget);
                 const params = new URLSearchParams();
+                if (finalized) params.set('finalized', '1');
                 for (const key of ['from', 'until', 'sessionId', 'code']) {
                   const value = String(data.get(key) ?? '');
                   if (!String(value).trim()) continue;
                   if (key === 'from' || key === 'until') {
-                    const date = new Date(value + 'T00:00:00');
-                    if (key === 'until') date.setDate(date.getDate() + 1);
+                    const date = new Date(
+                      value + (finalized ? 'T00:00:00+07:00' : 'T00:00:00'),
+                    );
+                    if (key === 'until') {
+                      if (finalized) date.setUTCDate(date.getUTCDate() + 1);
+                      else date.setDate(date.getDate() + 1);
+                    }
                     params.set(key, date.toISOString());
                   } else params.set(key, String(value).trim());
                 }
@@ -109,6 +118,23 @@ export default function StatisticsPage() {
                 setQuery(params);
               }}
             >
+              <label className="grid gap-1.5 text-xs font-medium text-muted">
+                {vi ? 'Phạm vi' : 'Scope'}
+                <select
+                  className="h-9 rounded-xl border border-line bg-surface px-3 text-ink"
+                  value={finalized ? 'finalized' : 'all'}
+                  onChange={(e) => setFinalized(e.target.value === 'finalized')}
+                >
+                  <option value="all">
+                    {vi ? 'Tất cả phiên đã mở' : 'All started sessions'}
+                  </option>
+                  <option value="finalized">
+                    {vi
+                      ? 'Phiên đã chốt (thử nghiệm)'
+                      : 'Finalized (experimental)'}
+                  </option>
+                </select>
+              </label>
               {['from', 'until', 'sessionId', 'code'].map((name, i) => (
                 <label
                   key={name}
@@ -118,6 +144,7 @@ export default function StatisticsPage() {
                   <input
                     type={i < 2 ? 'date' : i === 2 ? 'number' : 'text'}
                     min={i === 2 ? 1 : undefined}
+                    required={finalized && i < 2}
                     name={name}
                     className="h-9 rounded-xl border border-line bg-surface-subtle/50 px-3 text-[13.5px] text-ink transition-colors focus:border-accent focus:bg-surface focus:outline-none"
                   />
@@ -130,7 +157,9 @@ export default function StatisticsPage() {
           </PanelBody>
         </Panel>
 
-        {!report ? (
+        {query.has('finalized') ? (
+          <FinalizedReport key={query.toString()} query={query} vi={vi} />
+        ) : !report ? (
           <Panel variant="card">
             {failure ? (
               <ErrorState

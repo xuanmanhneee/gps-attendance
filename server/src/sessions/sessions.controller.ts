@@ -32,6 +32,7 @@ import {
   MyAttendanceSessionResponse,
 } from '@gps-attendance/shared';
 import { SessionQueryService } from './session-query.service';
+import { AnalyticsService } from '../analytics/analytics.service';
 import { UpdateAttendanceSessionDto } from './dto/update-attendance-session.dto';
 import { UserFilterCriteria } from '@gps-attendance/shared'; // gộp vào import @gps-attendance/shared có sẵn
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
@@ -43,6 +44,7 @@ export class SessionsController {
   constructor(
     private readonly sessionsService: SessionsService,
     private readonly sessionQueryService: SessionQueryService,
+    private readonly analytics: AnalyticsService,
   ) {}
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -242,7 +244,7 @@ export class SessionsController {
     @CurrentUser() viewer: AuthenticatedUser,
     @Query() query: StatisticsDto,
   ) {
-    return this.sessionQueryService.statistics(viewer, query);
+    return this.analytics.statistics(viewer, query);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

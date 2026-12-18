@@ -14,11 +14,12 @@ import {
 import { RedisService } from '../../../redis/redis.service'; // chỉnh path đúng theo project
 import {
   closedKeyFor,
+  bufferKeyFor as keyFor,
+  reviewKeyFor,
   criteriaKeyFor,
   rosterInitializedKeyFor,
 } from '../../../sessions/attendance-session-keys';
 
-const keyFor = (sessionId: number) => `attendance:buffer:${sessionId}`;
 // Tập sessionId đang có buffer. findByUser đọc tập này thay vì SCAN toàn bộ
 // keyspace (gồm cả hàng nghìn key device của mỗi phiên).
 const OPEN_BUFFERS_KEY = 'attendance:open-buffers';
@@ -285,7 +286,7 @@ export class RedisAttendanceRecordBuffer
         keyFor(sessionId),
         flushingKeyFor(sessionId),
         ...(device || review?.reviewId
-          ? [`attendance:review:${sessionId}`]
+          ? [reviewKeyFor(sessionId)]
           : []),
         ...(device ? [deviceKeyFor(sessionId, device.fingerprint)] : []),
       ],
@@ -347,7 +348,7 @@ export class RedisAttendanceRecordBuffer
       [
         keyFor(change.sessionId),
         flushingKeyFor(change.sessionId),
-        `attendance:review:${change.sessionId}`,
+        reviewKeyFor(change.sessionId),
       ],
       [String(change.userId), JSON.stringify(change)],
     );

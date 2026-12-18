@@ -118,6 +118,7 @@ async function bootstrap() {
       operationIdFactory: (controller, method, version) => {
         const prefix =
           controller === 'SessionsController' ||
+          controller === 'AnalyticsController' ||
           controller === 'CheckInController'
             ? 'Attendance'
             : '';

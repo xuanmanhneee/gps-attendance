@@ -1,4 +1,8 @@
 import type {
+  AttendanceAnalyticsQuery,
+  AttendanceSelect,
+  AttendanceGroupBy,
+  AttendanceAnalyticsResult,
   AttendanceSessionDetailResponse,
   CorrectAttendanceRequest,
   attendanceSummary,
@@ -28,6 +32,15 @@ export const attendanceSessionsApi = {
     return httpClient.patch(
       `/v0/attendance-sessions/${assertSessionId(id)}/records/${userId}`,
       body,
+    );
+  },
+  analytics<
+    const S extends AttendanceSelect,
+    const G extends AttendanceGroupBy = {},
+  >(query: AttendanceAnalyticsQuery<S, G>) {
+    return httpClient.postQuery<AttendanceAnalyticsResult<S, G>>(
+      '/v0/attendance/analytics/query',
+      query,
     );
   },
   statistics(query: URLSearchParams) {

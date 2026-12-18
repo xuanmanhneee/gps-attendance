@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { AnalyticsController } from '../../src/analytics/analytics.controller';
 import { RiskController } from '../../src/risk/risk.controller';
 import { GUARDS_METADATA, METHOD_METADATA } from '@nestjs/common/constants';
 
@@ -30,6 +31,7 @@ jest.mock('../../src/prisma/prisma.service', () => ({
 type Ctor = { prototype: object; name: string };
 
 const CONTROLLERS: Ctor[] = [
+  AnalyticsController,
   AccountController,
   AppController,
   CheckInController,
@@ -80,6 +82,10 @@ function routesOf(ctor: Ctor): string[] {
 }
 
 describe('route guards', () => {
+  it('analytics chỉ cho admin và organizer', () => {
+    expect(guardsOf(AnalyticsController, 'query')).toEqual([JwtAuthGuard, RolesGuard]);
+    expect(Reflect.getMetadata(ROLES_KEY, AnalyticsController)).toEqual(['admin', 'organizer']);
+  });
   it.each(['challenge', 'checkIn'])('%s giới hạn tải trước JWT', (method) => {
     expect(guardsOf(CheckInController, method)).toEqual([
       CheckInLoadGuard,

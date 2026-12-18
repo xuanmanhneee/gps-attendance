@@ -1,25 +1,94 @@
 # Kế hoạch truy vấn thống kê điểm danh với Prisma
 
-Đề xuất ngày 18/12/2026. Phạm vi đầu tiên là báo cáo các phiên đã chốt cho admin và organizer. Giữ nguyên API hiện tại và luồng ghi điểm danh.
+Cập nhật ngày 18/12/2026. Admin và organizer dùng chung một cách tổng hợp dữ liệu đã lưu và dữ liệu tạm. Luồng ghi điểm danh giữ nguyên.
+
+## Nguồn dữ liệu và tương thích
+
+`GET /v0/attendance-sessions/statistics` giữ tham số, response và mã lỗi cũ. [Controller](../server/src/sessions/sessions.controller.ts) gọi [AnalyticsService.statistics](../server/src/analytics/analytics.service.ts) với phạm vi `all`, nhóm theo mã người dùng và bỏ phân trang nội bộ. Tổng và danh sách vắng được tính từ cùng tập nhóm. GET vẫn cho phép bỏ một hoặc cả hai mốc thời gian. Danh sách sắp theo mã người dùng và ID phiên tăng dần. POST không cho truyền `take: null`.
+
+| `scope` trong POST | Phạm vi |
+|---|---|
+| `finalized` (mặc định) | Đã flush và hết hạn duyệt. Chỉ đọc PostgreSQL. |
+| `provisional` | Đã mở nhưng chưa flush, kể cả khi vừa đóng hoặc đang chờ flush lại. |
+| `all` | Toàn bộ phiên đã bắt đầu, trừ phiên bị hủy. |
+
+Ví dụ xem đồng thời lượt đã chốt và tạm tính trong hai phiên.
+
+```json
+{
+  "scope": "all",
+  "select": {
+    "total": true, "pending": true, "unmarked": true, "provisionalCount": true,
+    "finalizedTotal": true, "finalizedAbsent": true, "finalizedExcused": true,
+    "absentSessionIds": true
+  },
+  "groupBy": {"userCode": true},
+  "where": {"sessionId": {"in": [12, 15]}},
+  "orderBy": {"finalizedAbsent": "desc"}
+}
+```
+
+- Lọc quyền, thời gian và phiên trong PostgreSQL trước khi đọc Redis. [LiveAttendanceSource](../server/src/analytics/infra/redis/live-attendance-source.ts) đọc nguyên tử từng lô tối đa 8 phiên bằng Lua. Mỗi dòng chỉ chứa ID phiên, ID người, trạng thái và hai cờ hiệu chỉnh, chờ duyệt.
+- Trong transaction Repeatable Read, đọc lại các phiên chưa flush. Nếu phiên vừa flush, bỏ bản Redis và dùng PostgreSQL. Nếu thiếu dữ liệu cần thiết hoặc lệch roster, trả 503. Không có giao dịch nguyên tử chung giữa Redis và PostgreSQL hoặc giữa các lô Redis.
+- Dùng `jsonb_to_recordset` và `UNION ALL` trước khi nhóm, đếm phân biệt, tính tỷ lệ, lọc nhóm, sắp xếp và phân trang. Mỗi truy vấn chốt một mốc `asOf`. Phiên đang mở hoặc đang chờ flush làm `provisional` của báo cáo bằng true, ngay cả khi lọc mã người không có kết quả.
+- Với lượt vắng, hiệu chỉnh thủ công được ưu tiên. Nếu chưa hiệu chỉnh, còn hạn duyệt và có yêu cầu thì tính `pending`. Nếu chưa có yêu cầu và phiên đang mở thì tính `unmarked`. Các lượt còn lại giữ nguyên trạng thái.
+- `provisionalCount` là số lượt chưa chốt ngoài `pending` và `unmarked`. `finalizedTotal`, `finalizedAbsent`, `finalizedExcused` chỉ tính phần đã flush. `absentSessionIds` trả mảng ID phiên vắng đã chốt, loại trùng và sắp tăng dần. Không dùng mảng trong `having` hay `orderBy`.
+
+**Đối chiếu trước chuyển đổi.** So sánh kết quả với service cũ trên PostgreSQL và Redis tạm cho admin và organizer, mỗi vai trò 9 bộ lọc. Chuẩn hóa thứ tự người dùng trước khi so sánh. [Kiểm thử hồi quy](../server/test/analytics/unified.e2e-spec.ts) giữ kết quả mong đợi và mô phỏng flush xen giữa hai lần đọc. Dùng DB trống đã tạo schema, `POSTGRES_RECOVERY_TEST_URL` trùng `DATABASE_URL` và `REDIS_BUFFER_TEST_URL` riêng. Chạy `pnpm -C server test:e2e --runInBand unified`. Không dùng dữ liệu thật.
+
+## Bản thử nghiệm đã triển khai
+
+Mốc trước khi sửa code là `aad82b4`. Không cần migration, biến môi trường mới khi chạy ứng dụng hoặc dịch vụ Cube. Build `packages/shared` trước server và dashboard như các thay đổi shared khác.
+
+**Thử trên dashboard.** Đăng nhập với quyền admin hoặc organizer. Trong Thống kê điểm danh, chọn “Phiên đã chốt (thử nghiệm)”, nhập đủ hai ngày rồi bấm “Xem báo cáo”. Đổi nhóm giữa tháng, ngày, mã người dùng, mã phiên hoặc ID đơn vị hiện tại. Bộ lọc mã người dùng và mã phiên vẫn áp dụng khi đổi nhóm. Mỗi trang có 20 nhóm. Chọn lại “Tất cả phiên đã mở” và bấm xem để quay về API cũ.
+
+**Thử qua API.** Gửi JSON ở mục 2 với JWT như khi gọi API phiên. Dashboard hiển thị bốn chỉ số cố định, còn API cho phép chọn cả 18 trường thống kê và kết hợp nhiều chiều. Ví dụ sau trả về mỗi cặp đơn vị và tháng có ít nhất một lượt, chỉ giữ các nhóm có tỷ lệ tham dự dưới 80%.
+
+```json
+{
+  "select": {"total": true, "attendanceRate": true},
+  "groupBy": {"currentUnitId": true, "openAt": "month"},
+  "where": {"openAt": {"gte": "2026-09-01T00:00:00+07:00", "lt": "2027-01-01T00:00:00+07:00"}},
+  "having": {"attendanceRate": {"lt": 0.8}},
+  "orderBy": {"attendanceRate": "asc"}
+}
+```
+
+**Cách đọc code.** [Hợp đồng chung](../packages/shared/src/api/attendance-analytics/index.ts) quy định các trường công khai. [Bộ kiểm tra](../server/src/analytics/dto/attendance-analytics-query.dto.ts) kiểm tra JSON gốc, kể cả những trường thừa. [Service](../server/src/analytics/analytics.service.ts) xác định phạm vi từ JWT. [Repository](../server/src/analytics/infra/prisma/prisma-attendance-analytics.repository.ts) ánh xạ tên trường sang biểu thức SQL đã đăng ký. Giá trị lọc được bind riêng. Thêm một chỉ số cần cập nhật danh mục shared, biểu thức trong repository, miền giá trị khi lọc nếu khác số đếm hoặc tỷ lệ, và fixture kiểm thử.
+
+Với truy vấn trên, SQL nhóm theo tháng mở phiên và đơn vị hiện tại rồi tính tỷ lệ trên từng nhóm. Điều kiện dưới 80% áp dụng ở truy vấn ngoài, sau khi tính đủ mẫu số. Các lần đọc PostgreSQL để đối soát roster và tổng hợp dùng cùng snapshot Repeatable Read. Mỗi câu lệnh có giới hạn 4 giây, transaction 10 giây. Phiên đã flush nhưng lệch roster trong phạm vi xét sẽ làm cả báo cáo trả 503, kể cả khi bộ lọc người dùng chỉ chọn một phần roster.
+
+**Kiểm thử.** Đặt `ANALYTICS_TEST_DATABASE_URL` trỏ tới PostgreSQL thử nghiệm riêng rồi chạy `pnpm -C server test --runInBand analytics route-guards`. [Test HTTP](../server/test/analytics/postgres.spec.ts) dùng JWT ký bằng khóa thử, giả lập danh sách tài khoản, chạy SQL trên bảng tạm cùng kết nối. Nếu thiếu biến này, Jest bỏ qua nhóm PostgreSQL. Không dùng URL production.
+
+**Đo nhanh PostgreSQL 16 trước khi hợp nhất hai nguồn.** Một lượt EXPLAIN (ANALYZE, BUFFERS) trên bảng tạm, 1.464 phiên × 200 người, 10 organizer, nhóm theo tháng với total, absent, attendanceRate. Thời gian dưới đây tính bằng ms, chưa gồm HTTP, lấy kết nối và trả kết quả.
+
+| Phạm vi | Ngày | Đối soát | Tổng hợp |
+|---|---:|---:|---:|
+| Admin | 30 | 41 | 40 |
+| Organizer | 30 | 5 | 2 |
+| Admin | 366 | 461 | 174 |
+| Organizer | 366 | 54 | 43 |
+
+Đây là phép đo trên dữ liệu giả, chưa kiểm thử đồng thời. Trước khi dùng rộng rãi cần đối chiếu phiên cũ trên dữ liệu thực, đặc biệt phiên thiếu roster, và kiểm tra chi phí đối soát dưới tải.
 
 ## Kết quả cần đạt
 
 Một route `POST /v0/attendance/analytics/query` trả lời được cả ba câu hỏi sau bằng cùng một tập định nghĩa nghiệp vụ.
 
-| Câu hỏi | measures | dimensions | Điều kiện |
+| Câu hỏi | select | groupBy | Điều kiện |
 |---|---|---|---|
-| Bao nhiêu lượt có mặt, vắng và tỷ lệ có mặt là bao nhiêu? | attended, absent, attendanceRate | [] | Theo khoảng ngày |
+| Bao nhiêu lượt có mặt, vắng và tỷ lệ có mặt là bao nhiêu? | attended, absent, attendanceRate | bỏ qua | Theo khoảng ngày |
 | Ai vắng từ 3 buổi? | absent, total, attendanceRate | userCode | absent ≥ 3, sắp xếp giảm dần |
 | Tỷ lệ có mặt từng tháng của mỗi đơn vị hiện tại? | attendanceRate | currentUnitId, tháng mở phiên | Theo học kỳ |
 
-Mượn [cách mô tả truy vấn của Cube](https://cube.dev/docs/product/apis-integrations/rest-api/query-format) cho một mô hình duy nhất tên `attendance`. Không cam kết tương thích SDK. NestJS kiểm tra quyền và yêu cầu, Prisma gửi SQL có tham số, PostgreSQL tổng hợp. Chưa cần dịch vụ, ORM hoặc bảng mới.
+API dùng object theo phong cách Prisma. Giữ ý tưởng định nghĩa chỉ số nghiệp vụ tập trung của Cube. NestJS kiểm tra quyền và yêu cầu, Prisma gửi SQL có tham số, PostgreSQL tổng hợp. Chưa cần dịch vụ, ORM hoặc bảng mới.
 
 ## 1. Chốt dữ liệu trước khi viết truy vấn
 
 Một dòng đầu vào tương ứng một cặp `(sessionId, userId)` duy nhất trong [schema](../server/prisma/schema.prisma). Dùng toàn bộ roster đã ghi thành record, kể cả người chưa từng check-in. Không suy số vắng từ log, không đếm số lần thử.
 
 - Lọc theo `openAt >= from AND openAt < until`. Bắt buộc cả hai mốc ISO 8601 có offset. Nhóm ngày/tháng theo `Asia/Ho_Chi_Minh` cho bản đầu. Khi dùng SQL kiểm tra kiểu cột và quy ước UTC của Prisma trước khi chuyển múi giờ.
-- Chỉ lấy `status = closed`, `flushedAt IS NOT NULL` và `closeAt <= asOf - REVIEW_RESOLUTION_WINDOW_MS`. Chốt một giá trị `asOf` phía server cho cả truy vấn. Dùng hằng số [shared](../packages/shared/src/types/attendance/attendance-record.types.ts) theo [quy tắc duyệt](../server/src/reviews/attendance-review.constants.ts), hiện là 10 phút. Loại cả phiên trong thời hạn duyệt, kể cả khi không có yêu cầu chờ. Đây là lựa chọn bảo thủ để không cần đọc Redis.
+- Luôn loại `cancelled`. Trạng thái còn lại tính từ giờ mở và đóng. Một phiên đã hoàn tất vẫn có thể lưu `pending`. Phạm vi `finalized` dùng `flushedAt IS NOT NULL` và `closeAt <= asOf - REVIEW_RESOLUTION_WINDOW_MS`. Theo lịch bình thường hệ thống chỉ flush sau hạn duyệt 10 phút. Với phiên cũ có roster SQL NULL, yêu cầu tối thiểu một record theo cách kiểm tra của GET cũ.
 - [Luồng flush](../server/src/records/infra/redis/prisma-attendance-record.repository.ts) kiểm tra roster và đặt mốc flush trong transaction. Trước khi bật API, đối soát các phiên cũ đã flush với tập user ID thực tế, gồm cả trường hợp đủ số lượng nhưng sai người. Xử lý dữ liệu thiếu hoặc sai trước khi mở phạm vi tương ứng. Nếu không bảo đảm được điều kiện này, thêm kiểm tra theo lô cùng snapshot và trả lỗi khi lệch. Không trả số liệu một phần như thể đã đủ.
 - Đọc trạng thái mới nhất tại lúc truy vấn. Sửa điểm danh sau chốt có thể làm đổi số lịch sử. `asOf` là thời điểm xét điều kiện, không phải khả năng xem lại dữ liệu tại một thời điểm bất kỳ.
 - `currentUnitId` lấy từ `users.unit_id` hiện tại. Người chuyển đơn vị sẽ làm thay đổi phân nhóm quá khứ. Tạm hoãn nhóm theo tag vì quan hệ nhiều-nhiều có thể nhân số lượt. Nếu chỉ lọc tag sau này, ưu tiên `EXISTS` và kiểm tra quyền sở hữu tag.
@@ -36,24 +105,23 @@ Một dòng đầu vào tương ứng một cặp `(sessionId, userId)` duy nh�
 
 Giữ cách tính [attendanceSummary](../packages/shared/src/types/attendance/attendance-record.types.ts) trên cùng tập dữ liệu. Vắng có phép nằm trong mẫu số. Chia số thực, trả tỷ lệ 0–1, không làm tròn trước khi lọc. Tính lại từ tổng từng nhóm, không lấy trung bình tỷ lệ. Phiên roster rỗng không đóng góp vào `sessionCount`.
 
-## 2. Hợp đồng đề xuất
+## 2. Hợp đồng object query
 
-Ví dụ tìm người vắng từ ba buổi trong tháng 12 theo giờ Việt Nam.
+Đường dẫn và xác thực giữ nguyên. Payload `measures/dimensions/filters` của bản thử nghiệm trước đã được thay thế. Client cũ gọi analytics cần cập nhật cùng server. API `GET /v0/attendance-sessions/statistics` không thay đổi.
+
+Ví dụ tìm người vắng từ ba buổi trong tháng 12 theo giờ Việt Nam. Có thể gửi trực tiếp JSON này hoặc truyền object vào `attendanceSessionsApi.analytics()`.
 
 ```json
 {
-  "measures": ["attendance.absent", "attendance.total", "attendance.attendanceRate"],
-  "dimensions": ["attendance.userCode"],
-  "timeDimensions": [{
-    "dimension": "attendance.openAt",
-    "dateRange": ["2026-12-01T00:00:00+07:00", "2027-01-01T00:00:00+07:00"]
-  }],
-  "filters": [
-    { "member": "attendance.absent", "operator": "gte", "values": [3] }
-  ],
-  "order": { "attendance.absent": "desc" },
-  "limit": 50,
-  "offset": 0
+  "select": {"absent": true, "total": true, "attendanceRate": true},
+  "groupBy": {"userCode": true},
+  "where": {
+    "openAt": {"gte": "2026-12-01T00:00:00+07:00", "lt": "2027-01-01T00:00:00+07:00"}
+  },
+  "having": {"absent": {"gte": 3}},
+  "orderBy": {"absent": "desc"},
+  "take": 50,
+  "skip": 0
 }
 ```
 
@@ -64,55 +132,50 @@ Phản hồi minh họa theo `ApiResponse<T>`.
   "success": true,
   "data": {
     "scope": "finalized",
+    "provisional": false,
     "asOf": "2027-01-02T00:00:00Z",
     "rows": [
-      { "attendance.userCode": "P012", "attendance.absent": 3, "attendance.total": 10, "attendance.attendanceRate": 0.7 }
+      { "userCode": "P012", "absent": 3, "total": 10, "attendanceRate": 0.7 }
     ],
     "hasMore": false
   }
 }
 ```
 
-- Yêu cầu ít nhất một measure. Dimensions cho phép `userCode`, `sessionId`, `currentUnitId`. Đúng một time dimension `openAt`. Bỏ `granularity` để chỉ lọc, thêm `day` hoặc `month` để nhóm. Trả khóa `attendance.openAt.month` dạng `YYYY-MM` hoặc `attendance.openAt.day` dạng `YYYY-MM-DD`.
-- Kết hợp các filter bằng AND. Dimension dùng `equals` hoặc `in` trước tổng hợp. Measure đã chọn dùng `equals`, `gt`, `gte`, `lt`, `lte` sau tổng hợp. Kiểm tra kiểu, số giá trị và miền hợp lệ theo member. Không lọc trạng thái trực tiếp để tránh vô tình thay đổi mẫu số.
-- Đề xuất giới hạn ban đầu 366 ngày, 10 filter, 100 giá trị mỗi `in`, 100 dòng mặc định, tối đa 500 dòng, offset 0–10.000. Từ chối member lạ, trùng, thuộc tính thừa và hướng sort ngoài `asc/desc`. Chỉ sort theo cột đầu ra, nối thêm các khóa nhóm còn thiếu để thứ tự ổn định. Đọc thêm một dòng để tính `hasMore`.
+### TypeScript
+
+```ts
+const query = {
+  select: { absent: true, attendanceRate: true },
+  groupBy: { userCode: true },
+  where: {
+    openAt: { gte: '2026-12-01T00:00:00+07:00', lt: '2027-01-01T00:00:00+07:00' },
+    sessionId: { in: [1, 2, 3] }
+  },
+  having: { absent: { gte: 1 } },
+  orderBy: { absent: 'desc' }
+} satisfies AttendanceAnalyticsQuery;
+
+const result = await attendanceSessionsApi.analytics(query);
+type Row = (typeof result.rows)[number];
+// { absent: number; attendanceRate: number | null; userCode: string }
+```
+
+Truyền object trực tiếp hoặc dùng `satisfies` khi lưu thành biến để giữ tên trường cụ thể. Khai báo biến bằng kiểu rộng `const q: AttendanceAnalyticsQuery` sẽ mất thông tin cột đã chọn. Hàm client suy ra hai kiểu từ `select` và `groupBy`. `NoInfer` ngăn `having` và `orderBy` tự thêm cột vào kiểu kết quả. Kiểu của khóa nhóm động có thể là tùy chọn. Xem [kiểm thử biên dịch](../client/admin-dashboard/src/api/attendance-analytics.typecheck.ts).
+
+- `select` chọn ít nhất một chỉ số với giá trị `true`. `groupBy` tùy chọn, nhận `userCode`, `sessionId`, `currentUnitId` với giá trị `true` và `openAt` với `day` hoặc `month`. Kết quả dùng khóa `openAt` dạng `YYYY-MM-DD` hoặc `YYYY-MM`.
+- Nếu có `where.sessionId` có thể bỏ khoảng ngày. Khi lọc thời gian, `where.openAt` cần `gte` và `lt`. Các trường còn lại trong `where` dùng `equals` hoặc `in` trước tổng hợp. Mã người là chuỗi, ID phiên và đơn vị là số nguyên dương. `having` chỉ áp dụng cho chỉ số đã chọn, hỗ trợ `equals`, `gt`, `gte`, `lt`, `lte` với giá trị số. Các điều kiện kết hợp bằng AND.
+- Giới hạn 366 ngày, 10 điều kiện ngoài khoảng thời gian, 100 giá trị mỗi `in`, `take` mặc định 100 và tối đa 500, `skip` từ 0 đến 10.000. `orderBy` chỉ dùng cột đầu ra với `asc` hoặc `desc`. Server thêm khóa nhóm còn thiếu để sắp xếp ổn định và đọc thêm một dòng để tính `hasMore`.
 - Khi rỗng và không nhóm, trả một dòng với count bằng 0 và rate bằng null trước lọc measure. Khi có nhóm, trả `rows: []`. Không tự sinh các tháng trống.
-- Dùng `JwtAuthGuard`, `RolesGuard` như [statistics](../server/src/sessions/sessions.controller.ts). Admin xem toàn bộ phạm vi hợp lệ. Luôn AND thêm `s.created_by = viewer.userId` từ JWT cho organizer, kể cả khi client chỉ định sessionId. Phiên ngoài quyền cho kết quả như không có dữ liệu. Participant nhận 403. Không cho client truyền scope, biểu thức SQL hoặc tên bảng.
+- Dùng `JwtAuthGuard`, `RolesGuard` như [statistics](../server/src/sessions/sessions.controller.ts). Admin xem toàn bộ phạm vi hợp lệ. Luôn AND thêm `s.created_by = viewer.userId` từ JWT cho organizer, kể cả khi client chỉ định sessionId. Phiên ngoài quyền cho kết quả như không có dữ liệu. Participant nhận 403. Không cho client ghi đè quyền, biểu thức SQL hoặc tên bảng.
 
-## 3. Chia công việc theo PR
-
-### PR 1 — Hợp đồng và dữ liệu kiểm thử
-
-- [ ] Khai báo danh mục member, kiểu request/response tại `packages/shared/src/api/attendance-analytics/`, export qua index của package. Thêm `AttendanceAnalyticsErrorCode` tại `api/response/error_codes/attendance-analytics-error.codes.ts` cho truy vấn sai, vượt giới hạn và dữ liệu không khả dụng. Tái sử dụng lỗi auth sẵn có.
-- [ ] Trong `server/src/attendance-analytics/`, tạo DTO lồng nhau, service, interface repository và DI token. Dùng mock trong test để xác minh scope, mốc thời gian và lỗi trước khi chạm DB. Chưa công bố route khi chưa có repository thật.
-- [ ] Tạo fixture chung gồm hai organizer, nhiều phiên, roster rỗng, người lặp lại, phiên đang duyệt và bản ghi đã sửa. Đối soát roster cũ trên môi trường thử nghiệm.
-
-**Đạt khi** request mẫu hợp lệ, truy vấn sai bị chặn trước repository và test chứng minh client không thể ghi đè phạm vi.
-
-### PR 2 — Truy vấn PostgreSQL và route NestJS
-
-- [ ] Tạo `infra/prisma/prisma-attendance-analytics.repository.ts`. Ánh xạ từng member được phép sang mảnh `Prisma.sql` cố định trong repository. Shared chỉ chứa hợp đồng công khai. Kiểm thử danh mục shared khớp các ánh xạ.
-- [ ] Dùng `attendance_records r JOIN attendance_sessions s`, chỉ join `users u` khi cần code hoặc đơn vị. Dựng WHERE theo quyền, phiên, ngày và filter dimension. GROUP BY theo khóa đã chọn, dùng `COUNT(*) FILTER (...)`, `COUNT(DISTINCT ...)` và `NULLIF` cho tỷ lệ. Dùng truy vấn ngoài để lọc và sort theo alias measure, tương đương HAVING.
-- [ ] Ghép bằng `Prisma.sql`, `Prisma.join` và `$queryRaw`. Bind mọi giá trị, chỉ dùng biểu thức, alias và hướng sort do server định nghĩa. Kiểm tra COUNT kiểu bigint trước khi chuyển sang JSON number. Áp timeout truy vấn phù hợp sau khi đo.
-- [ ] Đăng ký controller, service và provider qua token trong `AttendanceAnalyticsModule`, import ở `AppModule`. Đặt HTTP 200 cho POST đọc dữ liệu. Kiểm thử tích hợp PostgreSQL thật và e2e với guard.
-
-**Đạt khi** cả ba câu hỏi dùng cùng route, số truy vấn DB không tăng theo số phiên, không gọi `getDetail()` từng phiên và không đọc Redis. Đo `EXPLAIN (ANALYZE, BUFFERS)` trên dữ liệu thử cho admin và organizer ở 30/366 ngày trước khi cân nhắc index.
-
-### PR 3 — Đối chiếu và đưa vào dashboard
-
-- [ ] So sánh với [SessionQueryService.statistics](../server/src/sessions/session-query.service.ts) trên cùng các phiên đủ điều kiện. Không so trực tiếp toàn khoảng khi còn phiên tạm tính.
-- [ ] Thêm hàm API trong dashboard và dùng thử cho bảng người vắng hoặc biểu đồ tháng với nhãn “Phiên đã chốt”, nêu rõ thời hạn duyệt. Không thay toàn bộ `StatisticsPage.tsx`. Trang hiện tại còn cần `pending`, `unmarked`, `provisional` và danh sách ID phiên vắng.
-- [ ] Giữ `GET /v0/attendance-sessions/statistics` và luồng mobile như cũ. Nếu số liệu lệch, ngừng dùng khối báo cáo mới, giữ báo cáo hiện tại và đối soát. Không có migration cần hoàn tác trong phạm vi dự kiến.
-
-**Đạt khi** báo cáo ghi rõ phạm vi, dashboard xử lý được null, rỗng, lỗi và phân trang, kiểm thử hồi quy API cũ vẫn qua.
-
-## 4. Bảng nghiệm thu tối thiểu
+## 3. Bảng nghiệm thu tối thiểu
 
 | Tình huống | Kỳ vọng |
 |---|---|
 | Phiên A có 1 present, phiên B có 1 late, 1 absent, 1 excused | total 4, attended 2, attendanceRate 0,5, completionRate 0,75, absenceRate 0,25 |
 | Cùng người có mặt ở A và đi muộn ở B | userCount 3, sessionCount 2 trên fixture trên |
-| Phiên mở, hủy, pending, chưa flush hoặc còn hạn duyệt | Không đóng góp vào cả tử và mẫu |
+| Với finalized, phiên chưa mở, đang mở, hủy, chưa flush hoặc còn hạn duyệt | Không đóng góp vào cả tử và mẫu |
 | Hết hạn duyệt đúng tại asOf, đã flush | Được tính. Sửa absent thành present thì truy vấn sau phản ánh thay đổi |
 | Phiên mở đúng from, đúng until, sát nửa đêm giờ Việt Nam | Bao gồm from, loại until, nhóm đúng ngày/tháng |
 | Lọc absent ≥ 3 với người vắng 2 và 3 buổi | Chỉ người vắng 3 buổi, total vẫn gồm cả lượt có mặt |
@@ -120,6 +183,6 @@ Phản hồi minh họa theo `ApiResponse<T>`.
 | Member hoặc sort chứa SQL, mã người dùng chứa dấu nháy | Từ chối cú pháp lạ, mã hợp lệ luôn được bind như dữ liệu |
 | Hai nhóm bằng điểm, lật trang khi dữ liệu ổn định | Không lặp hoặc mất dòng |
 
-## 5. Để sau khi có nhu cầu
+## 4. Để sau khi có nhu cầu
 
-Chỉ thêm metadata endpoint khi có client cần tự khám phá danh mục. Chưa làm trình tạo báo cáo, cache, bảng tổng hợp, dữ liệu live hay snapshot đơn vị/tag. Nếu cần tái hiện đúng đơn vị tại từng buổi, phải thiết kế lưu lịch sử trước khi công bố chỉ số đó.
+Chỉ thêm metadata endpoint khi có client cần tự khám phá danh mục. Chưa làm trình tạo báo cáo, cache, bảng tổng hợp hay snapshot đơn vị/tag. Nếu cần tái hiện đúng đơn vị tại từng buổi, phải thiết kế lưu lịch sử trước khi công bố chỉ số đó.

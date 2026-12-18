@@ -1,4 +1,4 @@
-import { closedKeyFor } from '../../../sessions/attendance-session-keys';
+import { closedKeyFor, reviewKeyFor } from '../../../sessions/attendance-session-keys';
 import {
   AttendanceSessionErrorCode,
   REVIEW_RESOLUTION_WINDOW_MS,
@@ -8,8 +8,6 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { RedisService } from '../../../redis/redis.service';
 import type { AttendanceReviewCandidate } from '../../attendance-review.model';
 import type { IAttendanceReviewRepository } from '../../attendance-review.repository';
-
-const reviewKeyFor = (sessionId: number) => `attendance:review:${sessionId}`;
 
 const UPSERT_WITH_TTL_SCRIPT = `
 local time = redis.call('TIME')

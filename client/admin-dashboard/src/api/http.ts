@@ -101,6 +101,8 @@ const withRefresh = async <T>(
 export const httpClient = {
   get: <T>(path: string) => get<T>(path),
   getFresh: <T>(path: string) => get<T>(path, true),
+  postQuery: <T>(path: string, body: unknown) =>
+    withRefresh(path, () => authenticatedClient.post<T>(path, body)),
   post: <T>(path: string, body?: unknown) =>
     mutate(path, () => authenticatedClient.post<T>(path, body)),
   put: <T>(path: string, body?: unknown) =>
@@ -109,4 +111,7 @@ export const httpClient = {
     mutate(path, () => authenticatedClient.patch<T>(path, body)),
   delete: <T>(path: string, body?: unknown) =>
     mutate(path, () => authenticatedClient.delete<T>(path, body)),
-} satisfies HttpClient & { getFresh: HttpClient['get'] };
+} satisfies HttpClient & {
+  getFresh: HttpClient['get'];
+  postQuery: HttpClient['post'];
+};
