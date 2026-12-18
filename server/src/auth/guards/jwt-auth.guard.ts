@@ -1,11 +1,12 @@
 import {
   ExecutionContext,
   Injectable,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 
-import { AuthErrorCode } from '@gps-attendance/shared';
+import { AuthErrorCode, CommonErrorCode } from '@gps-attendance/shared';
 
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
@@ -23,6 +24,15 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
       });
     }
 
+    if (err && !(err instanceof UnauthorizedException)) {
+      throw new ServiceUnavailableException(
+        {
+          code: CommonErrorCode.SERVICE_UNAVAILABLE,
+          message: 'Tạm thời không thể xác thực, vui lòng thử lại sau',
+        },
+        { cause: err },
+      );
+    }
     if (err || !user) {
       throw new UnauthorizedException({
         code: AuthErrorCode.INVALID_TOKEN,

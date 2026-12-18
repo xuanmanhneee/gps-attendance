@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 260" role="img" aria-labelledby="title desc">
+  <title id="title">Hai tọa độ GPS và khoảng cách trên bề mặt Trái Đất</title>
+  <desc id="desc">Hai điểm P1 và P2 trên cung tròn, bán kính từ tâm O và độ dài cung d giữa hai điểm.</desc>
+  <circle cx="360" cy="240" r="174" fill="#f6f9f5" stroke="#b9d4bc" stroke-width="3"/>
+  <path d="M237 117 A174 174 0 0 1 483 117" fill="none" stroke="#3b6e43" stroke-width="7"/>
+  <path d="M360 240 L237 117 M360 240 L483 117" fill="none" stroke="#7bae7f" stroke-width="2.5" stroke-dasharray="7 6"/>
+  <path d="M326 206 A48 48 0 0 1 394 206" fill="none" stroke="#7bae7f" stroke-width="2"/>
+  <circle cx="237" cy="117" r="7" fill="#3b6e43"/>
+  <circle cx="483" cy="117" r="7" fill="#3b6e43"/>
+  <circle cx="360" cy="240" r="5" fill="#5e6e62"/>
+  <g fill="#26332a" font-family="Arial, sans-serif" font-size="20">
+    <text x="100" y="115">P₁ (φ₁, λ₁)</text>
+    <text x="492" y="115">P₂ (φ₂, λ₂)</text>
+    <text x="344" y="35" fill="#3b6e43" font-size="24" font-weight="bold">d</text>
+    <text x="345" y="198">θ</text>
+    <text x="284" y="184">R⊕</text>
+    <text x="370" y="248">O</text>
+  </g>
+</svg>

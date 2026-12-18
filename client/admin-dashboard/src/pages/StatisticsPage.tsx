@@ -5,7 +5,26 @@ import { useTranslation } from '../hooks/useTranslation';
 import { useEffect, useState } from 'react';
 import { attendanceSessionsApi } from '../api/attendance-sessions.api';
 import { useLocale } from '../hooks/useLocale';
-import { Panel } from '../components/ui/Panel';
+import { ScrollArea } from '../components/layout/ScrollArea';
+import { PageHeading } from '../components/ui/PageHeading';
+import { Panel, PanelBody, PanelHeader } from '../components/ui/Panel';
+import { ErrorState, LoadingState } from '../components/ui/DataState';
+
+const metricDotClass = (index: number) => {
+  switch (index) {
+    case 1:
+      return 'bg-positive';
+    case 2:
+      return 'bg-warning';
+    case 4:
+      return 'bg-danger';
+    case 7:
+    case 8:
+      return 'bg-accent';
+    default:
+      return 'bg-muted-soft';
+  }
+};
 
 export default function StatisticsPage() {
   const vi = useLocale().locale === 'vi';
@@ -15,6 +34,7 @@ export default function StatisticsPage() {
     useState<Awaited<ReturnType<typeof attendanceSessionsApi.statistics>>>();
   const { t } = useTranslation();
   const [failure, setFailure] = useState<string | null>(null);
+
   useEffect(() => {
     let active = true;
     attendanceSessionsApi
@@ -29,6 +49,7 @@ export default function StatisticsPage() {
       active = false;
     };
   }, [query]);
+
   const fields = vi
     ? ['Từ ngày', 'Đến hết ngày', 'Mã phiên', 'Mã người dùng']
     : ['From', 'Through', 'Session ID', 'User code'];
@@ -57,130 +78,182 @@ export default function StatisticsPage() {
       ];
   const rate = (value: number | null) =>
     value === null ? '—' : (100 * value).toFixed(1) + '%';
+
   return (
-    <div className="space-y-5 overflow-y-auto p-5 text-ink">
-      <h1 className="text-xl font-bold">
-        {vi ? 'Thống kê điểm danh' : 'Attendance statistics'}
-      </h1>
-      <Panel>
-        <form
-          className="flex flex-wrap items-end gap-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const data = new FormData(e.currentTarget);
-            const params = new URLSearchParams();
-            for (const key of ['from', 'until', 'sessionId', 'code']) {
-              const value = String(data.get(key) ?? '');
-              if (!String(value).trim()) continue;
-              if (key === 'from' || key === 'until') {
-                const date = new Date(value + 'T00:00:00');
-                if (key === 'until') date.setDate(date.getDate() + 1);
-                params.set(key, date.toISOString());
-              } else params.set(key, String(value).trim());
-            }
-            setReport(undefined);
-            setFailure(null);
-            setQuery(params);
-          }}
-        >
-          {['from', 'until', 'sessionId', 'code'].map((name, i) => (
-            <label key={name} className="grid gap-2 text-xs font-bold">
-              {fields[i]}
-              <input
-                type={i < 2 ? 'date' : i === 2 ? 'number' : 'text'}
-                min={i === 2 ? 1 : undefined}
-                name={name}
-                className="rounded-lg border border-line bg-surface p-2"
-              />
-            </label>
-          ))}
-          <button className="rounded-lg bg-accent-strong px-5 py-2 text-sm font-bold text-white">
-            {vi ? 'Xem báo cáo' : 'Apply'}
-          </button>
-        </form>
-      </Panel>
-      {!report ? (
-        <p role="status">
-          {failure === AttendanceSessionErrorCode.RECORD_UNAVAILABLE
-            ? t('sessions.error.recordUnavailable')
-            : failure === AttendanceSessionErrorCode.INVALID_TIME_RANGE
-              ? t('sessions.error.invalidTimeRange')
-              : failure
-                ? vi
-                  ? 'Không tải được báo cáo'
-                  : 'Report unavailable'
-                : '…'}
-        </p>
-      ) : (
-        <>
-          <p className="text-sm text-muted">
-            {report.provisional ? (vi ? 'Tạm tính · ' : 'Provisional · ') : ''}
-            {vi
-              ? 'Mỗi người trong một phiên đã mở được tính một lượt. Tham dự gồm có mặt và đi muộn. Hoàn thành tính thêm vắng có phép.'
-              : 'One entry per participant per started session. Attendance includes late arrivals. Completion also includes excused absences.'}
-          </p>
-          <dl className="grid grid-cols-2 gap-4 lg:grid-cols-3">
-            {[
-              report.total,
-              report.present,
-              report.late,
-              report.excused,
-              report.absent,
-              report.pending,
-              report.unmarked,
-              rate(report.attendanceRate),
-              rate(report.completionRate),
-            ].map((value, i) => (
-              <div
-                key={labels[i]}
-                className="rounded-xl border border-line bg-surface p-5"
-              >
-                <dt className="text-sm text-muted">{labels[i]}</dt>
-                <dd className="mt-2 text-2xl font-bold">{value}</dd>
-              </div>
-            ))}
-          </dl>
-          <Panel>
-            <label>
-              {vi
-                ? 'Số lần vắng đã chốt tối thiểu'
-                : 'Minimum finalized absences'}{' '}
-              <input
-                type="number"
-                min="0"
-                className="w-20 rounded border border-line p-1"
-                value={threshold}
-                onChange={(e) =>
-                  setThreshold(Math.max(0, Number(e.target.value)))
+    <ScrollArea className="p-5 md:p-8">
+      <div className="mx-auto max-w-[1280px] space-y-6 text-ink">
+        <PageHeading
+          eyebrow={vi ? 'Báo cáo & Phân tích' : 'Analytics & Reports'}
+          title={vi ? 'Thống kê điểm danh' : 'Attendance statistics'}
+        />
+
+        <Panel variant="card">
+          <PanelBody className="p-5">
+            <form
+              className="flex flex-wrap items-end gap-3.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const data = new FormData(e.currentTarget);
+                const params = new URLSearchParams();
+                for (const key of ['from', 'until', 'sessionId', 'code']) {
+                  const value = String(data.get(key) ?? '');
+                  if (!String(value).trim()) continue;
+                  if (key === 'from' || key === 'until') {
+                    const date = new Date(value + 'T00:00:00');
+                    if (key === 'until') date.setDate(date.getDate() + 1);
+                    params.set(key, date.toISOString());
+                  } else params.set(key, String(value).trim());
+                }
+                setReport(undefined);
+                setFailure(null);
+                setQuery(params);
+              }}
+            >
+              {['from', 'until', 'sessionId', 'code'].map((name, i) => (
+                <label
+                  key={name}
+                  className="grid min-w-[160px] flex-1 gap-1.5 text-[12px] font-medium text-muted"
+                >
+                  {fields[i]}
+                  <input
+                    type={i < 2 ? 'date' : i === 2 ? 'number' : 'text'}
+                    min={i === 2 ? 1 : undefined}
+                    name={name}
+                    className="h-9 rounded-xl border border-line bg-surface-subtle/50 px-3 text-[13.5px] text-ink transition-colors focus:border-accent focus:bg-surface focus:outline-none"
+                  />
+                </label>
+              ))}
+              <button className="h-9 rounded-xl bg-accent px-4 text-[13.5px] font-medium text-white shadow-xs transition hover:bg-accent-strong">
+                {vi ? 'Xem báo cáo' : 'Apply'}
+              </button>
+            </form>
+          </PanelBody>
+        </Panel>
+
+        {!report ? (
+          <Panel variant="card">
+            {failure ? (
+              <ErrorState
+                description={
+                  failure === AttendanceSessionErrorCode.RECORD_UNAVAILABLE
+                    ? t('sessions.error.recordUnavailable')
+                    : failure === AttendanceSessionErrorCode.INVALID_TIME_RANGE
+                      ? t('sessions.error.invalidTimeRange')
+                      : vi
+                        ? 'Không tải được báo cáo'
+                        : 'Report unavailable'
                 }
               />
-            </label>
-            <p className="my-2 text-sm">
+            ) : (
+              <LoadingState />
+            )}
+          </Panel>
+        ) : (
+          <>
+            <p className="text-[13px] text-muted">
+              {report.provisional && (
+                <span className="mr-2 inline-flex rounded-full bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning">
+                  {vi ? 'Tạm tính' : 'Provisional'}
+                </span>
+              )}
               {vi
-                ? 'Vắng / tổng đã chốt · Có phép · Chờ duyệt · Chưa điểm danh · Tạm tính khác'
-                : 'Absent / finalized · Excused · Pending · Unmarked · Other provisional'}
+                ? 'Mỗi người trong một phiên đã mở được tính một lượt. Tham dự gồm có mặt và đi muộn. Hoàn thành tính thêm vắng có phép.'
+                : 'One entry per participant per started session. Attendance includes late arrivals. Completion also includes excused absences.'}
             </p>
-            {report.absences
-              ?.filter((row) => row.absent.length >= threshold)
-              .map((row) => (
-                <div key={row.code} className="border-t border-line py-2">
-                  <strong>{row.code}</strong> · {row.absent.length}/{row.total}{' '}
-                  · {row.excused} · {row.pending} · {row.unmarked} ·{' '}
-                  {row.provisional}{' '}
-                  {row.absent.map((id) => (
-                    <Link
-                      className="ml-2 underline"
-                      key={id}
-                      to={'/sessions/' + id}
-                    >
-                      #{id}
-                    </Link>
-                  ))}
+
+            <dl className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-5">
+              {[
+                report.total,
+                report.present,
+                report.late,
+                report.excused,
+                report.absent,
+                report.pending,
+                report.unmarked,
+                rate(report.attendanceRate),
+                rate(report.completionRate),
+              ].map((value, i) => (
+                <div
+                  key={labels[i]}
+                  className="rounded-2xl border border-line bg-surface p-4.5 shadow-panel"
+                >
+                  <dt className="flex items-center gap-2 text-[12.5px] font-medium text-muted">
+                    <span
+                      aria-hidden="true"
+                      className={`size-1.5 rounded-full ${metricDotClass(i)}`}
+                    />
+                    {labels[i]}
+                  </dt>
+                  <dd className="mt-3 font-display text-[26px] leading-none font-semibold tracking-[-0.03em] tabular-nums text-ink">
+                    {value}
+                  </dd>
                 </div>
               ))}
-          </Panel>
-        </>
-      )}
-    </div>
+            </dl>
+
+            <Panel variant="card">
+              <PanelHeader
+                title={vi ? 'Danh sách vắng đã chốt' : 'Finalized absences'}
+                subtitle={
+                  vi
+                    ? 'Vắng / tổng đã chốt · Có phép · Chờ duyệt · Chưa điểm danh · Tạm tính khác'
+                    : 'Absent / finalized · Excused · Pending · Unmarked · Other provisional'
+                }
+                action={
+                  <label className="flex items-center gap-2 text-[12.5px] font-medium text-muted">
+                    {vi
+                      ? 'Số lần vắng đã chốt tối thiểu'
+                      : 'Minimum finalized absences'}
+                    <input
+                      type="number"
+                      min="0"
+                      className="h-8 w-18 rounded-lg border border-line bg-surface-subtle/50 px-2.5 font-mono text-sm text-ink focus:border-accent focus:bg-surface focus:outline-none"
+                      value={threshold}
+                      onChange={(e) =>
+                        setThreshold(Math.max(0, Number(e.target.value)))
+                      }
+                    />
+                  </label>
+                }
+              />
+              <PanelBody className="divide-y divide-line/80">
+                {report.absences
+                  ?.filter((row) => row.absent.length >= threshold)
+                  .map((row) => (
+                    <div
+                      key={row.code}
+                      className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-[13px] transition-colors hover:bg-surface-subtle/40"
+                    >
+                      <div className="flex flex-wrap items-center gap-2 font-mono text-[12.5px]">
+                        <strong className="font-sans font-medium text-ink">
+                          {row.code}
+                        </strong>
+                        <span className="rounded-full bg-danger-soft px-2 py-0.5 text-[11.5px] font-medium text-danger">
+                          {row.absent.length}/{row.total}
+                        </span>
+                        <span className="text-xs text-muted">
+                          · {row.excused} · {row.pending} · {row.unmarked} ·{' '}
+                          {row.provisional}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {row.absent.map((id) => (
+                          <Link
+                            className="rounded-lg border border-line bg-surface px-2 py-0.5 font-mono text-xs text-muted transition-colors hover:bg-surface-subtle hover:text-ink"
+                            key={id}
+                            to={'/sessions/' + id}
+                          >
+                            #{id}
+                          </Link>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+              </PanelBody>
+            </Panel>
+          </>
+        )}
+      </div>
+    </ScrollArea>
   );
 }

@@ -19,9 +19,9 @@ export const PrimaryButton = ({
   <button
     type={type}
     onClick={onClick}
-    className={`inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#465fff] px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#3641d9] ${className}`}
+    className={`inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl bg-accent px-3.5 text-[13.5px] font-medium text-white shadow-xs transition-all hover:bg-accent-strong active:scale-[0.98] ${className}`}
   >
-    {Icon && <Icon aria-hidden="true" className="text-[15px]" />}
+    {Icon && <Icon aria-hidden="true" className="text-[16px]" />}
     {label}
   </button>
 );

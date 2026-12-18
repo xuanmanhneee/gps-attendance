@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
 import 'dotenv/config';
 
 import bcrypt from 'bcrypt';
@@ -18,6 +18,9 @@ const parsePositiveInt = (name: string, fallback: number): number => {
 };
 
 const count = parsePositiveInt('LOAD_USERS', 1000);
+const classSize = parsePositiveInt('LOAD_CLASS_SIZE', count);
+if (count % classSize !== 0)
+  throw new Error('LOAD_CLASS_SIZE must divide LOAD_USERS');
 const sessionMinutes = parsePositiveInt('LOAD_SESSION_MINUTES', 10);
 const dataPath = process.env.LOAD_DATA_PATH ?? '/perf-data/load-data.json';
 const secret = process.env.JWT_SECRET;
@@ -84,6 +87,15 @@ async function main(): Promise<void> {
   // (perf/login.js) phải đặt LOAD_BCRYPT_COST=10 để khớp production, nếu không
   // chi phí băm thấp hơn ~16 lần và kết quả đăng nhập bị đẹp giả tạo.
   const bcryptCost = Number(process.env.LOAD_BCRYPT_COST ?? 4);
+  await prisma.account.upsert({
+    where: { userId: lecturer.id },
+    create: {
+      userId: lecturer.id,
+      username: 'load-lecturer',
+      passwordHash: await bcrypt.hash(randomUUID(), bcryptCost),
+    },
+    update: {},
+  });
   const passwordHash = await bcrypt.hash('performance-test-only', bcryptCost);
   for (let start = 0; start < count; start += 250) {
     await prisma.account.createMany({
@@ -161,33 +173,80 @@ async function main(): Promise<void> {
   // Dùng đúng luồng chốt danh sách, nạp thiết bị và đặt lịch như phiên thật.
   const now = Date.now();
   const closeAt = new Date(now + sessionMinutes * 60_000);
-  const response = await fetch(
-    `${process.env.API_URL ?? 'http://localhost:3000'}/v0/attendance-sessions`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${organizer.token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        title: `PERF_TEST_${now}`,
-        latitude: 10,
-        longitude: 106,
-        radius: 100,
-        openAt: new Date(now - 60_000),
-        closeAt,
-        participantCriteria: {
-          unitFilter: { include: [group.id], exclude: [] },
+  const classes: Array<{
+    sessionId: number;
+    organizer: typeof organizer;
+    userIds: number[];
+  }> = [];
+  for (let start = 0; start < count; start += classSize) {
+    let teacher = organizer;
+    if (start > 0) {
+      const username = 'load-lecturer-' + start;
+      const code = 'LOAD_LECTURER_' + start;
+      const owner = await prisma.user.upsert({
+        where: { code },
+        update: {},
+        create: {
+          code,
+          role: UserRole.organizer,
+          fullname: username,
+          unitId: unit.id,
+          account: {
+            create: {
+              username,
+              passwordHash: await bcrypt.hash(randomUUID(), bcryptCost),
+            },
+          },
         },
-      }),
-    },
-  );
-  if (!response.ok)
-    throw new Error(`Cannot create load session (HTTP ${response.status})`);
-  const { data: session } = (await response.json()) as { data: { id: number } };
+      });
+      teacher = {
+        userId: owner.id,
+        token: jwt.sign({ sub: owner.id, username, role: owner.role }),
+      };
+    }
+    const response = await fetch(
+      `${process.env.API_URL ?? 'http://localhost:3000'}/v0/attendance-sessions`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${teacher.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          title: start ? `PERF_TEST_${now}_${start}` : `PERF_TEST_${now}`,
+          latitude: 10,
+          longitude: 106,
+          radius: 100,
+          openAt: new Date(now - 60_000),
+          closeAt,
+          participantCriteria:
+            classSize < count
+              ? {
+                  codeFilter: {
+                    include: codes.slice(start, start + classSize),
+                  },
+                }
+              : {
+                  unitFilter: { include: [group.id], exclude: [] },
+                },
+        }),
+      },
+    );
+    if (!response.ok)
+      throw new Error(`Cannot create load session (HTTP ${response.status})`);
+    const { data: session } = (await response.json()) as {
+      data: { id: number };
+    };
+    classes.push({
+      sessionId: session.id,
+      organizer: teacher,
+      userIds: students.slice(start, start + classSize).map((s) => s.id),
+    });
+  }
   const initializationMs = Date.now() - now;
   const fixture = {
-    sessionId: session.id,
+    sessionId: classes[0].sessionId,
+    classes,
     latitude: 10,
     longitude: 106,
     closeAt: closeAt.toISOString(),
@@ -208,7 +267,8 @@ async function main(): Promise<void> {
   writeFileSync(dataPath, JSON.stringify(fixture));
   console.log(
     JSON.stringify({
-      sessionId: session.id,
+      sessionId: fixture.sessionId,
+      classes: classes.length,
       students: students.length,
       initializationMs,
       closeAt: fixture.closeAt,

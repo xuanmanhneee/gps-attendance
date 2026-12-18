@@ -9,6 +9,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { CheckInService } from './check-in.service';
+import { CheckInLoadGuard } from './check-in-load.guard';
 import { activity, track } from '../audit-log/request-activity';
 import { requestEntries } from '../audit-log/request-audit';
 import { AuditLogService } from '../audit-log/audit-log.service';
@@ -42,7 +43,7 @@ export class CheckInController {
     description:
       'Nonce chữ ký dùng một lần, gắn với user và phiên, hết hạn sau 120 giây.',
   })
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(CheckInLoadGuard, JwtAuthGuard, RolesGuard)
   @Roles('participant')
   @Post('challenge')
   async challenge(
@@ -58,7 +59,7 @@ export class CheckInController {
     description:
       'VALID ghi nhận có mặt. ACTION_REQUIRED hướng dẫn quét QR hoặc gặp giảng viên. REVIEW chỉ tạo khi chủ động yêu cầu. REJECTED không ghi nhận.',
   })
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(CheckInLoadGuard, JwtAuthGuard, RolesGuard)
   @Roles('participant')
   @Post('check-in')
   async checkIn(

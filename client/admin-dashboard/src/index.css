@@ -1,58 +1,72 @@
 @import 'tailwindcss';
 
-/* Bảng màu theo TailAdmin React — https://github.com/TailAdmin/free-react-tailwind-admin-dashboard */
+/*
+ * Hệ thống màu sáng tối giản (Apple / Notion / Linear Light).
+ * Ưu tiên nền sáng sạch, viền mảnh hairline, khoảng trắng thoáng và điểm nhấn tiết chế.
+ */
 @theme {
-  --font-display: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
-  --font-body: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-  --color-canvas: #f9fafb;
-  --color-surface: #fff;
-  --color-surface-subtle: #f2f4f7;
-  --color-ink: #101828;
-  --color-muted: #475467;
-  --color-muted-soft: #667085;
-  --color-line: #e4e7ec;
-  --color-accent: #465fff;
-  --color-accent-strong: #3641d9;
-  --color-accent-soft: #ecf3ff;
-  --color-positive: oklch(58% 0.14 155);
-  --color-positive-soft: oklch(93% 0.045 155);
-  --color-warning: oklch(66% 0.14 78);
-  --color-warning-soft: oklch(95% 0.055 85);
-  --color-danger: oklch(59% 0.16 25);
-  --color-danger-soft: oklch(94% 0.045 25);
+  --color-canvas: #fbfbfc;
+  --color-surface: #ffffff;
+  --color-surface-subtle: #f4f4f6;
+  --color-ink: #111113;
+  --color-muted: #5c5c66;
+  --color-muted-soft: #8c8c96;
+  --color-line: #e8e8ed;
 
-  --shadow-panel: 0 1px 3px #1018280d;
+  /* Điểm nhấn Apple Blue tiết chế */
+  --color-accent: #0071e3;
+  --color-accent-strong: #0058b0;
+  --color-accent-soft: #eef5ff;
+
+  --color-positive: #059669;
+  --color-positive-soft: #ecfdf5;
+  --color-warning: #b45309;
+  --color-warning-soft: #fffbeb;
+  --color-danger: #e11d48;
+  --color-danger-soft: #fff1f2;
+
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 12px -4px rgba(0, 0, 0, 0.04);
+  --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.05), 0 10px 28px -10px rgba(0, 0, 0, 0.08);
 }
 
 /*
- * Dark theme ghi đè cùng bộ token. `data-theme` luôn chứa theme đã resolve
- * (không bao giờ là "system") nên CSS không cần media query.
+ * Dark theme tối giản kiểu Apple / Linear Dark — tăng độ tương phản giữa nền,
+ * card, viền hairline và chữ phụ để đọc rõ nét.
  */
 [data-theme='dark'] {
-  --color-canvas: oklch(19% 0.02 245);
-  --color-surface: oklch(24% 0.022 245);
-  --color-surface-subtle: oklch(28% 0.022 245);
-  --color-ink: oklch(96% 0.008 235);
-  --color-muted: oklch(76% 0.018 245);
-  --color-muted-soft: oklch(64% 0.018 245);
-  --color-line: oklch(34% 0.022 245);
-  --color-accent: #8098f9;
-  --color-accent-strong: #a4bcfd;
-  --color-accent-soft: #202d54;
-  --color-positive: oklch(74% 0.14 155);
-  --color-positive-soft: oklch(30% 0.05 155);
-  --color-warning: oklch(80% 0.13 80);
-  --color-warning-soft: oklch(32% 0.05 80);
-  --color-danger: oklch(72% 0.15 25);
-  --color-danger-soft: oklch(32% 0.06 25);
+  --color-canvas: #090a0d;
+  --color-surface: #14161b;
+  --color-surface-subtle: #1d2028;
+  --color-ink: #f8fafc;
+  --color-muted: #b8bec9;
+  --color-muted-soft: #8e96a4;
+  --color-line: #2e3340;
 
-  --shadow-panel: 0 12px 30px oklch(0% 0 0 / 0.35);
+  --color-accent: #3b82f6;
+  --color-accent-strong: #60a5fa;
+  --color-accent-soft: #172b4d;
+
+  --color-positive: #34d399;
+  --color-positive-soft: #0f3327;
+  --color-warning: #fbbf24;
+  --color-warning-soft: #38280e;
+  --color-danger: #fb7185;
+  --color-danger-soft: #3d1722;
+
+  --shadow-panel: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px -8px rgba(0, 0, 0, 0.65);
+  --shadow-float: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 20px 44px -12px rgba(0, 0, 0, 0.8);
 }
 
 @layer base {
   html {
     color-scheme: light;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   }
 
   html[data-theme='dark'] {
@@ -80,7 +94,7 @@
   }
 
   :focus-visible {
-    outline: 3px solid var(--color-accent);
+    outline: 2px solid var(--color-accent);
     outline-offset: 2px;
   }
 
@@ -89,12 +103,83 @@
   h3 {
     font-family: var(--font-display);
     margin: 0;
-    letter-spacing: -0.035em;
+    letter-spacing: -0.025em;
   }
 }
 
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-line);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-muted-soft);
+}
+
+.login-bg-layer {
+  background-image: url('/login-bg.jpg');
+  background-size: cover;
+  background-position: center;
+  transition: filter 250ms ease;
+}
+
+[data-theme='dark'] .login-bg-layer {
+  filter: invert(0.95) hue-rotate(180deg) brightness(0.62) contrast(1.15);
+}
+
 .login-input {
-  @apply h-[50px] w-full rounded-xl border border-slate-200 bg-white px-12 text-base shadow-xs transition placeholder:text-slate-500 focus:border-blue-400 focus:ring-4 focus:ring-blue-400/10 focus:outline-none md:text-[15px];
+  @apply h-[52px] w-full rounded-xl border border-line bg-surface-subtle/70 px-12 text-[15px] text-ink shadow-2xs transition placeholder:text-muted-soft focus:border-accent focus:bg-surface focus:ring-4 focus:ring-accent/15 focus:outline-none;
+}
+
+/* Custom Toast kiểu Apple / Linear (đồng bộ Light & Dark mode) */
+.Toastify__toast-container {
+  --toastify-toast-width: 360px;
+  --toastify-toast-min-height: 54px;
+  --toastify-font-family: var(--font-body);
+  --toastify-color-progress-success: var(--color-positive);
+  --toastify-color-progress-error: var(--color-danger);
+  --toastify-color-progress-warning: var(--color-warning);
+  --toastify-color-progress-info: var(--color-accent);
+  padding: 12px;
+}
+
+.app-toast.Toastify__toast {
+  background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: var(--color-ink);
+  border: 1px solid var(--color-line);
+  border-radius: 16px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  box-shadow: var(--shadow-float);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  align-items: center;
+  gap: 10px;
+}
+
+.app-toast .Toastify__toast-icon {
+  width: auto;
+  margin-inline-end: 2px;
+}
+
+.app-toast .Toastify__progress-bar--wrp {
+  height: 2px;
+}
+
+.app-toast .Toastify__progress-bar--bg {
+  opacity: 0.12;
 }
 
 /* Fix Leaflet bị Tailwind preflight ép ảnh tile */

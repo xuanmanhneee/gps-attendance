@@ -39,9 +39,10 @@ export const SidebarNav = ({ isCollapsed }: SidebarNavProps) => {
   }, [role]);
 
   return (
-    <nav aria-label={t('app.primaryNavAria')}>
+    <nav aria-label={t('app.primaryNavAria')} className="space-y-0.5">
       {items.map((item) => {
         const Icon = NAVIGATION_ICONS[item.id];
+        const hasRiskAlert = item.id === 'risk' && alerts > 0;
 
         return (
           <NavLink
@@ -50,27 +51,50 @@ export const SidebarNav = ({ isCollapsed }: SidebarNavProps) => {
             aria-label={t(item.labelKey)}
             title={isCollapsed ? t(item.labelKey) : undefined}
             className={({ isActive }) =>
-              `my-1.5 flex min-h-[42px] items-center justify-center gap-[11px] rounded-lg px-0 font-medium no-underline transition-colors ${
-                isCollapsed ? '' : 'md:justify-start md:px-3'
+              `group relative flex min-h-[36px] items-center justify-center gap-2.5 rounded-lg px-0 text-[13.5px] no-underline transition-all duration-150 ${
+                isCollapsed ? '' : 'md:justify-start md:px-2.5'
               } ${
                 isActive
-                  ? 'bg-accent-soft text-accent-strong'
-                  : 'text-muted hover:bg-surface-subtle hover:text-ink'
+                  ? 'bg-surface font-medium text-ink shadow-[0_1px_2px_rgba(0,0,0,0.05)] ring-1 ring-line'
+                  : 'font-normal text-muted hover:bg-surface/60 hover:text-ink'
               }`
             }
           >
-            <Icon aria-hidden="true" className="size-5 shrink-0" />
-            <span className={`hidden ${isCollapsed ? '' : 'md:inline'}`}>
-              {t(item.labelKey)}
-              {item.id === 'risk' && alerts > 0 && (
+            {({ isActive }) => (
+              <>
+                <div className="relative flex shrink-0 items-center justify-center">
+                  <Icon
+                    aria-hidden="true"
+                    className={`size-[18px] transition-colors ${
+                      isActive
+                        ? 'text-ink'
+                        : 'text-muted-soft group-hover:text-ink'
+                    }`}
+                  />
+                  {hasRiskAlert && isCollapsed && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-danger ring-2 ring-surface-subtle"
+                    />
+                  )}
+                </div>
                 <span
-                  className="ml-2 rounded-full bg-danger-soft px-2 py-0.5 text-xs text-danger"
-                  title={t('risk.events')}
+                  className={`hidden min-w-0 flex-1 items-center justify-between gap-2 truncate ${
+                    isCollapsed ? '' : 'md:flex'
+                  }`}
                 >
-                  {alerts}
+                  <span className="truncate">{t(item.labelKey)}</span>
+                  {hasRiskAlert && (
+                    <span
+                      className="rounded-full bg-danger-soft px-1.5 py-0.5 font-mono text-[11px] font-medium text-danger"
+                      title={t('risk.events')}
+                    >
+                      {alerts}
+                    </span>
+                  )}
                 </span>
-              )}
-            </span>
+              </>
+            )}
           </NavLink>
         );
       })}

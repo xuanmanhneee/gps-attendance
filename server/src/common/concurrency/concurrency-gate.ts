@@ -38,7 +38,7 @@ export class ConcurrencyGate {
     }
   }
 
-  private acquire(): Promise<void> {
+  acquire(): Promise<void> {
     if (this.active < this.maxConcurrent) {
       this.active++;
       return Promise.resolve();
@@ -59,7 +59,7 @@ export class ConcurrencyGate {
     return new Promise<void>((resolve) => this.waiting.push(resolve));
   }
 
-  private release(): void {
+  release(): void {
     const next = this.waiting.shift();
     if (next) {
       next();

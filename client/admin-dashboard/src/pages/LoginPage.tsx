@@ -5,7 +5,6 @@ import {
   FiEye,
   FiEyeOff,
   FiLock,
-  FiMapPin,
   FiUser,
 } from 'react-icons/fi';
 import { useForm } from 'react-hook-form';
@@ -13,6 +12,7 @@ import { toast } from 'react-toastify';
 
 import { ApiError, AuthErrorCode } from '@gps-attendance/shared';
 import type { LoginRequest } from '@gps-attendance/shared';
+import { ThemeToggle } from '../components/layout/ThemeToggle';
 import { useAuth } from '../hooks/useAuth';
 import { ROUTE_PATHS } from '../routes/paths';
 
@@ -62,35 +62,51 @@ const LoginPage = () => {
   };
 
   return (
-    <main className="relative grid min-h-dvh place-items-center overflow-hidden bg-[#edf2f8] bg-[url('/attendance-map.svg')] bg-cover bg-center px-4 pt-40 pb-8 md:py-10">
+    <main className="relative flex min-h-dvh items-center justify-center overflow-hidden bg-canvas px-4 py-10 text-ink lg:justify-end lg:pr-[7%] xl:pr-[10%]">
+      {/* 3D Map background layer — tự động đảo sang Apple Maps Dark khi bật dark mode */}
       <div
         aria-hidden="true"
-        className="absolute top-22 left-1/2 grid size-36 -translate-1/2 place-items-center rounded-full border border-blue-400/65 bg-blue-400/10 outline-1 outline-offset-12 outline-dashed outline-blue-400/35 md:top-1/2 md:left-[17%] md:size-[min(31vw,54vh)]"
-      >
-        <div className="absolute size-2/3 rounded-full border border-blue-400/25 bg-blue-400/5" />
-        <span className="size-4 rounded-full border-[3px] border-white bg-blue-500 shadow-md ring-8 ring-blue-400/20" />
-        <FiMapPin className="absolute bottom-[calc(50%+8px)] size-10 fill-blue-500 stroke-white stroke-[1.4] drop-shadow-md md:size-14" />
+        className="login-bg-layer pointer-events-none absolute inset-0"
+      />
+
+      {/* Subtle directional wash so the map stays crisp while the card pops in both themes */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-canvas/15 to-canvas/75"
+      />
+
+      {/* Floating Theme Toggle */}
+      <div className="absolute top-5 right-5 z-20 rounded-xl border border-line bg-surface/85 p-1 shadow-panel backdrop-blur-md">
+        <ThemeToggle />
       </div>
+
       <form
-        className="relative scheme-light w-full max-w-[424px] space-y-5 rounded-3xl border border-white bg-white/95 p-6 text-slate-900 shadow-[0_18px_60px_-20px_#35517545] backdrop-blur-md sm:p-9"
+        className="relative z-10 w-full max-w-[468px] space-y-6 rounded-[28px] border border-line bg-surface/92 p-8 shadow-[var(--shadow-float)] backdrop-blur-2xl sm:p-11"
         onSubmit={handleSubmit(handleLogin)}
       >
-        <header className="mb-7 text-center">
-          <h1 className="text-3xl font-bold tracking-tight md:text-[32px]">
+        <header className="mb-8 text-center">
+          <div className="mx-auto mb-5 grid size-14 place-items-center rounded-2xl bg-accent-soft shadow-xs ring-1 ring-accent/20">
+            <img src="/favicon.svg" alt="" className="size-8" />
+          </div>
+          <h1 className="font-display text-[28px] font-bold tracking-[-0.03em] text-ink sm:text-[30px]">
             Đăng nhập
           </h1>
-          <p className="mt-2 text-[15px] text-slate-500">
+          <p className="mt-1.5 text-[15px] text-muted">
             Hệ thống điểm danh GPS
           </p>
         </header>
+
         <div>
-          <label htmlFor="username" className="font-semibold">
+          <label
+            htmlFor="username"
+            className="text-[14px] font-semibold text-ink"
+          >
             Tên đăng nhập
           </label>
           <div className="relative mt-2">
             <FiUser
               aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 left-4 size-[18px] -translate-y-1/2 text-slate-500"
+              className="pointer-events-none absolute top-1/2 left-4 size-[18px] -translate-y-1/2 text-muted-soft"
             />
             <input
               placeholder="Nhập tên đăng nhập"
@@ -104,19 +120,23 @@ const LoginPage = () => {
             />
           </div>
           {errors.username && (
-            <p role="alert" className="mt-1 text-sm text-danger">
+            <p role="alert" className="mt-1.5 text-xs font-medium text-danger">
               {errors.username.message}
             </p>
           )}
         </div>
+
         <div>
-          <label htmlFor="password" className="font-semibold">
+          <label
+            htmlFor="password"
+            className="text-[14px] font-semibold text-ink"
+          >
             Mật khẩu
           </label>
           <div className="relative mt-2">
             <FiLock
               aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 left-4 size-[18px] -translate-y-1/2 text-slate-500"
+              className="pointer-events-none absolute top-1/2 left-4 size-[18px] -translate-y-1/2 text-muted-soft"
             />
             <input
               placeholder="Nhập mật khẩu"
@@ -133,32 +153,34 @@ const LoginPage = () => {
               type="button"
               aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
               onClick={togglePasswordView}
-              className="absolute inset-y-0 right-0 grid w-12 place-items-center text-lg text-slate-500 hover:text-slate-800"
+              className="absolute inset-y-0 right-0 grid w-12 place-items-center text-lg text-muted-soft transition-colors hover:text-ink"
             >
               {showPassword ? <FiEyeOff /> : <FiEye />}
             </button>
           </div>
           {errors.password && (
-            <p role="alert" className="mt-1 text-sm text-danger">
+            <p role="alert" className="mt-1.5 text-xs font-medium text-danger">
               {errors.password.message}
             </p>
           )}
         </div>
-        <label className="flex w-fit cursor-pointer items-center gap-2">
+
+        <label className="flex w-fit cursor-pointer items-center gap-2.5 text-[14px] text-muted">
           <input
             type="checkbox"
-            className="size-4 accent-blue-600"
+            className="size-4 rounded accent-[var(--color-accent)]"
             {...register('rememberMe')}
           />
           Ghi nhớ đăng nhập
         </label>
+
         <button
           type="submit"
           disabled={isLoading}
-          className="flex h-[50px] w-full items-center justify-center gap-3 rounded-xl bg-blue-600 text-[15px] font-semibold text-white shadow-lg shadow-blue-500/15 transition hover:brightness-110 disabled:opacity-50"
+          className="flex h-[52px] w-full items-center justify-center gap-2.5 rounded-xl bg-accent text-[15.5px] font-semibold text-white shadow-lg shadow-accent/25 transition hover:bg-accent-strong active:scale-[0.99] disabled:opacity-50"
         >
           {isLoading ? 'Đang đăng nhập…' : 'Đăng nhập'}
-          <FiArrowRight className="size-5" aria-hidden="true" />
+          <FiArrowRight className="size-[18px]" aria-hidden="true" />
         </button>
       </form>
     </main>

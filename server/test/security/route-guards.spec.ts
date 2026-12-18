@@ -5,6 +5,7 @@ import { GUARDS_METADATA, METHOD_METADATA } from '@nestjs/common/constants';
 import { AccountController } from '../../src/account/account.controller';
 import { AppController } from '../../src/app.controller';
 import { CheckInController } from '../../src/check-in/check-in.controller';
+import { CheckInLoadGuard } from '../../src/check-in/check-in-load.guard';
 import { DeviceRegistrationController } from '../../src/device-trust/device-registration.controller';
 import { DeviceTrustController } from '../../src/device-trust/device-trust.controller';
 import { SessionsController } from '../../src/sessions/sessions.controller';
@@ -80,6 +81,14 @@ function routesOf(ctor: Ctor): string[] {
 }
 
 describe('route guards', () => {
+  it.each(['challenge', 'checkIn'])('%s giới hạn tải trước JWT', (method) => {
+    expect(guardsOf(CheckInController, method)).toEqual([
+      CheckInLoadGuard,
+      JwtAuthGuard,
+      RolesGuard,
+    ]);
+  });
+
   it('chỉ organizer được quản lý tag', () => {
     expect(Reflect.getMetadata(ROLES_KEY, TagController)).toEqual(['organizer']);
     for (const method of routesOf(TagController)) {

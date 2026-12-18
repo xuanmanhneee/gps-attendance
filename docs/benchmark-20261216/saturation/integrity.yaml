@@ -1,0 +1,6 @@
+services:
+  api:
+    environment:
+      NODE_ENV: test
+      INTEGRITY_MODE: mock
+      AUTH_IP_LIMIT_PER_MIN: ${LOGIN_LIMIT}

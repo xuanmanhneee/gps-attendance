@@ -3,10 +3,12 @@ $ErrorActionPreference="Stop"
 Set-Location $PSScriptRoot
 $env:MODE='production'
 $env:PERF='false'
-$env:USERS_COUNT='10000'
 foreach($case in $Cases){
   $env:SIDE=$case.Substring(0,1)
   $env:PROFILE=$case.Substring(1)
+  $integrity=$case -in @('bnat','bintegrity','bcapacity','bdeadline')
+  $classes=$integrity -or $case -in @('bclasses','bbusy','bpeak')
+  $env:USERS_COUNT=if($classes){'3000'}else{'10000'}
   $a=$env:SIDE -eq 'a'
   $c=$env:SIDE -eq 'c'
   $env:ROLE=if($a){'api'}else{'all'}
@@ -15,6 +17,12 @@ foreach($case in $Cases){
   $env:API_RAM=if($a -or $c){'1280m'}else{'2048m'}
   $project='gpssat'+[guid]::NewGuid().ToString('N').Substring(0,10)
   $files=@('-f','../compose.yaml','-f','budget.yaml')
+  if($classes){$files+=@('-f','classes.yaml')}
+  if($integrity){
+    if($case -in @('bcapacity','bdeadline')){$env:API_CPU='4'}
+    $env:LOGIN_LIMIT=if($case -eq 'bnat'){'1000'}else{'3000'}
+    $files+=@('-f','integrity.yaml')
+  }
   if($a){$files+=@('-f','limit.yaml')}
   function Invoke-SatCompose {
     docker compose -p $project @files @args
@@ -35,10 +43,11 @@ foreach($case in $Cases){
       Invoke-SatCompose exec -u 0 -d -T $service sh -c ((Get-Content sample.sh -Raw).Replace("`r","")) sampler $service
     }
     Invoke-SatCompose run --rm -T driver
-    if($env:PROFILE -eq "minute" -or ($c -and $env:PROFILE -eq "edge")){
+    if($classes -or $env:PROFILE -eq "minute" -or ($c -and $env:PROFILE -eq "edge")){
       $script=Get-Content ../flush.cjs -Raw
       docker compose -p $project @files exec -T api node -e $script
       Write-Output "FLUSH $case $LASTEXITCODE"
+      if($classes -and $LASTEXITCODE){throw "Class verification failed"}
       Invoke-SatCompose exec -T postgres psql -U perf -d gps_attendance_loadtest -c "SELECT status, count(*),count(distinct user_id) FROM attendance_records GROUP BY status"
     }
     if($c -and $env:PROFILE -eq "edge"){

@@ -28,7 +28,7 @@ export const PageActionBarProvider = ({
       {isVisible && (
         <section
           aria-label={t('app.pageActionsAria')}
-          className="flex h-14 shrink-0 items-center overflow-x-auto border-b border-line bg-surface px-4"
+          className="flex h-13 shrink-0 items-center overflow-x-auto border-b border-line bg-surface/60 px-4 backdrop-blur-sm md:px-6"
         >
           <div ref={setTarget} className="w-full min-w-max" />
         </section>

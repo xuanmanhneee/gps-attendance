@@ -93,7 +93,7 @@ export const Dialog = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
+      className="fixed inset-0 z-50 grid place-items-center bg-black/25 p-4 backdrop-blur-xs"
       onClick={() => {
         if (canClose) onClose();
       }}
@@ -106,7 +106,7 @@ export const Dialog = ({
         tabIndex={-1}
         onKeyDown={handleKeyDown}
         onClick={(event) => event.stopPropagation()}
-        className={`w-full overflow-hidden rounded-xl border border-line bg-surface shadow-panel outline-none ${panelClassName}`}
+        className={`w-full overflow-hidden rounded-2xl border border-line bg-surface shadow-[var(--shadow-float)] outline-none ${panelClassName}`}
       >
         {children}
       </div>

@@ -19,9 +19,9 @@ export const StatusBadge = ({ status }: StatusBadgeProps) => {
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-[10px] font-extrabold ${statusToneClass[status]}`}
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${statusToneClass[status]}`}
     >
-      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+      <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
       {t(SESSION_STATUS_LABEL_KEYS[status])}
     </span>
   );

@@ -32,33 +32,55 @@ export const StatusDistribution = ({ counts }: StatusDistributionProps) => {
   }
 
   return (
-    <ul className="space-y-[14px] px-5 py-[18px]">
-      {SESSION_STATUS_ORDER.map((status) => {
-        const count = counts[status];
-        const percent = Math.round((count / total) * 100);
+    <div className="space-y-5 px-5 py-5">
+      {/* Minimal segmented proportion bar */}
+      <div
+        aria-hidden="true"
+        className="flex h-2 w-full gap-1 overflow-hidden rounded-full bg-surface-subtle"
+      >
+        {SESSION_STATUS_ORDER.map((status) => {
+          const count = counts[status];
+          if (count === 0) return null;
+          const percent = (count / total) * 100;
+          return (
+            <div
+              key={status}
+              className={`h-full rounded-full ${statusBarClass[status]}`}
+              style={{ width: `${percent}%` }}
+            />
+          );
+        })}
+      </div>
 
-        return (
-          <li key={status}>
-            <div className="flex items-center justify-between gap-3 text-[12px]">
-              <span className="font-semibold text-ink">
+      {/* Clean horizontal list */}
+      <ul className="divide-y divide-line/70">
+        {SESSION_STATUS_ORDER.map((status) => {
+          const count = counts[status];
+          const percent = Math.round((count / total) * 100);
+
+          return (
+            <li
+              key={status}
+              className="flex items-center justify-between gap-3 py-2.5 text-[13px] first:pt-0 last:pb-0"
+            >
+              <span className="flex items-center gap-2.5 text-ink">
+                <span
+                  aria-hidden="true"
+                  className={`size-2 rounded-full ${statusBarClass[status]}`}
+                />
                 {t(SESSION_STATUS_LABEL_KEYS[status])}
               </span>
 
-              <span className="tabular-nums text-muted">
-                {count.toLocaleString()} · {percent}%
+              <span className="font-mono text-[12.5px] tabular-nums text-muted">
+                <span className="font-medium text-ink">
+                  {count.toLocaleString()}
+                </span>
+                <span className="ml-2 text-muted-soft">{percent}%</span>
               </span>
-            </div>
-
-            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
-              <div
-                aria-hidden="true"
-                className={`h-full rounded-full ${statusBarClass[status]}`}
-                style={{ width: `${percent}%` }}
-              />
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 };

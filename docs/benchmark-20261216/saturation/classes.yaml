@@ -1,0 +1,6 @@
+services:
+  api:
+    image: gpsbench:classes
+    environment:
+      LOAD_CLASS_SIZE: 50
+      LOAD_BCRYPT_COST: 10

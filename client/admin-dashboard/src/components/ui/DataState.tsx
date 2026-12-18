@@ -43,23 +43,23 @@ export const DataState = ({
   return (
     <div
       role={variant === 'error' ? 'alert' : 'status'}
-      className="flex flex-col items-center gap-2.5 px-5 py-9 text-center"
+      className="flex flex-col items-center gap-2.5 px-6 py-11 text-center"
     >
       <span
         aria-hidden="true"
-        className={`grid h-9 w-9 place-items-center rounded-lg ${variantToneClass[variant]}`}
+        className={`grid size-10 place-items-center rounded-xl ${variantToneClass[variant]}`}
       >
         {Icon ? (
-          <Icon className="text-[18px]" />
+          <Icon className="text-[19px]" />
         ) : (
-          <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+          <span className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
         )}
       </span>
 
-      <p className="text-[13px] font-bold text-ink">{title}</p>
+      <p className="text-[13.5px] font-semibold text-ink">{title}</p>
 
       {description && (
-        <p className="max-w-md text-[11px] leading-relaxed text-muted">
+        <p className="max-w-md text-[12.5px] leading-relaxed text-muted">
           {description}
         </p>
       )}
@@ -68,7 +68,7 @@ export const DataState = ({
         <button
           type="button"
           onClick={onRetry}
-          className="mt-1 rounded-lg border border-line bg-surface-subtle px-3 py-1.5 text-[12px] font-bold text-ink transition-colors hover:border-accent-strong hover:text-accent-strong"
+          className="mt-1 rounded-xl border border-line bg-surface px-3.5 py-1.5 text-[12.5px] font-medium text-ink shadow-xs transition-colors hover:bg-surface-subtle"
         >
           {retryLabel}
         </button>

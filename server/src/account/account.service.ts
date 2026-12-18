@@ -57,6 +57,10 @@ export class AccountService {
     return this.accountRepository.findByUsername(username);
   }
 
+  findActiveUsers(userIds: number[]) {
+    return this.accountRepository.findActiveUsers(userIds);
+  }
+
   async findById(id: number): Promise<Account | undefined> {
     return this.accountRepository.findById(id);
   }
