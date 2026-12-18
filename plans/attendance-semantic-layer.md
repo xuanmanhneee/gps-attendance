@@ -2,9 +2,9 @@
 
 Cập nhật ngày 18/12/2026. Admin và organizer dùng chung một cách tổng hợp dữ liệu đã lưu và dữ liệu tạm. Luồng ghi điểm danh giữ nguyên.
 
-## Nguồn dữ liệu và tương thích
+## Nguồn dữ liệu
 
-`GET /v0/attendance-sessions/statistics` giữ tham số, response và mã lỗi cũ. [Controller](../server/src/sessions/sessions.controller.ts) gọi [AnalyticsService.statistics](../server/src/analytics/analytics.service.ts) với phạm vi `all`, nhóm theo mã người dùng và bỏ phân trang nội bộ. Tổng và danh sách vắng được tính từ cùng tập nhóm. GET vẫn cho phép bỏ một hoặc cả hai mốc thời gian. Danh sách sắp theo mã người dùng và ID phiên tăng dần. POST không cho truyền `take: null`.
+Dashboard dùng `POST /v0/attendance/analytics/query` cho mọi phạm vi. Ở phạm vi `all`, phần tổng và danh sách vắng truy vấn riêng với cùng bộ lọc. Mỗi lần đọc có mốc `asOf` riêng nên số liệu có thể thay đổi trong lúc điểm danh.
 
 | `scope` trong POST | Phạm vi |
 |---|---|
@@ -40,7 +40,7 @@ Ví dụ xem đồng thời lượt đã chốt và tạm tính trong hai phiên
 
 Mốc trước khi sửa code là `aad82b4`. Không cần migration, biến môi trường mới khi chạy ứng dụng hoặc dịch vụ Cube. Build `packages/shared` trước server và dashboard như các thay đổi shared khác.
 
-**Thử trên dashboard.** Đăng nhập với quyền admin hoặc organizer. Trong Thống kê điểm danh, chọn “Phiên đã chốt (thử nghiệm)”, nhập đủ hai ngày rồi bấm “Xem báo cáo”. Đổi nhóm giữa tháng, ngày, mã người dùng, mã phiên hoặc ID đơn vị hiện tại. Bộ lọc mã người dùng và mã phiên vẫn áp dụng khi đổi nhóm. Mỗi trang có 20 nhóm. Chọn lại “Tất cả phiên đã mở” và bấm xem để quay về API cũ.
+**Thử trên dashboard.** Trong Thống kê điểm danh, mặc định xem 366 ngày gần nhất theo giờ Việt Nam. Có thể xóa cả hai ngày và nhập mã phiên. Chọn “Phiên đã mở” để xem tổng và danh sách vắng theo ngưỡng, mỗi trang 100 người. Chọn “Phiên đã chốt” để nhóm theo tháng, ngày, mã người dùng, mã phiên hoặc ID đơn vị hiện tại, mỗi trang 20 nhóm.
 
 **Thử qua API.** Gửi JSON ở mục 2 với JWT như khi gọi API phiên. Dashboard hiển thị bốn chỉ số cố định, còn API cho phép chọn cả 18 trường thống kê và kết hợp nhiều chiều. Ví dụ sau trả về mỗi cặp đơn vị và tháng có ít nhất một lượt, chỉ giữ các nhóm có tỷ lệ tham dự dưới 80%.
 
@@ -88,7 +88,7 @@ API dùng object theo phong cách Prisma. Giữ ý tưởng định nghĩa chỉ
 Một dòng đầu vào tương ứng một cặp `(sessionId, userId)` duy nhất trong [schema](../server/prisma/schema.prisma). Dùng toàn bộ roster đã ghi thành record, kể cả người chưa từng check-in. Không suy số vắng từ log, không đếm số lần thử.
 
 - Lọc theo `openAt >= from AND openAt < until`. Bắt buộc cả hai mốc ISO 8601 có offset. Nhóm ngày/tháng theo `Asia/Ho_Chi_Minh` cho bản đầu. Khi dùng SQL kiểm tra kiểu cột và quy ước UTC của Prisma trước khi chuyển múi giờ.
-- Luôn loại `cancelled`. Trạng thái còn lại tính từ giờ mở và đóng. Một phiên đã hoàn tất vẫn có thể lưu `pending`. Phạm vi `finalized` dùng `flushedAt IS NOT NULL` và `closeAt <= asOf - REVIEW_RESOLUTION_WINDOW_MS`. Theo lịch bình thường hệ thống chỉ flush sau hạn duyệt 10 phút. Với phiên cũ có roster SQL NULL, yêu cầu tối thiểu một record theo cách kiểm tra của GET cũ.
+- Luôn loại `cancelled`. Trạng thái còn lại tính từ giờ mở và đóng. Một phiên đã hoàn tất vẫn có thể lưu `pending`. Phạm vi `finalized` dùng `flushedAt IS NOT NULL` và `closeAt <= asOf - REVIEW_RESOLUTION_WINDOW_MS`. Theo lịch bình thường hệ thống chỉ flush sau hạn duyệt 10 phút. Với phiên cũ có roster SQL NULL, yêu cầu tối thiểu một record.
 - [Luồng flush](../server/src/records/infra/redis/prisma-record.repository.ts) kiểm tra roster và đặt mốc flush trong transaction. Trước khi bật API, đối soát các phiên cũ đã flush với tập user ID thực tế, gồm cả trường hợp đủ số lượng nhưng sai người. Xử lý dữ liệu thiếu hoặc sai trước khi mở phạm vi tương ứng. Nếu không bảo đảm được điều kiện này, thêm kiểm tra theo lô cùng snapshot và trả lỗi khi lệch. Không trả số liệu một phần như thể đã đủ.
 - Đọc trạng thái mới nhất tại lúc truy vấn. Sửa điểm danh sau chốt có thể làm đổi số lịch sử. `asOf` là thời điểm xét điều kiện, không phải khả năng xem lại dữ liệu tại một thời điểm bất kỳ.
 - `currentUnitId` lấy từ `users.unit_id` hiện tại. Người chuyển đơn vị sẽ làm thay đổi phân nhóm quá khứ. Tạm hoãn nhóm theo tag vì quan hệ nhiều-nhiều có thể nhân số lượt. Nếu chỉ lọc tag sau này, ưu tiên `EXISTS` và kiểm tra quyền sở hữu tag.
@@ -106,8 +106,6 @@ Một dòng đầu vào tương ứng một cặp `(sessionId, userId)` duy nh�
 Giữ cách tính [attendanceSummary](../packages/shared/src/types/attendance/attendance-record.types.ts) trên cùng tập dữ liệu. Vắng có phép nằm trong mẫu số. Chia số thực, trả tỷ lệ 0–1, không làm tròn trước khi lọc. Tính lại từ tổng từng nhóm, không lấy trung bình tỷ lệ. Phiên roster rỗng không đóng góp vào `sessionCount`.
 
 ## 2. Hợp đồng object query
-
-Đường dẫn và xác thực giữ nguyên. Payload `measures/dimensions/filters` của bản thử nghiệm trước đã được thay thế. Client cũ gọi analytics cần cập nhật cùng server. API `GET /v0/attendance-sessions/statistics` không thay đổi.
 
 Ví dụ tìm người vắng từ ba buổi trong tháng 12 theo giờ Việt Nam. Có thể gửi trực tiếp JSON này hoặc truyền object vào `attendanceSessionsApi.analytics()`.
 
@@ -165,9 +163,9 @@ Truyền object trực tiếp hoặc dùng `satisfies` khi lưu thành biến đ
 
 - `select` chọn ít nhất một chỉ số với giá trị `true`. `groupBy` tùy chọn, nhận `userCode`, `sessionId`, `currentUnitId` với giá trị `true` và `openAt` với `day` hoặc `month`. Kết quả dùng khóa `openAt` dạng `YYYY-MM-DD` hoặc `YYYY-MM`.
 - Nếu có `where.sessionId` có thể bỏ khoảng ngày. Khi lọc thời gian, `where.openAt` cần `gte` và `lt`. Các trường còn lại trong `where` dùng `equals` hoặc `in` trước tổng hợp. Mã người là chuỗi, ID phiên và đơn vị là số nguyên dương. `having` chỉ áp dụng cho chỉ số đã chọn, hỗ trợ `equals`, `gt`, `gte`, `lt`, `lte` với giá trị số. Các điều kiện kết hợp bằng AND.
-- Giới hạn 366 ngày, 10 điều kiện ngoài khoảng thời gian, 100 giá trị mỗi `in`, `take` mặc định 100 và tối đa 500, `skip` từ 0 đến 10.000. `orderBy` chỉ dùng cột đầu ra với `asc` hoặc `desc`. Server thêm khóa nhóm còn thiếu để sắp xếp ổn định và đọc thêm một dòng để tính `hasMore`.
+- Giới hạn 366 ngày, 10 điều kiện ngoài khoảng thời gian, 100 giá trị mỗi `in`, `take` mặc định 100 và tối đa 500, `skip` từ 0 đến 10.000 với `all` và `provisional`, tối đa 2.147.483.647 với `finalized`. `orderBy` chỉ dùng cột đầu ra với `asc` hoặc `desc`. Server thêm khóa nhóm còn thiếu để sắp xếp ổn định và đọc thêm một dòng để tính `hasMore`.
 - Khi rỗng và không nhóm, trả một dòng với count bằng 0 và rate bằng null trước lọc measure. Khi có nhóm, trả `rows: []`. Không tự sinh các tháng trống.
-- Dùng `JwtAuthGuard`, `RolesGuard` như [statistics](../server/src/sessions/sessions.controller.ts). Admin xem toàn bộ phạm vi hợp lệ. Luôn AND thêm `s.created_by = viewer.userId` từ JWT cho organizer, kể cả khi client chỉ định sessionId. Phiên ngoài quyền cho kết quả như không có dữ liệu. Participant nhận 403. Không cho client ghi đè quyền, biểu thức SQL hoặc tên bảng.
+- Dùng `JwtAuthGuard`, `RolesGuard` tại [AnalyticsController](../server/src/analytics/analytics.controller.ts). Admin xem toàn bộ phạm vi hợp lệ. Luôn AND thêm `s.created_by = viewer.userId` từ JWT cho organizer, kể cả khi client chỉ định sessionId. Phiên ngoài quyền cho kết quả như không có dữ liệu. Participant nhận 403. Không cho client ghi đè quyền, biểu thức SQL hoặc tên bảng.
 
 ## 3. Bảng nghiệm thu tối thiểu
 

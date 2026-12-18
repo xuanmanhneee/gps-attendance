@@ -16,7 +16,6 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   MySessionsDto,
   ReadNoticeDto,
-  StatisticsDto,
   CorrectRecordDto,
 } from './dto/session-query.dto';
 import { SessionsService } from './sessions.service';
@@ -32,7 +31,6 @@ import {
   MyAttendanceSessionResponse,
 } from '@gps-attendance/shared';
 import { SessionQueryService } from './session-query.service';
-import { AnalyticsService } from '../analytics/analytics.service';
 import { UpdateSessionDto } from './dto/update-session.dto';
 import { UserFilterCriteria } from '@gps-attendance/shared'; // gộp vào import @gps-attendance/shared có sẵn
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
@@ -44,7 +42,6 @@ export class SessionsController {
   constructor(
     private readonly sessionsService: SessionsService,
     private readonly sessionQueryService: SessionQueryService,
-    private readonly analytics: AnalyticsService,
   ) {}
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -235,16 +232,6 @@ export class SessionsController {
     @Query() query: MySessionsDto,
   ): Promise<MyAttendanceSessionResponse[]> {
     return this.sessionQueryService.getMySessions(user.userId, query);
-  }
-
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('organizer', 'admin')
-  @Get('statistics')
-  statistics(
-    @CurrentUser() viewer: AuthenticatedUser,
-    @Query() query: StatisticsDto,
-  ) {
-    return this.analytics.statistics(viewer, query);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

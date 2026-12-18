@@ -4,6 +4,7 @@ import {
   AttendanceAnalyticsErrorCode,
   REVIEW_RESOLUTION_WINDOW_MS,
   type AttendanceAnalyticsResult,
+  type AttendanceWhere,
   type AttendanceGroupBy,
   type AttendanceDimension,
 } from '@gps-attendance/shared';
@@ -21,10 +22,10 @@ const select = {
 type Group = AttendanceDimension | 'day' | 'month';
 
 export function FinalizedReport({
-  query,
+  where,
   vi,
 }: {
-  query: URLSearchParams;
+  where: AttendanceWhere;
   vi: boolean;
 }) {
   const [group, setGroup] = useState<Group>('month');
@@ -47,17 +48,11 @@ export function FinalizedReport({
     const groupBy: AttendanceGroupBy = byTime
       ? { openAt: group }
       : { [group]: true };
-    const sessionId = query.get('sessionId');
-    const code = query.get('code');
     attendanceSessionsApi
       .analytics({
         select,
         groupBy,
-        where: {
-          openAt: { gte: query.get('from')!, lt: query.get('until')! },
-          ...(sessionId ? { sessionId: { equals: Number(sessionId) } } : {}),
-          ...(code ? { userCode: { equals: code } } : {}),
-        },
+        where,
         orderBy: byTime ? {} : { absent: 'desc' },
         take: size,
         skip: offset,
@@ -71,7 +66,7 @@ export function FinalizedReport({
     return () => {
       active = false;
     };
-  }, [query, group, offset, byTime]);
+  }, [where, group, offset, byTime]);
   const minutes = REVIEW_RESOLUTION_WINDOW_MS / 60000;
   return (
     <Panel variant="card">

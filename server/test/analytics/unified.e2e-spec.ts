@@ -15,7 +15,7 @@ const integration =
     ? it
     : it.skip;
 integration(
-  'compares live and persisted attendance with the statistics contract',
+  'queries live and persisted attendance across scopes and groups',
   async () => {
     const prefix = randomUUID();
     const redis = new Redis(process.env.REDIS_BUFFER_TEST_URL!, {
@@ -131,72 +131,120 @@ integration(
             checkedInAt: null,
           }),
         );
-        // Các giá trị đối chiếu với SessionQueryService.statistics trước khi chuyển route.
+        const where = { sessionId: { in: [done, open, closing, foreign] } };
+        const totals = {
+          scope: 'all',
+          where,
+          select: {
+            total: true,
+            absent: true,
+            present: true,
+            late: true,
+            excused: true,
+            pending: true,
+            unmarked: true,
+            attendanceRate: true,
+            completionRate: true,
+          },
+        };
         expect(
-          await analytics.statistics(viewer, { sessionId: foreign }),
-        ).toMatchObject({ total: 0, absences: [], provisional: false });
-        expect(
-          await analytics.statistics({ ...viewer, role: 'admin' }, {}),
-        ).toMatchObject({ total: 12, present: 5 });
-        expect(
-          await analytics.statistics(viewer, { code: a.code }),
-        ).toMatchObject({ total: 3, absent: 2, provisional: true });
-        expect(
-          await analytics.statistics(viewer, { code: 'no-match' }),
-        ).toMatchObject({ total: 0, provisional: true, absences: [] });
-        expect(
-          await analytics.statistics(viewer, {
-            from: minute(-1).toISOString(),
+          await analytics.query(viewer, {
+            ...totals,
+            where: { sessionId: { equals: foreign } },
           }),
-        ).toMatchObject({ total: 0, provisional: false });
+        ).toMatchObject({ rows: [{ total: 0 }], provisional: false });
         expect(
-          await analytics.statistics(viewer, {
-            until: minute(-1).toISOString(),
-          }),
-        ).toMatchObject({ total: 9 });
-        const summary = await analytics.statistics(viewer, {});
-        expect(summary).toEqual({
-          total: 9,
-          absent: 3,
-          present: 2,
-          late: 1,
-          excused: 1,
-          pending: 1,
-          unmarked: 1,
-          attendanceRate: 3 / 9,
-          completionRate: 4 / 9,
+          await analytics.query({ ...viewer, role: 'admin' }, totals),
+        ).toMatchObject({ rows: [{ total: 12, present: 5 }] });
+        const byCode = (code: string) =>
+          analytics.query(viewer, {
+            ...totals,
+            where: { ...where, userCode: { equals: code } },
+          });
+        expect(await byCode(a.code)).toMatchObject({
+          rows: [{ total: 3, absent: 2 }],
           provisional: true,
-          absences: [
-            {
-              code: a.code,
-              absent: [done],
-              total: 1,
-              excused: 0,
-              pending: 0,
-              unmarked: 0,
-              provisional: 2,
+        });
+        expect(await byCode('no-match')).toMatchObject({
+          rows: [{ total: 0 }],
+          provisional: true,
+        });
+        const byTime = (from: number, until: number) =>
+          analytics.query(viewer, {
+            ...totals,
+            where: {
+              openAt: {
+                gte: minute(from).toISOString(),
+                lt: minute(until).toISOString(),
+              },
             },
+          });
+        expect(await byTime(-1, 1)).toMatchObject({
+          rows: [{ total: 0 }],
+          provisional: false,
+        });
+        expect(await byTime(-121, -1)).toMatchObject({ rows: [{ total: 9 }] });
+        expect(await analytics.query(viewer, totals)).toMatchObject({
+          provisional: true,
+          rows: [
             {
-              code: b.code,
-              absent: [],
-              total: 1,
-              excused: 0,
-              pending: 1,
-              unmarked: 0,
-              provisional: 1,
-            },
-            {
-              code: c.code,
-              absent: [],
-              total: 1,
+              total: 9,
+              absent: 3,
+              present: 2,
+              late: 1,
               excused: 1,
-              pending: 0,
+              pending: 1,
               unmarked: 1,
-              provisional: 1,
+              attendanceRate: 3 / 9,
+              completionRate: 4 / 9,
             },
           ],
         });
-        const where = { sessionId: { in: [done, open, closing, foreign] } };
+        expect(
+          (
+            await analytics.query(viewer, {
+              scope: 'all',
+              where,
+              groupBy: { userCode: true },
+              select: {
+                absentSessionIds: true,
+                finalizedTotal: true,
+                finalizedExcused: true,
+                pending: true,
+                unmarked: true,
+                provisionalCount: true,
+              },
+            })
+          ).rows,
+        ).toEqual([
+          {
+            userCode: a.code,
+            absentSessionIds: [done],
+            finalizedTotal: 1,
+            finalizedExcused: 0,
+            pending: 0,
+            unmarked: 0,
+            provisionalCount: 2,
+          },
+          {
+            userCode: b.code,
+            absentSessionIds: [],
+            finalizedTotal: 1,
+            finalizedExcused: 0,
+            pending: 1,
+            unmarked: 0,
+            provisionalCount: 1,
+          },
+          {
+            userCode: c.code,
+            absentSessionIds: [],
+            finalizedTotal: 1,
+            finalizedExcused: 1,
+            pending: 0,
+            unmarked: 1,
+            provisionalCount: 1,
+          },
+        ]);
         const select = {
           userCount: true,
           sessionCount: true,
@@ -318,20 +366,19 @@ integration(
           return snapshot;
         });
         expect(
-          await analytics.statistics(viewer, { sessionId: closing }),
+          await analytics.query(viewer, {
+            ...totals,
+            where: { sessionId: { equals: closing } },
+          }),
         ).toMatchObject({
-          total: 3,
-          present: 3,
-          absent: 0,
+          rows: [{ total: 3, present: 3, absent: 0 }],
           provisional: false,
         });
         await redis.hdel(bufferKeyFor(open), String(a.id));
-        await expect(
-          analytics.statistics(viewer, { code: b.code }),
-        ).rejects.toMatchObject({ status: 503 });
-        await expect(analytics.statistics(viewer, {})).rejects.toMatchObject({
+        await expect(byCode(b.code)).rejects.toMatchObject({ status: 503 });
+        await expect(analytics.query(viewer, totals)).rejects.toMatchObject({
           status: 503,
-          response: { code: 'ATTENDANCE_SESSION_RECORD_UNAVAILABLE' },
+          response: { code: 'ATTENDANCE_ANALYTICS_RECORD_UNAVAILABLE' },
         });
 
         // 100.000 lượt trong đơn vị và một lượt ngoài đơn vị, trải qua nhiều lô Redis.

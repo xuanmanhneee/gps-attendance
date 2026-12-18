@@ -73,14 +73,19 @@ integration(
           ['/v0/admin/auth', owner],
         ] as const) {
           const { refreshToken } = await app.get(AuthService).login({
-            userId: person.id, username: person.code, role: person.role,
+            userId: person.id,
+            username: person.code,
+            role: person.role,
           });
           const refresh = (token: string) =>
             http.post(authPath + '/refresh').send({ refreshToken: token });
           const rotated = await refresh(refreshToken).expect(200);
           await refresh(refreshToken).expect(401);
           const next = rotated.body.data.refreshToken;
-          await http.post(authPath + '/logout').send({ refreshToken: next }).expect(200);
+          await http
+            .post(authPath + '/logout')
+            .send({ refreshToken: next })
+            .expect(200);
           await refresh(next).expect(401);
         }
         const devices = await Promise.all(
@@ -590,17 +595,34 @@ integration(
           devices[0].device.deviceId,
         );
         expect(JSON.stringify(metrics)).not.toContain(qr.body.data.token);
-        const summary = async () =>
-          (
-            await http
-              .get(base + '/statistics?sessionId=' + id)
-              .set(organizer)
-              .expect(200)
-          ).body.data;
+        const analytics = (where: object, grouped = false) =>
+          http
+            .post('/v0/attendance/analytics/query')
+            .set(organizer)
+            .send({
+              scope: 'all',
+              where,
+              ...(grouped ? { groupBy: { userCode: true } } : {}),
+              select: grouped
+                ? {
+                    finalizedTotal: true,
+                    finalizedExcused: true,
+                    absentSessionIds: true,
+                  }
+                : {
+                    total: true,
+                    present: true,
+                    pending: true,
+                    absent: true,
+                    excused: true,
+                    completionRate: true,
+                  },
+            });
+        const summary = async (grouped = false) =>
+          (await analytics({ sessionId: { equals: id } }, grouped).expect(200))
+            .body.data;
         expect(await summary()).toMatchObject({
-          present: 2,
-          pending: 1,
-          absent: 0,
+          rows: [{ present: 2, pending: 1, absent: 0 }],
           provisional: true,
         });
         await resolveInPerson(latest.reviewId, true).expect(200);
@@ -651,11 +673,11 @@ integration(
             }),
           }),
         );
-        expect((await summary()).absences).toContainEqual(
+        expect((await summary(true)).rows).toContainEqual(
           expect.objectContaining({
-            code: students[0].code,
-            total: 1,
-            absent: [id],
+            userCode: students[0].code,
+            finalizedTotal: 1,
+            absentSessionIds: [id],
           }),
         );
         await http
@@ -664,10 +686,7 @@ integration(
           .send({ status: 'excused', reason: 'Đã xác nhận' })
           .expect(200);
         expect(await summary()).toMatchObject({
-          total: 3,
-          present: 2,
-          excused: 1,
-          completionRate: 1,
+          rows: [{ total: 3, present: 2, excused: 1, completionRate: 1 }],
           provisional: false,
         });
         const attempts =
@@ -708,12 +727,12 @@ integration(
               .expect(200)
           ).body.data,
         ).toMatchObject([{ id, provisional: false }]);
-        expect((await summary()).absences).toContainEqual(
+        expect((await summary(true)).rows).toContainEqual(
           expect.objectContaining({
-            code: students[0].code,
-            excused: 1,
-            total: 1,
-            absent: [],
+            userCode: students[0].code,
+            finalizedExcused: 1,
+            finalizedTotal: 1,
+            absentSessionIds: [],
           }),
         );
         const repeat = {
@@ -877,11 +896,9 @@ integration(
           .send({ closeAt: new Date(Date.now() + 120000) })
           .expect(409);
         const invalidRange = { from: '2026-12-20', until: '2026-12-19' };
-        await http
-          .get(base + '/statistics')
-          .query(invalidRange)
-          .set(organizer)
-          .expect(400);
+        await analytics({
+          openAt: { gte: '2026-12-20T00:00:00Z', lt: '2026-12-19T00:00:00Z' },
+        }).expect(400);
         await http
           .get(base + '/me?scope=report')
           .query(invalidRange)
@@ -892,9 +909,14 @@ integration(
           'attendance:buffer:' + damaged,
           String(students[0].id),
         );
+        const unavailable = await analytics({
+          sessionId: { equals: damaged },
+        }).expect(503);
+        expect(unavailable.body.code).toBe(
+          'ATTENDANCE_ANALYTICS_RECORD_UNAVAILABLE',
+        );
         for (const [path, headers] of [
           [base + '/' + damaged, organizer],
-          [base + '/statistics?sessionId=' + damaged, organizer],
           [base + '/me?scope=current', a],
           [base + '/me?scope=report', a],
         ] as const) {

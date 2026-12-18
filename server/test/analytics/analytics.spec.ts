@@ -34,6 +34,10 @@ it.each<Record<string, unknown>>([
   { where: { openAt, userCode: {}, creatorId: 1 } },
   { where: { openAt, sessionId: {} } },
   { take: 501 },
+  { take: null },
+  { where: { openAt: { gte: openAt.lt, lt: openAt.gte } } },
+  { where: { openAt: { ...openAt, gte: '2026-W01-1' } } },
+  { where: { openAt: { ...openAt, lt: '2026-12-18T15:30:00+07' } } },
   { skip: -1 },
   { skip: 2147483648 },
   { scope: 'all', skip: 10020 },
@@ -44,17 +48,6 @@ it.each<Record<string, unknown>>([
   expect(() => service.query(viewer, { ...query, ...patch })).toThrow(
     BadRequestException,
   );
-  expect(repository.query).not.toHaveBeenCalled();
-});
-it.each([
-  { from: '2026-W01-1' },
-  { until: '2026-12-18T15:30:00+07' },
-  { from: openAt.lt, until: openAt.gte },
-])('rejects invalid statistics dates %j before querying', async (range) => {
-  await expect(service.statistics(viewer, range)).rejects.toMatchObject({
-    status: 400,
-    response: { code: 'ATTENDANCE_SESSION_INVALID_TIME_RANGE' },
-  });
   expect(repository.query).not.toHaveBeenCalled();
 });
 it('enforces creator scope', async () => {

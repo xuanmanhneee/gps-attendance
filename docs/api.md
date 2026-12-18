@@ -561,12 +561,14 @@ Các đường dẫn dưới đây dùng JWT và trả dữ liệu trong `ApiRes
 | PATCH /v0/attendance-sessions/:id/close | Chủ phiên đang mở đóng ngay, giữ kết quả. Hạn duyệt và lịch ghi PostgreSQL chuyển về thời điểm đóng cộng 10 phút. |
 | PATCH /v0/attendance-sessions/:id/records/:userId | Chủ phiên đã đóng gửi `{status, reason}`. Chấp nhận present, late, absent, excused và lý do có nội dung tối đa 500 ký tự. Từ chối khi đang chờ duyệt hoặc đang flush. |
 | GET /v0/attendance-sessions/me | Không truyền scope giữ cách đọc cũ. `scope=current` lấy phiên mở. `scope=history&limit=20&before=123` lấy phiên đóng theo ID giảm dần, bỏ before ở trang đầu, trang sau dùng ID cuối trang trước, limit 1–100. `scope=calendar` yêu cầu from và until cách nhau tối đa 8 ngày. Lịch dự kiến có thể đổi đến khi chốt danh sách. |
-| GET /v0/attendance-sessions/statistics | Admin xem toàn bộ, organizer chỉ xem phiên mình tạo. Bộ lọc tùy chọn gồm from, until, sessionId và code của người dùng. |
+| POST /v0/attendance/analytics/query | Admin xem toàn bộ, organizer chỉ xem phiên mình tạo. Chọn chỉ số trong `select`. Cần `where.sessionId` hoặc khoảng `where.openAt` từ `gte` đến trước `lt` tối đa 366 ngày. Có thể lọc thêm theo `userCode` và `currentUnitId`. |
 | PATCH /v0/users/me | Chỉ đổi `fullname` của người đăng nhập, tối đa 100 ký tự, không được toàn khoảng trắng. |
 
 Báo cáo bỏ phiên chưa mở và phiên hủy. Mỗi cặp người và phiên tính một lần. Trên chi tiết, khi status là absent, dùng reviewState để tách pending (đang chờ duyệt), unmarked (chưa điểm danh) và locked (đã chốt). Hai nhóm đầu vẫn thuộc mẫu số nhưng chưa tính vắng. `attendanceRate` bằng (present + late) / total. `completionRate` cộng thêm excused vào tử số. Cả hai trả null khi total bằng 0. Cờ `provisional` cho biết số liệu còn tạm thời. Excel dùng cùng quy tắc.
 
-Với phiên có danh sách đã chốt, chi tiết và thống kê đối chiếu từng người với danh sách trước khi trả kết quả. Khi thiếu bản ghi, API trả 503 với mã `ATTENDANCE_SESSION_RECORD_UNAVAILABLE`. Quy tắc này cũng áp dụng khi thiếu bản ghi của người đang xem ở `scope=current`, `history` hoặc `report`. Cần đối soát dữ liệu trước khi kết luận vắng. Danh sách đã chốt rỗng vẫn hợp lệ.
+Thống kê mặc định dùng `scope: "finalized"`. Chọn `"all"` để tính cả các phiên đang mở hoặc `"provisional"` để chỉ xem các phiên chưa ghi vào PostgreSQL. Kết quả nằm trong `data.rows`, phân trang bằng `take`, `skip` và `data.hasMore`. Để xem danh sách vắng, nhóm theo `userCode`, chọn `absentSessionIds`, `finalizedTotal` và `finalizedAbsent`, rồi lọc bằng `having.finalizedAbsent.gte`. Xem [ví dụ truy vấn](../plans/attendance-semantic-layer.md).
+
+Với phiên có danh sách đã chốt, chi tiết và thống kê đối chiếu từng người với danh sách trước khi trả kết quả. Khi thiếu bản ghi, API thống kê trả 503 với mã `ATTENDANCE_ANALYTICS_RECORD_UNAVAILABLE`. API chi tiết phiên và lịch cá nhân ở `scope=current`, `history` hoặc `report` trả 503 với mã `ATTENDANCE_SESSION_RECORD_UNAVAILABLE`. Cần đối soát dữ liệu trước khi kết luận vắng. Danh sách đã chốt rỗng vẫn hợp lệ.
 
 Sau hiệu chỉnh, API chỉ hiển thị `checkedInAt` cho trạng thái có mặt hoặc đi muộn. Bản ghi gốc vẫn giữ thời điểm thực tế để đối soát. Không suy diễn giờ điểm danh từ giờ hiệu chỉnh.
 
@@ -585,7 +587,6 @@ Các đường dẫn dưới đây dùng tiền tố `/v0/attendance-sessions` t
 | GET /notices | Participant nhận thông báo mới nhất mỗi phiên, gồm session đã ẩn vị trí đích, kind, version và read. Lần đồng bộ tìm lịch từ 24 giờ trước đến 7 ngày tới, kiểm tra lại phiên đã theo dõi và quyết định trong 30 ngày. Nhắc trước 15 phút. Chỉ báo hủy cho người từng thấy phiên. Không gửi push. |
 | PATCH /notices/:id | Gửi `{ "version": "…" }` để đánh dấu đọc theo User.id và ID phiên. Bản cũ không ghi đè trạng thái thông báo mới. |
 | GET /me?scope=report | Lọc openAt từ from đến trước until. Phân trang giảm theo ID bằng before và limit (tối đa 100). Bao gồm phiên đã mở có tên trong danh sách, loại phiên hủy. provisional phân biệt kết quả chưa flush. Mobile tải hết các trang trước khi tính hai tỷ lệ theo mục 6. |
-| GET /statistics | Thêm absences theo mã người dùng. total là số phiên đã flush phải tham gia, gồm cả có phép. absent là mảng ID các phiên đã chốt vắng. excused, pending, unmarked, provisional đếm riêng. Lọc theo số lần vắng trên dashboard. |
 | PATCH /v0/users/:id/unit/:unitId | Chỉ admin. Đặt đơn vị của User.id, trả id và unitId. Không sửa danh sách đã chốt. |
 
 ### Nhập danh sách

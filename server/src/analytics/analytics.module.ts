@@ -6,7 +6,6 @@ import { ANALYTICS_REPOSITORY } from './analytics.repository.token';
 import { PrismaAnalyticsRepository } from './infra/prisma/prisma-analytics.repository';
 @Module({
   controllers: [AnalyticsController],
-  exports: [AnalyticsService],
   providers: [
     LiveRecordSource,
     AnalyticsService,

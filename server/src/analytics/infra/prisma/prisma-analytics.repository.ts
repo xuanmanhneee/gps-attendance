@@ -2,6 +2,7 @@ import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import {
   AttendanceAnalyticsErrorCode,
   REVIEW_RESOLUTION_WINDOW_MS,
+  type AttendanceAnalyticsQuery,
   type AttendanceAnalyticsRow,
   type AttendanceAnalyticsResult,
   type AttendanceColumn,
@@ -14,10 +15,7 @@ import {
 import { Prisma } from '#prisma/generated/client';
 import { PrismaService } from '#prisma/prisma.service';
 import { LiveRecordSource, type LiveRecord } from '../redis/live-record-source';
-import type {
-  IAnalyticsRepository,
-  ReportQuery,
-} from '../../analytics.repository';
+import type { IAnalyticsRepository } from '../../analytics.repository';
 
 const { sql, join, empty } = Prisma;
 const total = sql`COUNT(*)`;
@@ -78,7 +76,7 @@ export class PrismaAnalyticsRepository implements IAnalyticsRepository {
     private readonly live: LiveRecordSource,
   ) {}
   async query(
-    q: ReportQuery,
+    q: AttendanceAnalyticsQuery,
     asOf: Date,
     creatorId: number | null,
   ): Promise<AttendanceAnalyticsResult> {
@@ -248,42 +246,40 @@ export class PrismaAnalyticsRepository implements IAnalyticsRepository {
         ) AS report
         ${aggregate.length ? sql`WHERE ${join(aggregate, ' AND ')}` : empty}
         ${ordering.length ? sql`ORDER BY ${join(ordering)}` : empty}
-        ${take === null ? empty : sql`LIMIT ${take + 1} OFFSET ${skip}`}`;
+        LIMIT ${take + 1} OFFSET ${skip}`;
         return { rows, provisional: active.length > 0 };
       },
       { isolationLevel: 'RepeatableRead', timeout: 10000 },
     );
-    const result: AttendanceAnalyticsRow[] = rows
-      .slice(0, take ?? rows.length)
-      .map((row) => {
-        const out: AttendanceAnalyticsRow = {};
-        for (const key of columns) {
-          const v = row[key];
-          if (key === 'absentSessionIds') {
-            if (!Array.isArray(v) || !v.every(Number.isSafeInteger))
-              throw unavailable();
-            out[key] = v;
-          } else if (key === 'openAt' || key === 'userCode') {
-            if (typeof v !== 'string') throw unavailable();
-            out[key] = v;
-          } else if (isAttendanceRate(key)) {
-            if (v !== null && typeof v !== 'number') throw unavailable();
-            out[key] = v;
-          } else {
-            const count = typeof v === 'bigint' ? Number(v) : v;
-            if (typeof count !== 'number' || !Number.isSafeInteger(count))
-              throw unavailable();
-            out[key] = count;
-          }
+    const result: AttendanceAnalyticsRow[] = rows.slice(0, take).map((row) => {
+      const out: AttendanceAnalyticsRow = {};
+      for (const key of columns) {
+        const v = row[key];
+        if (key === 'absentSessionIds') {
+          if (!Array.isArray(v) || !v.every(Number.isSafeInteger))
+            throw unavailable();
+          out[key] = v;
+        } else if (key === 'openAt' || key === 'userCode') {
+          if (typeof v !== 'string') throw unavailable();
+          out[key] = v;
+        } else if (isAttendanceRate(key)) {
+          if (v !== null && typeof v !== 'number') throw unavailable();
+          out[key] = v;
+        } else {
+          const count = typeof v === 'bigint' ? Number(v) : v;
+          if (typeof count !== 'number' || !Number.isSafeInteger(count))
+            throw unavailable();
+          out[key] = count;
         }
-        return out;
-      });
+      }
+      return out;
+    });
     return {
       scope: mode,
       provisional,
       asOf: asOf.toISOString(),
       rows: result,
-      hasMore: take !== null && rows.length > take,
+      hasMore: rows.length > take,
     };
   }
 }

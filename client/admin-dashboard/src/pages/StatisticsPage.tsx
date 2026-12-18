@@ -2,9 +2,11 @@ import { Link } from 'react-router-dom';
 import { FinalizedReport } from '../components/sessions/FinalizedReport';
 import {
   AttendanceAnalyticsErrorCode,
-  AttendanceSessionErrorCode,
+  ApiError,
+  type AttendanceWhere,
+  type AttendanceAnalyticsResult,
 } from '@gps-attendance/shared';
-import { getSessionApiErrorCode } from '../components/sessions/session-errors';
+import { reportDates, reportWhere } from './statistics-filters';
 import { useTranslation } from '../hooks/useTranslation';
 import { useEffect, useState } from 'react';
 import { attendanceSessionsApi } from '../api/attendance-sessions.api';
@@ -12,7 +14,11 @@ import { useLocale } from '../hooks/useLocale';
 import { ScrollArea } from '../components/layout/ScrollArea';
 import { PageHeading } from '../components/ui/PageHeading';
 import { Panel, PanelBody, PanelHeader } from '../components/ui/Panel';
-import { ErrorState, LoadingState } from '../components/ui/DataState';
+import {
+  EmptyState,
+  ErrorState,
+  LoadingState,
+} from '../components/ui/DataState';
 
 const metricDotClass = (index: number) => {
   switch (index) {
@@ -30,31 +36,81 @@ const metricDotClass = (index: number) => {
   }
 };
 
+const totals = {
+  total: true,
+  present: true,
+  late: true,
+  excused: true,
+  absent: true,
+  pending: true,
+  unmarked: true,
+  attendanceRate: true,
+  completionRate: true,
+} as const;
+const absenceMeasures = {
+  finalizedTotal: true,
+  finalizedAbsent: true,
+  finalizedExcused: true,
+  pending: true,
+  unmarked: true,
+  provisionalCount: true,
+  absentSessionIds: true,
+} as const;
+const groupBy = { userCode: true } as const;
+const pageSize = 100;
+
+function ReportError({ error, vi }: { error: unknown; vi: boolean }) {
+  const { t } = useTranslation();
+  const code = error instanceof ApiError ? error.code : null;
+  return (
+    <ErrorState
+      description={
+        code === AttendanceAnalyticsErrorCode.RECORD_UNAVAILABLE
+          ? t('sessions.error.recordUnavailable')
+          : code === AttendanceAnalyticsErrorCode.LIMIT_EXCEEDED
+            ? vi
+              ? 'Vượt giới hạn thống kê. Hãy thu hẹp khoảng ngày hoặc lọc theo phiên, người dùng.'
+              : 'Report limit exceeded. Narrow the dates or filter by session or user.'
+            : code === AttendanceAnalyticsErrorCode.INVALID_QUERY
+              ? vi
+                ? 'Kiểm tra lại bộ lọc.'
+                : 'Check the filters.'
+              : vi
+                ? 'Không tải được báo cáo'
+                : 'Report unavailable'
+      }
+    />
+  );
+}
+
 export default function StatisticsPage() {
   const vi = useLocale().locale === 'vi';
-  const [threshold, setThreshold] = useState(1);
-  const [finalized, setFinalized] = useState(false);
-  const [query, setQuery] = useState(new URLSearchParams());
-  const [report, setReport] =
-    useState<Awaited<ReturnType<typeof attendanceSessionsApi.statistics>>>();
-  const { t } = useTranslation();
-  const [failure, setFailure] = useState<string | null>(null);
+  const [dates] = useState(() => reportDates(Date.now()));
+  const [query, setQuery] = useState(() => ({
+    finalized: false,
+    where: reportWhere(dates),
+  }));
+  const { where, finalized } = query;
+  const [summary, setSummary] =
+    useState<AttendanceAnalyticsResult<typeof totals>>();
+  const [failure, setFailure] = useState<unknown>();
+  const report = summary?.rows[0];
 
   useEffect(() => {
-    if (query.has('finalized')) return;
+    if (finalized || !where) return;
     let active = true;
     attendanceSessionsApi
-      .statistics(query)
+      .analytics({ scope: 'all', where, select: totals })
       .then((data) => {
-        if (active) setReport(data);
+        if (active) setSummary(data);
       })
       .catch((error: unknown) => {
-        if (active) setFailure(getSessionApiErrorCode(error) ?? 'unknown');
+        if (active) setFailure(error);
       });
     return () => {
       active = false;
     };
-  }, [query]);
+  }, [finalized, where]);
 
   const fields = vi
     ? ['Từ ngày', 'Đến hết ngày', 'Mã phiên', 'Mã người dùng']
@@ -100,36 +156,31 @@ export default function StatisticsPage() {
               onSubmit={(e) => {
                 e.preventDefault();
                 const data = new FormData(e.currentTarget);
-                const params = new URLSearchParams();
-                if (finalized) params.set('finalized', '1');
-                for (const key of ['from', 'until', 'sessionId', 'code']) {
-                  const value = String(data.get(key) ?? '');
-                  if (!String(value).trim()) continue;
-                  if (key === 'from' || key === 'until') {
-                    const date = new Date(value + 'T00:00:00+07:00');
-                    if (key === 'until') date.setUTCDate(date.getUTCDate() + 1);
-                    params.set(key, date.toISOString());
-                  } else params.set(key, String(value).trim());
-                }
-                setReport(undefined);
-                setFailure(null);
-                setQuery(params);
+                const value = (name: string) =>
+                  String(data.get(name) ?? '').trim();
+                setSummary(undefined);
+                setFailure(undefined);
+                setQuery({
+                  finalized: value('scope') === 'finalized',
+                  where: reportWhere(
+                    { from: value('from'), until: value('until') },
+                    value('sessionId'),
+                    value('code'),
+                  ),
+                });
               }}
             >
               <label className="grid gap-1.5 text-xs font-medium text-muted">
                 {vi ? 'Phạm vi' : 'Scope'}
                 <select
                   className="h-9 rounded-xl border border-line bg-surface px-3 text-ink"
-                  value={finalized ? 'finalized' : 'all'}
-                  onChange={(e) => setFinalized(e.target.value === 'finalized')}
+                  name="scope"
                 >
                   <option value="all">
-                    {vi ? 'Tất cả phiên đã mở' : 'All started sessions'}
+                    {vi ? 'Phiên đã mở' : 'Started sessions'}
                   </option>
                   <option value="finalized">
-                    {vi
-                      ? 'Phiên đã chốt (thử nghiệm)'
-                      : 'Finalized (experimental)'}
+                    {vi ? 'Phiên đã chốt' : 'Finalized'}
                   </option>
                 </select>
               </label>
@@ -142,7 +193,15 @@ export default function StatisticsPage() {
                   <input
                     type={i < 2 ? 'date' : i === 2 ? 'number' : 'text'}
                     min={i === 2 ? 1 : undefined}
-                    required={finalized && i < 2}
+                    defaultValue={
+                      name === 'from'
+                        ? dates.from
+                        : name === 'until'
+                          ? dates.until
+                          : undefined
+                    }
+                    max={i === 2 ? 2147483647 : undefined}
+                    maxLength={i === 3 ? 100 : undefined}
                     name={name}
                     className="h-9 rounded-xl border border-line bg-surface-subtle/50 px-3 text-[13.5px] text-ink transition-colors focus:border-accent focus:bg-surface focus:outline-none"
                   />
@@ -152,30 +211,28 @@ export default function StatisticsPage() {
                 {vi ? 'Xem báo cáo' : 'Apply'}
               </button>
             </form>
+            <p className="mt-2 text-xs text-muted">
+              {vi
+                ? 'Theo giờ Việt Nam, tối đa 366 ngày. Xóa cả hai ngày để tra riêng theo mã phiên.'
+                : 'Vietnam time, up to 366 days. Clear both dates to search by session ID alone.'}
+            </p>
           </PanelBody>
         </Panel>
 
-        {query.has('finalized') ? (
-          <FinalizedReport key={query.toString()} query={query} vi={vi} />
+        {!where ? (
+          <ErrorState
+            description={
+              vi
+                ? 'Chọn khoảng ngày hợp lệ tối đa 366 ngày hoặc chỉ nhập mã phiên.'
+                : 'Choose a valid range up to 366 days or enter a session ID without dates.'
+            }
+          />
+        ) : finalized ? (
+          <FinalizedReport key={JSON.stringify(where)} where={where} vi={vi} />
         ) : !report ? (
           <Panel variant="card">
-            {failure ? (
-              <ErrorState
-                description={
-                  failure === AttendanceAnalyticsErrorCode.LIMIT_EXCEEDED
-                    ? vi
-                      ? 'Quá nhiều lượt điểm danh tạm thời. Hãy thu hẹp khoảng ngày hoặc lọc theo phiên, người dùng.'
-                      : 'Too many provisional records. Narrow the date range or filter by session or user.'
-                    : failure === AttendanceSessionErrorCode.RECORD_UNAVAILABLE
-                      ? t('sessions.error.recordUnavailable')
-                      : failure ===
-                          AttendanceSessionErrorCode.INVALID_TIME_RANGE
-                        ? t('sessions.error.invalidTimeRange')
-                        : vi
-                          ? 'Không tải được báo cáo'
-                          : 'Report unavailable'
-                }
-              />
+            {failure !== undefined ? (
+              <ReportError error={failure} vi={vi} />
             ) : (
               <LoadingState />
             )}
@@ -183,7 +240,7 @@ export default function StatisticsPage() {
         ) : (
           <>
             <p className="text-[13px] text-muted">
-              {report.provisional && (
+              {summary?.provisional && (
                 <span className="mr-2 inline-flex rounded-full bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning">
                   {vi ? 'Tạm tính' : 'Provisional'}
                 </span>
@@ -223,69 +280,140 @@ export default function StatisticsPage() {
               ))}
             </dl>
 
-            <Panel variant="card">
-              <PanelHeader
-                title={vi ? 'Danh sách vắng đã chốt' : 'Finalized absences'}
-                subtitle={
-                  vi
-                    ? 'Vắng / tổng đã chốt · Có phép · Chờ duyệt · Chưa điểm danh · Tạm tính khác'
-                    : 'Absent / finalized · Excused · Pending · Unmarked · Other provisional'
-                }
-                action={
-                  <label className="flex items-center gap-2 text-[12.5px] font-medium text-muted">
-                    {vi
-                      ? 'Số lần vắng đã chốt tối thiểu'
-                      : 'Minimum finalized absences'}
-                    <input
-                      type="number"
-                      min="0"
-                      className="h-8 w-18 rounded-lg border border-line bg-surface-subtle/50 px-2.5 font-mono text-sm text-ink focus:border-accent focus:bg-surface focus:outline-none"
-                      value={threshold}
-                      onChange={(e) =>
-                        setThreshold(Math.max(0, Number(e.target.value)))
-                      }
-                    />
-                  </label>
-                }
-              />
-              <PanelBody className="divide-y divide-line/80">
-                {report.absences
-                  ?.filter((row) => row.absent.length >= threshold)
-                  .map((row) => (
-                    <div
-                      key={row.code}
-                      className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-[13px] transition-colors hover:bg-surface-subtle/40"
-                    >
-                      <div className="flex flex-wrap items-center gap-2 font-mono text-[12.5px]">
-                        <strong className="font-sans font-medium text-ink">
-                          {row.code}
-                        </strong>
-                        <span className="rounded-full bg-danger-soft px-2 py-0.5 text-[11.5px] font-medium text-danger">
-                          {row.absent.length}/{row.total}
-                        </span>
-                        <span className="text-xs text-muted">
-                          · {row.excused} · {row.pending} · {row.unmarked} ·{' '}
-                          {row.provisional}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {row.absent.map((id) => (
-                          <Link
-                            className="rounded-lg border border-line bg-surface px-2 py-0.5 font-mono text-xs text-muted transition-colors hover:bg-surface-subtle hover:text-ink"
-                            key={id}
-                            to={'/sessions/' + id}
-                          >
-                            #{id}
-                          </Link>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-              </PanelBody>
-            </Panel>
+            <Absences where={where} vi={vi} />
           </>
         )}
       </div>
     </ScrollArea>
+  );
+}
+
+function Absences({ where, vi }: { where: AttendanceWhere; vi: boolean }) {
+  const [threshold, setThreshold] = useState(1);
+  const [skip, setSkip] = useState(0);
+  const [data, setData] =
+    useState<
+      AttendanceAnalyticsResult<typeof absenceMeasures, typeof groupBy>
+    >();
+  const [error, setError] = useState<unknown>();
+  useEffect(() => {
+    let active = true;
+    setData(undefined);
+    setError(undefined);
+    attendanceSessionsApi
+      .analytics({
+        scope: 'all',
+        where,
+        select: absenceMeasures,
+        groupBy,
+        having: { finalizedAbsent: { gte: threshold } },
+        take: pageSize,
+        skip,
+      })
+      .then((result) => {
+        if (active) setData(result);
+      })
+      .catch((reason: unknown) => {
+        if (active) setError(reason);
+      });
+    return () => {
+      active = false;
+    };
+  }, [where, threshold, skip]);
+  return (
+    <Panel variant="card">
+      <PanelHeader
+        title={vi ? 'Danh sách vắng đã chốt' : 'Finalized absences'}
+        subtitle={
+          vi
+            ? 'Vắng / tổng đã chốt · Có phép · Chờ duyệt · Chưa điểm danh · Tạm tính khác'
+            : 'Absent / finalized · Excused · Pending · Unmarked · Other provisional'
+        }
+        action={
+          <label className="flex items-center gap-2 text-[12.5px] font-medium text-muted">
+            {vi
+              ? 'Số lần vắng đã chốt tối thiểu'
+              : 'Minimum finalized absences'}
+            <input
+              type="number"
+              min="0"
+              className="h-8 w-18 rounded-lg border border-line bg-surface-subtle/50 px-2.5 font-mono text-sm text-ink focus:border-accent focus:bg-surface focus:outline-none"
+              value={threshold}
+              onChange={(e) => {
+                setThreshold(Math.max(0, Math.floor(Number(e.target.value))));
+                setSkip(0);
+              }}
+            />
+          </label>
+        }
+      />
+      <PanelBody className="divide-y divide-line/80">
+        {error !== undefined ? (
+          <ReportError error={error} vi={vi} />
+        ) : !data ? (
+          <LoadingState />
+        ) : !data.rows.length ? (
+          <EmptyState />
+        ) : (
+          data.rows.map((row) => (
+            <div
+              key={row.userCode}
+              className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-[13px] transition-colors hover:bg-surface-subtle/40"
+            >
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[12.5px]">
+                <strong className="font-sans font-medium text-ink">
+                  {row.userCode}
+                </strong>
+                <span className="rounded-full bg-danger-soft px-2 py-0.5 text-[11.5px] font-medium text-danger">
+                  {row.finalizedAbsent}/{row.finalizedTotal}
+                </span>
+                <span className="text-xs text-muted">
+                  · {row.finalizedExcused} · {row.pending} · {row.unmarked} ·{' '}
+                  {row.provisionalCount}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {row.absentSessionIds.map((id) => (
+                  <Link
+                    className="rounded-lg border border-line bg-surface px-2 py-0.5 font-mono text-xs text-muted transition-colors hover:bg-surface-subtle hover:text-ink"
+                    key={id}
+                    to={'/sessions/' + id}
+                  >
+                    #{id}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          ))
+        )}
+        {data && (skip > 0 || data.hasMore) && (
+          <div className="flex justify-end gap-4 p-4 text-sm">
+            <button
+              disabled={!skip}
+              className="disabled:opacity-40"
+              onClick={() => setSkip(skip - pageSize)}
+            >
+              {vi ? 'Trước' : 'Previous'}
+            </button>
+            <span>{skip / pageSize + 1}</span>
+            {data.hasMore && skip >= 10000 ? (
+              <span>
+                {vi
+                  ? 'Thu hẹp bộ lọc để xem thêm.'
+                  : 'Narrow filters to see more.'}
+              </span>
+            ) : (
+              <button
+                disabled={!data.hasMore}
+                className="disabled:opacity-40"
+                onClick={() => setSkip(skip + pageSize)}
+              >
+                {vi ? 'Sau' : 'Next'}
+              </button>
+            )}
+          </div>
+        )}
+      </PanelBody>
+    </Panel>
   );
 }

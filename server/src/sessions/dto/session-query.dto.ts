@@ -34,11 +34,6 @@ export class MySessionsDto extends SessionRangeDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
 }
 
-export class StatisticsDto extends SessionRangeDto {
-  @IsOptional() @Type(() => Number) @IsInt() @Min(1) sessionId?: number;
-  @IsOptional() @IsString() @MaxLength(100) code?: string;
-}
-
 export class ReadNoticeDto {
   @IsString() @MaxLength(150) version!: string;
 }

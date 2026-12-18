@@ -1,5 +1,5 @@
 import type { AttendanceNotice, AttendanceParticipantResponse } from '@gps-attendance/shared';
-import type { MySessionsDto, StatisticsDto } from './dto/session-query.dto';
+import type { MySessionsDto, SessionRangeDto } from './dto/session-query.dto';
 import {
   BadRequestException,
   ServiceUnavailableException,
@@ -23,7 +23,7 @@ import {
 } from '@gps-attendance/shared';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 
-function validateReportRange({ from, until }: StatisticsDto) {
+function validateReportRange({ from, until }: SessionRangeDto) {
   if (from && until && Date.parse(from) >= Date.parse(until))
     throw new BadRequestException({
       code: AttendanceSessionErrorCode.INVALID_TIME_RANGE,
