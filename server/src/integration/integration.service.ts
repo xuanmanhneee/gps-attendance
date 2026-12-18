@@ -13,7 +13,7 @@ import { RecordsService } from '#records/records.service';
 import { SessionsService } from '#sessions/sessions.service';
 import { UnitService } from '#units/units.service';
 import { UsersService } from '#user/users.service';
-import type { AttendanceSession } from '#sessions/attendance-session.model';
+import type { AttendanceSession } from '#sessions/session.model';
 
 import type {
   CreateIntegrationSessionDto,

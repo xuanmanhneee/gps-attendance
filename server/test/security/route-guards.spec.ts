@@ -1,10 +1,12 @@
 import 'reflect-metadata';
+import { AnalyticsController } from '../../src/analytics/analytics.controller';
 import { RiskController } from '../../src/risk/risk.controller';
 import { GUARDS_METADATA, METHOD_METADATA } from '@nestjs/common/constants';
 
 import { AccountController } from '../../src/account/account.controller';
 import { AppController } from '../../src/app.controller';
 import { CheckInController } from '../../src/check-in/check-in.controller';
+import { CheckInLoadGuard } from '../../src/check-in/check-in-load.guard';
 import { DeviceRegistrationController } from '../../src/device-trust/device-registration.controller';
 import { DeviceTrustController } from '../../src/device-trust/device-trust.controller';
 import { SessionsController } from '../../src/sessions/sessions.controller';
@@ -19,7 +21,6 @@ import { RolesGuard } from '../../src/auth/guards/roles.guard';
 import { ROLES_KEY } from '../../src/auth/decorators/roles.decorator';
 import { LocalAuthGuard } from '../../src/auth/guards/local-auth.guard';
 import type { ExecutionContext } from '@nestjs/common';
-import { ClientRateLimitGuard } from '../../src/auth/guards/client-rate-limit.guard';
 
 // Prisma client sinh ra là ESM, Jest không nạp được; test này chỉ đọc metadata
 // của controller nên không cần Prisma thật.
@@ -30,6 +31,7 @@ jest.mock('../../src/prisma/prisma.service', () => ({
 type Ctor = { prototype: object; name: string };
 
 const CONTROLLERS: Ctor[] = [
+  AnalyticsController,
   AccountController,
   AppController,
   CheckInController,
@@ -50,7 +52,7 @@ const CONTROLLERS: Ctor[] = [
 const PUBLIC_ROUTES = new Set([
   'AppController.getHello',
   'HealthController.check',
-  // Refresh token tự nó là credential; được bảo vệ bằng rate limit.
+  // Refresh và logout xác thực bằng refresh token trong body.
   'AdminAuthController.refresh',
   'AdminAuthController.logout',
   'UserAuthController.refresh',
@@ -80,6 +82,18 @@ function routesOf(ctor: Ctor): string[] {
 }
 
 describe('route guards', () => {
+  it('analytics chỉ cho admin và organizer', () => {
+    expect(guardsOf(AnalyticsController, 'query')).toEqual([JwtAuthGuard, RolesGuard]);
+    expect(Reflect.getMetadata(ROLES_KEY, AnalyticsController)).toEqual(['admin', 'organizer']);
+  });
+  it.each(['challenge', 'checkIn'])('%s giới hạn tải trước JWT', (method) => {
+    expect(guardsOf(CheckInController, method)).toEqual([
+      CheckInLoadGuard,
+      JwtAuthGuard,
+      RolesGuard,
+    ]);
+  });
+
   it('chỉ organizer được quản lý tag', () => {
     expect(Reflect.getMetadata(ROLES_KEY, TagController)).toEqual(['organizer']);
     for (const method of routesOf(TagController)) {
@@ -119,11 +133,12 @@ describe('route guards', () => {
     },
   );
 
-  it('route login/refresh/logout luôn có rate limit', () => {
-    const authRoutes = cases.filter((c) => c.id.includes('AuthController'));
-    expect(authRoutes.length).toBe(6);
-    for (const c of authRoutes) {
-      expect(c.guards).toContain(ClientRateLimitGuard);
+  it('đăng nhập dùng LocalAuthGuard, refresh và logout dùng token riêng', () => {
+    for (const controller of [AdminAuthController, UserAuthController]) {
+      expect(guardsOf(controller, 'login')).toEqual([LocalAuthGuard]);
+      for (const method of ['refresh', 'logout']) {
+        expect(guardsOf(controller, method)).toEqual([]);
+      }
     }
   });
 

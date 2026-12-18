@@ -91,7 +91,11 @@ async function bootstrap() {
 
   app.useGlobalInterceptors(new ResponseInterceptor());
   const cors = corsOptions();
-  if (cors) app.enableCors({ ...cors, exposedHeaders: ['X-Server-Time'] });
+  if (cors)
+    app.enableCors({
+      ...cors,
+      exposedHeaders: ['X-Server-Time', 'Retry-After'],
+    });
 
   app.useGlobalPipes(
     new ValidationPipe({
@@ -114,6 +118,7 @@ async function bootstrap() {
       operationIdFactory: (controller, method, version) => {
         const prefix =
           controller === 'SessionsController' ||
+          controller === 'AnalyticsController' ||
           controller === 'CheckInController'
             ? 'Attendance'
             : '';

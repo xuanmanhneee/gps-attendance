@@ -39,9 +39,17 @@ export function attendanceSummary(
     unmarked: 0,
   };
   for (const row of rows) counts[attendanceBucket(row)]++;
+  return { ...counts, ...attendanceRates(counts) };
+}
+
+export function attendanceRates(counts: {
+  present: number;
+  late: number;
+  excused: number;
+  total: number;
+}) {
   const attended = counts.present + counts.late;
   return {
-    ...counts,
     attendanceRate: counts.total ? attended / counts.total : null,
     completionRate: counts.total
       ? (attended + counts.excused) / counts.total

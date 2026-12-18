@@ -5,4 +5,5 @@ export * from './device-trust';
 export * from './fetch-client';
 export * from './http-client';
 export * from './risk';
+export * from './attendance-analytics';
 export * from './create-http-client';

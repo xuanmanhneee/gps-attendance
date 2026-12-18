@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 import type { Location } from '@gps-attendance/shared';
 
-import type { AccuracyCheckResult } from '../attendance-validation.types';
+import type { AccuracyCheckResult } from '../check-in-validation.types';
 
 // Luật bán kính đã từ chối accuracy lớn hơn bán kính phiên, nên ngưỡng này chỉ
 // có tác dụng khi accuracy nằm giữa ngưỡng và bán kính (vd 60 m với phiên 100 m).

@@ -1,6 +1,7 @@
 # Naming & Style
 
 - File, folder: kebab-case (`session-query.service.ts`).
+- Với module NestJS, áp dụng [quy ước tên nội bộ](./module-naming.md) cho file, class, interface, DTO và DI token.
 - Class, interface, type: PascalCase.
 - Const object dùng như enum: PascalCase tên, SCREAMING_SNAKE_CASE giá
   trị, có `as const`.

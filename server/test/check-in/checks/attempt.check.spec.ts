@@ -1,9 +1,9 @@
 import { AttemptCheck } from '../../../src/check-in/checks/attempt.check';
-import { IAttendanceCheckInAttemptRepository } from '../../../src/check-in/repositories/attendance-check-in-attempt.repository';
+import { ICheckInAttemptRepository } from '../../../src/check-in/repositories/check-in-attempt.repository';
 
 describe('AttemptCheck', () => {
   it('allows attempts up to the third one in a two-minute window', async () => {
-    const repository: IAttendanceCheckInAttemptRepository = {
+    const repository: ICheckInAttemptRepository = {
       tryRecordAttempt: jest.fn().mockResolvedValue(true),
     };
     const check = new AttemptCheck(repository);
@@ -15,7 +15,7 @@ describe('AttemptCheck', () => {
   });
 
   it('rejects the fourth attempt in the active window', async () => {
-    const repository: IAttendanceCheckInAttemptRepository = {
+    const repository: ICheckInAttemptRepository = {
       tryRecordAttempt: jest.fn().mockResolvedValue(false),
     };
     const check = new AttemptCheck(repository);

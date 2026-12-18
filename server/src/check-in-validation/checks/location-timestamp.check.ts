@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Location } from '@gps-attendance/shared';
 
-import { LocationTimestampCheckResult } from '../attendance-validation.types';
+import { LocationTimestampCheckResult } from '../check-in-validation.types';
 
 @Injectable()
 export class LocationTimestampCheck {

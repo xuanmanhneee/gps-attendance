@@ -3,7 +3,7 @@ const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
 const {
-  sessionId,
+  sessionId: defaultSessionId,
   users,
   latitude,
   longitude,
@@ -27,7 +27,7 @@ function request(user, path, body) {
         agent,
         method: body ? 'POST' : 'GET',
         headers: {
-          Authorization: 'Bearer ' + user.token,
+          ...(user && { Authorization: 'Bearer ' + user.token }),
           'Content-Type': 'application/json',
         },
       },
@@ -52,7 +52,12 @@ function request(user, path, body) {
   });
 }
 const accepted = new Set();
-async function run(user, read) {
+async function run(
+  user,
+  read,
+  sessionId = defaultSessionId,
+  verifyIntegrity = false,
+) {
   if (read) {
     const { status, json } = await request(user, 'attendance-sessions/me');
     return status === 200 && json?.success ? 'OK' : 'read-' + status;
@@ -64,6 +69,31 @@ async function run(user, read) {
     model: 'Performance test device',
   };
   let integrity = { integrityToken: 'gps-attendance-loadtest-attestation' };
+  if (verifyIntegrity) {
+    const challenge = await request(user, 'devices/challenge', {});
+    const nonce = challenge.json?.data?.nonce;
+    if (!nonce) return 'device-challenge-' + challenge.status;
+    const message = JSON.stringify([
+      'gps-register-v1',
+      user.userId,
+      nonce,
+      publicKey,
+      deviceId,
+      device.platform,
+      device.model,
+    ]);
+    const registered = await request(user, 'devices/register', {
+      device,
+      integrity: {
+        nonce,
+        publicKey,
+        signature: sign(user, message),
+        integrityToken: null,
+      },
+    });
+    if (!registered.json?.success)
+      return 'device-register-' + registered.status;
+  }
   if (!mock) {
     const c = await request(
       user,
@@ -76,6 +106,8 @@ async function run(user, read) {
       ? { integrityToken: null }
       : { nonce: c.json.data.nonce, integrityToken: null };
     assert(a || lms || c.json.data.userId === user.userId);
+    if (verifyIntegrity)
+      integrity.integrityToken = 'mock:valid:' + integrity.nonce;
   }
   const location = {
     latitude,
@@ -101,13 +133,7 @@ async function run(user, read) {
       false,
     ]);
     integrity.publicKey = publicKey;
-    integrity.signature = crypto
-      .sign('sha256', Buffer.from(message), {
-        key: Buffer.from(user.privateKey, 'base64'),
-        format: 'der',
-        type: 'pkcs8',
-      })
-      .toString('base64');
+    integrity.signature = sign(user, message);
   }
   const { status, json } = await request(user, 'attendance/check-in', {
     sessionId,
@@ -120,6 +146,15 @@ async function run(user, read) {
     json.data?.status === 'VALID'
     ? 'OK'
     : 'submit-' + status + '-' + (json?.code || json?.data?.status);
+}
+function sign(user, message) {
+  return crypto
+    .sign('sha256', Buffer.from(message), {
+      key: Buffer.from(user.privateKey, 'base64'),
+      format: 'der',
+      type: 'pkcs8',
+    })
+    .toString('base64');
 }
 async function batch(label, group, rate = 0) {
   const counts = {},
@@ -176,10 +211,14 @@ async function main() {
 }
 const Redis = require('/app/node_modules/ioredis');
 const db = new Redis(6379, 'redis');
+async function readRecords(sessionId = defaultSessionId) {
+  const values = await db.hvals('attendance:buffer:' + sessionId);
+  return values
+    .filter((raw) => raw !== '@device')
+    .map((raw) => JSON.parse(raw));
+}
 async function verify() {
-  const rows = (await db.hvals('attendance:buffer:' + sessionId)).map((s) =>
-    JSON.parse(s),
-  );
+  const rows = await readRecords();
   const present = rows
     .filter((r) => r.status === 'present')
     .map((r) => r.userId);
@@ -205,4 +244,12 @@ if (require.main === module)
       db.disconnect();
       agent.destroy();
     });
-module.exports = { users, sessionId, db, run, request, agent };
+module.exports = {
+  users,
+  sessionId: defaultSessionId,
+  db,
+  run,
+  request,
+  agent,
+  readRecords,
+};

@@ -1,7 +1,7 @@
 import { ReviewsService } from '../../src/reviews/reviews.service';
-import { InMemoryAttendanceReviewRepository } from '../../src/reviews/infra/in-memory/in-memory-attendance-review.repository';
-import { InMemoryAttendanceReviewHistoryRepository } from '../../src/reviews/infra/in-memory/in-memory-attendance-review-history.repository';
-import { InMemoryAttendanceRecordStore } from '../../src/records/infra/in-memory-attendance-record.repository';
+import { InMemoryReviewRepository } from '../../src/reviews/infra/in-memory/in-memory-review.repository';
+import { InMemoryReviewHistoryRepository } from '../../src/reviews/infra/in-memory/in-memory-review-history.repository';
+import { InMemoryRecordStore } from '../../src/records/infra/in-memory-record.repository';
 
 describe('ReviewsService', () => {
   const absent = {
@@ -24,7 +24,7 @@ describe('ReviewsService', () => {
   });
 
   const createFixture = async () => {
-    const records = new InMemoryAttendanceRecordStore();
+    const records = new InMemoryRecordStore();
     await records.insertRecordsIfAbsent([absent]);
     const recordService = {
       getBySessionAndUser: (sessionId: number, userId: number) =>
@@ -44,10 +44,10 @@ describe('ReviewsService', () => {
           candidateCreatedAt,
         ),
     };
-    const repository = new InMemoryAttendanceReviewRepository();
+    const repository = new InMemoryReviewRepository();
     const service = new ReviewsService(
       repository,
-      new InMemoryAttendanceReviewHistoryRepository(),
+      new InMemoryReviewHistoryRepository(),
       recordService as never,
     );
 
@@ -162,7 +162,7 @@ describe('ReviewsService', () => {
     };
     const service = new ReviewsService(
       repository as never,
-      new InMemoryAttendanceReviewHistoryRepository(),
+      new InMemoryReviewHistoryRepository(),
       records as never,
     );
 
@@ -174,14 +174,14 @@ describe('ReviewsService', () => {
   });
 
   it('dọn candidate nếu record bị khóa trong lúc đang request', async () => {
-    const repository = new InMemoryAttendanceReviewRepository();
+    const repository = new InMemoryReviewRepository();
     const getBySessionAndUser = jest
       .fn()
       .mockResolvedValueOnce(absent)
       .mockResolvedValueOnce({ ...absent, status: 'present', updateBy: 2 });
     const service = new ReviewsService(
       repository,
-      new InMemoryAttendanceReviewHistoryRepository(),
+      new InMemoryReviewHistoryRepository(),
       { getBySessionAndUser } as never,
     );
 

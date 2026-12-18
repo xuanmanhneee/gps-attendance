@@ -125,29 +125,67 @@
   text-align: center;
 }
 
-.cover-clean .dlu-logo {
-  width: 84px;
-  height: 84px;
-  object-fit: contain;
-  margin-bottom: 1rem;
+.cover-clean header {
+  display: grid;
+  grid-template-columns: 132px 1fr 132px;
+  align-items: center;
+  justify-items: center;
 }
 
-.cover-clean h1 {
-  font-size: 2.5rem;
-  max-width: 780px;
-  margin-bottom: 0.75rem;
+.cover-clean header img {
+  width: 104px;
 }
 
-.cover-clean .subtitle {
-  color: var(--text-muted);
-  font-size: 1.05rem;
+.cover-clean header .dlu-logo {
+  width: 130px;
+  height: 130px;
+  object-fit: cover;
+}
+
+.slidev-layout.cover-clean h2 {
+  font-size: 1.55rem;
+  line-height: 1.55;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--green-dark);
   margin: 0;
 }
 
-.cover-clean .meta {
-  margin-top: 2rem;
-  font-size: 0.85rem;
-  color: var(--text-muted);
+.cover-clean .project-type {
+  margin: 2rem 0 0.75rem;
+  font-size: 1.35rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.slidev-layout.cover-clean h1 {
+  font-size: 2.25rem;
+  line-height: 1.25;
+  margin: 0 0 2.5rem;
+}
+
+.cover-credits {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  justify-content: center;
+  gap: 0.35rem 1.5rem;
+  text-align: left;
+  font-size: 1.15rem;
+  line-height: 1.35;
+}
+
+.cover-credits strong {
+  text-align: right;
+  font-weight: 700;
+  color: var(--green-dark);
+}
+
+.cover-credits span {
+  float: right;
+  margin-left: 1.5rem;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ===== Mermaid căn giữa ===== */

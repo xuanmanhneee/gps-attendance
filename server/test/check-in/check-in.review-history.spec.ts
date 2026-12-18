@@ -3,7 +3,7 @@ import { CheckInService } from '../../src/check-in/check-in.service';
 import {
   isReviewWindowOpen,
   REVIEW_RESOLUTION_WINDOW_MS,
-} from '../../src/reviews/attendance-review.constants';
+} from '../../src/reviews/review.constants';
 
 describe('CheckInService review resolution history', () => {
   it('dừng duyệt đúng thời điểm bắt đầu chốt kết quả', () => {

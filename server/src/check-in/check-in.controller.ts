@@ -9,17 +9,18 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { CheckInService } from './check-in.service';
+import { CheckInLoadGuard } from './check-in-load.guard';
 import {
   CheckInChallengeRequestDto,
   CheckInRequestDto,
-} from './attendance-check-in.dto';
+} from './check-in.dto';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
-import { ResolveAttendanceReviewDto } from './attendance-review.dto';
+import { ResolveReviewDto } from './review.dto';
 import type {
   AttendanceReviewCandidateResponse,
   AttendanceReviewHistoryResponse,
@@ -36,7 +37,7 @@ export class CheckInController {
     description:
       'Nonce chữ ký dùng một lần, gắn với user và phiên, hết hạn sau 120 giây.',
   })
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(CheckInLoadGuard, JwtAuthGuard, RolesGuard)
   @Roles('participant')
   @Post('challenge')
   async challenge(
@@ -52,7 +53,7 @@ export class CheckInController {
     description:
       'VALID ghi nhận có mặt. ACTION_REQUIRED hướng dẫn quét QR hoặc gặp giảng viên. REVIEW chỉ tạo khi chủ động yêu cầu. REJECTED không ghi nhận.',
   })
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(CheckInLoadGuard, JwtAuthGuard, RolesGuard)
   @Roles('participant')
   @Post('check-in')
   async checkIn(
@@ -101,7 +102,7 @@ export class CheckInController {
   async resolveReview(
     @Param('sessionId', ParseIntPipe) sessionId: number,
     @Param('userId', ParseIntPipe) userId: number,
-    @Body() dto: ResolveAttendanceReviewDto,
+    @Body() dto: ResolveReviewDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.checkInService.resolveReview(

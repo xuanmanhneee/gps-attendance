@@ -19,7 +19,7 @@ import { CheckInService } from '#check-in/check-in.service';
 import {
   CheckInChallengeRequestDto,
   CheckInRequestDto,
-} from '#check-in/attendance-check-in.dto';
+} from '#check-in/check-in.dto';
 import { SessionQueryService } from '#sessions/session-query.service';
 import { UsersService } from '#user/users.service';
 

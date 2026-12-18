@@ -17,18 +17,18 @@ const AdminManagementPage = () => {
   const unitsState = useUnits();
 
   return (
-    <ScrollArea className="px-4 py-5 sm:px-6">
+    <ScrollArea className="p-5 md:p-7">
       <h1 className="sr-only">{t('adminManagement.title')}</h1>
 
-      <div className="mb-5 flex shrink-0 gap-3 border-b border-line">
+      <div className="mb-6 inline-flex w-full shrink-0 gap-1 rounded-xl border border-line bg-surface-subtle/75 p-1 sm:w-auto">
         <button
           type="button"
           aria-pressed={!showUnits}
           onClick={() => setParams({})}
-          className={`flex-1 border-b-2 px-3 py-3 text-sm font-semibold transition-colors sm:flex-none ${
+          className={`flex-1 rounded-lg px-3.5 py-1.5 text-[13.5px] font-medium transition-all sm:flex-none ${
             !showUnits
-              ? 'border-accent-strong text-accent-strong'
-              : 'border-transparent text-muted hover:text-ink'
+              ? 'bg-surface text-ink shadow-xs ring-1 ring-line'
+              : 'text-muted hover:text-ink'
           }`}
         >
           {t('adminManagement.usersTab')}
@@ -37,10 +37,10 @@ const AdminManagementPage = () => {
           type="button"
           aria-pressed={showUnits}
           onClick={() => setParams({ tab: 'units' })}
-          className={`flex-1 border-b-2 px-3 py-3 text-sm font-semibold transition-colors sm:flex-none ${
+          className={`flex-1 rounded-lg px-3.5 py-1.5 text-[13.5px] font-medium transition-all sm:flex-none ${
             showUnits
-              ? 'border-accent-strong text-accent-strong'
-              : 'border-transparent text-muted hover:text-ink'
+              ? 'bg-surface text-ink shadow-xs ring-1 ring-line'
+              : 'text-muted hover:text-ink'
           }`}
         >
           {t('adminManagement.unitsTab')}

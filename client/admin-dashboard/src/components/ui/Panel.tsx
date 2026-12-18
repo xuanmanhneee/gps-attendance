@@ -47,14 +47,14 @@ export const PanelHeader = ({
 }: PanelHeaderProps) => {
   return (
     <div
-      className={`flex shrink-0 flex-wrap items-start justify-between gap-3 px-5 py-4 ${
+      className={`flex shrink-0 flex-wrap items-center justify-between gap-3 px-5 py-4 ${
         bordered ? 'border-b border-line' : ''
       } ${className}`}
     >
       <div className="flex min-w-0 flex-col gap-0.5">
-        <h3 className="text-base font-semibold text-ink">{title}</h3>
+        <h3 className="text-[14.5px] font-semibold text-ink">{title}</h3>
         {subtitle !== undefined && (
-          <p className="text-[12px] text-muted">{subtitle}</p>
+          <p className="text-[12.5px] text-muted">{subtitle}</p>
         )}
       </div>
       {action !== undefined && (
@@ -80,7 +80,7 @@ type PanelFooterProps = {
 
 export const PanelFooter = ({ children, className = '' }: PanelFooterProps) => {
   return (
-    <div className={`shrink-0 border-t border-line px-5 py-4 ${className}`}>
+    <div className={`shrink-0 border-t border-line bg-surface-subtle/35 px-5 py-3.5 ${className}`}>
       {children}
     </div>
   );

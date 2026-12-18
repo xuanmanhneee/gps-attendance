@@ -4,7 +4,7 @@ import { LocationCheck } from '../../src/check-in-validation/checks/location.che
 import { LocationTimestampCheck } from '../../src/check-in-validation/checks/location-timestamp.check';
 import { MockLocationCheck } from '../../src/check-in-validation/checks/mock-location.check';
 import { GeoService } from '../../src/geo/geo.service';
-import type { AttendanceValidationSignals } from '../../src/check-in-validation/attendance-validation.types';
+import type { CheckInValidationSignals } from '../../src/check-in-validation/check-in-validation.types';
 
 const session = {
   id: 1,
@@ -37,7 +37,7 @@ const baseInput = () => ({
     integrity: 'skipped',
     trustStatus: 'TRUSTED',
     deviceShared: false,
-  } as AttendanceValidationSignals,
+  } as CheckInValidationSignals,
 });
 
 describe('CheckInValidationService (luật, không chấm điểm)', () => {

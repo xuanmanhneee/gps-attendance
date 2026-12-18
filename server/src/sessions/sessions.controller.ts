@@ -16,23 +16,22 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   MySessionsDto,
   ReadNoticeDto,
-  StatisticsDto,
-  CorrectAttendanceDto,
-} from './dto/attendance-query.dto';
+  CorrectRecordDto,
+} from './dto/session-query.dto';
 import { SessionsService } from './sessions.service';
-import { CreateAttendanceSessionDto } from './dto/create-attendance-session.dto';
+import { CreateSessionDto } from './dto/create-session.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import { toAttendanceSessionResponse } from './attendance-session.mapper';
+import { toSessionResponse } from './session.mapper';
 import {
   AttendanceSessionDetailResponse,
   AttendanceSessionResponse,
   MyAttendanceSessionResponse,
 } from '@gps-attendance/shared';
 import { SessionQueryService } from './session-query.service';
-import { UpdateAttendanceSessionDto } from './dto/update-attendance-session.dto';
+import { UpdateSessionDto } from './dto/update-session.dto';
 import { UserFilterCriteria } from '@gps-attendance/shared'; // gộp vào import @gps-attendance/shared có sẵn
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 
@@ -102,11 +101,11 @@ export class SessionsController {
   @Roles('organizer')
   @Post()
   async create(
-    @Body() dto: CreateAttendanceSessionDto,
+    @Body() dto: CreateSessionDto,
     @CurrentUser() user: { userId: number },
   ): Promise<AttendanceSessionResponse> {
     const session = await this.sessionsService.create(dto, user.userId);
-    return toAttendanceSessionResponse(session);
+    return toSessionResponse(session);
   }
 
   @ApiOperation({
@@ -125,7 +124,7 @@ export class SessionsController {
       user.userId,
       pendingOnly === 'true',
     );
-    return toAttendanceSessionResponse(cancelled);
+    return toSessionResponse(cancelled);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -162,7 +161,7 @@ export class SessionsController {
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return toAttendanceSessionResponse(
+    return toSessionResponse(
       await this.sessionsService.closeNow(id, user.userId),
     );
   }
@@ -174,7 +173,7 @@ export class SessionsController {
   async update(
     @Query('pendingOnly') pendingOnly: string,
     @Param('id', ParseIntPipe) id: number,
-    @Body() dto: UpdateAttendanceSessionDto,
+    @Body() dto: UpdateSessionDto,
     @CurrentUser() user: { userId: number },
   ): Promise<AttendanceSessionResponse> {
     const updated = await this.sessionsService.update(
@@ -183,7 +182,7 @@ export class SessionsController {
       user.userId,
       pendingOnly === 'true',
     );
-    return toAttendanceSessionResponse(updated);
+    return toSessionResponse(updated);
   }
 
   // ---- Các route tĩnh (static path) PHẢI khai báo trước ':id' ----
@@ -196,7 +195,7 @@ export class SessionsController {
   @Get()
   async findAll(): Promise<AttendanceSessionResponse[]> {
     const sessions = await this.sessionsService.findAll();
-    return sessions.map(toAttendanceSessionResponse);
+    return sessions.map(toSessionResponse);
   }
 
   @ApiOperation({ summary: 'Danh sách session do chính tôi tạo (organizer)' })
@@ -207,7 +206,7 @@ export class SessionsController {
     @CurrentUser() user: { userId: number },
   ): Promise<AttendanceSessionResponse[]> {
     const sessions = await this.sessionsService.findByCreator(user.userId);
-    return sessions.map(toAttendanceSessionResponse);
+    return sessions.map(toSessionResponse);
   }
 
   @ApiOperation({
@@ -220,7 +219,7 @@ export class SessionsController {
     @Query('userId', ParseIntPipe) userId: number,
   ): Promise<AttendanceSessionResponse[]> {
     const sessions = await this.sessionsService.findByCreator(userId);
-    return sessions.map(toAttendanceSessionResponse);
+    return sessions.map(toSessionResponse);
   }
 
   @ApiOperation({
@@ -236,23 +235,13 @@ export class SessionsController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('organizer', 'admin')
-  @Get('statistics')
-  statistics(
-    @CurrentUser() viewer: AuthenticatedUser,
-    @Query() query: StatisticsDto,
-  ) {
-    return this.sessionQueryService.statistics(viewer, query);
-  }
-
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('organizer')
   @Patch(':id/records/:userId')
   correct(
     @Param('id', ParseIntPipe) id: number,
     @Param('userId', ParseIntPipe) userId: number,
     @CurrentUser() viewer: AuthenticatedUser,
-    @Body() dto: CorrectAttendanceDto,
+    @Body() dto: CorrectRecordDto,
   ) {
     return this.sessionsService.correct(id, userId, viewer.userId, dto);
   }

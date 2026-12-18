@@ -1,9 +1,5 @@
-import type { AttendanceNotice } from '@gps-attendance/shared';
-import type { MySessionsDto, StatisticsDto } from './dto/attendance-query.dto';
-import {
-  attendanceSummary,
-  type AttendanceParticipantResponse,
-} from '@gps-attendance/shared';
+import type { AttendanceNotice, AttendanceParticipantResponse } from '@gps-attendance/shared';
+import type { MySessionsDto, SessionRangeDto } from './dto/session-query.dto';
 import {
   BadRequestException,
   ServiceUnavailableException,
@@ -12,12 +8,12 @@ import {
 } from '@nestjs/common';
 import { SessionsService } from './sessions.service';
 import { ReviewsService } from '../reviews/reviews.service';
-import { isReviewWindowOpen } from '../reviews/attendance-review.constants';
+import { isReviewWindowOpen } from '../reviews/review.constants';
 import { RecordsService } from '../records/records.service';
 import { UsersService } from '../users/users.service';
 import { UserFilterService } from '../users/user-filter.service';
-import { AttendanceSession } from './attendance-session.model';
-import { AttendanceRecord } from '../records/attendance-record.model';
+import { AttendanceSession } from './session.model';
+import { AttendanceRecord } from '../records/record.model';
 import { User } from '../users/user.model';
 import {
   AttendanceSessionResponse,
@@ -27,7 +23,7 @@ import {
 } from '@gps-attendance/shared';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 
-function validateReportRange({ from, until }: StatisticsDto) {
+function validateReportRange({ from, until }: SessionRangeDto) {
   if (from && until && Date.parse(from) >= Date.parse(until))
     throw new BadRequestException({
       code: AttendanceSessionErrorCode.INVALID_TIME_RANGE,
@@ -159,62 +155,6 @@ export class SessionQueryService {
           updatedAt: record.updatedAt.toISOString(),
         };
       }),
-    };
-  }
-
-  async statistics(viewer: AuthenticatedUser, query: StatisticsDto) {
-    validateReportRange(query);
-    const sessions =
-      viewer.role === 'admin'
-        ? await this.sessionsService.findAll()
-        : await this.sessionsService.findByCreator(viewer.userId);
-    const absences = new Map<
-      string,
-      import('@gps-attendance/shared').AbsenceReport
-    >();
-    const rows: AttendanceParticipantResponse[] = [];
-    let provisional = false;
-    for (const session of sessions) {
-      if (
-        session.status === 'cancelled' ||
-        session.status === 'pending' ||
-        (query.sessionId && query.sessionId !== session.id) ||
-        (query.from && session.openAt < new Date(query.from)) ||
-        (query.until && session.openAt >= new Date(query.until))
-      )
-        continue;
-      const detail = await this.getDetail(session.id, viewer);
-      if (detail.status === 'cancelled' || detail.status === 'pending')
-        continue;
-      provisional ||= !!detail.provisional;
-      for (const row of detail.participants)
-        if (!query.code || query.code === row.user.code) {
-          rows.push(row);
-          const code = row.user.code;
-          const person = absences.get(code) ?? {
-            code,
-            total: 0,
-            absent: [] as number[],
-            excused: 0,
-            pending: 0,
-            unmarked: 0,
-            provisional: 0,
-          };
-          absences.set(code, person);
-          if (row.reviewState === 'pending') person.pending++;
-          else if (row.reviewState === 'unmarked') person.unmarked++;
-          else if (detail.provisional) person.provisional++;
-          else {
-            person.total++;
-            if (row.status === 'absent') person.absent.push(session.id);
-            if (row.status === 'excused') person.excused++;
-          }
-        }
-    }
-    return {
-      ...attendanceSummary(rows),
-      provisional,
-      absences: [...absences.values()],
     };
   }
 

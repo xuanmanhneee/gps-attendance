@@ -1,13 +1,13 @@
 import { ILoggerFactory } from '../../src/common/logging/logger.factory';
-import { IAttendanceRecordBuffer } from '../../src/records/attendance-record.buffer';
-import { AttendanceRecord } from '../../src/records/attendance-record.model';
-import { IAttendanceRecordRepository } from '../../src/records/attendance-record.repository';
+import { IRecordBuffer } from '../../src/records/record.buffer';
+import { AttendanceRecord } from '../../src/records/record.model';
+import { IRecordRepository } from '../../src/records/record.repository';
 import { RecordsService } from '../../src/records/records.service';
-import { InMemoryAttendanceRecordStore } from '../../src/records/infra/in-memory-attendance-record.repository';
+import { InMemoryRecordStore } from '../../src/records/infra/in-memory-record.repository';
 
 describe('RecordsService', () => {
   it('retry init và flush giữ VALID, duyệt và từ chối kể cả khi lỗi sau commit', async () => {
-    const buffer = new InMemoryAttendanceRecordStore();
+    const buffer = new InMemoryRecordStore();
     const bulkUpsert = jest
       .fn()
       .mockRejectedValueOnce(new Error('DB lỗi'))
@@ -16,7 +16,7 @@ describe('RecordsService', () => {
       {
         bulkUpsert,
         saveRoster: jest.fn(),
-      } as unknown as IAttendanceRecordRepository,
+      } as unknown as IRecordRepository,
       buffer,
       {
         create: () => ({
@@ -94,7 +94,7 @@ describe('RecordsService', () => {
       allowBulkUpsert = resolve;
     });
 
-    const buffer: IAttendanceRecordBuffer = {
+    const buffer: IRecordBuffer = {
       correct: jest.fn(),
       getRecord: jest.fn(async () => bufferedRecord),
       findByUser: jest.fn(async () =>
@@ -130,7 +130,7 @@ describe('RecordsService', () => {
         bufferedRecord = null;
       }),
     };
-    const repository: IAttendanceRecordRepository = {
+    const repository: IRecordRepository = {
       correct: jest.fn(),
       getRecord: jest.fn(async () => persistedRecord),
       findByUser: jest.fn(async () =>
@@ -208,11 +208,11 @@ describe('RecordsService', () => {
       bulkUpsert: jest
         .fn()
         .mockRejectedValue(new Error('database unavailable')),
-    } as unknown as IAttendanceRecordRepository;
+    } as unknown as IRecordRepository;
     const buffer = {
       beginSessionFlush: jest.fn().mockResolvedValue([record]),
       completeSessionFlush: jest.fn(),
-    } as unknown as IAttendanceRecordBuffer;
+    } as unknown as IRecordBuffer;
     const loggerFactory: ILoggerFactory = {
       create: jest.fn(() => ({
         log: jest.fn(),
@@ -246,11 +246,11 @@ describe('RecordsService', () => {
       saveReviews: jest.fn(),
       saveRoster: jest.fn(),
       bulkUpsert: jest.fn().mockResolvedValue('persisted'),
-    } as unknown as IAttendanceRecordRepository;
+    } as unknown as IRecordRepository;
     const buffer = {
       beginSessionFlush: jest.fn().mockResolvedValue([record]),
       completeSessionFlush: jest.fn().mockResolvedValue(undefined),
-    } as unknown as IAttendanceRecordBuffer;
+    } as unknown as IRecordBuffer;
     const service = new RecordsService(repository, buffer, {
       create: () => ({
         log: jest.fn(),

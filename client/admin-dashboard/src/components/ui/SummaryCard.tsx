@@ -1,14 +1,26 @@
 import type { IconType } from 'react-icons';
 
 export type SummaryTone =
-  'accent' | 'positive' | 'warning' | 'danger' | 'neutral';
+  | 'accent'
+  | 'positive'
+  | 'warning'
+  | 'danger'
+  | 'neutral';
 
-const toneClass: Record<SummaryTone, string> = {
-  accent: 'bg-accent-soft text-accent-strong',
-  positive: 'bg-positive-soft text-positive',
-  warning: 'bg-warning-soft text-warning',
-  danger: 'bg-danger-soft text-danger',
-  neutral: 'bg-surface-subtle text-muted',
+const toneDotClass: Record<SummaryTone, string> = {
+  accent: 'bg-accent',
+  positive: 'bg-positive',
+  warning: 'bg-warning',
+  danger: 'bg-danger',
+  neutral: 'bg-muted-soft',
+};
+
+const toneIconClass: Record<SummaryTone, string> = {
+  accent: 'text-accent',
+  positive: 'text-positive',
+  warning: 'text-warning',
+  danger: 'text-danger',
+  neutral: 'text-muted-soft',
 };
 
 type SummaryCardProps = {
@@ -28,19 +40,24 @@ export const SummaryCard = ({
   const displayValue = value === null ? '—' : value.toLocaleString();
 
   return (
-    <article className="rounded-2xl border border-line bg-surface p-4 md:p-5 shadow-panel">
-      <div className="flex flex-col items-start gap-4">
-        <span className="text-sm font-medium text-muted">{label}</span>
-
-        <span
-          className={`order-first grid size-11 shrink-0 place-items-center rounded-xl ${toneClass[tone]}`}
-        >
-          <Icon aria-hidden="true" className="text-2xl" />
+    <article className="rounded-2xl border border-line bg-surface p-5 shadow-panel transition-shadow duration-200 hover:shadow-[var(--shadow-float)]">
+      <div className="flex items-center justify-between gap-3">
+        <span className="flex items-center gap-2 text-[13px] font-medium text-muted">
+          <span
+            aria-hidden="true"
+            className={`size-1.5 rounded-full ${toneDotClass[tone]}`}
+          />
+          {label}
         </span>
+
+        <Icon
+          aria-hidden="true"
+          className={`size-[18px] shrink-0 opacity-80 ${toneIconClass[tone]}`}
+        />
       </div>
 
-      <div className="mt-1 flex items-baseline gap-2">
-        <strong className="font-display text-[27px] font-semibold tracking-[-0.05em] text-ink">
+      <div className="mt-4">
+        <strong className="font-display text-[32px] leading-none font-semibold tracking-[-0.03em] tabular-nums text-ink">
           {displayValue}
         </strong>
       </div>

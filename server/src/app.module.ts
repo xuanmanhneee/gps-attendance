@@ -5,6 +5,7 @@ import { AuthModule } from './auth/auth.module';
 import { ConfigModule } from '@nestjs/config';
 import { UsersModule } from './users/users.module';
 import { GeoModule } from './geo/geo.module';
+import { AnalyticsModule } from './analytics/analytics.module';
 import { SessionsModule } from './sessions/sessions.module';
 import { CheckInValidationModule } from './check-in-validation/check-in-validation.module';
 import { CheckInModule } from './check-in/check-in.module';
@@ -29,6 +30,7 @@ import { HealthModule } from './health/health.module';
     AuthModule,
     UsersModule,
     SessionsModule,
+    AnalyticsModule,
     GeoModule,
     CheckInValidationModule,
     CheckInModule,

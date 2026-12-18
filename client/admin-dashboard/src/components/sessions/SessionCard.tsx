@@ -24,7 +24,7 @@ const ICON_BUTTON_CLASS =
 
 // Tooltip hiện khi hover hoặc focus bàn phím vào nút (group = wrapper của nút)
 const TOOLTIP_CLASS =
-  'pointer-events-none absolute bottom-full right-0 z-20 mb-1.5 whitespace-nowrap rounded-md bg-ink px-2 py-1 text-[11px] font-medium text-white opacity-0 shadow-md transition-opacity group-focus-within:opacity-100 group-hover:opacity-100';
+  'pointer-events-none absolute bottom-full right-0 z-20 mb-1.5 whitespace-nowrap rounded-lg bg-ink px-2.5 py-1 text-[11px] font-medium text-surface opacity-0 shadow-sm transition-opacity group-focus-within:opacity-100 group-hover:opacity-100';
 
 type Props = {
   session: AttendanceSessionResponse;
@@ -55,16 +55,16 @@ export const SessionCard = ({
   return (
     // relative + stretched link: cả card bấm được mà không lồng nút trong <a>
     <div
-      className={`relative flex flex-col gap-3 rounded-xl border border-line bg-surface p-4 shadow-sm transition-all hover:border-accent-strong hover:shadow-md ${
-        session.status === 'cancelled' ? 'opacity-70' : ''
+      className={`group/card relative flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4 shadow-panel transition-all duration-200 hover:border-muted-soft/50 hover:shadow-[var(--shadow-float)] ${
+        session.status === 'cancelled' ? 'opacity-65' : ''
       }`}
     >
       {/* Tiêu đề: luôn chừa chỗ 2 dòng để mọi thẻ cao bằng nhau */}
       <div className="flex min-h-[2.5rem] items-start justify-between gap-3">
-        <h3 className="line-clamp-2 text-[14px] font-bold leading-snug text-ink">
+        <h3 className="line-clamp-2 text-[14px] leading-snug font-semibold text-ink">
           <Link
             to={ROUTE_PATHS.attendanceSessionDetail.replace(':id', idParam)}
-            className="after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent-soft"
+            className="after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent"
           >
             {session.title}
           </Link>
@@ -75,24 +75,26 @@ export const SessionCard = ({
       </div>
 
       <div className="flex items-end justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-1.5 text-[12px] text-muted">
-          <p className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-col gap-1.5 text-[12.5px] text-muted">
+          <p className="flex items-center gap-1.5">
             <MdAccessTime
               aria-hidden="true"
-              className="shrink-0 text-[15px] text-accent-strong"
+              className="shrink-0 text-[15px] text-muted-soft"
             />
-            <span className="font-medium text-ink">
+            <span className="font-mono text-[12px] tabular-nums text-ink">
               {formatTime(session.openAt)} – {formatTime(session.closeAt)}
             </span>
           </p>
-          <p className="flex items-center gap-2">
+          <p className="flex items-center gap-1.5">
             <MdOutlinePlace
               aria-hidden="true"
-              className="shrink-0 text-[15px] text-accent-strong"
+              className="shrink-0 text-[15px] text-muted-soft"
             />
             <span>
               {t('sessions.table.radius')}:{' '}
-              <span className="font-medium text-ink">{session.radius} m</span>
+              <span className="font-mono text-[12px] text-ink">
+                {session.radius} m
+              </span>
             </span>
           </p>
         </div>
@@ -104,9 +106,9 @@ export const SessionCard = ({
               <Link
                 to={buildSessionEditPath(session.id)}
                 aria-label={editLabel}
-                className={`${ICON_BUTTON_CLASS} text-ink hover:border-accent-strong hover:bg-accent-soft hover:text-accent-strong`}
+                className={`${ICON_BUTTON_CLASS} text-muted hover:bg-surface-subtle hover:text-ink`}
               >
-                <MdEdit aria-hidden="true" className="text-[16px]" />
+                <MdEdit aria-hidden="true" className="text-[15px]" />
               </Link>
               <span role="tooltip" className={TOOLTIP_CLASS}>
                 {editLabel}
@@ -118,9 +120,9 @@ export const SessionCard = ({
                 disabled={isCancelling}
                 onClick={() => onCancel?.(session)}
                 aria-label={cancelLabel}
-                className={`${ICON_BUTTON_CLASS} text-danger hover:border-danger hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-50`}
+                className={`${ICON_BUTTON_CLASS} text-danger hover:border-danger/40 hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-50`}
               >
-                <MdBlock aria-hidden="true" className="text-[16px]" />
+                <MdBlock aria-hidden="true" className="text-[15px]" />
               </button>
               <span role="tooltip" className={TOOLTIP_CLASS}>
                 {cancelLabel}

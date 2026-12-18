@@ -16,9 +16,9 @@ import {
 
 import { randomUUID } from 'node:crypto';
 import type {
-  CorrectAttendanceDto,
+  CorrectRecordDto,
   MySessionsDto,
-} from './dto/attendance-query.dto';
+} from './dto/session-query.dto';
 import { issueQr } from './dynamic-qr.service';
 import { Interval } from '@nestjs/schedule';
 import type { IJobScheduler } from '#job-scheduler/job-scheduler.interface';
@@ -32,17 +32,17 @@ import type { ILoggerFactory } from '#common/logging/logger.factory';
 import { LOGGER_FACTORY } from '#common/logging/logger.token';
 import { UserFilterService } from '../users/user-filter.service';
 
-import { AttendanceSession } from './attendance-session.model';
-import type { IAttendanceSessionRepository } from './attendance-session.repository';
-import { ATTENDANCE_SESSION_REPOSITORY } from './attendance-session.token';
-import { CreateAttendanceSessionDto } from './dto/create-attendance-session.dto';
-import { UpdateAttendanceSessionDto } from './dto/update-attendance-session.dto';
+import { AttendanceSession } from './session.model';
+import type { ISessionRepository } from './session.repository';
+import { SESSION_REPOSITORY } from './session.repository.token';
+import { CreateSessionDto } from './dto/create-session.dto';
+import { UpdateSessionDto } from './dto/update-session.dto';
 import {
   closedKeyFor,
   criteriaKeyFor,
   rosterInitializedKeyFor,
-} from './attendance-session-keys';
-import { REVIEW_RESOLUTION_WINDOW_MS } from '../reviews/attendance-review.constants';
+} from './session-keys';
+import { REVIEW_RESOLUTION_WINDOW_MS } from '../reviews/review.constants';
 import { ReviewsService } from '../reviews/reviews.service';
 
 const ROSTER_INIT_BUFFER_MS = 5 * 60 * 1000;
@@ -93,8 +93,8 @@ export class SessionsService {
   private readonly logger: ILogger;
 
   constructor(
-    @Inject(ATTENDANCE_SESSION_REPOSITORY)
-    private readonly attendanceSessionRepository: IAttendanceSessionRepository,
+    @Inject(SESSION_REPOSITORY)
+    private readonly sessionRepository: ISessionRepository,
     private readonly userFilterService: UserFilterService,
     private readonly recordsService: RecordsService,
     private readonly reviewsService: ReviewsService,
@@ -122,10 +122,10 @@ export class SessionsService {
   }
 
   noticeState(userId: number) {
-    return this.attendanceSessionRepository.noticeState(userId);
+    return this.sessionRepository.noticeState(userId);
   }
   noticeDecisions(userId: number) {
-    return this.attendanceSessionRepository.noticeDecisions(userId);
+    return this.sessionRepository.noticeDecisions(userId);
   }
   saveNotice(
     userId: number,
@@ -134,7 +134,7 @@ export class SessionsService {
     kind: string,
     previous?: string,
   ) {
-    return this.attendanceSessionRepository.saveNotice(
+    return this.sessionRepository.saveNotice(
       userId,
       id,
       version,
@@ -143,18 +143,18 @@ export class SessionsService {
     );
   }
   async readNotice(userId: number, id: number, version: string) {
-    await this.attendanceSessionRepository.readNotice(userId, id, version);
+    await this.sessionRepository.readNotice(userId, id, version);
     return { read: true };
   }
   places(ownerId: number) {
-    return this.attendanceSessionRepository.places(ownerId);
+    return this.sessionRepository.places(ownerId);
   }
   async savePlace(
     ownerId: number,
     place: import('./dto/place.dto').PlaceDto,
     id?: number,
   ) {
-    const saved = await this.attendanceSessionRepository.savePlace(
+    const saved = await this.sessionRepository.savePlace(
       ownerId,
       place,
       id,
@@ -164,7 +164,7 @@ export class SessionsService {
   }
 
   async create(
-    dto: CreateAttendanceSessionDto,
+    dto: CreateSessionDto,
     createdBy: number,
   ): Promise<AttendanceSession> {
     // 1. Giá trị dẫn xuất
@@ -191,7 +191,7 @@ export class SessionsService {
     );
 
     if (dto.seriesId) {
-      const previous = await this.attendanceSessionRepository.occurrence(
+      const previous = await this.sessionRepository.occurrence(
         createdBy,
         dto.seriesId,
         openAt,
@@ -199,7 +199,7 @@ export class SessionsService {
       if (previous) return this.withComputedStatus(previous);
     }
     // 3. Ghi
-    const session = await this.attendanceSessionRepository.create({
+    const session = await this.sessionRepository.create({
       seriesId: dto.seriesId,
       title: dto.title,
       latitude: dto.latitude,
@@ -225,7 +225,7 @@ export class SessionsService {
       await this.cancelAndCleanup(session.id);
       throw error;
     }
-    await this.attendanceSessionRepository.acknowledgeSchedule(session);
+    await this.sessionRepository.acknowledgeSchedule(session);
     if (isRosterInitDue(session)) {
       await this.initializeNow(session.id);
     }
@@ -235,7 +235,7 @@ export class SessionsService {
 
   async update(
     sessionId: number,
-    dto: UpdateAttendanceSessionDto,
+    dto: UpdateSessionDto,
     userId: number,
     pendingOnly = false,
   ): Promise<AttendanceSession> {
@@ -296,7 +296,7 @@ export class SessionsService {
 
     // 3. Ghi
     // Nếu init vừa chốt roster, lỗi từ Lua phải rollback cả PATCH.
-    const updated = await this.attendanceSessionRepository.update(
+    const updated = await this.sessionRepository.update(
       sessionId,
       {
         title: dto.title,
@@ -334,7 +334,7 @@ export class SessionsService {
     }
 
     if (dto.openAt || dto.closeAt) {
-      await this.attendanceSessionRepository.acknowledgeSchedule(updated);
+      await this.sessionRepository.acknowledgeSchedule(updated);
     }
     return this.withComputedStatus(updated);
   }
@@ -363,7 +363,7 @@ export class SessionsService {
 
   async closeNow(id: number, userId: number) {
     const session = await this.ownedOpenSession(id, userId);
-    const updated = await this.attendanceSessionRepository.update(
+    const updated = await this.sessionRepository.update(
       id,
       { closeAt: new Date() },
       async () => {
@@ -379,7 +379,7 @@ export class SessionsService {
     );
     await this.schedule('flush', id, expires);
     await this.reviewsService.updateSessionExpiry(id, expires);
-    await this.attendanceSessionRepository.acknowledgeSchedule(updated);
+    await this.sessionRepository.acknowledgeSchedule(updated);
     return this.withComputedStatus(updated);
   }
 
@@ -387,7 +387,7 @@ export class SessionsService {
     id: number,
     userId: number,
     actorId: number,
-    dto: CorrectAttendanceDto,
+    dto: CorrectRecordDto,
   ) {
     const session = await this.findById(id);
     if (!isOwner(session, actorId)) throw notOwnerError();
@@ -412,12 +412,12 @@ export class SessionsService {
   }
 
   isFlushed(id: number) {
-    return this.attendanceSessionRepository.isFlushed(id);
+    return this.sessionRepository.isFlushed(id);
   }
 
   async participantSessions(userId: number, query: MySessionsDto) {
     const now = new Date();
-    const sessions = await this.attendanceSessionRepository.participantSessions(
+    const sessions = await this.sessionRepository.participantSessions(
       userId,
       query,
       now,
@@ -453,7 +453,7 @@ export class SessionsService {
     sessionId: number,
     expected?: AttendanceSession,
   ): Promise<AttendanceSession> {
-    const cancelled = await this.attendanceSessionRepository.update(
+    const cancelled = await this.sessionRepository.update(
       sessionId,
       {
         status: 'cancelled',
@@ -468,7 +468,7 @@ export class SessionsService {
       await this.schedule('flush', sessionId, new Date());
       throw error;
     }
-    await this.attendanceSessionRepository.acknowledgeSchedule(cancelled);
+    await this.sessionRepository.acknowledgeSchedule(cancelled);
     return cancelled;
   }
 
@@ -492,7 +492,7 @@ export class SessionsService {
 
   private async flushIfDue(sessionId: number): Promise<void> {
     // Job có thể đã được claim trước khi hủy hoặc đổi lịch. Bỏ qua cache.
-    const session = await this.attendanceSessionRepository.findById(sessionId);
+    const session = await this.sessionRepository.findById(sessionId);
     if (!session || session.status === 'cancelled') {
       await this.cleanupCancelled(sessionId, 'flush');
       return;
@@ -508,9 +508,10 @@ export class SessionsService {
     this.devices?.release(sessionId);
     if (result === 'cancelled') return this.cleanupCancelled(sessionId, 'flush');
 
-    if (!session.finalizedAt) await this.attendanceSessionRepository.update(sessionId, {
-      finalizedAt: new Date(),
-    });
+    if (!session.finalizedAt)
+      await this.sessionRepository.update(sessionId, {
+        finalizedAt: new Date(),
+      });
   }
 
   // null = roster đã khởi tạo hoặc session đã huỷ, không còn criteria
@@ -539,7 +540,7 @@ export class SessionsService {
   }
 
   async findAll(): Promise<AttendanceSession[]> {
-    const sessions = await this.attendanceSessionRepository.findAll();
+    const sessions = await this.sessionRepository.findAll();
 
     return sessions.map((session) => this.withComputedStatus(session));
   }
@@ -549,7 +550,7 @@ export class SessionsService {
     includeRoster = false,
   ): Promise<AttendanceSession> {
     // Cache có thể còn lịch cũ nếu cả SET và DEL đều lỗi sau commit.
-    const session = await this.attendanceSessionRepository.findById(
+    const session = await this.sessionRepository.findById(
       id,
       includeRoster,
     );
@@ -565,7 +566,7 @@ export class SessionsService {
   }
 
   async findByIds(ids: number[]): Promise<AttendanceSession[]> {
-    const sessions = await this.attendanceSessionRepository.findByIds(ids);
+    const sessions = await this.sessionRepository.findByIds(ids);
     return sessions.map((session) => this.withComputedStatus(session));
   }
 
@@ -576,14 +577,14 @@ export class SessionsService {
     if (sessionIds.length === 0) return [];
 
     const sessions =
-      await this.attendanceSessionRepository.findByIds(sessionIds);
+      await this.sessionRepository.findByIds(sessionIds);
 
     return sessions.map((session) => this.withComputedStatus(session));
   }
 
   async findByCreator(createdBy: number): Promise<AttendanceSession[]> {
     const sessions =
-      await this.attendanceSessionRepository.findByCreator(createdBy);
+      await this.sessionRepository.findByCreator(createdBy);
 
     return sessions.map((session) => this.withComputedStatus(session));
   }
@@ -613,7 +614,7 @@ export class SessionsService {
   }
 
   private async initializeRoster(sessionId: number): Promise<void> {
-    const session = await this.attendanceSessionRepository.findById(sessionId);
+    const session = await this.sessionRepository.findById(sessionId);
     if (!session || session.status === 'cancelled') {
       await this.cleanupCancelled(sessionId, 'init-roster');
       return;
@@ -637,7 +638,7 @@ export class SessionsService {
     }
 
     if (!rawCriteria) {
-      if (await this.attendanceSessionRepository.isFlushed(sessionId)) return;
+      if (await this.sessionRepository.isFlushed(sessionId)) return;
       throw new Error(
         `Init roster session ${sessionId}: không tìm thấy criteria trong Redis`,
       );
@@ -660,7 +661,7 @@ export class SessionsService {
       const resolved = await this.userFilterService.resolveUserIds(criteria);
       // Bộ lọc lớn có thể chạy qua thời điểm đổi lịch hoặc hủy.
       const current =
-        await this.attendanceSessionRepository.findById(sessionId);
+        await this.sessionRepository.findById(sessionId);
       if (!current || current.status === 'cancelled') return;
       if (!isRosterInitDue(current)) {
         await this.schedule(
@@ -715,7 +716,7 @@ export class SessionsService {
   }
 
   private overdueIds() {
-    return this.attendanceSessionRepository.overdueIds(
+    return this.sessionRepository.overdueIds(
       new Date(Date.now() - REVIEW_RESOLUTION_WINDOW_MS),
     );
   }
@@ -752,7 +753,7 @@ export class SessionsService {
 
   @Interval(15_000)
   async recoverSchedules(): Promise<void> {
-    for (const session of await this.attendanceSessionRepository.pendingSchedules()) {
+    for (const session of await this.sessionRepository.pendingSchedules()) {
       const { id, openAt, closeAt } = session;
       try {
         if (session.status === 'cancelled') {
@@ -771,7 +772,7 @@ export class SessionsService {
             );
           }
         }
-        await this.attendanceSessionRepository.acknowledgeSchedule(session);
+        await this.sessionRepository.acknowledgeSchedule(session);
       } catch (error) {
         this.logger.warn(`Chưa phục hồi lịch phiên ${id}: ${String(error)}`);
       }

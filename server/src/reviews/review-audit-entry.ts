@@ -1,7 +1,7 @@
 import { AuditAction, AuditEntityType } from '@gps-attendance/shared';
-import type { AttendanceReviewHistoryEntry } from './attendance-review.model';
+import type { ReviewHistoryEntry } from './review.model';
 
-export function reviewAuditEntry(entry: AttendanceReviewHistoryEntry) {
+export function reviewAuditEntry(entry: ReviewHistoryEntry) {
   const entityId = `${entry.sessionId}:${entry.userId}`;
   return {
     createdAt: entry.resolvedAt,

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '#prisma/prisma.service';
+import type { AuthenticatedUser } from '#auth/types/authenticated-user.type';
 import type { IAccountRepository } from '../../account.repository';
 import type { Account, CreateAccountInput } from '../../account.model';
 import type { ITransactionContext } from '#common/unit-of-work/unit-of-work.interface';
@@ -8,6 +9,14 @@ import { PrismaTransactionContext } from '#common/unit-of-work/prisma-transactio
 @Injectable()
 export class PrismaAccountRepository implements IAccountRepository {
   constructor(private readonly prisma: PrismaService) {}
+
+  findActiveUsers(userIds: number[]) {
+    return this.prisma.$queryRaw<AuthenticatedUser[]>`
+      SELECT a.user_id AS "userId", a.username, u.role::text AS role
+      FROM accounts a JOIN users u ON u.id = a.user_id
+      WHERE a.status = 'active' AND a.user_id = ANY(${userIds}::int[])
+    `;
+  }
 
   private client(ctx?: ITransactionContext) {
     return ctx instanceof PrismaTransactionContext ? ctx.tx : this.prisma;

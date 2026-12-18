@@ -1,7 +1,10 @@
 import type {
+  AttendanceAnalyticsQuery,
+  AttendanceSelect,
+  AttendanceGroupBy,
+  AttendanceAnalyticsResult,
   AttendanceSessionDetailResponse,
   CorrectAttendanceRequest,
-  attendanceSummary,
   AttendanceSessionResponse,
   CreateAttendanceSessionRequest,
   UpdateAttendanceSessionRequest,
@@ -30,13 +33,14 @@ export const attendanceSessionsApi = {
       body,
     );
   },
-  statistics(query: URLSearchParams) {
-    return httpClient.getFresh<
-      ReturnType<typeof attendanceSummary> & {
-        provisional: boolean;
-        absences: import('@gps-attendance/shared').AbsenceReport[];
-      }
-    >(`/v0/attendance-sessions/statistics?${query}`);
+  analytics<
+    const S extends AttendanceSelect,
+    const G extends AttendanceGroupBy = {},
+  >(query: AttendanceAnalyticsQuery<S, G>) {
+    return httpClient.postQuery<AttendanceAnalyticsResult<S, G>>(
+      '/v0/attendance/analytics/query',
+      query,
+    );
   },
   qr(id: number) {
     return httpClient.getFresh<{ token: string; expiresAt: string }>(

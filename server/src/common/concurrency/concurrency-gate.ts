@@ -38,7 +38,7 @@ export class ConcurrencyGate {
     }
   }
 
-  private acquire(): Promise<void> {
+  acquire(): Promise<void> {
     if (this.active < this.maxConcurrent) {
       this.active++;
       return Promise.resolve();
@@ -48,6 +48,7 @@ export class ConcurrencyGate {
         new HttpException(
           {
             code: CommonErrorCode.SERVICE_UNAVAILABLE,
+            retryAfter: 2,
             message: 'Hệ thống đang quá tải, vui lòng thử lại sau ít giây',
           },
           HttpStatus.SERVICE_UNAVAILABLE,
@@ -59,7 +60,7 @@ export class ConcurrencyGate {
     return new Promise<void>((resolve) => this.waiting.push(resolve));
   }
 
-  private release(): void {
+  release(): void {
     const next = this.waiting.shift();
     if (next) {
       next();

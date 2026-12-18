@@ -1,4 +1,4 @@
-const { users, sessionId, db, run, request, agent } = require('/load.cjs');
+const { users, db, run, request, agent, readRecords } = require('/load.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { setTimeout: wait } = require('node:timers/promises');
@@ -100,6 +100,27 @@ async function batch(group, rate) {
   return out;
 }
 async function main() {
+  if (
+    [
+      'classes',
+      'busy',
+      'peak',
+      'nat',
+      'integrity',
+      'capacity',
+      'deadline',
+      'control',
+      'retry',
+    ].includes(profile)
+  ) {
+    await wait(750);
+    const start = now();
+    await require('./classes.cjs')(profile);
+    const end = now();
+    await wait(750);
+    console.log(JSON.stringify(measure(start, end)));
+    return;
+  }
   assert.equal(users.length, 10000);
   if (side === 'c') {
     let i = 0;
@@ -156,9 +177,7 @@ async function main() {
     await wait(750);
     const metrics = measure(start, end);
     const ok = result.counts.OK || 0;
-    const records = (await db.hvals('attendance:buffer:' + sessionId)).map(
-      (x) => JSON.parse(x),
-    );
+    const records = await readRecords();
     const present = new Set(
       records.filter((r) => r.status === 'present').map((r) => r.userId),
     );

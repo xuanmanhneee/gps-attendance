@@ -92,16 +92,6 @@ export interface AttendanceOperations {
   } | null;
 }
 
-export interface AbsenceReport {
-  code: string;
-  total: number;
-  absent: number[];
-  excused: number;
-  pending: number;
-  unmarked: number;
-  provisional: number;
-}
-
 export interface AttendancePlace {
   id: number;
   name: string;

@@ -2,23 +2,23 @@ import { Inject, Injectable } from '@nestjs/common';
 
 import { RecordsService } from '../records/records.service';
 import type {
-  RequestAttendanceReviewInput,
-  RequestAttendanceReviewResult,
-  AttendanceReviewHistoryEntry,
-  ResolveAttendanceReviewResult,
-} from './attendance-review.model';
-import type { IAttendanceReviewHistoryRepository } from './attendance-review-history.repository';
-import { ATTENDANCE_REVIEW_HISTORY_REPOSITORY } from './attendance-review-history.repository.token';
-import type { IAttendanceReviewRepository } from './attendance-review.repository';
-import { ATTENDANCE_REVIEW_REPOSITORY } from './attendance-review.repository.token';
+  RequestReviewInput,
+  RequestReviewResult,
+  ReviewHistoryEntry,
+  ResolveReviewResult,
+} from './review.model';
+import type { IReviewHistoryRepository } from './review-history.repository';
+import { REVIEW_HISTORY_REPOSITORY } from './review-history.repository.token';
+import type { IReviewRepository } from './review.repository';
+import { REVIEW_REPOSITORY } from './review.repository.token';
 
 @Injectable()
 export class ReviewsService {
   constructor(
-    @Inject(ATTENDANCE_REVIEW_REPOSITORY)
-    private readonly attendanceReviewRepository: IAttendanceReviewRepository,
-    @Inject(ATTENDANCE_REVIEW_HISTORY_REPOSITORY)
-    private readonly attendanceReviewHistoryRepository: IAttendanceReviewHistoryRepository,
+    @Inject(REVIEW_REPOSITORY)
+    private readonly reviewRepository: IReviewRepository,
+    @Inject(REVIEW_HISTORY_REPOSITORY)
+    private readonly reviewHistoryRepository: IReviewHistoryRepository,
     private readonly recordsService: RecordsService,
   ) {}
 
@@ -28,7 +28,7 @@ export class ReviewsService {
     fingerprint: string,
     closeAt: Date,
   ) {
-    return this.attendanceReviewRepository.noteFollowUp(
+    return this.reviewRepository.noteFollowUp(
       sessionId,
       userId,
       fingerprint,
@@ -37,8 +37,8 @@ export class ReviewsService {
   }
 
   async requestReview(
-    input: RequestAttendanceReviewInput,
-  ): Promise<RequestAttendanceReviewResult> {
+    input: RequestReviewInput,
+  ): Promise<RequestReviewResult> {
     const before = await this.recordsService.getBySessionAndUser(
       input.sessionId,
       input.userId,
@@ -46,7 +46,7 @@ export class ReviewsService {
     const beforeFailure = this.getRequestFailure(before);
     if (beforeFailure) return beforeFailure;
 
-    await this.attendanceReviewRepository.upsert(
+    await this.reviewRepository.upsert(
       {
         sessionId: input.sessionId,
         userId: input.userId,
@@ -65,7 +65,7 @@ export class ReviewsService {
     );
     const afterFailure = this.getRequestFailure(after);
     if (afterFailure) {
-      await this.attendanceReviewRepository.delete(
+      await this.reviewRepository.delete(
         input.sessionId,
         input.userId,
       );
@@ -76,34 +76,34 @@ export class ReviewsService {
   }
 
   async hasPendingReview(sessionId: number, userId: number): Promise<boolean> {
-    return !!(await this.attendanceReviewRepository.find(sessionId, userId));
+    return !!(await this.reviewRepository.find(sessionId, userId));
   }
 
   findBySession(sessionId: number) {
-    return this.attendanceReviewRepository.findBySession(sessionId);
+    return this.reviewRepository.findBySession(sessionId);
   }
 
   async removeCandidate(sessionId: number, userId: number): Promise<void> {
-    await this.attendanceReviewRepository.delete(sessionId, userId);
+    await this.reviewRepository.delete(sessionId, userId);
   }
 
   async updateSessionExpiry(sessionId: number, expiresAt: Date): Promise<void> {
-    await this.attendanceReviewRepository.updateSessionExpiry(
+    await this.reviewRepository.updateSessionExpiry(
       sessionId,
       expiresAt,
     );
   }
 
   async clearSession(sessionId: number): Promise<void> {
-    await this.attendanceReviewRepository.clearSession(sessionId);
+    await this.reviewRepository.clearSession(sessionId);
   }
 
-  recordHistory(entry: AttendanceReviewHistoryEntry): Promise<void> {
-    return this.attendanceReviewHistoryRepository.record(entry);
+  recordHistory(entry: ReviewHistoryEntry): Promise<void> {
+    return this.reviewHistoryRepository.record(entry);
   }
 
   findHistoryByResolver(resolverId: number) {
-    return this.attendanceReviewHistoryRepository.findByResolver(resolverId);
+    return this.reviewHistoryRepository.findByResolver(resolverId);
   }
 
   async resolveReview(
@@ -115,8 +115,8 @@ export class ReviewsService {
     reason?: string,
     reviewId?: string,
     confirmedInPerson?: boolean,
-  ): Promise<ResolveAttendanceReviewResult> {
-    const candidate = await this.attendanceReviewRepository.find(
+  ): Promise<ResolveReviewResult> {
+    const candidate = await this.reviewRepository.find(
       sessionId,
       userId,
     );
@@ -153,7 +153,7 @@ export class ReviewsService {
     if (result.status !== 'resolved') return result;
 
     try {
-      await this.attendanceReviewRepository.delete(sessionId, userId);
+      await this.reviewRepository.delete(sessionId, userId);
     } catch {
       // Record đã resolve; candidate chỉ là dữ liệu tạm và sẽ tự hết hạn.
     }
@@ -166,7 +166,7 @@ export class ReviewsService {
 
   private getRequestFailure(
     record: Awaited<ReturnType<RecordsService['getBySessionAndUser']>>,
-  ): Exclude<RequestAttendanceReviewResult, 'requested'> | null {
+  ): Exclude<RequestReviewResult, 'requested'> | null {
     if (!record) return 'record-missing';
     if (record.status === 'present') return 'already-present';
     if (record.status !== 'absent' || record.updateBy !== null) return 'locked';

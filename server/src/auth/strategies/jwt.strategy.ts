@@ -1,6 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { AccountService } from '../../account/account.service';
-import { UsersService } from '../../users/users.service';
+import { setImmediate } from 'node:timers/promises';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
@@ -15,10 +15,12 @@ export interface JwtPayload {
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
+  private readonly pending = new Set<number>();
+  private batch?: Promise<Map<number, AuthenticatedUser>>;
+
   constructor(
     configService: ConfigService,
     private readonly accounts: AccountService,
-    private readonly users: UsersService,
   ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -31,22 +33,28 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (
       !Number.isSafeInteger(payload.sub) ||
       payload.sub < 1 ||
+      payload.sub > 2_147_483_647 ||
       !ROLES.includes(payload.role)
     ) {
       throw new UnauthorizedException();
     }
 
-    const [account, user] = await Promise.all([
-      this.accounts.findByUserId(payload.sub),
-      this.users.findById(payload.sub),
-    ]);
-    if (account?.status !== 'active' || user?.role !== payload.role) {
+    // Chỉ gom yêu cầu trong cùng vòng lặp, không giữ quyền sau khi truy vấn.
+    this.pending.add(payload.sub);
+    this.batch ??= this.loadUsers();
+    const user = (await this.batch).get(payload.sub);
+    if (!user || user.role !== payload.role) {
       throw new UnauthorizedException();
     }
-    return {
-      userId: payload.sub,
-      username: account.username,
-      role: payload.role,
-    };
+    return { ...user };
+  }
+
+  private async loadUsers() {
+    await setImmediate();
+    const ids = [...this.pending];
+    this.pending.clear();
+    this.batch = undefined;
+    const users = await this.accounts.findActiveUsers(ids);
+    return new Map(users.map((user) => [user.userId, user]));
   }
 }

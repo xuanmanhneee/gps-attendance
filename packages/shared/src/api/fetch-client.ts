@@ -19,10 +19,33 @@ export class FetchHttpClient implements HttpClient {
   }
 
   async post<T>(path: string, body?: unknown): Promise<T> {
-    return this.request<T>(path, {
+    const options = {
       method: 'POST',
       body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+    };
+    const login =
+      path === '/v0/user/auth/login' || path === '/v0/admin/auth/login';
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.request<T>(path, options);
+      } catch (error) {
+        if (
+          !login ||
+          attempt >= 2 ||
+          !(error instanceof ApiError) ||
+          error.status !== 503 ||
+          error.code !== CommonErrorCode.SERVICE_UNAVAILABLE ||
+          !error.retryAfterSeconds ||
+          error.retryAfterSeconds < 0 ||
+          error.retryAfterSeconds > 5
+        ) {
+          throw error;
+        }
+        const min = Math.max(2, error.retryAfterSeconds);
+        const delay = (min + Math.random() * (5 - min)) * 1000;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
   }
 
   async put<T>(path: string, body?: unknown): Promise<T> {
@@ -103,7 +126,12 @@ export class FetchHttpClient implements HttpClient {
         }
 
         if (result && !result.success) {
-          throw new ApiError(result.code, result.message, response.status);
+          throw new ApiError(
+            result.code,
+            result.message,
+            response.status,
+            Number(response.headers?.get?.('Retry-After')) || undefined,
+          );
         }
 
         // Body không phải ApiResponse, ví dụ trang lỗi 502/504 của nginx khi quá tải

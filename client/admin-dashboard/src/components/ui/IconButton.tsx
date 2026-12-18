@@ -20,7 +20,7 @@ export const IconButton = ({
     onClick={onClick}
     aria-label={label}
     title={title}
-    className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-line bg-surface text-muted transition-colors hover:bg-surface-subtle hover:text-ink ${className}`}
+    className={`grid size-8 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-surface-subtle hover:text-ink ${className}`}
   >
     <Icon aria-hidden="true" className="text-[17px]" />
   </button>

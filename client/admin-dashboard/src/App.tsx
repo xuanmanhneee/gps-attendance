@@ -1,7 +1,7 @@
 import { BrowserRouter } from 'react-router-dom';
-import { ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 
+import { AppToastContainer } from './components/ui/AppToastContainer';
 import { AuthProvider } from './context/auth-context';
 import { LocaleProvider } from './context/locale-context';
 import { ThemeProvider } from './context/theme-context';
@@ -17,7 +17,7 @@ function App() {
       <LocaleProvider>
         <ThemeProvider>
           <AuthProvider>
-            <ToastContainer position="top-right" autoClose={3000} />
+            <AppToastContainer />
             <AppRoutes />
           </AuthProvider>
         </ThemeProvider>
