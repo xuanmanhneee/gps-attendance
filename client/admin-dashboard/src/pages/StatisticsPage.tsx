@@ -1,6 +1,9 @@
 import { Link } from 'react-router-dom';
 import { FinalizedReport } from '../components/sessions/FinalizedReport';
-import { AttendanceSessionErrorCode } from '@gps-attendance/shared';
+import {
+  AttendanceAnalyticsErrorCode,
+  AttendanceSessionErrorCode,
+} from '@gps-attendance/shared';
 import { getSessionApiErrorCode } from '../components/sessions/session-errors';
 import { useTranslation } from '../hooks/useTranslation';
 import { useEffect, useState } from 'react';
@@ -103,13 +106,8 @@ export default function StatisticsPage() {
                   const value = String(data.get(key) ?? '');
                   if (!String(value).trim()) continue;
                   if (key === 'from' || key === 'until') {
-                    const date = new Date(
-                      value + (finalized ? 'T00:00:00+07:00' : 'T00:00:00'),
-                    );
-                    if (key === 'until') {
-                      if (finalized) date.setUTCDate(date.getUTCDate() + 1);
-                      else date.setDate(date.getDate() + 1);
-                    }
+                    const date = new Date(value + 'T00:00:00+07:00');
+                    if (key === 'until') date.setUTCDate(date.getUTCDate() + 1);
                     params.set(key, date.toISOString());
                   } else params.set(key, String(value).trim());
                 }
@@ -164,13 +162,18 @@ export default function StatisticsPage() {
             {failure ? (
               <ErrorState
                 description={
-                  failure === AttendanceSessionErrorCode.RECORD_UNAVAILABLE
-                    ? t('sessions.error.recordUnavailable')
-                    : failure === AttendanceSessionErrorCode.INVALID_TIME_RANGE
-                      ? t('sessions.error.invalidTimeRange')
-                      : vi
-                        ? 'Không tải được báo cáo'
-                        : 'Report unavailable'
+                  failure === AttendanceAnalyticsErrorCode.LIMIT_EXCEEDED
+                    ? vi
+                      ? 'Quá nhiều lượt điểm danh tạm thời. Hãy thu hẹp khoảng ngày hoặc lọc theo phiên, người dùng.'
+                      : 'Too many provisional records. Narrow the date range or filter by session or user.'
+                    : failure === AttendanceSessionErrorCode.RECORD_UNAVAILABLE
+                      ? t('sessions.error.recordUnavailable')
+                      : failure ===
+                          AttendanceSessionErrorCode.INVALID_TIME_RANGE
+                        ? t('sessions.error.invalidTimeRange')
+                        : vi
+                          ? 'Không tải được báo cáo'
+                          : 'Report unavailable'
                 }
               />
             ) : (

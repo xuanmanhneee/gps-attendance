@@ -13,10 +13,7 @@ import {
 } from '@gps-attendance/shared';
 import { Prisma } from '#prisma/generated/client';
 import { PrismaService } from '#prisma/prisma.service';
-import {
-  LiveRecordSource,
-  type LiveRecord,
-} from '../redis/live-record-source';
+import { LiveRecordSource, type LiveRecord } from '../redis/live-record-source';
 import type {
   IAnalyticsRepository,
   ReportQuery,
@@ -149,14 +146,40 @@ export class PrismaAnalyticsRepository implements IAnalyticsRepository {
         sql`${aliases.get(key)!} ${orderBy[key] === 'desc' ? sql`DESC` : sql`ASC`}`,
     );
     const liveScope = sql`${scope} AND s.flushed_at IS NULL`;
-    const candidates =
-      mode === 'finalized'
-        ? []
-        : await this.prisma.$queryRaw<{ id: number }[]>`
-      SELECT s.id FROM attendance_sessions s WHERE ${liveScope}`;
-    const snapshots = candidates.length
-      ? await this.live.read(candidates.map((s) => s.id))
-      : new Map<number, LiveRecord[]>();
+    const matchingUsers = sql`SELECT u.id FROM users u
+      ${users.length ? sql`WHERE ${join(users, ' AND ')}` : empty}`;
+    const snapshots = new Map<
+      number,
+      { version: string | null; rows: LiveRecord[] }
+    >();
+    let wanted: Set<number> | undefined;
+    // Chỉ giữ roster của một lô. Đối chiếu lại phiên bản sau khi đọc Redis để xử lý flush đồng thời.
+    const rosterVersion = sql`md5(s.roster_user_ids::text) AS version`;
+    const batchSize = 8;
+    let after = 0;
+    let remaining = 100_000;
+    while (mode !== 'finalized') {
+      const batch = await this.prisma.$queryRaw<
+        { id: number; roster: number[] | null; version: string | null }[]
+      >`SELECT s.id,s.roster_user_ids AS roster,${rosterVersion}
+        FROM attendance_sessions s WHERE ${liveScope} AND s.id > ${after}
+        ORDER BY s.id LIMIT ${batchSize}`;
+      if (!batch.length) break;
+      if (users.length && !wanted) {
+        const matches =
+          await this.prisma.$queryRaw<{ id: number }[]>(matchingUsers);
+        wanted = new Set(matches.map((u) => u.id));
+      }
+      const records = await this.live.read(batch, wanted, remaining);
+      for (const { id, version } of batch) {
+        const rows = records.get(id);
+        if (!rows) continue;
+        remaining -= rows.length;
+        snapshots.set(id, { version, rows });
+      }
+      if (batch.length < batchSize) break;
+      after = batch[batch.length - 1].id;
+    }
     // Redis có thể đã bị dọn sau flush. Quyết định nguồn theo snapshot PostgreSQL sau khi đọc Redis.
     const { rows, provisional } = await this.prisma.$transaction(
       async (tx) => {
@@ -164,23 +187,22 @@ export class PrismaAnalyticsRepository implements IAnalyticsRepository {
         const active =
           mode === 'finalized'
             ? []
-            : await tx.$queryRaw<{ id: number; roster: number[] | null }[]>`
-        SELECT s.id,s.roster_user_ids AS roster FROM attendance_sessions s WHERE ${liveScope}`;
+            : await tx.$queryRaw<{ id: number; version: string | null }[]>`
+        SELECT s.id,${rosterVersion} FROM attendance_sessions s WHERE ${liveScope}`;
         const records: LiveRecord[] = [];
-        for (const { id, roster } of active) {
-          const batch = snapshots.get(id);
-          if (!batch) throw unavailable();
-          const ids = new Set(batch.map((r) => r.user_id));
+        if (active.length && wanted) {
+          // Từ chối kết quả thiếu nếu mã hoặc đơn vị đổi giữa hai lần đọc.
+          const current = await tx.$queryRaw<{ id: number }[]>(matchingUsers);
           if (
-            ids.size !== batch.length ||
-            (roster === null
-              ? !batch.length
-              : !Array.isArray(roster) ||
-                roster.length !== ids.size ||
-                !roster.every((uid) => ids.delete(uid)))
+            current.length !== wanted.size ||
+            current.some((u) => !wanted.has(u.id))
           )
             throw unavailable();
-          for (const row of batch) records.push(row);
+        }
+        for (const { id, version } of active) {
+          const batch = snapshots.get(id);
+          if (!batch || batch.version !== version) throw unavailable();
+          for (const row of batch.rows) records.push(row);
         }
         if (mode !== 'provisional') {
           const invalid = await tx.$queryRaw<{ id: number }[]>`
@@ -193,6 +215,7 @@ export class PrismaAnalyticsRepository implements IAnalyticsRepository {
           ELSE TRUE END LIMIT 1`;
           if (invalid.length) throw unavailable();
         }
+        // records chỉ chứa phiên thuộc liveScope đã kiểm tra trong cùng snapshot.
         const liveRows = records.length
           ? sql`
         UNION ALL
@@ -203,8 +226,7 @@ export class PrismaAnalyticsRepository implements IAnalyticsRepository {
                ELSE 'absent' END, true
         FROM jsonb_to_recordset(${JSON.stringify(records)}::jsonb)
           AS b(session_id int,user_id int,status text,locked boolean,pending boolean)
-        JOIN attendance_sessions s ON s.id=b.session_id
-        WHERE ${liveScope}`
+        JOIN attendance_sessions s ON s.id=b.session_id`
           : empty;
         const rows = await tx.$queryRaw<
           Partial<

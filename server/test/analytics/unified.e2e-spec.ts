@@ -5,10 +5,7 @@ import { AppModule } from '../../src/app.module';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { AnalyticsService } from '../../src/analytics/analytics.service';
 import { LiveRecordSource } from '../../src/analytics/infra/redis/live-record-source';
-import {
-  bufferKeyFor,
-  reviewKeyFor,
-} from '../../src/sessions/session-keys';
+import { bufferKeyFor, reviewKeyFor } from '../../src/sessions/session-keys';
 import type { AttendanceStatus } from '@gps-attendance/shared';
 
 const integration =
@@ -263,9 +260,47 @@ integration(
           },
         ]);
         const source = app.get(LiveRecordSource);
-        const snapshot = await source.read([closing]);
-        jest.spyOn(source, 'read').mockImplementationOnce(async (ids) => {
-          expect(ids).toEqual([closing]);
+        const roster = users.map((u) => u.id);
+        const filtered = await source.read(
+          [{ id: open, roster }],
+          new Set([b.id]),
+          1,
+        );
+        expect(filtered.get(open)).toEqual([
+          expect.objectContaining({ user_id: b.id, pending: true }),
+        ]);
+        const legacy = await source.read(
+          [{ id: open, roster: null }],
+          new Set([b.id]),
+          1,
+        );
+        expect(legacy.get(open)).toEqual(filtered.get(open));
+        const wrongRoster = await source.read(
+          [{ id: open, roster: [owner.id, b.id, c.id] }],
+          new Set([b.id]),
+          1,
+        );
+        expect(wrongRoster.has(open)).toBe(false);
+        expect(
+          (
+            await analytics.query(viewer, {
+              scope: 'all',
+              where: {
+                sessionId: { equals: open },
+                currentUnitId: { equals: unit.id },
+                userCode: { equals: b.code },
+              },
+              select: { total: true, pending: true },
+            })
+          ).rows,
+        ).toEqual([{ total: 1, pending: 1 }]);
+        const snapshot = await source.read(
+          [{ id: closing, roster }],
+          undefined,
+          3,
+        );
+        jest.spyOn(source, 'read').mockImplementationOnce(async (batch) => {
+          expect(batch).toMatchObject([{ id: closing }]);
           await db.$transaction([
             db.attendanceRecord.createMany({
               data: users.map((u) => ({
@@ -291,10 +326,80 @@ integration(
           provisional: false,
         });
         await redis.hdel(bufferKeyFor(open), String(a.id));
+        await expect(
+          analytics.statistics(viewer, { code: b.code }),
+        ).rejects.toMatchObject({ status: 503 });
         await expect(analytics.statistics(viewer, {})).rejects.toMatchObject({
           status: 503,
           response: { code: 'ATTENDANCE_SESSION_RECORD_UNAVAILABLE' },
         });
+
+        // 100.000 lượt trong đơn vị và một lượt ngoài đơn vị, trải qua nhiều lô Redis.
+        const large = await db.unit.create({
+          data: { name: prefix + '-large', level: 0 },
+        });
+        try {
+          const participant = (i: number) => ({
+            code: prefix + i,
+            fullname: String(i),
+            unitId: large.id,
+            role: 'participant' as const,
+          });
+          const members = await db.user.createManyAndReturn({
+            data: Array.from({ length: 1000 }, (_, i) => participant(i)),
+            select: { id: true },
+          });
+          const ids = members.map((u) => u.id);
+          const sessions = await db.attendanceSession.createManyAndReturn({
+            data: Array.from({ length: 100 }, (_, i) => ({
+              title: prefix,
+              createdBy: owner.id,
+              latitude: 0,
+              longitude: 0,
+              radius: 100,
+              openAt: minute(-10),
+              closeAt: minute(10),
+              rosterUserIds: i ? ids : [...ids, a.id],
+            })),
+            select: { id: true, rosterUserIds: true },
+          });
+          for (const session of sessions) {
+            const key = bufferKeyFor(session.id);
+            keys.push(key);
+            await redis.hset(
+              key,
+              Object.fromEntries(
+                (session.rosterUserIds as number[]).map((userId) => [
+                  userId,
+                  JSON.stringify({
+                    userId,
+                    sessionId: session.id,
+                    status: 'present',
+                  }),
+                ]),
+              ),
+            );
+          }
+          const report = (filtered: boolean) =>
+            analytics.query(viewer, {
+              scope: 'provisional',
+              where: {
+                sessionId: { in: sessions.map((s) => s.id) },
+                ...(filtered ? { currentUnitId: { equals: large.id } } : {}),
+              },
+              select: { total: true },
+            });
+          expect((await report(true)).rows).toEqual([{ total: 100_000 }]);
+          await db.user.create({ data: participant(1000) });
+          expect((await report(true)).rows).toEqual([{ total: 100_000 }]);
+          await expect(report(false)).rejects.toMatchObject({
+            status: 400,
+            response: { code: 'ATTENDANCE_ANALYTICS_LIMIT_EXCEEDED' },
+          });
+        } finally {
+          await db.user.deleteMany({ where: { unitId: large.id } });
+          await db.unit.delete({ where: { id: large.id } });
+        }
       } finally {
         await db.attendanceSession.deleteMany({ where: { title: prefix } });
         await db.user.deleteMany({ where: { unitId: unit.id } });

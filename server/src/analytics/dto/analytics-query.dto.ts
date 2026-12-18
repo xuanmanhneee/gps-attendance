@@ -93,7 +93,11 @@ export function validateAnalyticsQuery(
     check(duration > 0);
     check(duration <= 366 * 86400000, true);
   } else check('sessionId' in where);
-  check(integer(take, 1, 500) && integer(skip, 0, 10000), true);
+  const finalized = (q.scope ?? 'finalized') === 'finalized';
+  check(
+    integer(take, 1, 500) && integer(skip, 0, finalized ? 2147483647 : 10000),
+    true,
+  );
   let count = 0;
   for (const key of attendanceDimensions) {
     if (!(key in where)) continue;

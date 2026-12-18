@@ -190,6 +190,11 @@ const url = process.env.ANALYTICS_TEST_DATABASE_URL;
       (await reportBody({ ...opts, skip: 1 })).data.rows[0]['openAt'],
     ).toBe('2026-01');
   });
+  it('paginates finalized groups beyond the live offset limit', async () => {
+    const body = await reportBody({ groupBy: { userCode: true }, skip: 10020 });
+    expect(body.data.rows).toEqual([]);
+    expect(body.data.hasMore).toBe(false);
+  });
   it('returns only selected measures and grouping keys', async () => {
     const body = await reportBody({
       select: { absent: true, attendanceRate: true },

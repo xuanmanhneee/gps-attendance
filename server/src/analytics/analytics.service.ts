@@ -38,7 +38,11 @@ export class AnalyticsService {
     { from, until, sessionId, code }: StatisticsDto,
   ) {
     const creatorId = this.creatorId(viewer);
-    if (from && until && Date.parse(from) >= Date.parse(until))
+    if (
+      (from !== undefined && !Number.isFinite(Date.parse(from))) ||
+      (until !== undefined && !Number.isFinite(Date.parse(until))) ||
+      (from && until && Date.parse(from) >= Date.parse(until))
+    )
       throw new BadRequestException({
         code: AttendanceSessionErrorCode.INVALID_TIME_RANGE,
         message: 'Khoảng thời gian báo cáo không hợp lệ.',

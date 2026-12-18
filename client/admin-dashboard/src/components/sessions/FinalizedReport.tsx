@@ -179,7 +179,7 @@ export function FinalizedReport({
             </button>
             <span>{offset / size + 1}</span>
             <button
-              disabled={!data.hasMore || offset >= 10000}
+              disabled={!data.hasMore}
               className="disabled:opacity-40"
               onClick={() => setOffset(offset + size)}
             >
