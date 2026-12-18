@@ -2,16 +2,11 @@ import type { ILmsRepository, LmsUser } from "../database/lms.repository.ts";
 import { verifyPassword } from "./password.ts";
 
 export class AuthService {
-  // shortcut: demo sessions live in memory, use a persistent expiring session store before production.
-  private readonly webSessions = new Map<string, LmsUser>();
-  private readonly mobileSessions = new Map<
+  private readonly sessions = new Map<
     string,
-    { user: LmsUser; refreshToken: string }
+    { user: LmsUser; expires: number; refresh?: string; refreshUntil?: number }
   >();
-  private readonly mobileRefreshSessions = new Map<
-    string,
-    { user: LmsUser; accessToken: string }
-  >();
+  private readonly refresh = new Map<string, string>();
 
   constructor(private readonly repository: ILmsRepository) {}
 
@@ -22,7 +17,7 @@ export class AuthService {
     const user = await this.validateCredentials(username, password);
     if (!user || !["admin", "lecturer"].includes(user.role)) return null;
     const token = crypto.randomUUID();
-    this.webSessions.set(token, user);
+    this.sessions.set(token, { user, expires: Date.now() + 8 * 3600000 });
     return { token, user };
   }
 
@@ -37,47 +32,78 @@ export class AuthService {
   refreshStudent(
     refreshToken: string,
   ): { accessToken: string; refreshToken: string } | null {
-    const session = this.mobileRefreshSessions.get(refreshToken);
-    if (!session) return null;
-    this.mobileRefreshSessions.delete(refreshToken);
-    this.mobileSessions.delete(session.accessToken);
-    return this.issueMobileSession(session.user);
+    const token = this.refresh.get(refreshToken);
+    if (!token) return null;
+    const session = this.sessions.get(token);
+    this.remove(token);
+    if (!session?.refreshUntil || session.refreshUntil <= Date.now()) {
+      return null;
+    }
+    const user = this.current(session.user);
+    return user?.role === "student" ? this.issueMobileSession(user) : null;
   }
 
-  authenticate(request: Request): LmsUser | null {
-    const token = request.headers.get("authorization")?.replace(
-      /^Bearer\s+/i,
-      "",
-    );
-    return token ? this.webSessions.get(token) ?? null : null;
+  private current(user: LmsUser) {
+    const fresh = this.repository.findUser(user.code);
+    return fresh?.role === user.role && this.repository.accountState(user.code)
+      ? fresh
+      : null;
   }
-
-  authenticateStudent(request: Request): LmsUser | null {
+  private lookup(request: Request, mobile: boolean) {
     const token = this.bearerToken(request);
-    return token ? this.mobileSessions.get(token)?.user ?? null : null;
+    if (!token) return null;
+    const session = this.sessions.get(token);
+    if (!session || !!session.refresh !== mobile) return null;
+    if (session.expires <= Date.now()) {
+      if (!session.refreshUntil || session.refreshUntil <= Date.now()) {
+        this.remove(token);
+      }
+      return null;
+    }
+    const user = this.current(session.user);
+    if (!user) this.remove(token);
+    return user;
   }
-
-  logout(request: Request): void {
-    const token = this.bearerToken(request);
-    if (token) this.webSessions.delete(token);
+  authenticate(request: Request) {
+    return this.lookup(request, false);
   }
-
-  logoutStudent(request: Request): void {
+  authenticateStudent(request: Request) {
+    return this.lookup(request, true);
+  }
+  private remove(token: string) {
+    const session = this.sessions.get(token);
+    if (session?.refresh) this.refresh.delete(session.refresh);
+    this.sessions.delete(token);
+  }
+  revoke(code: string) {
+    for (const [token, session] of this.sessions) {
+      if (session.user.code === code) this.remove(token);
+    }
+  }
+  logout(request: Request) {
     const token = this.bearerToken(request);
-    if (!token) return;
-    const session = this.mobileSessions.get(token);
-    this.mobileSessions.delete(token);
-    if (session) this.mobileRefreshSessions.delete(session.refreshToken);
+    if (token) this.remove(token);
+  }
+  logoutStudent(request: Request) {
+    this.logout(request);
   }
 
   private async validateCredentials(
     username: string,
     password: string,
   ): Promise<LmsUser | null> {
+    if (typeof username !== "string" || typeof password !== "string") {
+      return null;
+    }
     const account = this.repository.findAccount(username.trim().toLowerCase());
     if (!account || !await verifyPassword(password, account.passwordHash)) {
       return null;
     }
+    if (
+      !this.repository.accountState(account.userCode) ||
+      this.repository.findAccount(account.username)?.passwordHash !==
+        account.passwordHash
+    ) return null;
     return this.repository.findUser(account.userCode);
   }
 
@@ -86,8 +112,13 @@ export class AuthService {
   ): { accessToken: string; refreshToken: string } {
     const accessToken = crypto.randomUUID();
     const refreshToken = crypto.randomUUID();
-    this.mobileSessions.set(accessToken, { user, refreshToken });
-    this.mobileRefreshSessions.set(refreshToken, { user, accessToken });
+    this.sessions.set(accessToken, {
+      user,
+      refresh: refreshToken,
+      expires: Date.now() + 3600000,
+      refreshUntil: Date.now() + 7 * 86400000,
+    });
+    this.refresh.set(refreshToken, accessToken);
     return { accessToken, refreshToken };
   }
 

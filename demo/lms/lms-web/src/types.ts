@@ -9,6 +9,7 @@ export type LmsUnit = {
 };
 
 export type LmsUser = {
+  active?: boolean;
   code: string;
   fullname: string;
   role: 'admin' | 'lecturer' | 'student';
@@ -126,6 +127,7 @@ export type CourseDetail = {
 };
 
 export type AttendanceSession = {
+  syncState?: string;
   externalId: string;
   status: string;
   participantCount: number;
@@ -133,6 +135,7 @@ export type AttendanceSession = {
 };
 
 export type LmsScheduledSession = {
+  syncState?: string;
   id: number;
   externalId: string;
   classId: number | null;
@@ -160,7 +163,7 @@ export type ScheduleTimetableSessionsResult = {
 
 export type CallReport = {
   endpoint: string;
-  source: 'attendance' | 'mock' | string;
+  source: 'attendance';
   ok: boolean;
   message?: string;
   at: string;
@@ -192,12 +195,24 @@ export type StudentGradeSummary = {
   absentCount: number;
   excusedCount: number;
   attendedCount: number;
-  attendanceRate: number;
+  attendanceRate: number | null;
+  rawAttendanceRate: number | null;
+  needsVerification: boolean;
+  eligibleSessionCount: number;
+  lessons: {
+    externalId: string;
+    title: string;
+    openAt: string;
+    periods: number;
+    status: 'present' | 'late' | 'absent' | 'excused' | 'pending' | 'unmarked';
+    finalized: boolean;
+  }[];
+  manualAttendanceScore: number | null;
   absentPeriods: number;
   absentRate: number;
   remainingSafePeriods: number;
   warningStatus: AttendanceWarningStatus;
-  attendanceScore: number;
+  attendanceScore: number | null;
   midtermScore: number | null;
   finalExamScore: number | null;
   finalScore: number | null;
@@ -206,7 +221,9 @@ export type StudentGradeSummary = {
 };
 
 export type AttendanceSummary = {
-  source: 'mock';
+  source: 'attendance';
+  pendingSessionCount: number;
+  asOf: string | null;
   class: { id: number; code: string; name: string };
   finalizedSessionCount: number;
   totalPeriods: number;

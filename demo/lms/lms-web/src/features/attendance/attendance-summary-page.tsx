@@ -1,3 +1,9 @@
+import {
+  downloadCsvFile,
+  escapeCsvCell,
+  statusLabel,
+} from '../../session-report/report-csv';
+import { useAuth } from '../../app/auth-provider';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   FiAlertTriangle,
@@ -85,7 +91,8 @@ function warningBadge(status: AttendanceWarningStatus) {
 }
 
 function emailStatusMeta(status: LmsNotification['emailStatus']) {
-  if (status === 'sent') return { text: 'Đã gửi email', color: 'success' as const };
+  if (status === 'sent')
+    return { text: 'Đã gửi email', color: 'success' as const };
   if (status === 'simulated')
     return { text: 'Email (mô phỏng)', color: 'info' as const };
   if (status === 'failed')
@@ -95,6 +102,8 @@ function emailStatusMeta(status: LmsNotification['emailStatus']) {
 
 export function AttendanceSummaryPage() {
   const classId = Number(useParams().classId);
+  const canEdit = useAuth().user?.role === 'lecturer';
+  const [confirmed, setConfirmed] = useState<string[]>([]);
   const [summary, setSummary] = useState<AttendanceSummary | null>(null);
   const [notifications, setNotifications] = useState<LmsNotification[]>([]);
   const [drafts, setDrafts] = useState<Record<string, GradeDraft>>({});
@@ -111,7 +120,11 @@ export function AttendanceSummaryPage() {
         data.students.map((student) => [
           student.code,
           {
-            attendanceScore: String(student.attendanceScore),
+            attendanceScore: String(
+              (student.needsVerification
+                ? student.manualAttendanceScore
+                : student.attendanceScore) ?? '',
+            ),
             midtermScore:
               student.midtermScore === null ? '' : String(student.midtermScore),
             finalExamScore:
@@ -126,22 +139,33 @@ export function AttendanceSummaryPage() {
 
   function load() {
     setLoading(true);
+    setSummary(null);
+    setConfirmed([]);
     setError('');
+    let active = true;
     Promise.all([
       lmsApi.attendanceSummary(classId),
       lmsApi.classNotifications(classId),
     ])
       .then(([data, logs]) => {
+        if (!active) return;
         setSummary(data);
         setNotifications(logs);
         syncDrafts(data);
       })
-      .catch((reason) =>
-        setError(
-          reason instanceof Error ? reason.message : 'Không thể tải báo cáo',
-        ),
+      .catch(
+        (reason) =>
+          active &&
+          setError(
+            reason instanceof Error ? reason.message : 'Không thể tải báo cáo',
+          ),
       )
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }
 
   useEffect(load, [classId]);
@@ -188,20 +212,36 @@ export function AttendanceSummaryPage() {
     setError('');
     setSaveMessage('');
     try {
-      const payload = summary.students.map((student) => {
-        const draft = drafts[student.code];
-        return {
-          studentCode: student.code,
-          attendanceScore:
-            draft?.attendanceScore === '' ? null : Number(draft.attendanceScore),
-          midtermScore:
-            draft?.midtermScore === '' ? null : Number(draft.midtermScore),
-          finalExamScore:
-            draft?.finalExamScore === '' ? null : Number(draft.finalExamScore),
-        };
-      });
+      const payload = summary.students
+        .filter((s) => !s.needsVerification || confirmed.includes(s.code))
+        .map((student) => {
+          const draft = drafts[student.code];
+          return {
+            studentCode: student.code,
+            confirmPrevious: confirmed.includes(student.code),
+            attendanceScore:
+              draft.attendanceScore ===
+              String(
+                (student.needsVerification
+                  ? student.manualAttendanceScore
+                  : student.attendanceScore) ?? '',
+              )
+                ? undefined
+                : draft.attendanceScore === ''
+                  ? null
+                  : Number(draft.attendanceScore),
+            midtermScore:
+              draft?.midtermScore === '' ? null : Number(draft.midtermScore),
+            finalExamScore:
+              draft?.finalExamScore === ''
+                ? null
+                : Number(draft.finalExamScore),
+          };
+        });
+      if (!payload.length) throw new Error('Xác minh điểm cũ trước khi lưu');
       const updated = await lmsApi.saveGrades(classId, payload);
       setSummary(updated);
+      setConfirmed([]);
       syncDrafts(updated);
       setSaveMessage('Đã lưu bảng điểm chuyên cần và điểm tổng kết.');
     } catch (reason) {
@@ -215,13 +255,14 @@ export function AttendanceSummaryPage() {
 
   function handleExportCsv() {
     if (!summary) return;
-    const escapeCell = (val: unknown) => {
-      const str = String(val ?? '');
-      return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
-    };
+    const escapeCell = (value: unknown) => escapeCsvCell(String(value ?? ''));
     const header = [
       'Mã SV',
       'Họ và tên',
+      'Tỷ lệ tham dự (%)',
+      'Buổi hợp lệ',
+      'Chi tiết',
+      'Cập nhật',
       'Tiết vắng',
       'Tổng tiết',
       'Tỷ lệ vắng (%)',
@@ -234,18 +275,35 @@ export function AttendanceSummaryPage() {
     ];
     const rows = summary.students.map((student) => {
       const draft = drafts[student.code];
-      const preview = computePreview(draft);
+      const preview = computePreview(
+        student.needsVerification ? undefined : draft,
+      );
       const finalScore = preview.finalScore ?? student.finalScore;
       const letter = preview.letter ?? student.letterGrade;
-      const warnLabel =
-        student.warningStatus === 'exam_banned'
-          ? 'Cấm thi (>20%)'
-          : student.warningStatus === 'warning'
-            ? 'Cảnh cáo'
-            : 'An toàn';
+      const warnLabel = student.needsVerification
+        ? 'Cần xác minh'
+        : !student.eligibleSessionCount
+          ? 'Chưa đủ dữ liệu'
+          : student.warningStatus === 'exam_banned'
+            ? 'Cấm thi (>20%)'
+            : student.warningStatus === 'warning'
+              ? 'Cảnh cáo'
+              : 'An toàn';
       return [
         student.code,
         student.fullname,
+        student.attendanceRate,
+        student.eligibleSessionCount,
+        student.lessons
+          .map(
+            (l) =>
+              l.title +
+              ' ' +
+              statusLabel(l.status) +
+              (l.finalized ? '' : ' (chưa chốt)'),
+          )
+          .join(' | '),
+        summary.asOf,
         student.absentPeriods,
         summary.totalPeriods,
         student.absentRate,
@@ -260,13 +318,7 @@ export function AttendanceSummaryPage() {
     const csv = `\uFEFF${[header.map(escapeCell), ...rows]
       .map((line) => line.join(','))
       .join('\r\n')}`;
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `bang-diem-${summary.class.code}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadCsvFile(`bang-diem-${summary.class.code}.csv`, csv);
   }
 
   async function handleDispatchWarnings(forceResend = false) {
@@ -326,8 +378,8 @@ export function AttendanceSummaryPage() {
             <strong className="font-semibold text-gray-700 dark:text-gray-200">
               {summary.class.name}
             </strong>{' '}
-            · {summary.totalPeriods} tiết ({summary.sessionPeriods} tiết/buổi) · Giới hạn nghỉ 20%: tối đa{' '}
-            {summary.maxAllowedAbsentPeriods} tiết
+            · {summary.totalPeriods} tiết ({summary.sessionPeriods} tiết/buổi) ·
+            Giới hạn nghỉ 20%: tối đa {summary.maxAllowedAbsentPeriods} tiết
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -342,19 +394,22 @@ export function AttendanceSummaryPage() {
           <button
             type="button"
             className="button button--secondary"
-            disabled={dispatching}
-            onClick={() => void handleDispatchWarnings(true)}
-            title="Chỉ dùng khi demo để ép gửi lại cảnh báo ngay lập tức qua App & Email"
+            disabled={!canEdit || dispatching || !summary.finalizedSessionCount}
+            onClick={() => void handleDispatchWarnings()}
           >
             <FiBell className="h-4 w-4" />
-            {dispatching
-              ? 'Đang gửi thử…'
-              : 'Test gửi lại cảnh báo (Demo)'}
+            {dispatching ? 'Đang gửi…' : 'Gửi cảnh báo'}
           </button>
         </div>
       </div>
 
-      {/* KPI Strip */}
+      <p role="status">
+        {summary.asOf
+          ? 'Cập nhật ' + new Date(summary.asOf).toLocaleString('vi-VN')
+          : 'Chưa có dữ liệu thật'}{' '}
+        · {summary.finalizedSessionCount} buổi đã chốt ·{' '}
+        {summary.pendingSessionCount} chưa chốt
+      </p>
       <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div className="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/[0.03]">
           <div className="flex items-center gap-3">
@@ -442,7 +497,7 @@ export function AttendanceSummaryPage() {
             <button
               type="submit"
               className="button button--primary"
-              disabled={saving}
+              disabled={!canEdit || saving}
             >
               <FiSave className="h-4 w-4" />
               {saving ? 'Đang lưu…' : 'Lưu bảng điểm'}
@@ -468,11 +523,17 @@ export function AttendanceSummaryPage() {
               <tbody>
                 {summary.students.map((student) => {
                   const draft = drafts[student.code] ?? {
-                    attendanceScore: String(student.attendanceScore),
+                    attendanceScore: String(
+                      (student.needsVerification
+                        ? student.manualAttendanceScore
+                        : student.attendanceScore) ?? '',
+                    ),
                     midtermScore: '',
                     finalExamScore: '',
                   };
-                  const preview = computePreview(draft);
+                  const preview = computePreview(
+                    student.needsVerification ? undefined : draft,
+                  );
                   const displayScore = preview.finalScore ?? student.finalScore;
                   const displayLetter = preview.letter ?? student.letterGrade;
                   return (
@@ -482,20 +543,80 @@ export function AttendanceSummaryPage() {
                           {student.fullname}
                         </b>
                         <small>{student.code}</small>
+                        <details>
+                          <summary>
+                            {student.attendanceRate === null
+                              ? 'Chưa có tỷ lệ'
+                              : student.attendanceRate + '%'}{' '}
+                            · {student.eligibleSessionCount} buổi hợp lệ
+                          </summary>
+                          <small>
+                            Tỷ lệ gồm cả buổi có phép ·{' '}
+                            {student.rawAttendanceRate === null
+                              ? '—'
+                              : student.rawAttendanceRate + '%'}
+                          </small>
+                          {student.lessons.map((l) => (
+                            <Link
+                              className="block underline"
+                              key={l.externalId}
+                              to={
+                                '/attendance/' +
+                                encodeURIComponent(l.externalId)
+                              }
+                            >
+                              {new Date(l.openAt).toLocaleDateString('vi-VN')} ·{' '}
+                              {l.title} · {statusLabel(l.status)}
+                              {l.finalized ? '' : ' (chưa chốt)'}
+                            </Link>
+                          ))}
+                        </details>
+                        {student.needsVerification && (
+                          <label>
+                            <input
+                              type="checkbox"
+                              disabled={!canEdit}
+                              checked={confirmed.includes(student.code)}
+                              onChange={(e) =>
+                                setConfirmed(
+                                  e.target.checked
+                                    ? [...confirmed, student.code]
+                                    : confirmed.filter(
+                                        (c) => c !== student.code,
+                                      ),
+                                )
+                              }
+                            />{' '}
+                            Xác minh điểm cũ (CC{' '}
+                            {student.manualAttendanceScore ?? '—'})
+                          </label>
+                        )}
                       </td>
                       <td>
                         <b className="font-medium text-gray-800 dark:text-white/90">
                           {student.absentPeriods}/{summary.totalPeriods} tiết
                         </b>
                         <small>
-                          Vắng {student.absentRate}% ({student.absentCount} buổi)
+                          Vắng {student.absentRate}% ({student.absentCount}{' '}
+                          buổi)
                         </small>
                       </td>
-                      <td>{warningBadge(student.warningStatus)}</td>
+                      <td>
+                        {student.needsVerification
+                          ? 'Cần xác minh'
+                          : student.eligibleSessionCount
+                            ? warningBadge(student.warningStatus)
+                            : 'Chưa đủ dữ liệu'}
+                      </td>
                       <td>
                         <input
                           className="grade-input"
                           type="number"
+                          disabled={
+                            !canEdit ||
+                            (student.needsVerification &&
+                              !confirmed.includes(student.code))
+                          }
                           min={0}
                           max={10}
                           step="0.1"
@@ -513,6 +634,11 @@ export function AttendanceSummaryPage() {
                         <input
                           className="grade-input"
                           type="number"
+                          disabled={
+                            !canEdit ||
+                            (student.needsVerification &&
+                              !confirmed.includes(student.code))
+                          }
                           min={0}
                           max={10}
                           step="0.1"
@@ -531,6 +657,11 @@ export function AttendanceSummaryPage() {
                         <input
                           className="grade-input"
                           type="number"
+                          disabled={
+                            !canEdit ||
+                            (student.needsVerification &&
+                              !confirmed.includes(student.code))
+                          }
                           min={0}
                           max={10}
                           step="0.1"

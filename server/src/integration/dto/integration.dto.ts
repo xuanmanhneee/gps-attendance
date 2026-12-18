@@ -6,6 +6,9 @@ import {
   IsArray,
   IsDateString,
   IsIn,
+  IsInt,
+  Min,
+  Max,
   IsLatitude,
   IsLongitude,
   IsNotEmpty,
@@ -140,4 +143,28 @@ export class CreateIntegrationSessionDto {
   @ArrayUnique()
   @IsString({ each: true })
   participantCodes!: string[];
+}
+
+export class IntegrationAnalyticsDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(50)
+  organizerCode!: string;
+
+  @IsArray()
+  @ArrayUnique()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  @IsNotEmpty({ each: true })
+  @MaxLength(100, { each: true })
+  externalIds!: string[];
+
+  @IsIn(['all', 'finalized'])
+  scope!: 'all' | 'finalized';
+
+  @IsInt()
+  @Min(0)
+  @Max(2147483647)
+  skip = 0;
 }

@@ -69,6 +69,78 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/SyncResult' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /analytics/query:
+    post:
+      operationId: queryIntegrationAnalytics
+      summary: Trạng thái từng người theo phiên thuộc cùng người tổ chức
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [organizerCode, externalIds, scope]
+              properties:
+                organizerCode: { type: string, minLength: 1, maxLength: 50 }
+                externalIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  uniqueItems: true
+                  items: { type: string, minLength: 1, maxLength: 100 }
+                scope: { type: string, enum: [all, finalized] }
+                skip: { type: integer, minimum: 0, maximum: 2147483647, default: 0, description: Tối đa 10000 với scope all }
+      responses:
+        '200':
+          description: Tối đa 500 dòng, mỗi dòng có đúng một trạng thái bằng 1
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { const: true }
+                  data:
+                    type: object
+                    required: [asOf, scope, provisional, sessions, rows, hasMore]
+                    properties:
+                      asOf: { type: string, format: date-time }
+                      scope: { type: string, enum: [all, finalized] }
+                      provisional: { type: boolean }
+                      hasMore: { type: boolean }
+                      sessions:
+                        type: array
+                        items:
+                          type: object
+                          required: [externalId, revision, size, started, cancelled, finalized]
+                          properties:
+                            externalId: { type: string }
+                            revision: { type: string }
+                            size: { type: [integer, 'null'] }
+                            started: { type: boolean }
+                            cancelled: { type: boolean }
+                            finalized: { type: boolean }
+                      rows:
+                        type: array
+                        maxItems: 500
+                        items:
+                          type: object
+                          required: [externalId, userCode, present, late, absent, excused, pending, unmarked]
+                          properties:
+                            externalId: { type: string }
+                            userCode: { type: string }
+                            present: { type: integer, enum: [0, 1] }
+                            late: { type: integer, enum: [0, 1] }
+                            absent: { type: integer, enum: [0, 1] }
+                            excused: { type: integer, enum: [0, 1] }
+                            pending: { type: integer, enum: [0, 1] }
+                            unmarked: { type: integer, enum: [0, 1] }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
   /sessions:
     post:
       operationId: createSession

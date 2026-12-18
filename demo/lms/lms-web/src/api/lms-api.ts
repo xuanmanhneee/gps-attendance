@@ -112,10 +112,10 @@ export const lmsApi = {
       body: JSON.stringify(input),
     }),
   updateUser: (code: string, input: Partial<LmsUser>) =>
-    request<{ user: LmsUser }>(
-      `/api/admin/users/${encodeURIComponent(code)}`,
-      { method: 'PATCH', body: JSON.stringify(input) },
-    ),
+    request<{ user: LmsUser }>(`/api/admin/users/${encodeURIComponent(code)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
 
   // Campuses, Buildings (GPS), Rooms (non-GPS)
   campuses: () => request<Campus[]>('/api/admin/campuses'),
@@ -192,9 +192,12 @@ export const lmsApi = {
       body: JSON.stringify(input),
     }),
   deleteTimetableSlot: (classId: number, slotId: number) =>
-    request<{ deleted: boolean }>(`/api/classes/${classId}/timetable/${slotId}`, {
-      method: 'DELETE',
-    }),
+    request<{ deleted: boolean }>(
+      `/api/classes/${classId}/timetable/${slotId}`,
+      {
+        method: 'DELETE',
+      },
+    ),
   scheduleTimetableSessions: (
     classId: number,
     slotId: number,
@@ -231,7 +234,8 @@ export const lmsApi = {
     }),
 
   // Attendance sessions & integration
-  attendanceOptions: () => request<AttendanceOptions>('/api/attendance-options'),
+  attendanceOptions: () =>
+    request<AttendanceOptions>('/api/attendance-options'),
   createSession: (classId: number, input: CreateSessionInput) =>
     request<{ session: { externalId: string } }>(
       `/api/classes/${classId}/sessions`,
@@ -245,10 +249,6 @@ export const lmsApi = {
   session: (externalId: string) =>
     request<AttendanceSession>(
       `/api/integration/sessions/${encodeURIComponent(externalId)}`,
-    ),
-  records: (externalId: string) =>
-    request<unknown>(
-      `/api/integration/sessions/${encodeURIComponent(externalId)}/records`,
     ),
   cancelSession: (externalId: string) =>
     request<AttendanceSession>(

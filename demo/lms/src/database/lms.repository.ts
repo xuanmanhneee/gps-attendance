@@ -1,3 +1,4 @@
+import type { SyncStore } from "./sync-store.ts";
 export type LmsUnitType = "school" | "faculty" | "major" | "cohort_class";
 
 export interface LmsUnit {
@@ -146,7 +147,11 @@ export type LmsNotificationType =
   | "ATTENDANCE_WARNING"
   | "EXAM_BANNED"
   | "ATTENDANCE_OPENED";
-export type LmsEmailDeliveryStatus = "sent" | "simulated" | "failed" | "no_email";
+export type LmsEmailDeliveryStatus =
+  | "sent"
+  | "simulated"
+  | "failed"
+  | "no_email";
 
 export interface LmsNotification {
   id: number;
@@ -178,6 +183,7 @@ export interface CreateLmsNotificationInput {
 }
 
 export interface LmsClassGrade {
+  needsVerification?: number;
   classId: number;
   studentCode: string;
   attendanceScore: number | null;
@@ -190,6 +196,8 @@ export interface LmsClassGrade {
 }
 
 export interface CreateLmsSessionInput {
+  organizerCode?: string;
+  participantCodes?: string[];
   classId: number | null;
   title: string;
   latitude: number;
@@ -202,12 +210,21 @@ export interface CreateLmsSessionInput {
 }
 
 export interface LmsSession extends CreateLmsSessionInput {
+  syncState?: "PENDING" | "SYNCED" | "FAILED";
   id: number;
   externalId: string;
   createdAt: string;
 }
 
 export interface ILmsRepository {
+  readonly sync: SyncStore;
+  accountState(code: string): boolean;
+  changeAccount(code: string, active?: boolean, passwordHash?: string): void;
+  sessionOwner(
+    externalId: string,
+  ): { classId: number | null; organizerCode: string | null } | undefined;
+  transferStudent(from: number, to: number, code: string): void;
+  updateUnit(unit: LmsUnit): void;
   seed(): void;
 
   // Units (khoa, ngành, lớp hành chính -> ánh xạ thành Unit ở Attendance)

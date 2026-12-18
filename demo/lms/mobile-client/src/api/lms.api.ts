@@ -33,12 +33,23 @@ export interface MobileCourseGrade {
   lateCount: number;
   absentCount: number;
   excusedCount: number;
-  attendanceRate: number;
+  attendanceRate: number | null;
+  needsVerification: boolean;
+  eligibleSessionCount: number;
+  lessons: {
+    externalId: string;
+    title: string;
+    openAt: string;
+    periods: number;
+    status: 'present' | 'late' | 'absent' | 'excused' | 'pending' | 'unmarked';
+    finalized: boolean;
+  }[];
+  asOf: string | null;
   absentPeriods: number;
   absentRate: number;
   remainingSafePeriods: number;
   warningStatus: 'safe' | 'warning' | 'exam_banned';
-  attendanceScore: number;
+  attendanceScore: number | null;
   midtermScore: number | null;
   finalExamScore: number | null;
   finalScore: number | null;
@@ -98,7 +109,9 @@ export const lmsMobileApi = {
   getMyProfile(): Promise<MobileLmsProfile> {
     return httpClient.get<MobileLmsProfile>('/v0/lms/profile/me');
   },
-  updateMyProfile(input: UpdateMobileLmsProfileInput): Promise<MobileLmsProfile> {
+  updateMyProfile(
+    input: UpdateMobileLmsProfileInput,
+  ): Promise<MobileLmsProfile> {
     return httpClient.patch<MobileLmsProfile>('/v0/lms/profile/me', input);
   },
   getMyNotifications(): Promise<MobileLmsNotification[]> {

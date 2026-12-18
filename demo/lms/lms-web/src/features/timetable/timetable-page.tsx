@@ -1,3 +1,4 @@
+import { useAuth } from '../../app/auth-provider';
 import { useEffect, useMemo, useState } from 'react';
 import {
   FiBookOpen,
@@ -42,6 +43,7 @@ function formatMinute(total: number) {
 }
 
 export function TimetablePage() {
+  const canSchedule = useAuth().user?.role === 'lecturer';
   const [slots, setSlots] = useState<TimetableSlot[]>([]);
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [schedulingSlot, setSchedulingSlot] = useState<TimetableSlot | null>(
@@ -105,8 +107,7 @@ export function TimetablePage() {
 
   if (loading)
     return <AsyncState kind="loading" message="Đang tải thời khóa biểu…" />;
-  if (error)
-    return <AsyncState kind="error" message={error} onRetry={load} />;
+  if (error) return <AsyncState kind="error" message={error} onRetry={load} />;
 
   return (
     <div className="space-y-6">
@@ -221,21 +222,23 @@ export function TimetablePage() {
                               {slot.classCode}
                               {slot.roomName ? ` · ${slot.roomName}` : ''}
                             </p>
-                            <div className="mt-2 flex flex-wrap gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setSchedulingSlot(slot)}
-                                className="inline-flex items-center gap-1 rounded-md bg-brand-500 px-2 py-1 text-[11px] font-medium text-white shadow-theme-xs hover:bg-brand-600"
-                              >
-                                <FiClock className="h-3 w-3" /> Hẹn giờ
-                              </button>
-                              <Link
-                                to={sessionLink}
-                                className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-[11px] font-medium text-brand-600 shadow-theme-xs hover:bg-brand-50 dark:bg-gray-900 dark:text-brand-400 dark:hover:bg-gray-800"
-                              >
-                                <FiPlus className="h-3 w-3" /> 1 buổi
-                              </Link>
-                            </div>
+                            {canSchedule && (
+                              <div className="mt-2 flex flex-wrap gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setSchedulingSlot(slot)}
+                                  className="inline-flex items-center gap-1 rounded-md bg-brand-500 px-2 py-1 text-[11px] font-medium text-white shadow-theme-xs hover:bg-brand-600"
+                                >
+                                  <FiClock className="h-3 w-3" /> Hẹn giờ
+                                </button>
+                                <Link
+                                  to={sessionLink}
+                                  className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-[11px] font-medium text-brand-600 shadow-theme-xs hover:bg-brand-50 dark:bg-gray-900 dark:text-brand-400 dark:hover:bg-gray-800"
+                                >
+                                  <FiPlus className="h-3 w-3" /> 1 buổi
+                                </Link>
+                              </div>
+                            )}
                           </div>
                         );
                       })
@@ -266,7 +269,9 @@ export function TimetablePage() {
             </button>
             {Object.entries(DAY_LABELS).map(([dayKey, label]) => {
               const day = Number(dayKey);
-              const count = slots.filter((slot) => slot.dayOfWeek === day).length;
+              const count = slots.filter(
+                (slot) => slot.dayOfWeek === day,
+              ).length;
               return (
                 <button
                   key={day}
@@ -314,7 +319,8 @@ export function TimetablePage() {
                             <b className="font-medium text-gray-800 dark:text-white/90">
                               {slot.scheduledDate
                                 ? `${slot.scheduledDate} (${DAY_LABELS[slot.dayOfWeek] ?? `T${slot.dayOfWeek}`})`
-                                : DAY_LABELS[slot.dayOfWeek] ?? `Thứ ${slot.dayOfWeek}`}
+                                : (DAY_LABELS[slot.dayOfWeek] ??
+                                  `Thứ ${slot.dayOfWeek}`)}
                             </b>
                             <small>
                               {formatMinute(slot.startMinute)} –{' '}
@@ -343,21 +349,24 @@ export function TimetablePage() {
                             )}
                           </td>
                           <td>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                className="button button--primary !py-1.5 !px-3 text-xs"
-                                onClick={() => setSchedulingSlot(slot)}
-                              >
-                                <FiClock className="h-3.5 w-3.5" /> Hẹn giờ định kỳ
-                              </button>
-                              <Link
-                                className="button button--secondary !py-1.5 !px-3 text-xs"
-                                to={sessionLink}
-                              >
-                                <FiPlus className="h-3.5 w-3.5" /> Tạo 1 phiên
-                              </Link>
-                            </div>
+                            {canSchedule && (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  className="button button--primary !py-1.5 !px-3 text-xs"
+                                  onClick={() => setSchedulingSlot(slot)}
+                                >
+                                  <FiClock className="h-3.5 w-3.5" /> Hẹn giờ
+                                  định kỳ
+                                </button>
+                                <Link
+                                  className="button button--secondary !py-1.5 !px-3 text-xs"
+                                  to={sessionLink}
+                                >
+                                  <FiPlus className="h-3.5 w-3.5" /> Tạo 1 phiên
+                                </Link>
+                              </div>
+                            )}
                           </td>
                         </tr>
                       );

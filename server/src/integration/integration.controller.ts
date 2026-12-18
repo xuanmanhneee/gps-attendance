@@ -1,7 +1,10 @@
+import { IntegrationAnalyticsService } from './integration-analytics.service';
+import { IntegrationAnalyticsDto } from './dto/integration.dto';
 import {
   Body,
   Controller,
   Get,
+  HttpCode,
   HttpStatus,
   Param,
   Post,
@@ -23,7 +26,16 @@ import { IntegrationService } from './integration.service';
 @Controller('v1/integration')
 @UseGuards(IntegrationApiKeyGuard)
 export class IntegrationController {
-  constructor(private readonly integration: IntegrationService) {}
+  constructor(
+    private readonly integration: IntegrationService,
+    private readonly reports: IntegrationAnalyticsService,
+  ) {}
+
+  @Post('analytics/query')
+  @HttpCode(200)
+  query(@Body() dto: IntegrationAnalyticsDto) {
+    return this.reports.query(dto);
+  }
 
   @Put('units')
   syncUnits(@Body() dto: SyncIntegrationUnitsDto) {

@@ -196,6 +196,8 @@ export default function LoginScreen() {
                 value={password}
                 onChangeText={setPassword}
                 editable={!isLoading}
+                autoCapitalize="none"
+                autoCorrect={false}
                 secureTextEntry={!showPassword}
                 leftIcon={
                   <MaterialCommunityIcons

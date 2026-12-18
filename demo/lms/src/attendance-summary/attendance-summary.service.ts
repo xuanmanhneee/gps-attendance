@@ -1,12 +1,13 @@
+import { type Lesson, loadReport } from "../integration/attendance-report.ts";
+import type { AttendanceGateway } from "../integration/attendance.gateway.ts";
 import type { CourseService } from "../courses/course.service.ts";
-import type { ILmsRepository, LmsClassGrade } from "../database/lms.repository.ts";
+import type {
+  ILmsRepository,
+  LmsClassGrade,
+} from "../database/lms.repository.ts";
 import { evaluateAbsenceRisk } from "../notifications/notification.service.ts";
 
 export type AttendanceWarningStatus = "safe" | "warning" | "exam_banned";
-
-const MOCK_FINALIZED_SESSION_COUNT = 12;
-
-// shortcut: generated summaries are UI fixtures, replace them with finalized Attendance records when wiring real reports.
 
 export const AttendanceSummaryErrorCode = {
   NOT_FOUND: "LMS_ATTENDANCE_SUMMARY_NOT_FOUND",
@@ -31,12 +32,17 @@ export interface StudentAttendanceSummary {
   absentCount: number;
   excusedCount: number;
   attendedCount: number;
-  attendanceRate: number;
+  attendanceRate: number | null;
+  rawAttendanceRate: number | null;
+  eligibleSessionCount: number;
+  lessons: Lesson[];
+  needsVerification: boolean;
+  manualAttendanceScore: number | null;
   absentPeriods: number;
   absentRate: number;
   remainingSafePeriods: number;
   warningStatus: AttendanceWarningStatus;
-  attendanceScore: number;
+  attendanceScore: number | null;
   midtermScore: number | null;
   finalExamScore: number | null;
   finalScore: number | null;
@@ -45,7 +51,9 @@ export interface StudentAttendanceSummary {
 }
 
 export interface ClassAttendanceSummary {
-  source: "mock";
+  source: "attendance";
+  asOf: string | null;
+  pendingSessionCount: number;
   class: { id: number; code: string; name: string };
   finalizedSessionCount: number;
   totalPeriods: number;
@@ -56,6 +64,7 @@ export interface ClassAttendanceSummary {
 }
 
 export interface UpsertGradeEntryInput {
+  confirmPrevious?: boolean;
   studentCode: string;
   attendanceScore?: number | null;
   midtermScore?: number | null;
@@ -97,7 +106,7 @@ function computeFinalScore(
 
 function parseScore(value: unknown, label: string): number | null {
   if (value === undefined || value === null || value === "") return null;
-  const num = Number(value);
+  const num = typeof value === "number" ? value : NaN;
   if (!Number.isFinite(num) || num < 0 || num > 10) {
     throw new GradeInputError(
       400,
@@ -111,60 +120,97 @@ function parseScore(value: unknown, label: string): number | null {
 export class AttendanceSummaryService {
   constructor(
     private readonly courses: CourseService,
-    private readonly repository?: ILmsRepository,
+    private readonly repository: ILmsRepository = courses.repository,
+    private readonly gateway?: Pick<AttendanceGateway, "analytics">,
   ) {}
 
-  getByClassId(classId: number): ClassAttendanceSummary | null {
+  async getByClassId(classId: number): Promise<ClassAttendanceSummary | null> {
     const course = this.courses.findEnriched(classId);
     if (!course) return null;
 
+    const classVersion = this.repository.sync.get("class", String(classId))?.id;
+    const sessions = this.courses.listSessions(classId);
+    const cancelVersions = sessions.map((s) =>
+      this.repository.sync.get("cancel", s.externalId)
+    );
+    if (
+      cancelVersions.some((job) => job && job.state !== "SYNCED")
+    ) throw new Error("LMS_CANCEL_PENDING");
+    if (sessions.length && !this.gateway) {
+      throw new Error("LMS_MISSING_GATEWAY");
+    }
+    const report = await loadReport(
+      this.gateway!,
+      sessions,
+      course.lecturerCode,
+    );
+    if (
+      classVersion !== this.repository.sync.get("class", String(classId))?.id ||
+      sessions.length !== this.courses.listSessions(classId).length ||
+      sessions.some((s, i) =>
+        cancelVersions[i]?.id !==
+          this.repository.sync.get("cancel", s.externalId)?.id
+      )
+    ) throw new Error("LMS_REPORT_CHANGED");
     const totalPeriods = course.totalPeriods;
     const sessionPeriods = course.sessionPeriods;
     const maxAllowedAbsentPeriods = Math.floor(totalPeriods * 0.2);
 
     const savedGrades = new Map<string, LmsClassGrade>(
-      (this.repository?.listClassGrades(classId) ?? []).map((grade) => [
+      this.repository.listClassGrades(classId).map((grade) => [
         grade.studentCode,
         grade,
       ]),
     );
 
     return {
-      source: "mock",
+      source: "attendance",
+      asOf: report.asOf,
+      pendingSessionCount: report.pending,
       class: { id: course.id, code: course.code, name: course.name },
-      finalizedSessionCount: MOCK_FINALIZED_SESSION_COUNT,
+      finalizedSessionCount: report.finalized,
       totalPeriods,
       sessionPeriods,
       maxAllowedAbsentPeriods,
       weights: { attendance: 0.1, midterm: 0.3, finalExam: 0.6 },
-      students: this.courses.studentDetails(classId).map((student, index) => {
-        const lateCount = index % 3;
-        const absentCount = index % 5;
-        const excusedCount = index % 2;
-        const presentCount = Math.max(
-          0,
-          MOCK_FINALIZED_SESSION_COUNT - lateCount - absentCount - excusedCount,
+      students: this.courses.studentDetails(classId).map((student) => {
+        const lessons = (report.byUser.get(student.code) ?? []).sort((a, b) =>
+          b.openAt.localeCompare(a.openAt)
         );
+        const final = lessons.filter((l) => l.finalized);
+        const presentCount = final.filter((l) => l.status === "present").length;
+        const lateCount = final.filter((l) => l.status === "late").length;
+        const absent = final.filter((l) => l.status === "absent");
+        const absentCount = absent.length;
+        const excusedCount = final.filter((l) => l.status === "excused").length;
         const attendedCount = presentCount + lateCount;
-        const attendanceRate = Math.round(
-          attendedCount / MOCK_FINALIZED_SESSION_COUNT * 1000,
-        ) / 10;
-        const absentPeriods = absentCount * sessionPeriods;
+        const eligibleSessionCount = final.length - excusedCount;
+        const attendanceRate = eligibleSessionCount
+          ? round1(100 * attendedCount / eligibleSessionCount)
+          : null;
+        const absentPeriods = absent.reduce((sum, l) => sum + l.periods, 0);
         const risk = evaluateAbsenceRisk(
           absentPeriods,
           totalPeriods,
           sessionPeriods,
         );
-        const defaultAttendanceScore = round1(attendanceRate / 10);
+        const defaultAttendanceScore = eligibleSessionCount
+          ? round1(10 * attendedCount / eligibleSessionCount)
+          : null;
         const saved = savedGrades.get(student.code);
-        const attendanceScore = saved?.attendanceScore ??
-          defaultAttendanceScore;
+        const needsVerification = !!saved?.needsVerification;
+        const manualAttendanceScore = saved?.attendanceScore ?? null;
+        const attendanceScore = needsVerification
+          ? null
+          : manualAttendanceScore ?? defaultAttendanceScore;
         const midtermScore = saved?.midtermScore ?? null;
         const finalExamScore = saved?.finalExamScore ?? null;
-        const finalScore = saved?.finalScore ??
-          computeFinalScore(attendanceScore, midtermScore, finalExamScore);
-        const letterGrade = saved?.letterGrade ??
-          computeLetterGrade(finalScore);
+        const finalScore = computeFinalScore(
+          attendanceScore,
+          midtermScore,
+          finalExamScore,
+        );
+        const letterGrade = computeLetterGrade(finalScore);
 
         return {
           code: student.code,
@@ -175,6 +221,13 @@ export class AttendanceSummaryService {
           excusedCount,
           attendedCount,
           attendanceRate,
+          rawAttendanceRate: final.length
+            ? round1(100 * attendedCount / final.length)
+            : null,
+          lessons,
+          eligibleSessionCount,
+          needsVerification,
+          manualAttendanceScore,
           absentPeriods,
           absentRate: risk.absentRate,
           remainingSafePeriods: risk.remainingSafePeriods,
@@ -190,11 +243,11 @@ export class AttendanceSummaryService {
     };
   }
 
-  saveGrades(
+  async saveGrades(
     classId: number,
     entries: unknown,
-  ): ClassAttendanceSummary {
-    const summary = this.getByClassId(classId);
+  ): Promise<ClassAttendanceSummary> {
+    const summary = await this.getByClassId(classId);
     if (!summary) {
       throw new GradeInputError(
         404,
@@ -202,13 +255,7 @@ export class AttendanceSummaryService {
         "Không tìm thấy lớp học phần",
       );
     }
-    if (!this.repository) {
-      throw new GradeInputError(
-        500,
-        AttendanceSummaryErrorCode.INVALID_GRADE,
-        "Repository điểm chưa được khởi tạo",
-      );
-    }
+
     if (!Array.isArray(entries) || entries.length === 0) {
       throw new GradeInputError(
         400,
@@ -222,52 +269,75 @@ export class AttendanceSummaryService {
     );
     const now = new Date().toISOString();
 
-    for (const raw of entries) {
-      const entry = raw as UpsertGradeEntryInput;
-      const studentCode = typeof entry?.studentCode === "string"
-        ? entry.studentCode.trim()
-        : "";
-      const current = byStudent.get(studentCode);
-      if (!current) {
-        throw new GradeInputError(
-          400,
-          AttendanceSummaryErrorCode.INVALID_GRADE,
-          `Sinh viên ${studentCode || "(trống)"} không thuộc lớp học phần`,
+    this.repository.sync.transaction(() => {
+      for (const raw of entries) {
+        const entry = raw as UpsertGradeEntryInput;
+        const studentCode = typeof entry?.studentCode === "string"
+          ? entry.studentCode.trim()
+          : "";
+        const current = byStudent.get(studentCode);
+        if (!current) {
+          throw new GradeInputError(
+            400,
+            AttendanceSummaryErrorCode.INVALID_GRADE,
+            `Sinh viên ${studentCode || "(trống)"} không thuộc lớp học phần`,
+          );
+        }
+        if (current.needsVerification && entry.confirmPrevious !== true) {
+          throw new GradeInputError(
+            409,
+            "LMS_GRADE_REVIEW",
+            "Cần xác minh điểm cũ trước khi sửa",
+          );
+        }
+        const attendanceScore = entry.attendanceScore === undefined
+          ? current.manualAttendanceScore
+          : parseScore(entry.attendanceScore, "Điểm chuyên cần");
+        const midtermScore = entry.midtermScore === undefined
+          ? current.midtermScore
+          : parseScore(entry.midtermScore, "Điểm giữa kỳ");
+        const finalExamScore = entry.finalExamScore === undefined
+          ? current.finalExamScore
+          : parseScore(entry.finalExamScore, "Điểm cuối kỳ");
+        const effectiveScore = attendanceScore ??
+          (current.eligibleSessionCount
+            ? round1(10 * current.attendedCount / current.eligibleSessionCount)
+            : null);
+        const finalScore = computeFinalScore(
+          effectiveScore,
+          midtermScore,
+          finalExamScore,
         );
+        const letterGrade = computeLetterGrade(finalScore);
+        const note = entry.note === undefined
+          ? current.note
+          : (typeof entry.note === "string"
+            ? entry.note.trim().slice(0, 250) || null
+            : null);
+
+        Object.assign(current, {
+          manualAttendanceScore: attendanceScore,
+          attendanceScore: effectiveScore,
+          midtermScore,
+          finalExamScore,
+          finalScore,
+          letterGrade,
+          note,
+          needsVerification: false,
+        });
+        this.repository.upsertClassGrade({
+          classId,
+          studentCode,
+          attendanceScore,
+          midtermScore,
+          finalExamScore,
+          finalScore,
+          letterGrade,
+          note,
+          updatedAt: now,
+        });
       }
-      const attendanceScore = entry.attendanceScore === undefined
-        ? current.attendanceScore
-        : (parseScore(entry.attendanceScore, "Điểm chuyên cần") ??
-          round1(current.attendanceRate / 10));
-      const midtermScore = entry.midtermScore === undefined
-        ? current.midtermScore
-        : parseScore(entry.midtermScore, "Điểm giữa kỳ");
-      const finalExamScore = entry.finalExamScore === undefined
-        ? current.finalExamScore
-        : parseScore(entry.finalExamScore, "Điểm cuối kỳ");
-      const finalScore = computeFinalScore(
-        attendanceScore,
-        midtermScore,
-        finalExamScore,
-      );
-      const letterGrade = computeLetterGrade(finalScore);
-      const note = entry.note === undefined
-        ? current.note
-        : (typeof entry.note === "string" ? entry.note.trim().slice(0, 250) || null : null);
-
-      this.repository.upsertClassGrade({
-        classId,
-        studentCode,
-        attendanceScore,
-        midtermScore,
-        finalExamScore,
-        finalScore,
-        letterGrade,
-        note,
-        updatedAt: now,
-      });
-    }
-
-    return this.getByClassId(classId)!;
+    });
+    return summary;
   }
 }

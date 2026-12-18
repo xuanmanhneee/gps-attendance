@@ -1,3 +1,4 @@
+import { SyncStore } from "./sync-store.ts";
 import { DatabaseSync } from "node:sqlite";
 
 import type {
@@ -25,6 +26,7 @@ import type {
 } from "./lms.repository.ts";
 
 export class SqliteLmsRepository implements ILmsRepository {
+  readonly sync: SyncStore;
   private readonly db: DatabaseSync;
 
   constructor(path: string) {
@@ -167,7 +169,11 @@ export class SqliteLmsRepository implements ILmsRepository {
     `);
 
     this.ensureColumn("units", "level", "INTEGER NOT NULL DEFAULT 0");
-    this.ensureColumn("units", "unit_type", "TEXT NOT NULL DEFAULT 'cohort_class'");
+    this.ensureColumn(
+      "units",
+      "unit_type",
+      "TEXT NOT NULL DEFAULT 'cohort_class'",
+    );
     this.ensureColumn("users", "email", "TEXT");
     this.ensureColumn("users", "phone", "TEXT");
     this.ensureColumn("users", "date_of_birth", "TEXT");
@@ -193,11 +199,49 @@ export class SqliteLmsRepository implements ILmsRepository {
     this.ensureColumn("classes", "term_id", "INTEGER");
     this.ensureColumn("classes", "room_id", "INTEGER");
     this.ensureColumn("classes", "capacity", "INTEGER DEFAULT 60");
-    this.ensureColumn("courses", "total_periods", "INTEGER NOT NULL DEFAULT 45");
-    this.ensureColumn("timetable_slots", "periods", "INTEGER NOT NULL DEFAULT 3");
+    this.ensureColumn(
+      "courses",
+      "total_periods",
+      "INTEGER NOT NULL DEFAULT 45",
+    );
+    this.ensureColumn(
+      "timetable_slots",
+      "periods",
+      "INTEGER NOT NULL DEFAULT 3",
+    );
     this.ensureColumn("lms_sessions", "periods", "INTEGER NOT NULL DEFAULT 3");
 
     this.allowGeneralSessions();
+    this.sync = new SyncStore(this.db);
+    this.ensureColumn("lms_sessions", "organizer_code", "TEXT");
+    this.ensureColumn("lms_sessions", "participants", "TEXT");
+    this.sync.transaction(() => {
+      if (!this.hasColumn("lms_sessions", "building_id")) {
+        this.db.exec(`
+          ALTER TABLE lms_sessions ADD COLUMN building_id INTEGER;
+          UPDATE lms_sessions SET building_id = (
+            SELECT json_extract(payload, '$.session.buildingId')
+            FROM sync_jobs WHERE kind='session' AND key=lms_sessions.external_id
+          );
+        `);
+      }
+      if (!this.hasColumn("class_grades", "verified")) {
+        this.db.exec(`
+          ALTER TABLE class_grades ADD COLUMN verified INTEGER NOT NULL DEFAULT 1;
+          UPDATE class_grades SET verified=0;
+          INSERT OR IGNORE INTO verification_queue SELECT 'grade',class_id||':'||student_code,
+            json_object('attendance',attendance_score,'midterm',midterm_score,'exam',final_exam_score,'final',final_score,'letter',letter_grade,'note',note)
+            FROM class_grades;
+        `);
+      }
+      if (!this.hasColumn("lms_notifications", "verified")) {
+        this.db.exec(`
+          ALTER TABLE lms_notifications ADD COLUMN verified INTEGER NOT NULL DEFAULT 1;
+          UPDATE lms_notifications SET verified=0 WHERE type <> 'ATTENDANCE_OPENED';
+          INSERT OR IGNORE INTO verification_queue SELECT 'notification',CAST(id AS TEXT),message FROM lms_notifications WHERE verified=0;
+        `);
+      }
+    });
   }
 
   private hasColumn(table: string, column: string): boolean {
@@ -208,13 +252,19 @@ export class SqliteLmsRepository implements ILmsRepository {
     );
   }
 
-  private ensureColumn(table: string, column: string, definition: string): void {
+  private ensureColumn(
+    table: string,
+    column: string,
+    definition: string,
+  ): void {
     if (!this.hasColumn(table, column)) {
       this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
     }
   }
 
   seed(): void {
+    // Không khôi phục sinh viên đã rút khỏi lớp khi khởi động lại.
+    if (this.db.prepare("SELECT 1 FROM users LIMIT 1").get()) return;
     this.db.exec(`
       INSERT OR IGNORE INTO units (code, name, parent_code, level, unit_type) VALUES
         ('DLU', 'Đại học Đà Lạt', NULL, 0, 'school'),
@@ -377,6 +427,41 @@ export class SqliteLmsRepository implements ILmsRepository {
   }
 
   // --- Users & Accounts ---
+  updateUnit(unit: LmsUnit) {
+    this.sync.transaction(() => {
+      this.db.prepare(
+        "UPDATE units SET name=?,parent_code=?,level=?,unit_type=? WHERE code=?",
+      )
+        .run(unit.name, unit.parentCode, unit.level, unit.unitType, unit.code);
+      this.db.prepare(`WITH RECURSIVE subtree(code,level) AS (
+        SELECT code,level FROM units WHERE code=?
+        UNION ALL SELECT u.code,s.level+1 FROM units u JOIN subtree s ON u.parent_code=s.code)
+        UPDATE units SET level=(SELECT level FROM subtree WHERE subtree.code=units.code) WHERE code IN (SELECT code FROM subtree)`)
+        .run(unit.code);
+    });
+  }
+  accountState(code: string) {
+    return !this.db.prepare("SELECT 1 FROM locked_users WHERE code=?").get(
+      code,
+    );
+  }
+  changeAccount(code: string, active?: boolean, passwordHash?: string) {
+    this.sync.transaction(() => {
+      if (active !== undefined) {
+        this.db.prepare(
+          active
+            ? "DELETE FROM locked_users WHERE code=?"
+            : "INSERT OR IGNORE INTO locked_users VALUES(?)",
+        ).run(code);
+      }
+      if (
+        passwordHash &&
+        !this.db.prepare(
+          "UPDATE accounts SET password_hash=? WHERE user_code=?",
+        ).run(passwordHash, code).changes
+      ) throw new Error("Account missing");
+    });
+  }
   private readonly userColumns =
     "code, fullname, role, unit_code AS unitCode, email, phone, date_of_birth AS dateOfBirth, gender, address, program_name AS programName, cohort, study_mode AS studyMode";
 
@@ -442,14 +527,18 @@ export class SqliteLmsRepository implements ILmsRepository {
       dateOfBirth: input.dateOfBirth !== undefined
         ? input.dateOfBirth
         : existing.dateOfBirth ?? null,
-      gender: input.gender !== undefined ? input.gender : existing.gender ?? null,
+      gender: input.gender !== undefined
+        ? input.gender
+        : existing.gender ?? null,
       address: input.address !== undefined
         ? input.address
         : existing.address ?? null,
       programName: input.programName !== undefined
         ? input.programName
         : existing.programName ?? null,
-      cohort: input.cohort !== undefined ? input.cohort : existing.cohort ?? null,
+      cohort: input.cohort !== undefined
+        ? input.cohort
+        : existing.cohort ?? null,
       studyMode: input.studyMode !== undefined
         ? input.studyMode
         : existing.studyMode ?? null,
@@ -708,6 +797,7 @@ export class SqliteLmsRepository implements ILmsRepository {
       for (const studentCode of input.studentCodes) {
         insertEnrollment.run(id, studentCode);
       }
+      this.queueClass(id);
       this.db.exec("COMMIT");
       return {
         id,
@@ -735,24 +825,31 @@ export class SqliteLmsRepository implements ILmsRepository {
       courseCode: input.courseCode !== undefined
         ? input.courseCode
         : existing.courseCode ?? null,
-      termId: input.termId !== undefined ? input.termId : existing.termId ?? null,
-      roomId: input.roomId !== undefined ? input.roomId : existing.roomId ?? null,
+      termId: input.termId !== undefined
+        ? input.termId
+        : existing.termId ?? null,
+      roomId: input.roomId !== undefined
+        ? input.roomId
+        : existing.roomId ?? null,
       capacity: input.capacity !== undefined
         ? input.capacity
         : existing.capacity ?? 60,
     };
-    this.db.prepare(
-      "UPDATE classes SET name=?, lecturer_code=?, course_code=?, term_id=?, room_id=?, capacity=? WHERE id=?",
-    ).run(
-      next.name,
-      next.lecturerCode,
-      next.courseCode ?? null,
-      next.termId ?? null,
-      next.roomId ?? null,
-      next.capacity ?? 60,
-      id,
-    );
-    return next;
+    return this.sync.transaction(() => {
+      this.db.prepare(
+        "UPDATE classes SET name=?, lecturer_code=?, course_code=?, term_id=?, room_id=?, capacity=? WHERE id=?",
+      ).run(
+        next.name,
+        next.lecturerCode,
+        next.courseCode ?? null,
+        next.termId ?? null,
+        next.roomId ?? null,
+        next.capacity ?? 60,
+        id,
+      );
+      this.queueClass(id);
+      return next;
+    });
   }
 
   listStudentCodes(classId: number): string[] {
@@ -776,46 +873,48 @@ export class SqliteLmsRepository implements ILmsRepository {
     `).all(classId) as unknown as LmsUser[];
   }
 
-  replaceEnrollments(classId: number, studentCodes: string[]): void {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      this.db.prepare("DELETE FROM enrollments WHERE class_id = ?").run(classId);
-      const insert = this.db.prepare(
-        "INSERT INTO enrollments (class_id, student_code) VALUES (?, ?)",
+  private queueClass(classId: number) {
+    this.sync.enqueue("class", String(classId), {
+      course: this.findClass(classId),
+      codes: this.listStudentCodes(classId),
+    });
+  }
+  replaceEnrollments(classId: number, studentCodes: string[]) {
+    this.sync.transaction(() => {
+      const current = new Set(this.listStudentCodes(classId));
+      const next = new Set(studentCodes);
+      const remove = this.db.prepare(
+        "DELETE FROM enrollments WHERE class_id=? AND student_code=?",
       );
-      for (const code of studentCodes) {
-        insert.run(classId, code);
-      }
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
-  }
-
-  addEnrollments(classId: number, studentCodes: string[]): void {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const insert = this.db.prepare(
-        "INSERT OR IGNORE INTO enrollments (class_id, student_code) VALUES (?, ?)",
+      const add = this.db.prepare(
+        "INSERT INTO enrollments(class_id,student_code) VALUES(?,?)",
       );
-      for (const code of studentCodes) {
-        insert.run(classId, code);
+      for (const code of current) {
+        if (!next.has(code)) remove.run(classId, code);
       }
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+      for (const code of next) if (!current.has(code)) add.run(classId, code);
+      this.queueClass(classId);
+    });
+  }
+  addEnrollments(classId: number, codes: string[]) {
+    this.replaceEnrollments(classId, [
+      ...this.listStudentCodes(classId),
+      ...codes,
+    ]);
+  }
+  removeEnrollment(classId: number, code: string) {
+    this.replaceEnrollments(
+      classId,
+      this.listStudentCodes(classId).filter((c) => c !== code),
+    );
+  }
+  transferStudent(from: number, to: number, code: string) {
+    this.sync.transaction(() => {
+      this.removeEnrollment(from, code);
+      this.addEnrollments(to, [code]);
+    });
   }
 
-  removeEnrollment(classId: number, studentCode: string): void {
-    this.db.prepare(
-      "DELETE FROM enrollments WHERE class_id = ? AND student_code = ?",
-    ).run(classId, studentCode);
-  }
-
-  // --- Timetable ---
   listTimetableSlots(classId?: number): LmsTimetableSlot[] {
     if (classId !== undefined) {
       return this.db.prepare(
@@ -904,7 +1003,7 @@ export class SqliteLmsRepository implements ILmsRepository {
   listClassGrades(classId: number): LmsClassGrade[] {
     return this.db.prepare(
       `SELECT class_id AS classId, student_code AS studentCode,
-              attendance_score AS attendanceScore, midterm_score AS midtermScore,
+              verified=0 AS needsVerification, attendance_score AS attendanceScore, midterm_score AS midtermScore,
               final_exam_score AS finalExamScore, final_score AS finalScore,
               letter_grade AS letterGrade, note, updated_at AS updatedAt
        FROM class_grades
@@ -920,7 +1019,7 @@ export class SqliteLmsRepository implements ILmsRepository {
         final_exam_score, final_score, letter_grade, note, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(class_id, student_code) DO UPDATE SET
-        attendance_score = excluded.attendance_score,
+        verified = 1, attendance_score = excluded.attendance_score,
         midterm_score = excluded.midterm_score,
         final_exam_score = excluded.final_exam_score,
         final_score = excluded.final_score,
@@ -938,6 +1037,9 @@ export class SqliteLmsRepository implements ILmsRepository {
       grade.note,
       grade.updatedAt,
     );
+    this.db.prepare(
+      "DELETE FROM verification_queue WHERE kind='grade' AND ref=?",
+    ).run(grade.classId + ":" + grade.studentCode);
     return grade;
   }
 
@@ -947,13 +1049,13 @@ export class SqliteLmsRepository implements ILmsRepository {
 
   listNotificationsByClass(classId: number): LmsNotification[] {
     return this.db.prepare(
-      `SELECT ${this.notificationColumns} FROM lms_notifications WHERE class_id = ? ORDER BY id DESC`,
+      `SELECT ${this.notificationColumns} FROM lms_notifications WHERE verified=1 AND class_id = ? ORDER BY id DESC`,
     ).all(classId) as unknown as LmsNotification[];
   }
 
   listNotificationsByStudent(studentCode: string): LmsNotification[] {
     return this.db.prepare(
-      `SELECT ${this.notificationColumns} FROM lms_notifications WHERE student_code = ? ORDER BY id DESC`,
+      `SELECT ${this.notificationColumns} FROM lms_notifications WHERE verified=1 AND student_code = ? ORDER BY id DESC`,
     ).all(studentCode) as unknown as LmsNotification[];
   }
 
@@ -963,8 +1065,10 @@ export class SqliteLmsRepository implements ILmsRepository {
     type: LmsNotificationType,
   ): LmsNotification | null {
     return (this.db.prepare(
-      `SELECT ${this.notificationColumns} FROM lms_notifications WHERE student_code = ? AND class_id = ? AND type = ? ORDER BY id DESC LIMIT 1`,
-    ).get(studentCode, classId, type) as unknown as LmsNotification | undefined) ??
+      `SELECT ${this.notificationColumns} FROM lms_notifications WHERE verified=1 AND student_code = ? AND class_id = ? AND type = ? ORDER BY id DESC LIMIT 1`,
+    ).get(studentCode, classId, type) as unknown as
+      | LmsNotification
+      | undefined) ??
       null;
   }
 
@@ -1002,7 +1106,7 @@ export class SqliteLmsRepository implements ILmsRepository {
   ): LmsNotification | null {
     const now = new Date().toISOString();
     const result = this.db.prepare(
-      "UPDATE lms_notifications SET read_at = COALESCE(read_at, ?) WHERE id = ? AND student_code = ?",
+      "UPDATE lms_notifications SET read_at = COALESCE(read_at, ?) WHERE verified=1 AND id = ? AND student_code = ?",
     ).run(now, id, studentCode);
     if (Number(result.changes) === 0) return null;
     return (this.db.prepare(
@@ -1012,41 +1116,75 @@ export class SqliteLmsRepository implements ILmsRepository {
 
   // --- Sessions ---
   createSession(input: CreateLmsSessionInput): LmsSession {
-    const externalId = `LMS-${crypto.randomUUID()}`;
-    const createdAt = new Date().toISOString();
-    const periods = input.periods ?? 3;
-    const result = this.db.prepare(
-      "INSERT INTO lms_sessions (external_id, class_id, title, latitude, longitude, radius, open_at, close_at, periods, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(
-      externalId,
-      input.classId,
-      input.title,
-      input.latitude,
-      input.longitude,
-      input.radius,
-      input.openAt,
-      input.closeAt,
-      periods,
-      createdAt,
-    );
-    return {
-      id: Number(result.lastInsertRowid),
-      externalId,
-      createdAt,
-      ...input,
-      periods,
-    };
+    return this.sync.transaction(() => {
+      const externalId = `LMS-${crypto.randomUUID()}`;
+      const createdAt = new Date().toISOString();
+      const periods = input.periods ?? 3;
+      const course = input.classId ? this.findClass(input.classId) : null;
+      const organizerCode = course?.lecturerCode ?? input.organizerCode;
+      const participantCodes = course
+        ? this.listStudentCodes(course.id)
+        : input.participantCodes;
+      if (!organizerCode || !participantCodes?.length) {
+        throw new Error("Missing session roster");
+      }
+      const result = this.db.prepare(
+        "INSERT INTO lms_sessions (external_id, class_id, title, latitude, longitude, radius, open_at, close_at, periods, created_at, organizer_code, participants, building_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ).run(
+        externalId,
+        input.classId,
+        input.title,
+        input.latitude,
+        input.longitude,
+        input.radius,
+        input.openAt,
+        input.closeAt,
+        periods,
+        createdAt,
+        organizerCode,
+        JSON.stringify(participantCodes),
+        input.buildingId,
+      );
+      const session = {
+        id: Number(result.lastInsertRowid),
+        externalId,
+        createdAt,
+        ...input,
+        periods,
+      };
+      this.sync.enqueue("session", externalId, {
+        session,
+        organizerCode,
+        participantCodes,
+        course,
+      });
+      return session;
+    });
+  }
+  sessionOwner(externalId: string) {
+    return this.db.prepare(
+      "SELECT class_id AS classId, organizer_code AS organizerCode FROM lms_sessions WHERE external_id=?",
+    ).get(externalId) as {
+      classId: number | null;
+      organizerCode: string | null;
+    } | undefined;
   }
 
   listSessionsByClass(classId: number): LmsSession[] {
-    return this.db.prepare(
+    const rows = this.db.prepare(
       `SELECT id, external_id AS externalId, class_id AS classId, title,
               latitude, longitude, radius, open_at AS openAt,
-              close_at AS closeAt, periods, created_at AS createdAt
+              close_at AS closeAt, periods, building_id AS buildingId, created_at AS createdAt, organizer_code AS organizerCode, participants, (SELECT state FROM sync_jobs WHERE kind='session' AND key=external_id) AS syncState
        FROM lms_sessions
        WHERE class_id = ?
        ORDER BY id DESC`,
-    ).all(classId) as unknown as LmsSession[];
+    ).all(
+      classId,
+    ) as unknown as (LmsSession & { participants: string | null })[];
+    return rows.map(({ participants, ...session }) => ({
+      ...session,
+      participantCodes: participants ? JSON.parse(participants) : undefined,
+    }));
   }
 
   close(): void {
@@ -1064,8 +1202,8 @@ export class SqliteLmsRepository implements ILmsRepository {
     this.db.exec(`
       BEGIN IMMEDIATE;
       ALTER TABLE lms_sessions RENAME TO lms_sessions_legacy;
-      CREATE TABLE lms_sessions (id INTEGER PRIMARY KEY, external_id TEXT UNIQUE NOT NULL, class_id INTEGER, title TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, radius REAL NOT NULL, open_at TEXT NOT NULL, close_at TEXT NOT NULL, created_at TEXT NOT NULL);
-      INSERT INTO lms_sessions SELECT * FROM lms_sessions_legacy;
+      CREATE TABLE lms_sessions (id INTEGER PRIMARY KEY, external_id TEXT UNIQUE NOT NULL, class_id INTEGER, title TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, radius REAL NOT NULL, open_at TEXT NOT NULL, close_at TEXT NOT NULL, periods INTEGER NOT NULL DEFAULT 3, created_at TEXT NOT NULL);
+      INSERT INTO lms_sessions SELECT id, external_id, class_id, title, latitude, longitude, radius, open_at, close_at, periods, created_at FROM lms_sessions_legacy;
       DROP TABLE lms_sessions_legacy;
       COMMIT;
     `);

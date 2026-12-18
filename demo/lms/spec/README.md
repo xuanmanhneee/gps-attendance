@@ -36,7 +36,7 @@ Vite proxy mọi request `/api` sang LMS API tại port `38100`.
 ```text
 demo/lms/
   src/
-    attendance-summary/ # thống kê mock ổn định phục vụ phát triển UI
+    attendance-summary/ # thống kê từ Attendance Analytics
     auth/          # xác thực LMS web/mobile và session trong RAM
     courses/       # lớp, roster, tòa nhà và tạo phiên LMS
     database/      # repository contract, SQLite implementation, database factory
@@ -147,7 +147,7 @@ Authorization: Bearer <lms-token>
 | `POST` | `/api/admin/classes`                            | Admin tạo lớp kèm roster và sync Tag      |
 | `GET`  | `/api/classes`                                  | Danh sách lớp                             |
 | `GET`  | `/api/classes/:id`                              | Chi tiết lớp và roster                    |
-| `GET`  | `/api/classes/:id/attendance-summary`           | Thống kê điểm danh mock của lớp           |
+| `GET`  | `/api/classes/:id/attendance-summary`           | Thống kê điểm danh của lớp           |
 | `GET`  | `/api/buildings`                                | Danh sách tòa nhà                         |
 | `POST` | `/api/classes/:id/sessions`                     | Tạo LMS session và gọi gateway            |
 | `POST` | `/api/integration/sync`                         | Sync unit, user và course                 |
@@ -155,6 +155,14 @@ Authorization: Bearer <lms-token>
 | `GET`  | `/api/integration/sessions/:externalId`         | Trạng thái phiên                          |
 | `GET`  | `/api/integration/sessions/:externalId/records` | Kết quả điểm danh                         |
 | `POST` | `/api/integration/sessions/:externalId/cancel`  | Hủy phiên                                 |
+| `GET` | `/api/admin/sync-jobs` | Hàng chờ và dữ liệu cần xác minh |
+| `POST` | `/api/admin/sync-jobs/:id/retry` | Thử lại công việc |
+| `PATCH` | `/api/admin/users/:code/account` | Khóa, mở khóa hoặc đổi mật khẩu |
+| `PATCH` | `/api/admin/units` | Sửa tên và đơn vị cha |
+| `POST` | `/api/admin/classes/:id/roster/preview` | Xem trước nhập hoặc thay danh sách |
+| `POST` | `/api/admin/classes/:id/roster/transfer` | Chuyển sinh viên sang lớp khác |
+| `GET` | `/api/admin/classes/:id/roster/history` | Lịch sử thêm, rút |
+| `GET` | `/v0/lms/grades/me` | Điểm và lịch sử từng buổi của sinh viên |
 
 Các API cũ của LMS hiện vẫn trả JSON trực tiếp. API thống kê mới trả
 `ApiResponse<ClassAttendanceSummary>` để UI có contract phân biệt success/error;
@@ -182,8 +190,7 @@ tại thời điểm tạo phiên.
 Nguồn sự thật của giao tiếp là
 [`docs/integration/integration-openapi.yaml`](../../../docs/integration/integration-openapi.yaml).
 
-Gateway đồng bộ/điều phối phiên hiện triển khai bảy operation; adapter mobile
-triển khai riêng ba operation identity/check-in:
+Gateway đồng bộ, điều phối phiên và báo cáo có tám thao tác. Adapter mobile có bốn thao tác riêng.
 
 ```text
 PUT  /units
@@ -193,6 +200,11 @@ POST /sessions
 GET  /sessions/{externalId}
 GET  /sessions/{externalId}/records
 POST /sessions/{externalId}/cancel
+POST /analytics/query
+GET  /mobile/users/me
+GET  /mobile/attendance-sessions/me
+POST /mobile/attendance/challenge
+POST /mobile/attendance/check-in
 ```
 
 `RealAttendanceGateway` là implementation được inject khi chạy LMS. Nó gọi
@@ -217,8 +229,7 @@ LMS externalId (string)
   ↔ AttendanceSession.id (number)
 ```
 
-Không map bằng title và không gửi ID SQLite của LMS sang Attendance. Trong mock,
-session chỉ được giữ trong `Map` theo `externalId`, nên mất khi restart LMS.
+Không map bằng title và không gửi ID SQLite của LMS sang Attendance. Phiên và hàng đợi đồng bộ lưu trong SQLite.
 
 ## 9. Cấu hình và chạy
 
@@ -264,22 +275,14 @@ pnpm build
 
 ## 11. Giới hạn đã biết
 
-- `classes` chưa tách `Course`, `CourseSection` và `AcademicTerm`.
-- Auth session chỉ nằm trong RAM.
-- Password hashing chỉ phù hợp demo.
-- Router chưa dùng `ApiResponse<T>` và error code namespaced.
-- Chưa có token exchange LMS → Attendance cho mobile.
-- Chưa có migration runner, webhook, retry hoặc outbox.
-- `demo/lms/lms-web/src/App.tsx` còn là một component lớn.
-- Lịch học, admin LMS và import Excel nằm ngoài vertical slice hiện tại.
+- Phiên đăng nhập nằm trong RAM. Web hết hạn sau 8 giờ. Mobile dùng access token 1 giờ và refresh token 7 ngày.
+- Mỗi SQLite chạy một tiến trình LMS. Hàng đợi lưu bền, worker kiểm tra mỗi 5 giây. Admin xem và thử lại ở trang tích hợp.
+- Dùng chung một API key cho tích hợp demo. Chưa hỗ trợ tách nhiều hệ thống ngoài theo tenant.
+- Tài khoản và mật khẩu mẫu chỉ dùng cho demo.
 
 ## 12. Thứ tự tiếp tục khuyến nghị
 
-1. Thực hiện
-   [`LMS-01`](../../../plans/lms-01-minimum-demo-handoff.md) để hoàn thiện
-   validation, response contract và trạng thái UI của vertical slice.
-2. Bổ sung contract test tự động giữa `RealAttendanceGateway` và OpenAPI.
-3. Tạo task riêng cho token exchange nếu cần mobile đăng nhập qua LMS.
+Theo [kế hoạch LMS-03](../../../plans/lms-03-completion-and-attendance.md).
 
 ## 13. Tham khảo nhánh hợp nhất
 

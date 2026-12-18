@@ -7,10 +7,7 @@ import type {
   LmsNotification,
   LmsNotificationType,
 } from "../database/lms.repository.ts";
-import {
-  createDefaultEmailSender,
-  type EmailSender,
-} from "./email-sender.ts";
+import { createDefaultEmailSender, type EmailSender } from "./email-sender.ts";
 import { NotificationHub } from "./notification-hub.ts";
 
 export interface AbsenceRiskEvaluation {
@@ -91,24 +88,28 @@ export class NotificationService {
   async dispatchClassWarnings(
     classId: number,
     options: { forceResend?: boolean } = {},
-  ): Promise<{
-    dispatched: LmsNotification[];
-    skippedCount: number;
-    notifications: LmsNotification[];
-  } | null> {
-    const summary = this.summaries.getByClassId(classId);
+  ): Promise<
+    {
+      dispatched: LmsNotification[];
+      skippedCount: number;
+      notifications: LmsNotification[];
+    } | null
+  > {
+    const summary = await this.summaries.getByClassId(classId);
     if (!summary) return null;
 
     const dispatched: LmsNotification[] = [];
     let skippedCount = 0;
 
     for (const student of summary.students) {
-      if (student.warningStatus === "safe") continue;
+      if (
+        student.needsVerification || !student.eligibleSessionCount ||
+        student.warningStatus === "safe"
+      ) continue;
 
-      const type: LmsNotificationType =
-        student.warningStatus === "exam_banned"
-          ? "EXAM_BANNED"
-          : "ATTENDANCE_WARNING";
+      const type: LmsNotificationType = student.warningStatus === "exam_banned"
+        ? "EXAM_BANNED"
+        : "ATTENDANCE_WARNING";
 
       if (
         !options.forceResend &&
@@ -207,6 +208,17 @@ export class NotificationService {
 
     const createdList: LmsNotification[] = [];
     for (const studentCode of [...new Set(input.studentCodes)]) {
+      const previous = input.classId === null
+        ? null
+        : this.repository.findNotificationByStudentClassType(
+          studentCode,
+          input.classId,
+          "ATTENDANCE_OPENED",
+        );
+      if (
+        previous?.message === message &&
+        Date.parse(previous.createdAt) >= Date.parse(input.openAt)
+      ) continue;
       const created = this.repository.createNotification({
         studentCode,
         classId: input.classId ?? 0,

@@ -3,6 +3,7 @@ import { AsyncState } from '../components/async-state';
 import { AdminPage } from '../features/admin/admin-page';
 import { AttendanceSummaryPage } from '../features/attendance/attendance-summary-page';
 import { CreateSessionPage } from '../features/attendance/create-session-page';
+import { GeneralSessionPage } from '../features/attendance/general-session-form';
 import { SessionPage } from '../features/attendance/session-page';
 import { LoginPage } from '../features/auth/login-page';
 import { CourseDetailPage } from '../features/courses/course-detail-page';
@@ -23,19 +24,70 @@ export function AppRouter() {
     );
   return (
     <Routes>
-      <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage />} />
+      <Route
+        path="/login"
+        element={user ? <Navigate to="/" replace /> : <LoginPage />}
+      />
       <Route element={user ? <AppShell /> : <Navigate to="/login" replace />}>
-        <Route index element={<DashboardPage />} />
+        <Route
+          index
+          element={
+            user?.role === 'admin' ? (
+              <DashboardPage />
+            ) : (
+              <Navigate to="/courses" replace />
+            )
+          }
+        />
+        <Route
+          path="general-session"
+          element={
+            user?.role === 'lecturer' ? (
+              <GeneralSessionPage />
+            ) : (
+              <Navigate to="/" replace />
+            )
+          }
+        />
         <Route path="courses" element={<CoursesPage />} />
         <Route path="courses/:classId" element={<CourseDetailPage />} />
-        <Route path="courses/:classId/report" element={<AttendanceSummaryPage />} />
-        <Route path="courses/:classId/create-session" element={<CreateSessionPage />} />
+        <Route
+          path="courses/:classId/report"
+          element={<AttendanceSummaryPage />}
+        />
+        <Route
+          path="courses/:classId/create-session"
+          element={
+            user?.role === 'lecturer' ? (
+              <CreateSessionPage />
+            ) : (
+              <Navigate to="/courses" replace />
+            )
+          }
+        />
         <Route path="timetable" element={<TimetablePage />} />
         <Route path="attendance/:externalId" element={<SessionPage />} />
-        <Route path="admin" element={user?.role === 'admin' ? <AdminPage /> : <Navigate to="/" replace />} />
-        <Route path="integration" element={<IntegrationPage />} />
+        <Route
+          path="admin"
+          element={
+            user?.role === 'admin' ? <AdminPage /> : <Navigate to="/" replace />
+          }
+        />
+        <Route
+          path="integration"
+          element={
+            user?.role === 'admin' ? (
+              <IntegrationPage />
+            ) : (
+              <Navigate to="/" replace />
+            )
+          }
+        />
       </Route>
-      <Route path="*" element={<Navigate to={user ? '/' : '/login'} replace />} />
+      <Route
+        path="*"
+        element={<Navigate to={user ? '/' : '/login'} replace />}
+      />
     </Routes>
   );
 }

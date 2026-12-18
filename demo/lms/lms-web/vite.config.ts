@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     port: 38082,
+    allowedHosts: ['lms.imxuanmanh.io.vn'],
     proxy: {
       '/api': process.env.LMS_API_URL ?? 'http://127.0.0.1:38100',
       '/attendance-api': {

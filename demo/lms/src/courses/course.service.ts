@@ -105,7 +105,7 @@ function toIsoFromLocalDateAndMinutes(
 }
 
 export class CourseService {
-  constructor(private readonly repository: ILmsRepository) {}
+  constructor(readonly repository: ILmsRepository) {}
 
   list(): LmsClass[] {
     return this.repository.listClasses();
@@ -275,7 +275,8 @@ export class CourseService {
 
     if (
       !Number.isInteger(dayOfWeek) || dayOfWeek < 1 || dayOfWeek > 7 ||
-      !Number.isInteger(startMinute) || startMinute < 0 || startMinute >= 1440 ||
+      !Number.isInteger(startMinute) || startMinute < 0 ||
+      startMinute >= 1440 ||
       !Number.isInteger(endMinute) || endMinute <= startMinute ||
       endMinute > 1440 ||
       !Number.isInteger(periods) || periods < 1 || periods > 10
@@ -350,7 +351,8 @@ export class CourseService {
 
     if (
       !Number.isInteger(dayOfWeek) || dayOfWeek < 1 || dayOfWeek > 7 ||
-      !Number.isInteger(startMinute) || startMinute < 0 || startMinute >= 1440 ||
+      !Number.isInteger(startMinute) || startMinute < 0 ||
+      startMinute >= 1440 ||
       !Number.isInteger(endMinute) || endMinute <= startMinute ||
       endMinute > 1440 ||
       !Number.isInteger(periods) || periods < 1 || periods > 10
@@ -425,7 +427,9 @@ export class CourseService {
     }
 
     const effectiveRoomId = slot.roomId ?? cls.roomId ?? null;
-    const room = effectiveRoomId ? this.repository.findRoom(effectiveRoomId) : null;
+    const room = effectiveRoomId
+      ? this.repository.findRoom(effectiveRoomId)
+      : null;
     let building: LmsBuilding | null = room
       ? this.repository.findBuilding(room.buildingId)
       : null;

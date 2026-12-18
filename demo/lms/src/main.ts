@@ -20,11 +20,16 @@ const integration = new AttendanceIntegration(
   courses,
   new RealAttendanceGateway(),
 );
+setInterval(
+  () => void integration.drain().catch(() => console.error("LMS_SYNC_FAILED")),
+  5000,
+);
 const auth = new AuthService(database.repository);
 const mobileAttendance = new MobileAttendanceIntegration();
 const attendanceSummaries = new AttendanceSummaryService(
   courses,
   database.repository,
+  integration.attendance,
 );
 const adminDirectory = new AdminDirectoryService(database.repository);
 const notifications = new NotificationService(
@@ -45,6 +50,10 @@ setInterval(() => {
   const now = Date.now();
   for (const cls of courses.listEnriched()) {
     for (const session of courses.listSessions(cls.id)) {
+      if (
+        session.syncState !== "SYNCED" ||
+        database.repository.sync.get("cancel", session.externalId)
+      ) continue;
       if (notifiedOpenSessionIds.has(session.externalId)) continue;
       const openMs = Date.parse(session.openAt);
       const closeMs = Date.parse(session.closeAt);
@@ -57,7 +66,9 @@ setInterval(() => {
         now < closeMs
       ) {
         notifiedOpenSessionIds.add(session.externalId);
-        const building = courses.building(session.buildingId);
+        const building = session.buildingId == null
+          ? null
+          : courses.building(session.buildingId);
         notifications.notifyAttendanceOpened({
           classId: cls.id,
           classCode: cls.code,
@@ -66,7 +77,7 @@ setInterval(() => {
           roomName: cls.roomName,
           openAt: session.openAt,
           closeAt: session.closeAt,
-          studentCodes: courses.students(cls.id),
+          studentCodes: session.participantCodes ?? courses.students(cls.id),
         });
       }
     }

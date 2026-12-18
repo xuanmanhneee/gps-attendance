@@ -21,14 +21,25 @@ import { useTheme } from '../context/theme-context';
 import { useAuth } from './auth-provider';
 
 const mainNavigation = [
-  { to: '/', label: 'Tổng quan', icon: FiGrid, end: true },
+  { to: '/', label: 'Tổng quan', icon: FiGrid, end: true, role: 'admin' },
   { to: '/courses', label: 'Lớp học phần', icon: FiBookOpen },
   { to: '/timetable', label: 'Thời khóa biểu', icon: FiCalendar },
+  {
+    to: '/general-session',
+    label: 'Điểm danh chung',
+    icon: FiUsers,
+    role: 'lecturer',
+  },
 ];
 
 const systemNavigation = [
   { to: '/admin', label: 'Quản trị đào tạo', icon: FiUsers, adminOnly: true },
-  { to: '/integration', label: 'Tích hợp Attendance', icon: FiRefreshCw },
+  {
+    to: '/integration',
+    adminOnly: true,
+    label: 'Tích hợp Attendance',
+    icon: FiRefreshCw,
+  },
 ];
 
 export function AppShell() {
@@ -68,7 +79,8 @@ export function AppShell() {
   const visibleSystemNav = systemNavigation.filter(
     (item) => !item.adminOnly || user.role === 'admin',
   );
-  const initial = user.fullname.trim().split(' ').at(-1)?.[0]?.toUpperCase() ?? 'U';
+  const initial =
+    user.fullname.trim().split(' ').at(-1)?.[0]?.toUpperCase() ?? 'U';
   const roleLabel = user.role === 'admin' ? 'Quản trị viên' : 'Giảng viên';
 
   function handleQuickSearch(event: React.FormEvent) {
@@ -77,9 +89,15 @@ export function AppShell() {
     if (!q) return;
     if (q.includes('lịch') || q.includes('tkb') || q.includes('thời khóa')) {
       navigate('/timetable');
-    } else if (q.includes('tích hợp') || q.includes('sync')) {
+    } else if (
+      user?.role === 'admin' &&
+      (q.includes('tích hợp') || q.includes('sync'))
+    ) {
       navigate('/integration');
-    } else if (user?.role === 'admin' && (q.includes('admin') || q.includes('quản trị'))) {
+    } else if (
+      user?.role === 'admin' &&
+      (q.includes('admin') || q.includes('quản trị'))
+    ) {
       navigate('/admin');
     } else {
       navigate('/courses');
@@ -163,53 +181,71 @@ export function AppShell() {
                 {showLabels ? 'Menu' : <FiMoreHorizontal className="h-5 w-5" />}
               </h2>
               <ul className="space-y-1.5">
-                {mainNavigation.map(({ to, label, icon: Icon, end }) => (
-                  <li key={to}>
-                    <NavLink
-                      to={to}
-                      end={end}
-                      onClick={closeMobileSidebar}
-                      className={({ isActive }) =>
-                        `menu-item ${isActive ? 'menu-item-active' : 'menu-item-inactive'} ${
-                          !showLabels ? 'lg:justify-center' : ''
-                        }`
-                      }
-                    >
-                      <Icon className="menu-item-icon-size" aria-hidden="true" />
-                      {showLabels && <span className="truncate">{label}</span>}
-                    </NavLink>
-                  </li>
-                ))}
+                {mainNavigation
+                  .filter((item) => !item.role || item.role === user.role)
+                  .map(({ to, label, icon: Icon, end }) => (
+                    <li key={to}>
+                      <NavLink
+                        to={to}
+                        end={end}
+                        onClick={closeMobileSidebar}
+                        className={({ isActive }) =>
+                          `menu-item ${isActive ? 'menu-item-active' : 'menu-item-inactive'} ${
+                            !showLabels ? 'lg:justify-center' : ''
+                          }`
+                        }
+                      >
+                        <Icon
+                          className="menu-item-icon-size"
+                          aria-hidden="true"
+                        />
+                        {showLabels && (
+                          <span className="truncate">{label}</span>
+                        )}
+                      </NavLink>
+                    </li>
+                  ))}
               </ul>
             </div>
 
-            <div>
-              <h2
-                className={`mb-3 flex text-xs font-medium uppercase tracking-wider text-gray-400 ${
-                  !showLabels ? 'lg:justify-center' : 'justify-start px-3'
-                }`}
-              >
-                {showLabels ? 'Hệ thống' : <FiMoreHorizontal className="h-5 w-5" />}
-              </h2>
-              <ul className="space-y-1.5">
-                {visibleSystemNav.map(({ to, label, icon: Icon }) => (
-                  <li key={to}>
-                    <NavLink
-                      to={to}
-                      onClick={closeMobileSidebar}
-                      className={({ isActive }) =>
-                        `menu-item ${isActive ? 'menu-item-active' : 'menu-item-inactive'} ${
-                          !showLabels ? 'lg:justify-center' : ''
-                        }`
-                      }
-                    >
-                      <Icon className="menu-item-icon-size" aria-hidden="true" />
-                      {showLabels && <span className="truncate">{label}</span>}
-                    </NavLink>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            {visibleSystemNav.length > 0 && (
+              <div>
+                <h2
+                  className={`mb-3 flex text-xs font-medium uppercase tracking-wider text-gray-400 ${
+                    !showLabels ? 'lg:justify-center' : 'justify-start px-3'
+                  }`}
+                >
+                  {showLabels ? (
+                    'Hệ thống'
+                  ) : (
+                    <FiMoreHorizontal className="h-5 w-5" />
+                  )}
+                </h2>
+                <ul className="space-y-1.5">
+                  {visibleSystemNav.map(({ to, label, icon: Icon }) => (
+                    <li key={to}>
+                      <NavLink
+                        to={to}
+                        onClick={closeMobileSidebar}
+                        className={({ isActive }) =>
+                          `menu-item ${isActive ? 'menu-item-active' : 'menu-item-inactive'} ${
+                            !showLabels ? 'lg:justify-center' : ''
+                          }`
+                        }
+                      >
+                        <Icon
+                          className="menu-item-icon-size"
+                          aria-hidden="true"
+                        />
+                        {showLabels && (
+                          <span className="truncate">{label}</span>
+                        )}
+                      </NavLink>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </nav>
 
           {/* Bottom User Card (TailAdmin style) */}
@@ -295,7 +331,9 @@ export function AppShell() {
                 type="button"
                 onClick={toggleTheme}
                 aria-label={
-                  theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'
+                  theme === 'dark'
+                    ? 'Chuyển sang giao diện sáng'
+                    : 'Chuyển sang giao diện tối'
                 }
                 title={theme === 'dark' ? 'Giao diện sáng' : 'Giao diện tối'}
                 className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-white transition-colors"

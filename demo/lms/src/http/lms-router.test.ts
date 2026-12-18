@@ -1,11 +1,10 @@
+import { DatabaseSync } from "node:sqlite";
+import { MockAttendanceGateway } from "./attendance.fixture.ts";
 import { AuthService } from "../auth/auth.service.ts";
 import { CourseService } from "../courses/course.service.ts";
 import { createDatabase } from "../database/database.ts";
 import { AttendanceIntegration } from "../integration/attendance.integration.ts";
-import {
-  MockAttendanceGateway,
-  RealAttendanceGateway,
-} from "../integration/attendance.gateway.ts";
+import { RealAttendanceGateway } from "../integration/attendance.gateway.ts";
 import { StudentService } from "../students/student.service.ts";
 import { createLmsRouter } from "./lms-router.ts";
 import { MobileAttendanceIntegration } from "../integration/mobile-attendance.integration.ts";
@@ -282,12 +281,13 @@ Deno.test("login protects LMS routes and returns seeded data", async () => {
   try {
     const courses = new CourseService(database.repository);
     const students = new StudentService(database.repository);
+    const gateway = new MockAttendanceGateway();
     const router = createLmsRouter(
       courses,
       new AttendanceIntegration(
         students,
         courses,
-        new MockAttendanceGateway(),
+        gateway,
       ),
       new AuthService(database.repository),
       new MobileAttendanceIntegration(
@@ -379,15 +379,15 @@ Deno.test("login protects LMS routes and returns seeded data", async () => {
     expect(
       summaryResponse.status === 200 &&
         summaryBody.success &&
-        summaryBody.data.source === "mock" &&
+        summaryBody.data.source === "attendance" &&
         summaryBody.data.students.length === 6 &&
         summaryBody.data.students.every((student) =>
           student.presentCount + student.lateCount + student.absentCount +
                 student.excusedCount ===
             summaryBody.data.finalizedSessionCount &&
-          student.attendanceRate >= 0 && student.attendanceRate <= 100
+          student.attendanceRate === null
         ),
-      "attendance summary must return stable valid mock metrics",
+      "attendance summary must return null when no sessions are finalized",
     );
     const missingSummary = await authorized(
       "/api/classes/999/attendance-summary",
@@ -466,8 +466,11 @@ Deno.test("login protects LMS routes and returns seeded data", async () => {
       method: "POST",
     });
 
-    const report = await (await authorized("/api/integration/report"))
-      .json() as { endpoint: string; source: string }[];
+    expect(
+      (await authorized("/api/integration/report")).status === 403,
+      "integration logs require admin",
+    );
+    const report = gateway.report();
     const operations = new Set(report.map((call) => call.endpoint));
     expect(
       operations.size === 7 && report.every((call) => call.source === "mock"),
@@ -903,14 +906,10 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
       "class and its full roster must be stored together",
     );
     expect(
-      gateway.report().filter((call) => call.endpoint === "PUT /units")
-            .length ===
-          6 &&
-        gateway.report().filter((call) => call.endpoint === "PUT /users")
-            .length === 4 &&
-        gateway.report().filter((call) => call.endpoint === "PUT /tags")
-            .length === 2,
-      "each admin request must sync through the Attendance gateway",
+      ["PUT /units", "PUT /users", "PUT /tags"].every((endpoint) =>
+        gateway.report().some((c) => c.endpoint === endpoint)
+      ) && database.repository.sync.jobs().length === 0,
+      "all directory changes acknowledged",
     );
     expect(
       gateway.syncedRoles.includes("organizer") &&
@@ -923,7 +922,6 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
     database.close();
   }
 });
-
 
 Deno.test("LMS academic, facilities, timetable, roster and grades work end-to-end with neutral Attendance mapping", async () => {
   const database = createDatabase(":memory:");
@@ -939,7 +937,7 @@ Deno.test("LMS academic, facilities, timetable, roster and grades work end-to-en
         "http://attendance.test/v1/integration",
         "test-secret",
       ),
-      new AttendanceSummaryService(courses, database.repository),
+      new AttendanceSummaryService(courses, database.repository, gateway),
       new AdminDirectoryService(database.repository),
       students,
     );
@@ -955,7 +953,12 @@ Deno.test("LMS academic, facilities, timetable, roster and grades work end-to-en
     };
     const admin = await login("admin");
     const lecturer = await login("gv001");
-    const authed = (token: string, path: string, method = "GET", body?: unknown) =>
+    const authed = (
+      token: string,
+      path: string,
+      method = "GET",
+      body?: unknown,
+    ) =>
       router(
         new Request(`http://lms.test${path}`, {
           method,
@@ -1161,7 +1164,7 @@ Deno.test("LMS academic, facilities, timetable, roster and grades work end-to-en
 
     // 6. Điểm chuyên cần & điểm tổng kết
     const gradeRes = await authed(
-      admin.token,
+      gv2.token,
       `/api/classes/${sectionId}/grades`,
       "PUT",
       {
@@ -1196,7 +1199,6 @@ Deno.test("LMS academic, facilities, timetable, roster and grades work end-to-en
     database.close();
   }
 });
-
 
 Deno.test("mobile student can read timetable, grades and update LMS profile", async () => {
   const database = createDatabase(":memory:");
@@ -1245,6 +1247,34 @@ Deno.test("mobile student can read timetable, grades and update LMS profile", as
       "student must receive enrolled timetable slots",
     );
 
+    const sv2 = await router(
+      new Request("http://lms.test/v0/user/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username: "sv002", password: "demo123" }),
+      }),
+    );
+    const second = await sv2.json();
+    const identity = await router(
+      new Request("http://lms.test/v0/lms/profile/me?studentCode=SV001", {
+        headers: {
+          authorization: "Bearer " + second.data.accessToken,
+          "x-user-code": "SV001",
+        },
+      }),
+    );
+    expect(
+      identity.ok && (await identity.json()).data.code === "SV002",
+      "student identity must come from the token",
+    );
+    const privateReport = await router(
+      new Request("http://lms.test/api/classes/1/attendance-summary", {
+        headers,
+      }),
+    );
+    expect(
+      privateReport.status === 401,
+      "mobile credentials cannot read class reports",
+    );
     const gradesRes = await router(
       new Request("http://lms.test/v0/lms/grades/me", { headers }),
     );
@@ -1254,7 +1284,9 @@ Deno.test("mobile student can read timetable, grades and update LMS profile", as
     };
     expect(
       gradesRes.status === 200 && gradesBody.success &&
-        gradesBody.data.some((g) => g.classCode === "INT101"),
+        gradesBody.data.some((g) =>
+          g.classCode === "INT101" && g.attendanceScore === null
+        ),
       "student must receive enrolled course grades and attendance score",
     );
 
@@ -1284,6 +1316,56 @@ Deno.test("mobile student can read timetable, grades and update LMS profile", as
   }
 });
 
+function warningFixture(courses: CourseService) {
+  const codes = courses.students(1);
+  for (let i = 0; i < 4; i++) {
+    const s = courses.createSession({
+      classId: 1,
+      buildingId: 1,
+      title: String(i),
+      latitude: 10,
+      longitude: 106,
+      radius: 100,
+      openAt: "2026-01-01T00:00:00Z",
+      closeAt: "2026-01-01T01:00:00Z",
+      periods: 3,
+    });
+    const jobs = courses.repository.sync;
+    jobs.finish(jobs.get("session", s.externalId)!.id, null);
+  }
+  return new AttendanceSummaryService(courses, courses.repository, {
+    analytics({ externalIds }) {
+      return Promise.resolve({
+        asOf: new Date().toISOString(),
+        hasMore: false,
+        sessions: externalIds.map((externalId) => ({
+          externalId,
+          started: true,
+          cancelled: false,
+          finalized: true,
+          revision: "1",
+          size: codes.length,
+        })),
+        rows: externalIds.flatMap((externalId, i) =>
+          codes.map((userCode) => {
+            const absent = userCode === "SV005" ||
+              (userCode === "SV004" && i < 3);
+            return {
+              externalId,
+              userCode,
+              absent: Number(absent),
+              present: Number(!absent),
+              late: 0,
+              excused: 0,
+              pending: 0,
+              unmarked: 0,
+            };
+          })
+        ),
+      });
+    },
+  });
+}
 
 Deno.test("absence period thresholds trigger warning (<=20% safe limit) and exam ban (>20%) via email and app", async () => {
   // 45 tiết, 3 tiết/buổi -> tối đa 9 tiết (20%)
@@ -1312,7 +1394,7 @@ Deno.test("absence period thresholds trigger warning (<=20% safe limit) and exam
   try {
     const courses = new CourseService(database.repository);
     const students = new StudentService(database.repository);
-    const summaries = new AttendanceSummaryService(courses, database.repository);
+    const summaries = warningFixture(courses);
     const notifications = new NotificationService(
       database.repository,
       summaries,
@@ -1407,10 +1489,9 @@ Deno.test("absence period thresholds trigger warning (<=20% safe limit) and exam
         headers: { authorization: `Bearer ${svToken}` },
       }),
     );
-    const svNotifs =
-      (await svNotifRes.json() as {
-        data: Array<{ id: number; type: string; readAt: string | null }>;
-      }).data;
+    const svNotifs = (await svNotifRes.json() as {
+      data: Array<{ id: number; type: string; readAt: string | null }>;
+    }).data;
     expect(
       svNotifs.length === 1 && svNotifs[0].type === "EXAM_BANNED" &&
         svNotifs[0].readAt === null,
@@ -1450,7 +1531,10 @@ Deno.test("classes follow 1-1 Tag ownership: lecturer only sees and accesses own
       "http://attendance.test/v1/integration",
       "test-secret",
     );
-    const summaries = new AttendanceSummaryService(courses, database.repository);
+    const summaries = new AttendanceSummaryService(
+      courses,
+      database.repository,
+    );
     const adminDirectory = new AdminDirectoryService(database.repository);
     const router = createLmsRouter(
       courses,
@@ -1477,7 +1561,10 @@ Deno.test("classes follow 1-1 Tag ownership: lecturer only sees and accesses own
 
     const allClasses = courses.list();
     const otherClass = allClasses.find((cls) => cls.lecturerCode !== "GV001");
-    expect(Boolean(otherClass), "seed must include a class owned by another lecturer");
+    expect(
+      Boolean(otherClass),
+      "seed must include a class owned by another lecturer",
+    );
 
     const gv1ListRes = await router(
       new Request("http://lms.test/api/classes", {
@@ -1507,11 +1594,23 @@ Deno.test("classes follow 1-1 Tag ownership: lecturer only sees and accesses own
       "admin must still list all classes",
     );
 
+    const other = courses.createSession({
+      ...sampleLesson,
+      classId: otherClass!.id,
+    });
+    const path = "/api/integration/sessions/" + other.externalId;
     const forbiddenEndpoints = [
+      { method: "GET", path },
+      { method: "GET", path: path + "/records" },
+      { method: "POST", path: path + "/cancel" },
+      { method: "GET", path: "/api/admin/sync-jobs" },
       { method: "GET", path: `/api/classes/${otherClass!.id}` },
       { method: "GET", path: `/api/classes/${otherClass!.id}/roster` },
       { method: "GET", path: `/api/classes/${otherClass!.id}/timetable` },
-      { method: "GET", path: `/api/classes/${otherClass!.id}/attendance-summary` },
+      {
+        method: "GET",
+        path: `/api/classes/${otherClass!.id}/attendance-summary`,
+      },
       { method: "GET", path: `/api/classes/${otherClass!.id}/notifications` },
       { method: "GET", path: `/api/classes/${otherClass!.id}/grades` },
       { method: "POST", path: `/api/classes/${otherClass!.id}/sessions` },
@@ -1529,6 +1628,19 @@ Deno.test("classes follow 1-1 Tag ownership: lecturer only sees and accesses own
         `${ep.method} ${ep.path} must return 403 for non-owner lecturer (got ${res.status})`,
       );
     }
+    const lock = await router(
+      new Request("http://lms.test/api/admin/users/GV001/account", {
+        method: "PATCH",
+        headers: { authorization: "Bearer " + adminToken },
+        body: JSON.stringify({ active: false }),
+      }),
+    );
+    const expired = await router(
+      new Request("http://lms.test/api/auth/me", {
+        headers: { authorization: "Bearer " + gv1Token },
+      }),
+    );
+    expect(lock.ok && expired.status === 401, "locking must revoke sessions");
   } finally {
     database.close();
   }
@@ -1546,7 +1658,10 @@ Deno.test("scheduling recurring attendance from timetable auto-creates pre-sched
       "http://attendance.test/v1/integration",
       "test-secret",
     );
-    const summaries = new AttendanceSummaryService(courses, database.repository);
+    const summaries = new AttendanceSummaryService(
+      courses,
+      database.repository,
+    );
     const adminDirectory = new AdminDirectoryService(database.repository);
     const router = createLmsRouter(
       courses,
@@ -1571,17 +1686,24 @@ Deno.test("scheduling recurring attendance from timetable auto-creates pre-sched
     const gv1Token = await loginAs("gv001");
     const gv2Token = await loginAs("gv002");
 
-    const slot = courses.listTimetable().find((s) => s.lecturerCode === "GV001");
+    const slot = courses.listTimetable().find((s) =>
+      s.lecturerCode === "GV001"
+    );
     if (!slot) throw new Error("seed must have a GV001 timetable slot");
     const gv1Class = courses.find(slot.classId);
     expect(Boolean(gv1Class), "GV001 class must exist");
     const expectedBuilding = courses.building(slot.buildingId!);
-    expect(Boolean(expectedBuilding), "timetable slot must resolve to a GPS building");
+    expect(
+      Boolean(expectedBuilding),
+      "timetable slot must resolve to a GPS building",
+    );
 
     // Non-owner lecturer cannot schedule
     const forbiddenRes = await router(
       new Request(
-        `http://lms.test/api/classes/${gv1Class!.id}/timetable/${slot.id}/schedule-sessions`,
+        `http://lms.test/api/classes/${
+          gv1Class!.id
+        }/timetable/${slot.id}/schedule-sessions`,
         {
           method: "POST",
           headers: {
@@ -1602,7 +1724,9 @@ Deno.test("scheduling recurring attendance from timetable auto-creates pre-sched
     // Owner schedules 3 consecutive weekly sessions
     const scheduleRes = await router(
       new Request(
-        `http://lms.test/api/classes/${gv1Class!.id}/timetable/${slot.id}/schedule-sessions`,
+        `http://lms.test/api/classes/${
+          gv1Class!.id
+        }/timetable/${slot.id}/schedule-sessions`,
         {
           method: "POST",
           headers: {
@@ -1658,7 +1782,9 @@ Deno.test("scheduling recurring attendance from timetable auto-creates pre-sched
     // Re-running same schedule skips duplicates
     const dupRes = await router(
       new Request(
-        `http://lms.test/api/classes/${gv1Class!.id}/timetable/${slot.id}/schedule-sessions`,
+        `http://lms.test/api/classes/${
+          gv1Class!.id
+        }/timetable/${slot.id}/schedule-sessions`,
         {
           method: "POST",
           headers: {
@@ -1729,8 +1855,9 @@ Deno.test("notifications push in real time via Long Polling and SSE, and SmtpEma
         }
         continue;
       }
-      if (chunk.startsWith("EHLO")) await send("250-mailhog.local\r\n250 PIPELINING");
-      else if (chunk.startsWith("MAIL FROM")) await send("250 Ok");
+      if (chunk.startsWith("EHLO")) {
+        await send("250-mailhog.local\r\n250 PIPELINING");
+      } else if (chunk.startsWith("MAIL FROM")) await send("250 Ok");
       else if (chunk.startsWith("RCPT TO")) await send("250 Ok");
       else if (chunk.startsWith("DATA")) {
         inData = true;
@@ -1765,7 +1892,7 @@ Deno.test("notifications push in real time via Long Polling and SSE, and SmtpEma
   try {
     const courses = new CourseService(database.repository);
     const students = new StudentService(database.repository);
-    const summaries = new AttendanceSummaryService(courses, database.repository);
+    const summaries = warningFixture(courses);
     const notifications = new NotificationService(
       database.repository,
       summaries,
@@ -1821,7 +1948,9 @@ Deno.test("notifications push in real time via Long Polling and SSE, and SmtpEma
     );
     expect(
       sseRes.status === 200 &&
-        (sseRes.headers.get("content-type") ?? "").includes("text/event-stream"),
+        (sseRes.headers.get("content-type") ?? "").includes(
+          "text/event-stream",
+        ),
       "SSE endpoint must return text/event-stream",
     );
     const sseReader = sseRes.body!.getReader();
@@ -1844,7 +1973,10 @@ Deno.test("notifications push in real time via Long Polling and SSE, and SmtpEma
     const pollRes = await pollPromise;
     const pollBody = await pollRes.json() as {
       success: boolean;
-      data: { items: Array<{ studentCode: string; type: string }>; latestId: number };
+      data: {
+        items: Array<{ studentCode: string; type: string }>;
+        latestId: number;
+      };
     };
     expect(
       pollRes.status === 200 &&
@@ -1865,5 +1997,308 @@ Deno.test("notifications push in real time via Long Polling and SSE, and SmtpEma
     await sseReader.cancel();
   } finally {
     database.close();
+  }
+});
+
+const sampleLesson = {
+  classId: 1,
+  title: "Học",
+  buildingId: 1,
+  latitude: 11,
+  longitude: 108,
+  radius: 50,
+  openAt: "2026-01-01T00:00:00Z",
+  closeAt: "2026-01-01T01:00:00Z",
+  periods: 2,
+};
+Deno.test("roster and pending session survive restart and reconcile lost POST response", async () => {
+  Deno.mkdirSync(".test-data", { recursive: true });
+  const path = Deno.makeTempFileSync({ dir: ".test-data" });
+  let db = createDatabase(path);
+  try {
+    const session = db.repository.createSession(sampleLesson);
+    const codes = db.repository.listStudentCodes(1);
+    let posts = 0;
+    const gateway = new MockAttendanceGateway();
+    gateway.createSession = async (input) => {
+      posts++;
+      expect(
+        input.participantCodes.length === codes.length,
+        "preserve roster snapshot",
+      );
+      throw new AttendanceApiError("timeout", null, "TIMEOUT", true);
+    };
+    const worker = () =>
+      new AttendanceIntegration(
+        new StudentService(db.repository),
+        new CourseService(db.repository),
+        gateway,
+      );
+    await worker().drain();
+    db.repository.removeEnrollment(1, codes[0]);
+    db.close();
+    db = createDatabase(path);
+    expect(
+      !db.repository.listStudentCodes(1).includes(codes[0]),
+      "seed must not restore a withdrawal",
+    );
+    expect(
+      db.repository.listSessionsByClass(1)[0].buildingId === sampleLesson.buildingId,
+      "scheduled notifications require the original building after restart",
+    );
+    const store = db.repository.sync;
+    const job = store.get("session", session.externalId)!;
+    expect(
+      job.attempts === 1 && job.state === "PENDING",
+      "retry must be durable",
+    );
+    gateway.getSession = async (externalId) => ({
+      ...sampleLesson,
+      externalId,
+      status: "closed",
+      participantCount: codes.length,
+      finalized: true,
+    });
+    store.retry(job.id);
+    await worker().drain();
+    expect(
+      posts === 1 && !store.jobs().length,
+      "A05 must prevent duplicate POST",
+    );
+  } finally {
+    db.close();
+    Deno.removeSync(path);
+  }
+});
+
+Deno.test("101 sessions, paginated records, excused, late enrollment and incomplete report", async () => {
+  const db = createDatabase(":memory:");
+  try {
+    const courses = new CourseService(db.repository);
+    const roster = db.repository.listUsers().filter((u) => u.role === "student")
+      .slice(0, 7).map((u) => u.code);
+    db.repository.replaceEnrollments(1, roster);
+    const sessions = Array.from(
+      { length: 101 },
+      (_, id) => ({
+        ...sampleLesson,
+        id,
+        externalId: String(id),
+        createdAt: sampleLesson.openAt,
+        participantCodes: roster.slice(0, id === 100 ? 7 : 6),
+      }),
+    );
+    courses.listSessions = () => sessions;
+    let missing = false;
+    const pages: number[] = [];
+    const service = new AttendanceSummaryService(courses, db.repository, {
+      analytics: async ({ externalIds, skip, scope }) => {
+        expect(
+          scope === "finalized" && externalIds.length <= 100,
+          "bounded query",
+        );
+        const rows = externalIds.flatMap((id) =>
+          sessions[+id].participantCodes.map((userCode) => {
+            const key = userCode !== roster[0] || +id >= 11
+              ? "excused"
+              : +id < 8
+              ? "present"
+              : +id < 10
+              ? "late"
+              : "absent";
+            return {
+              externalId: id,
+              userCode,
+              present: 0,
+              late: 0,
+              absent: 0,
+              excused: 0,
+              pending: 0,
+              unmarked: 0,
+              [key]: 1,
+            };
+          })
+        );
+        if (missing) rows.pop();
+        const page = rows.slice(skip, skip + 500);
+        pages.push(page.length);
+        return {
+          asOf: sampleLesson.closeAt,
+          hasMore: skip + 500 < rows.length,
+          rows: page,
+          sessions: externalIds.map((externalId) => ({
+            externalId,
+            started: true,
+            finalized: true,
+            cancelled: false,
+            size: sessions[+externalId].participantCodes.length,
+            revision: "1",
+          })),
+        };
+      },
+    });
+    const summary = (await service.getByClassId(1))!;
+    const row = summary.students.find((s) => s.code === roster[0])!;
+    expect(
+      pages.join() === "500,100,7" && row.attendanceRate === 90.9 &&
+        row.absentPeriods === 2,
+      "sum eligible marks, use actual periods",
+    );
+    const late = summary.students.find((s) => s.code === roster[6])!;
+    expect(
+      late.lessons.length === 1 && late.attendanceRate === null &&
+        late.attendanceScore === null,
+      "no invented absences",
+    );
+    courses.listSessions = () => sessions.slice(0, 12);
+    const twelve = (await service.getByClassId(1))!.students.find((s) =>
+      s.code === roster[0]
+    )!;
+    expect(
+      twelve.rawAttendanceRate === 83.3 && twelve.attendanceRate === 90.9 &&
+        twelve.excusedCount === 1 &&
+        Math.round(1000 * twelve.attendedCount / twelve.lessons.length) / 10 ===
+          83.3,
+      "12 lessons, distinct denominators",
+    );
+    missing = true;
+    let failed = false;
+    try {
+      await service.saveGrades(1, [{
+        studentCode: roster[0],
+        midtermScore: 8,
+      }]);
+    } catch (e) {
+      failed = String(e).includes("LMS_REPORT_INCOMPLETE");
+    }
+    expect(
+      failed && !db.repository.listClassGrades(1).length,
+      "incomplete records must block writes",
+    );
+  } finally {
+    db.close();
+  }
+});
+
+Deno.test("outbox distinguishes permanent errors, retries transfer and rejects stale acknowledgements", async () => {
+  const db = createDatabase(":memory:");
+  try {
+    const repo = db.repository;
+    const directory = new AdminDirectoryService(repo);
+    const courses = new CourseService(repo);
+    const gateway = new RecordingAttendanceGateway();
+    const worker = new AttendanceIntegration(
+      new StudentService(repo),
+      courses,
+      gateway,
+    );
+    const student = courses.students(1).find((code) =>
+      !courses.students(2).includes(code)
+    )!;
+    directory.transfer(1, 2, student);
+    expect(
+      !courses.students(1).includes(student) &&
+        courses.students(2).includes(student) &&
+        repo.sync.history(2).length === 1,
+      "transfer must change both rosters and record history",
+    );
+    const before = repo.sync.get("class", "1")!;
+    repo.replaceEnrollments(1, courses.students(1));
+    repo.sync.finish(before.id, null);
+    expect(
+      repo.sync.get("class", "1")?.state === "PENDING",
+      "old ACK must not mark the new roster as synced",
+    );
+    const send = gateway.syncTags.bind(gateway);
+    gateway.syncTags = async () => {
+      throw new AttendanceApiError("invalid", 422, "INVALID_TAG", false);
+    };
+    await worker.drain();
+    const jobs = repo.sync.jobs();
+    expect(
+      jobs.length === 2 &&
+        jobs.every((job) =>
+          job.state === "FAILED" && job.error === "INVALID_TAG"
+        ),
+      "422 needs manual retry",
+    );
+    gateway.syncTags = send;
+    for (const job of jobs) repo.sync.retry(job.id);
+    await worker.drain();
+    expect(!repo.sync.jobs().length, "manual retry must drain both classes");
+  } finally {
+    db.close();
+  }
+});
+
+Deno.test("legacy grades require explicit confirmation and legacy warnings stay quarantined", async () => {
+  Deno.mkdirSync(".test-data", { recursive: true });
+  const path = Deno.makeTempFileSync({ dir: ".test-data" });
+  let db = createDatabase(path);
+  try {
+    const studentCode = db.repository.listStudentCodes(1)[0];
+    db.repository.upsertClassGrade({
+      classId: 1,
+      studentCode,
+      attendanceScore: 8,
+      midtermScore: 7,
+      finalExamScore: 9,
+      finalScore: 8.3,
+      letterGrade: "B+",
+      note: "manual",
+      updatedAt: new Date().toISOString(),
+    });
+    db.repository.createNotification({
+      classId: 1,
+      studentCode,
+      type: "EXAM_BANNED",
+      title: "old",
+      message: "old",
+      absentPeriods: 12,
+      totalPeriods: 45,
+      absentRate: 26.7,
+      emailTo: null,
+      emailStatus: "simulated",
+    });
+    db.close();
+    const legacy = new DatabaseSync(path);
+    try {
+      legacy.exec(
+        "ALTER TABLE class_grades DROP COLUMN verified; ALTER TABLE lms_notifications DROP COLUMN verified;",
+      );
+    } finally {
+      legacy.close();
+    }
+    db = createDatabase(path);
+    const repo = db.repository;
+    const summaries = new AttendanceSummaryService(new CourseService(repo));
+    const original = (await summaries.getByClassId(1))!.students.find((s) =>
+      s.code === studentCode
+    )!;
+    expect(
+      original.needsVerification && original.manualAttendanceScore === 8 &&
+        original.finalScore === null &&
+        !repo.listNotificationsByStudent(studentCode).length &&
+        repo.sync.review().length === 2,
+      "quarantine legacy rows without losing manual score",
+    );
+    let blocked = false;
+    try {
+      await summaries.saveGrades(1, [{ studentCode, attendanceScore: 0 }]);
+    } catch {
+      blocked = true;
+    }
+    expect(blocked, "must not silently overwrite old grades");
+    const verified =
+      (await summaries.saveGrades(1, [{ studentCode, confirmPrevious: true }]))
+        .students.find((s) => s.code === studentCode)!;
+    expect(
+      !verified.needsVerification && verified.attendanceScore === 8 &&
+        verified.note === "manual" && repo.sync.review().length === 1,
+      "explicit confirmation preserves manual entries",
+    );
+  } finally {
+    db.close();
+    Deno.removeSync(path);
   }
 });

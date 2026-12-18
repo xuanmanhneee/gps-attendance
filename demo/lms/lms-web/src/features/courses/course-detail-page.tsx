@@ -1,3 +1,4 @@
+import { request } from '../../api/http-client';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   FiArrowLeft,
@@ -61,6 +62,11 @@ export function CourseDetailPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
+  const [replace, setReplace] = useState(false);
+  const [history, setHistory] = useState<
+    { at: string; action: string; code: string }[]
+  >([]);
+  const rosterUrl = '/api/admin/classes/' + classId + '/roster/';
   const [rosterInput, setRosterInput] = useState('');
   const [importing, setImporting] = useState(false);
   const [importReport, setImportReport] = useState<RosterImportReport | null>(
@@ -121,8 +127,31 @@ export function CourseDetailPage() {
     setRosterError('');
     setImportReport(null);
     try {
-      const result = await lmsApi.importRoster(classId, codes);
-      setImportReport(result.report);
+      const p = await request<RosterImportReport & { removed: string[] }>(
+        rosterUrl + 'preview',
+        {
+          method: 'POST',
+          body: JSON.stringify({ studentCodes: codes, replace }),
+        },
+      );
+      const preview = [
+        'Thêm ' + p.importedCodes.join(', '),
+        'Rút ' + p.removed.join(', '),
+        'Đã có ' + p.alreadyEnrolledCodes.join(', '),
+        'Trùng ' + p.duplicateCodes.join(', '),
+        'Mã sai ' + p.unknownCodes.join(', '),
+        'Quá sức chứa ' + p.capacityExceededCodes.join(', '),
+      ].join('\n');
+      if (replace && (p.unknownCodes.length || p.capacityExceededCodes.length))
+        throw new Error(preview);
+      if (!confirm(preview + '\nXác nhận cập nhật?')) return;
+      if (replace) {
+        await lmsApi.replaceRoster(classId, codes);
+        setImportReport(p);
+      } else
+        setImportReport((await lmsApi.importRoster(classId, codes)).report);
+      setHistory([]);
+      setReplace(false);
       setRosterInput('');
       load();
     } catch (reason) {
@@ -171,8 +200,7 @@ export function CourseDetailPage() {
     }
   }
 
-  if (loading)
-    return <AsyncState kind="loading" message="Đang tải lớp học…" />;
+  if (loading) return <AsyncState kind="loading" message="Đang tải lớp học…" />;
   if (error || !detail)
     return (
       <AsyncState
@@ -227,8 +255,10 @@ export function CourseDetailPage() {
               <span className="inline-flex items-center gap-1.5">
                 <FiUsers className="h-4 w-4" />
                 {detail.students.length}
-                {detail.course.capacity ? `/${detail.course.capacity}` : ''} sinh viên · GV{' '}
-                {detail.course.lecturerCode}
+                {detail.course.capacity
+                  ? `/${detail.course.capacity}`
+                  : ''}{' '}
+                sinh viên · GV {detail.course.lecturerCode}
               </span>
               {detail.course.roomName && (
                 <span className="inline-flex items-center gap-1.5">
@@ -249,12 +279,14 @@ export function CourseDetailPage() {
             >
               <FiBarChart2 className="h-4 w-4" /> Điểm chuyên cần & cảnh báo
             </Link>
-            <Link
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-white/15 px-4 py-2.5 text-sm font-medium text-white backdrop-blur-xs hover:bg-white/25 transition-colors border border-white/20"
-              to={createSessionUrl}
-            >
-              <FiCalendar className="h-4 w-4" /> Tạo phiên điểm danh
-            </Link>
+            {user?.role === 'lecturer' && (
+              <Link
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-white/15 px-4 py-2.5 text-sm font-medium text-white backdrop-blur-xs hover:bg-white/25 transition-colors border border-white/20"
+                to={createSessionUrl}
+              >
+                <FiCalendar className="h-4 w-4" /> Tạo phiên điểm danh
+              </Link>
+            )}
           </div>
         </div>
       </section>
@@ -263,7 +295,9 @@ export function CourseDetailPage() {
       <ComponentCard
         title="Danh sách sinh viên"
         desc="Đăng ký học phần (tự động đồng bộ Tag sang Attendance)."
-        action={<Badge color="primary">{detail.students.length} thành viên</Badge>}
+        action={
+          <Badge color="primary">{detail.students.length} thành viên</Badge>
+        }
       >
         {user?.role === 'admin' && (
           <form
@@ -271,13 +305,75 @@ export function CourseDetailPage() {
             onSubmit={(event) => void handleImportRoster(event)}
           >
             <label className="field">
-              Thêm nhanh sinh viên vào lớp học phần (mã SV cách nhau bằng dấu phẩy hoặc xuống dòng)
+              Danh sách sinh viên (mã SV cách nhau bằng dấu phẩy hoặc xuống
+              dòng)
               <input
                 value={rosterInput}
                 onChange={(event) => setRosterInput(event.target.value)}
                 placeholder="VD: SV013, SV014, SV015"
               />
             </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={replace}
+                onChange={(e) => setReplace(e.target.checked)}
+              />{' '}
+              Thay toàn bộ danh sách, rút các mã không có trong danh sách mới
+            </label>
+            <button
+              type="button"
+              className="button button--secondary"
+              onClick={async () => {
+                try {
+                  setHistory(await request(rosterUrl + 'history'));
+                } catch (e) {
+                  setRosterError(String(e));
+                }
+              }}
+            >
+              Lịch sử
+            </button>
+            {history.map((h, i) => (
+              <p key={i}>
+                {h.at} · {h.action} · {h.code}
+              </p>
+            ))}
+            <button
+              type="button"
+              className="button button--secondary"
+              onClick={async () => {
+                const code = prompt('Mã sinh viên cần chuyển')
+                  ?.trim()
+                  .toUpperCase();
+                if (!code) return;
+                try {
+                  const options = (await lmsApi.courses()).filter(
+                    (c) => c.id !== classId,
+                  );
+                  const target = prompt(
+                    'Mã lớp đích\n' + options.map((c) => c.code).join(', '),
+                  );
+                  if (!target) return;
+                  const to = options.find(
+                    (c) => c.code === target.trim().toUpperCase(),
+                  );
+                  if (!to) throw new Error('Không tìm thấy lớp đích');
+                  if (!confirm('Chuyển ' + code + ' sang ' + to.code + '?'))
+                    return;
+                  await request(rosterUrl + 'transfer', {
+                    method: 'POST',
+                    body: JSON.stringify({ code, to: to.id }),
+                  });
+                  setHistory([]);
+                  load();
+                } catch (e) {
+                  setRosterError(String(e));
+                }
+              }}
+            >
+              Chuyển lớp
+            </button>
             {rosterError && (
               <div className="alert alert--error" role="alert">
                 {rosterError}
@@ -436,7 +532,11 @@ export function CourseDetailPage() {
         )}
 
         {timetable.length ? (
-          <div className="data-table" role="table" aria-label="Lịch học của lớp">
+          <div
+            className="data-table"
+            role="table"
+            aria-label="Lịch học của lớp"
+          >
             <div className="data-table__head" role="row">
               <span>Thứ / Ngày</span>
               <span>Khung giờ</span>
@@ -448,7 +548,7 @@ export function CourseDetailPage() {
                 <b>
                   {slot.scheduledDate
                     ? `${slot.scheduledDate} (${DAY_LABELS[slot.dayOfWeek] ?? `T${slot.dayOfWeek}`})`
-                    : DAY_LABELS[slot.dayOfWeek] ?? `Thứ ${slot.dayOfWeek}`}
+                    : (DAY_LABELS[slot.dayOfWeek] ?? `Thứ ${slot.dayOfWeek}`)}
                 </b>
                 <span>
                   {formatMinute(slot.startMinute)} –{' '}
@@ -462,23 +562,27 @@ export function CourseDetailPage() {
                   {slot.buildingName && <small>{slot.buildingName}</small>}
                 </span>
                 <span className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    className="button button--primary whitespace-nowrap !py-1.5 !px-3 text-xs"
-                    onClick={() => setSchedulingSlot(slot)}
-                  >
-                    <FiClock className="h-3.5 w-3.5" /> Hẹn giờ
-                  </button>
-                  <Link
-                    className="button button--secondary whitespace-nowrap !py-1.5 !px-3 text-xs"
-                    to={
-                      slot.buildingId
-                        ? `/courses/${classId}/create-session?buildingId=${slot.buildingId}`
-                        : `/courses/${classId}/create-session`
-                    }
-                  >
-                    Tạo 1 phiên
-                  </Link>
+                  {user?.role === 'lecturer' && (
+                    <>
+                      <button
+                        type="button"
+                        className="button button--primary whitespace-nowrap !py-1.5 !px-3 text-xs"
+                        onClick={() => setSchedulingSlot(slot)}
+                      >
+                        <FiClock className="h-3.5 w-3.5" /> Hẹn giờ
+                      </button>
+                      <Link
+                        className="button button--secondary whitespace-nowrap !py-1.5 !px-3 text-xs"
+                        to={
+                          slot.buildingId
+                            ? `/courses/${classId}/create-session?buildingId=${slot.buildingId}`
+                            : `/courses/${classId}/create-session`
+                        }
+                      >
+                        Tạo 1 phiên
+                      </Link>
+                    </>
+                  )}
                   {canManageTimetable && (
                     <button
                       type="button"
@@ -505,7 +609,11 @@ export function CourseDetailPage() {
         action={<Badge color="primary">{sessions.length} phiên</Badge>}
       >
         {sessions.length ? (
-          <div className="data-table" role="table" aria-label="Danh sách phiên điểm danh">
+          <div
+            className="data-table"
+            role="table"
+            aria-label="Danh sách phiên điểm danh"
+          >
             <div className="data-table__head" role="row">
               <span>Tiêu đề phiên</span>
               <span>Thời gian mở – đóng</span>
@@ -513,10 +621,16 @@ export function CourseDetailPage() {
               <span>Chi tiết</span>
             </div>
             {sessions.map((session) => (
-              <div className="data-table__row" role="row" key={session.externalId}>
+              <div
+                className="data-table__row"
+                role="row"
+                key={session.externalId}
+              >
                 <span>
                   <b>{session.title}</b>
-                  <small className="font-mono">{session.externalId}</small>
+                  <small className="font-mono">
+                    {session.externalId} · {session.syncState}
+                  </small>
                 </span>
                 <span>
                   {new Date(session.openAt).toLocaleString('vi-VN')}
@@ -539,7 +653,8 @@ export function CourseDetailPage() {
                     to={`/attendance/${encodeURIComponent(session.externalId)}`}
                     className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 hover:underline dark:text-brand-400"
                   >
-                    Xem trên Attendance <FiExternalLink className="h-3.5 w-3.5" />
+                    Xem trên Attendance{' '}
+                    <FiExternalLink className="h-3.5 w-3.5" />
                   </Link>
                 </span>
               </div>

@@ -9,7 +9,6 @@ export type SessionRecordsResponse = {
   finalized: boolean;
   records: SessionRecord[];
 };
-// Route thật trả đủ title/openAt/closeAt; mock fallback chỉ trả status/participantCount/finalized.
 export type SessionDetail = {
   externalId: string;
   status: string;
@@ -28,6 +27,8 @@ export const STATUS_LABELS: Record<string, string> = {
   absent: 'Vắng',
   late: 'Đi muộn',
   excused: 'Có phép',
+  pending: 'Chờ duyệt',
+  unmarked: 'Chưa ghi nhận',
 };
 export const SESSION_STATUS_LABELS: Record<string, string> = {
   pending: 'Chưa mở',
@@ -37,7 +38,7 @@ export const SESSION_STATUS_LABELS: Record<string, string> = {
 };
 
 const CRLF = '\r\n';
-const FORMULA_PREFIX = /^[=+\-@\t\r]/;
+const FORMULA_PREFIX = /^(?:\s*[=+\-@]|[\t\r\n])/;
 const QUOTE_NEEDED = /[",\r\n]/;
 
 /** Escape một ô CSV; chặn formula injection bằng dấu nháy đơn đứng trước. */

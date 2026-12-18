@@ -1,0 +1,28 @@
+name: gps-lms-private
+
+services:
+  postgres:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  attendance:
+    image: gps-lms-private-api:local
+    ports: !reset []
+    environment:
+      INTEGRATION_API_KEY: ${LMS_DEMO_KEY:?Set LMS_DEMO_KEY}
+      INTEGRITY_MODE: "off"
+  lms:
+    image: gps-lms-private-lms:local
+    ports: !override
+      - "127.0.0.1:38301:3100"
+    environment:
+      INTEGRATION_API_KEY: ${LMS_DEMO_KEY:?Set LMS_DEMO_KEY}
+      TZ: Asia/Ho_Chi_Minh
+      SMTP_HOST: ""
+      SMTP_USER: ""
+      SMTP_PASS: ""
+      LMS_MAIL_WEBHOOK_URL: ""
+  mailhog:
+    profiles: [unused]
+  admin-dashboard:
+    profiles: [unused]

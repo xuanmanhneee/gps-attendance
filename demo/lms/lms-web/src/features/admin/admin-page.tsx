@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { FiBookOpen, FiLayers, FiMapPin, FiUsers } from 'react-icons/fi';
 import { Link } from 'react-router-dom';
 import './admin-page.css';
-import { ApiError } from '../../api/http-client';
+import { ApiError, request } from '../../api/http-client';
 import { lmsApi } from '../../api/lms-api';
 import { AsyncState } from '../../components/async-state';
 import { PageBreadcrumb } from '../../components/ui/page-breadcrumb';
@@ -55,7 +55,10 @@ function DirectorySection({
       setSaved(`Đã lưu ${label}.`);
       form.reset();
     } catch (reason) {
-      if (reason instanceof ApiError && reason.code === 'LMS_ADMIN_SYNC_FAILED') {
+      if (
+        reason instanceof ApiError &&
+        reason.code === 'LMS_ADMIN_SYNC_FAILED'
+      ) {
         setError(
           'Đồng bộ sang Attendance thất bại. LMS có thể đã lưu dữ liệu. Khi kết nối phục hồi, hãy nhấn “Lưu” với cùng thông tin.',
         );
@@ -199,6 +202,17 @@ export function AdminPage() {
       />
     );
 
+  async function patch(path: string, body: object) {
+    try {
+      await request('/api/admin/' + path, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      });
+      setLoading(true);
+    } catch (e) {
+      window.alert(String(e));
+    }
+  }
   const unitOptions = units.map(({ code, name, unitType, level }) => (
     <option key={code} value={code}>
       {name} ({code})
@@ -301,7 +315,9 @@ export function AdminPage() {
       termId: Number(data.get('termId')) || null,
       capacity: Number(data.get('capacity')) || undefined,
     });
-    setCourses((current) => upsertById(current, { ...editingClass, ...updated }));
+    setCourses((current) =>
+      upsertById(current, { ...editingClass, ...updated }),
+    );
     setEditingClassId(0);
   }
 
@@ -347,7 +363,8 @@ export function AdminPage() {
     <>
       <PageBreadcrumb pageTitle="Quản trị đào tạo" />
       <p className="-mt-4 mb-6 text-sm text-gray-500 dark:text-gray-400">
-        Khoa/ngành/lớp ánh xạ sang Unit; lớp học phần ánh xạ sang Tag; chỉ tòa nhà lưu tọa độ GPS.
+        Khoa/ngành/lớp ánh xạ sang Unit; lớp học phần ánh xạ sang Tag; chỉ tòa
+        nhà lưu tọa độ GPS.
       </p>
 
       <section className="stats-grid" aria-label="Tổng quan danh mục đào tạo">
@@ -375,14 +392,16 @@ export function AdminPage() {
             <b>
               {buildings.length} / {rooms.length}
             </b>
-            <span>
-              Tòa nhà GPS / Phòng học ({campuses.length} cơ sở)
-            </span>
+            <span>Tòa nhà GPS / Phòng học ({campuses.length} cơ sở)</span>
           </div>
         </div>
       </section>
 
-      <div className="admin-tabs" role="tablist" aria-label="Nhóm danh mục quản trị">
+      <div
+        className="admin-tabs"
+        role="tablist"
+        aria-label="Nhóm danh mục quản trị"
+      >
         <button
           type="button"
           className={tab === 'org' ? 'active' : ''}
@@ -427,12 +446,48 @@ export function AdminPage() {
                   <tbody>
                     {units.map((unit) => (
                       <tr key={unit.code}>
-                        <td><b>{unit.code}</b></td>
-                        <td>{unit.name}</td>
+                        <td>
+                          <b>{unit.code}</b>
+                        </td>
+                        <td>
+                          {unit.name}
+                          <details>
+                            <summary>Sửa đơn vị</summary>
+                            <label>
+                              Tên <input defaultValue={unit.name} />
+                            </label>
+                            <label>
+                              Trực thuộc{' '}
+                              <select defaultValue={unit.parentCode ?? ''}>
+                                <option value="">Gốc</option>
+                                {unitOptions}
+                              </select>
+                            </label>
+                            <button
+                              type="button"
+                              className="button button--secondary"
+                              onClick={(e) => {
+                                const panel =
+                                  e.currentTarget.closest('details')!;
+                                void patch('units', {
+                                  code: unit.code,
+                                  unitType: unit.unitType,
+                                  name: panel.querySelector('input')!.value,
+                                  parentCode:
+                                    panel.querySelector('select')!.value ||
+                                    null,
+                                });
+                              }}
+                            >
+                              Cập nhật
+                            </button>
+                          </details>
+                        </td>
                         <td>
                           <span className="status status--info">
                             {unit.unitType
-                              ? UNIT_TYPE_LABELS[unit.unitType] ?? unit.unitType
+                              ? (UNIT_TYPE_LABELS[unit.unitType] ??
+                                unit.unitType)
                               : 'Đơn vị'}
                           </span>
                         </td>
@@ -503,8 +558,73 @@ export function AdminPage() {
                     <tbody>
                       {filteredUsers.map((user) => (
                         <tr key={user.code}>
-                          <td><b>{user.code}</b></td>
-                          <td>{user.fullname}</td>
+                          <td>
+                            <b>{user.code}</b>
+                          </td>
+                          <td>
+                            {user.fullname}
+                            {user.role !== 'admin' && (
+                              <details>
+                                <summary>
+                                  {user.active === false
+                                    ? 'Đã khóa'
+                                    : 'Hoạt động'}
+                                </summary>
+                                <button
+                                  type="button"
+                                  className="button button--secondary"
+                                  onClick={() => {
+                                    if (
+                                      confirm(
+                                        'Đổi trạng thái tài khoản ' +
+                                          user.code +
+                                          '?',
+                                      )
+                                    )
+                                      void patch(
+                                        'users/' +
+                                          encodeURIComponent(user.code) +
+                                          '/account',
+                                        { active: user.active === false },
+                                      );
+                                  }}
+                                >
+                                  {user.active === false ? 'Mở khóa' : 'Khóa'}
+                                </button>
+                                <label>
+                                  Mật khẩu mới{' '}
+                                  <input
+                                    type="password"
+                                    autoComplete="new-password"
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  className="button button--secondary"
+                                  onClick={(e) => {
+                                    const field = e.currentTarget
+                                      .closest('details')!
+                                      .querySelector('input')!;
+                                    if (
+                                      confirm(
+                                        'Đặt lại mật khẩu ' + user.code + '?',
+                                      )
+                                    ) {
+                                      void patch(
+                                        'users/' +
+                                          encodeURIComponent(user.code) +
+                                          '/account',
+                                        { password: field.value },
+                                      );
+                                      field.value = '';
+                                    }
+                                  }}
+                                >
+                                  Đặt lại mật khẩu
+                                </button>
+                              </details>
+                            )}
+                          </td>
                           <td>
                             <span
                               className={`status ${
@@ -594,11 +714,7 @@ export function AdminPage() {
             </label>
             <label className="field">
               Hệ đào tạo
-              <input
-                name="studyMode"
-                placeholder="Chính quy"
-                maxLength={50}
-              />
+              <input name="studyMode" placeholder="Chính quy" maxLength={50} />
             </label>
           </DirectorySection>
         </>
@@ -623,7 +739,9 @@ export function AdminPage() {
                   <tbody>
                     {terms.map((term) => (
                       <tr key={term.id}>
-                        <td><b>{term.code}</b></td>
+                        <td>
+                          <b>{term.code}</b>
+                        </td>
                         <td>{term.name}</td>
                         <td>
                           {term.academicYear} · HK {term.semester}
@@ -705,7 +823,9 @@ export function AdminPage() {
                   <tbody>
                     {subjects.map((subject) => (
                       <tr key={subject.id}>
-                        <td><b>{subject.code}</b></td>
+                        <td>
+                          <b>{subject.code}</b>
+                        </td>
                         <td>{subject.name}</td>
                         <td>
                           <span className="count-badge">
@@ -715,7 +835,8 @@ export function AdminPage() {
                         <td>
                           <b>{subject.totalPeriods} tiết</b>
                           <small>
-                            Tối đa nghỉ {Math.floor(subject.totalPeriods * 0.2)} tiết (20%)
+                            Tối đa nghỉ {Math.floor(subject.totalPeriods * 0.2)}{' '}
+                            tiết (20%)
                           </small>
                         </td>
                         <td>{subject.unitCode ?? '—'}</td>
@@ -885,11 +1006,7 @@ export function AdminPage() {
                 <div className="choice-grid">
                   {students.map(({ code, fullname }) => (
                     <label key={code} className="choice-row">
-                      <input
-                        type="checkbox"
-                        name="studentCodes"
-                        value={code}
-                      />
+                      <input type="checkbox" name="studentCodes" value={code} />
                       {fullname} ({code})
                     </label>
                   ))}
@@ -998,7 +1115,9 @@ export function AdminPage() {
                   <tbody>
                     {campuses.map((item) => (
                       <tr key={item.id}>
-                        <td><b>{item.code}</b></td>
+                        <td>
+                          <b>{item.code}</b>
+                        </td>
                         <td>{item.name}</td>
                       </tr>
                     ))}
@@ -1199,7 +1318,9 @@ export function AdminPage() {
                   <tbody>
                     {rooms.map((item) => (
                       <tr key={item.id}>
-                        <td><b>{item.code}</b></td>
+                        <td>
+                          <b>{item.code}</b>
+                        </td>
                         <td>{item.name}</td>
                         <td>
                           {buildingById.get(item.buildingId)?.name ??

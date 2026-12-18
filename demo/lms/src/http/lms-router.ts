@@ -89,11 +89,17 @@ export function createLmsRouter(
   students: StudentService,
   notifications?: NotificationService,
 ) {
+  const repo = courses.repository;
   const json = (data: unknown, status = 200) =>
-    Response.json(data, {
-      status,
-      headers: { "access-control-allow-origin": "*" },
-    });
+    Response.json(
+      status >= 400 && data && typeof data === "object" && !("success" in data)
+        ? { success: false, code: "LMS_REQUEST_" + status, ...data }
+        : data,
+      {
+        status,
+        headers: { "access-control-allow-origin": "*" },
+      },
+    );
   return async function router(request: Request): Promise<Response> {
     if (request.method === "OPTIONS") {
       return new Response(null, {
@@ -184,7 +190,10 @@ export function createLmsRouter(
           );
           const timeoutMs = Math.min(
             30_000,
-            Math.max(500, Number.isFinite(requestedTimeout) ? requestedTimeout : 25_000),
+            Math.max(
+              500,
+              Number.isFinite(requestedTimeout) ? requestedTimeout : 25_000,
+            ),
           );
           const existing = notifications?.listByStudentAfter(
             mobileUser.code,
@@ -284,7 +293,9 @@ export function createLmsRouter(
         if (request.method === "GET" && url.pathname === "/v0/timetable/me") {
           const enrolledClassIds = new Set(
             courses.list()
-              .filter((cls) => courses.students(cls.id).includes(mobileUser.code))
+              .filter((cls) =>
+                courses.students(cls.id).includes(mobileUser.code)
+              )
               .map((cls) => cls.id),
           );
           return json({
@@ -298,9 +309,11 @@ export function createLmsRouter(
           const enrolled = courses.listEnriched().filter((cls) =>
             courses.students(cls.id).includes(mobileUser.code)
           );
-          const data = enrolled.flatMap((cls) => {
-            const summary = attendanceSummaries.getByClassId(cls.id);
-            const row = summary?.students.find((s) => s.code === mobileUser.code);
+          const data = (await Promise.all(enrolled.map(async (cls) => {
+            const summary = await attendanceSummaries.getByClassId(cls.id);
+            const row = summary?.students.find((s) =>
+              s.code === mobileUser.code
+            );
             if (!summary || !row) return [];
             return [{
               classId: cls.id,
@@ -310,6 +323,10 @@ export function createLmsRouter(
               termName: cls.termName,
               lecturerCode: cls.lecturerCode,
               roomName: cls.roomName,
+              lessons: row.lessons,
+              eligibleSessionCount: row.eligibleSessionCount,
+              needsVerification: row.needsVerification,
+              asOf: summary.asOf,
               finalizedSessionCount: summary.finalizedSessionCount,
               totalPeriods: summary.totalPeriods,
               sessionPeriods: summary.sessionPeriods,
@@ -329,7 +346,7 @@ export function createLmsRouter(
               finalScore: row.finalScore,
               letterGrade: row.letterGrade,
             }];
-          });
+          }))).flat();
           return json({ success: true, data });
         }
         if (url.pathname === "/v0/lms/profile/me") {
@@ -356,11 +373,7 @@ export function createLmsRouter(
               cohort: body.cohort,
               studyMode: body.studyMode,
             });
-            try {
-              await integration.syncUser(updated);
-            } catch {
-              // Không chặn sinh viên cập nhật hồ sơ LMS khi Attendance tạm thời gián đoạn
-            }
+            await integration.drain();
             return json({ success: true, data: updated });
           }
         }
@@ -464,6 +477,73 @@ export function createLmsRouter(
         }
       }
 
+      if (url.pathname === "/api/admin/sync-jobs" && request.method === "GET") {
+        return json({
+          success: true,
+          data: {
+            jobs: repo.sync.jobs().map(({ payload: _, ...job }) => job),
+            review: repo.sync.review(),
+          },
+        });
+      }
+      const retry = url.pathname.match(
+        /^\/api\/admin\/sync-jobs\/(\d+)\/retry$/,
+      );
+      if (retry && request.method === "POST") {
+        if (!repo.sync.retry(Number(retry[1]))) {
+          return json({ message: "Không tìm thấy công việc" }, 404);
+        }
+        await integration.drain();
+        return json({ success: true, data: null });
+      }
+      const account = url.pathname.match(
+        /^\/api\/admin\/users\/([^/]+)\/account$/,
+      );
+      if (account && request.method === "PATCH") {
+        const code = decodeURIComponent(account[1]);
+        await adminDirectory.account(code, await request.json());
+        auth.revoke(code);
+        return json({
+          success: true,
+          data: { active: repo.accountState(code) },
+        });
+      }
+      if (url.pathname === "/api/admin/units" && request.method === "PATCH") {
+        const result = adminDirectory.createUnit(await request.json(), true);
+        await integration.drain();
+        return json({ success: true, data: result });
+      }
+      const rosterAction = url.pathname.match(
+        /^\/api\/admin\/classes\/(\d+)\/roster\/(preview|transfer|history)$/,
+      );
+      if (rosterAction) {
+        const id = Number(rosterAction[1]);
+        if (request.method === "GET" && rosterAction[2] === "history") {
+          return json({ success: true, data: repo.sync.history(id) });
+        }
+        if (request.method === "POST") {
+          const input = await request.json();
+          if (rosterAction[2] === "preview") {
+            const { report } = adminDirectory.importRoster(
+              id,
+              input.studentCodes,
+              true,
+              input.replace === true,
+            );
+            const removed = input.replace
+              ? courses.students(id).filter((code) =>
+                !report.alreadyEnrolledCodes.includes(code)
+              )
+              : [];
+            return json({ success: true, data: { ...report, removed } });
+          }
+          if (rosterAction[2] === "transfer") {
+            adminDirectory.transfer(id, Number(input.to), input.code);
+            await integration.drain();
+            return json({ success: true, data: null });
+          }
+        }
+      }
       // --- Admin: Units (Khoa, Ngành, Lớp -> Unit) & Users (SV, GV) ---
       if (request.method === "GET" && url.pathname === "/api/admin/units") {
         return json({ success: true, data: students.units() });
@@ -474,13 +554,20 @@ export function createLmsRouter(
       if (
         request.method === "GET" && url.pathname === "/api/admin/user-profiles"
       ) {
-        return json({ success: true, data: students.userProfiles() });
+        return json({
+          success: true,
+          data: students.userProfiles().map((u) => ({
+            ...u,
+            active: repo.accountState(u.code),
+          })),
+        });
       }
       if (request.method === "POST" && url.pathname === "/api/admin/units") {
         const result = adminDirectory.createUnit(
           await request.json() as CreateLmsUnitInput,
         );
-        const sync = await integration.syncUnits();
+        await integration.drain();
+        const sync = repo.sync.get("units", "all")?.state;
         return json(
           { success: true, data: { unit: result.unit, sync } },
           result.created ? 201 : 200,
@@ -490,27 +577,23 @@ export function createLmsRouter(
         const result = await adminDirectory.createUser(
           await request.json() as CreateLmsUserInput,
         );
-        const sync = {
-          units: await integration.syncUnits(),
-          user: await integration.syncUser(result.user),
-        };
+        await integration.drain();
+        const sync = repo.sync.get("user", result.user.code)?.state;
         return json(
           { success: true, data: { user: result.user, sync } },
           result.created ? 201 : 200,
         );
       }
-      const adminUserPath = url.pathname.match(/^\/api\/admin\/users\/([^/]+)$/);
+      const adminUserPath = url.pathname.match(
+        /^\/api\/admin\/users\/([^/]+)$/,
+      );
       if (request.method === "PATCH" && adminUserPath) {
         const updated = adminDirectory.updateUser(
           decodeURIComponent(adminUserPath[1]),
           await request.json() as UpdateLmsUserInput,
         );
-        const sync = updated.role === "admin"
-          ? null
-          : {
-            units: await integration.syncUnits(),
-            user: await integration.syncUser(updated),
-          };
+        await integration.drain();
+        const sync = repo.sync.get("user", updated.code)?.state;
         return json({ success: true, data: { user: updated, sync } });
       }
 
@@ -519,19 +602,23 @@ export function createLmsRouter(
         const result = adminDirectory.createClass(
           await request.json() as CreateLmsClassRequest,
         );
-        const sync = await integration.syncClass(result.class);
+        await integration.drain();
+        const sync = repo.sync.get("class", String(result.class.id))?.state;
         return json(
           { success: true, data: { class: result.class, sync } },
           result.created ? 201 : 200,
         );
       }
-      const adminClassPath = url.pathname.match(/^\/api\/admin\/classes\/(\d+)$/);
+      const adminClassPath = url.pathname.match(
+        /^\/api\/admin\/classes\/(\d+)$/,
+      );
       if (request.method === "PATCH" && adminClassPath) {
         const updated = adminDirectory.updateClass(
           Number(adminClassPath[1]),
           await request.json() as UpdateLmsClassInput,
         );
-        const sync = await integration.syncClass(updated);
+        await integration.drain();
+        const sync = repo.sync.get("class", String(updated.id))?.state;
         return json({ success: true, data: { class: updated, sync } });
       }
       const adminRosterPath = url.pathname.match(
@@ -543,7 +630,8 @@ export function createLmsRouter(
           Number(adminRosterPath[1]),
           body.studentCodes,
         );
-        const sync = await integration.syncClass(result.class);
+        await integration.drain();
+        const sync = repo.sync.get("class", String(result.class.id))?.state;
         return json({
           success: true,
           data: {
@@ -562,9 +650,8 @@ export function createLmsRouter(
           Number(adminRosterImportPath[1]),
           body.studentCodes,
         );
-        const sync = result.report.importedCodes.length > 0
-          ? await integration.syncClass(result.class)
-          : null;
+        await integration.drain();
+        const sync = repo.sync.get("class", String(result.class.id))?.state;
         return json({
           success: true,
           data: { class: result.class, report: result.report, sync },
@@ -669,31 +756,37 @@ export function createLmsRouter(
         const session = courses.createSession({
           ...input,
           classId: null,
+          organizerCode: user.code,
+          participantCodes: participants,
           latitude: building.latitude,
           longitude: building.longitude,
         });
-        const result = await integration.createGeneralAttendanceSession(
-          session,
-          user.code,
-          participants,
-        );
-        notifications?.notifyAttendanceOpened({
-          classId: null,
-          sessionTitle: session.title,
-          buildingName: building.name,
-          openAt: session.openAt,
-          closeAt: session.closeAt,
-          studentCodes: participants,
-        });
+        const attendance = await integration.createAttendanceSession(session);
+        const result = { attendance, participantCount: participants.length };
+        if (attendance.status === "open") {
+          notifications?.notifyAttendanceOpened({
+            classId: null,
+            sessionTitle: session.title,
+            buildingName: building.name,
+            openAt: session.openAt,
+            closeAt: session.closeAt,
+            studentCodes: participants,
+          });
+        }
         return json({ session, ...result }, 201);
       }
       if (
         request.method === "POST" && url.pathname === "/api/integration/sync"
-      ) return json(await integration.sync());
+      ) {
+        return user.role === "admin"
+          ? json(await integration.sync())
+          : forbiddenClassResponse();
+      }
       if (
         request.method === "POST" &&
         url.pathname === "/api/integration/webhooks/session-finalized"
       ) {
+        if (user.role !== "admin") return forbiddenClassResponse();
         const body = await request.json() as { classId?: number };
         const classIds = body?.classId
           ? [Number(body.classId)]
@@ -705,7 +798,11 @@ export function createLmsRouter(
       }
       if (
         request.method === "GET" && url.pathname === "/api/integration/report"
-      ) return json(integration.report());
+      ) {
+        return user.role === "admin"
+          ? json(integration.report())
+          : forbiddenClassResponse();
+      }
 
       // --- Class-scoped routes: summary, grades, timetable, roster, detail, sessions ---
       const attendanceSummaryPath = url.pathname.match(
@@ -722,7 +819,7 @@ export function createLmsRouter(
           }, 404);
         }
         if (!canAccessClass(cls)) return forbiddenClassResponse();
-        const summary = attendanceSummaries.getByClassId(classId);
+        const summary = await attendanceSummaries.getByClassId(classId);
         return summary ? json({ success: true, data: summary }) : json({
           success: false,
           code: AttendanceSummaryErrorCode.NOT_FOUND,
@@ -763,11 +860,11 @@ export function createLmsRouter(
             message: "Không tìm thấy lớp học phần",
           }, 404);
         }
-        if (user.role !== "admin" && cls.lecturerCode !== user.code) {
+        if (user.role !== "lecturer" || cls.lecturerCode !== user.code) {
           return json({
             success: false,
             code: AdminDirectoryErrorCode.FORBIDDEN,
-            message: "Chỉ giảng viên phụ trách hoặc admin được gửi cảnh báo",
+            message: "Chỉ giảng viên phụ trách được gửi cảnh báo",
           }, 403);
         }
         if (!notifications) {
@@ -803,24 +900,27 @@ export function createLmsRouter(
         }
         if (request.method === "GET") {
           if (!canAccessClass(cls)) return forbiddenClassResponse();
-          const summary = attendanceSummaries.getByClassId(classId);
+          const summary = await attendanceSummaries.getByClassId(classId);
           return json({ success: true, data: summary });
         }
         if (request.method === "PUT") {
-          if (user.role !== "admin" && cls.lecturerCode !== user.code) {
+          if (user.role !== "lecturer" || cls.lecturerCode !== user.code) {
             return json({
               success: false,
               code: AdminDirectoryErrorCode.FORBIDDEN,
-              message: "Chỉ giảng viên phụ trách hoặc admin được cập nhật điểm",
+              message: "Chỉ giảng viên phụ trách được cập nhật điểm",
             }, 403);
           }
           const body = await request.json() as { grades?: unknown };
-          const updated = attendanceSummaries.saveGrades(classId, body.grades);
+          const updated = await attendanceSummaries.saveGrades(
+            classId,
+            body.grades,
+          );
           // Tự động trigger cảnh báo/cấm thi nếu sinh viên vượt ngưỡng số tiết
           if (notifications) {
             void notifications.dispatchClassWarnings(classId, {
               forceResend: false,
-            });
+            }).catch(() => console.error("LMS_WARNING_FAILED"));
           }
           return json({ success: true, data: updated });
         }
@@ -840,8 +940,11 @@ export function createLmsRouter(
             message: "Không tìm thấy lớp học phần",
           }, 404);
         }
-        if (!canAccessClass(cls)) return forbiddenClassResponse();
-        const payload = await request.json() as ScheduleTimetableSessionsPayload;
+        if (user.role !== "lecturer" || cls.lecturerCode !== user.code) {
+          return forbiddenClassResponse();
+        }
+        const payload = await request
+          .json() as ScheduleTimetableSessionsPayload;
         const planned = courses.planScheduledSessions(classId, slotId, payload);
         const existingOpenAt = new Set(
           courses.listSessions(classId).map((item) => item.openAt),
@@ -876,7 +979,10 @@ export function createLmsRouter(
           existingOpenAt.add(item.openAt);
           // Nếu phiên mở ngay bây giờ (trong vòng 2 phút), đẩy thông báo mở điểm danh tới app sinh viên
           const openMs = Date.parse(session.openAt);
-          if (Number.isFinite(openMs) && openMs <= Date.now() + 120_000) {
+          if (
+            attendance.status === "open" && Number.isFinite(openMs) &&
+            openMs <= Date.now()
+          ) {
             notifications?.notifyAttendanceOpened({
               classId,
               classCode: cls.code,
@@ -921,7 +1027,7 @@ export function createLmsRouter(
           return json({
             success: false,
             code: AdminDirectoryErrorCode.FORBIDDEN,
-            message: "Chỉ giảng viên phụ trách hoặc admin được sửa lịch học",
+            message: "Chỉ giảng viên phụ trách được sửa lịch học",
           }, 403);
         }
         if (request.method === "PATCH") {
@@ -960,7 +1066,7 @@ export function createLmsRouter(
             return json({
               success: false,
               code: AdminDirectoryErrorCode.FORBIDDEN,
-              message: "Chỉ giảng viên phụ trách hoặc admin được tạo lịch học",
+              message: "Chỉ giảng viên phụ trách được tạo lịch học",
             }, 403);
           }
           const created = courses.createTimetableSlot(
@@ -1023,7 +1129,9 @@ export function createLmsRouter(
         if (!cls) {
           return json({ message: "Không tìm thấy lớp học" }, 404);
         }
-        if (!canAccessClass(cls)) return forbiddenClassResponse();
+        if (user.role !== "lecturer" || cls.lecturerCode !== user.code) {
+          return forbiddenClassResponse();
+        }
         const input = parseSessionInput(await request.json(), courses);
         const building = courses.building(input.buildingId);
         if (!building) return json({ message: "Không tìm thấy tòa nhà" }, 404);
@@ -1035,30 +1143,79 @@ export function createLmsRouter(
         });
         const attendance = await integration.createAttendanceSession(session);
         const enriched = courses.findEnriched(classId);
-        notifications?.notifyAttendanceOpened({
-          classId,
-          classCode: cls.code,
-          sessionTitle: session.title,
-          buildingName: building.name,
-          roomName: enriched?.roomName ?? null,
-          openAt: session.openAt,
-          closeAt: session.closeAt,
-          studentCodes: courses.students(classId),
-        });
+        if (attendance.status === "open") {
+          notifications?.notifyAttendanceOpened({
+            classId,
+            classCode: cls.code,
+            sessionTitle: session.title,
+            buildingName: building.name,
+            roomName: enriched?.roomName ?? null,
+            openAt: session.openAt,
+            closeAt: session.closeAt,
+            studentCodes: courses.students(classId),
+          });
+        }
         return json({
           session,
           attendance,
         }, 201);
       }
+      const sessionPath = url.pathname.match(
+        /^\/api\/integration\/sessions\/([^/]+)(?:\/(records|cancel))?$/,
+      );
+      if (sessionPath) {
+        const owner = repo.sessionOwner(sessionPath[1]);
+        const assigned = owner?.classId
+          ? courses.find(owner.classId)?.lecturerCode
+          : owner?.organizerCode;
+        if (
+          !owner || (user.role !== "admin" && assigned !== user.code) ||
+          (sessionPath[2] === "cancel" &&
+            (user.role !== "lecturer" || owner.organizerCode !== user.code))
+        ) return forbiddenClassResponse();
+      }
       const resultPath = url.pathname.match(
         /^\/api\/integration\/sessions\/([^/]+)(\/records)?$/,
       );
       if (request.method === "GET" && resultPath) {
-        return json(
-          await (resultPath[2]
-            ? integration.getRecords(resultPath[1])
-            : integration.getSession(resultPath[1])),
-        );
+        for (const kind of ["session", "cancel"] as const) {
+          const job = repo.sync.get(kind, resultPath[1]);
+          if (job && job.state !== "SYNCED") {
+            if (resultPath[2]) {
+              return json({ message: "Phiên chưa đồng bộ" }, 409);
+            }
+            return json({
+              externalId: job.key,
+              status: "pending",
+              syncState: job.state,
+              participantCount:
+                JSON.parse(job.payload).participantCodes?.length ?? 0,
+              finalized: false,
+            });
+          }
+        }
+        const key = resultPath[1];
+        if (!resultPath[2]) return json(await integration.getSession(key));
+        const result = await integration.getRecords(key);
+        const job = repo.sync.get("session", key);
+        if (result.finalized && job) {
+          const expected: string[] = JSON.parse(job.payload).participantCodes;
+          const actual = new Set(result.records.map((r) => r.code));
+          if (
+            result.externalId !== key ||
+            actual.size !== result.records.length ||
+            expected.length !== actual.size || expected.some((code) =>
+              !actual.has(code)
+            )
+          ) {
+            return json({
+              success: false,
+              code: "LMS_REPORT_INCOMPLETE",
+              message: "Danh sách điểm danh chưa khớp với phiên",
+            }, 409);
+          }
+        }
+        return json(result);
       }
       const cancelPath = url.pathname.match(
         /^\/api\/integration\/sessions\/([^/]+)\/cancel$/,
@@ -1108,13 +1265,14 @@ export function createLmsRouter(
         return json({
           success: false,
           code: AdminDirectoryErrorCode.SYNC_FAILED,
-          message: error instanceof Error
-            ? error.message
-            : "Không thể đồng bộ sang Attendance",
+          message: "Không thể lưu dữ liệu hoặc đồng bộ sang Attendance",
         }, 502);
       }
       return json({
-        message: error instanceof Error ? error.message : "Unexpected error",
+        success: false,
+        code: "LMS_ATTENDANCE_UNAVAILABLE",
+        message:
+          "Chưa có dữ liệu thật. Kiểm tra kết nối và trạng thái đồng bộ.",
       }, 502);
     }
   };

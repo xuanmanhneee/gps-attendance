@@ -37,6 +37,8 @@ export default function GradesScreen() {
       setUnreadCount(notifications.filter((n) => !n.readAt).length);
       setError(null);
     } catch (reason) {
+      setItems([]);
+      setUnreadCount(0);
       setError(
         reason instanceof Error ? reason.message : 'Không thể tải bảng điểm.',
       );
@@ -53,21 +55,36 @@ export default function GradesScreen() {
   );
 
   const overview = useMemo(() => {
-    const totalCredits = items.reduce((sum, item) => sum + (item.credits ?? 0), 0);
-    const avgAttendance = items.length
-      ? Math.round(
-          (items.reduce((sum, item) => sum + item.attendanceRate, 0) /
-            items.length) *
-            10,
-        ) / 10
-      : 0;
+    const totalCredits = items.reduce(
+      (sum, item) => sum + (item.credits ?? 0),
+      0,
+    );
+    const eligible = items.reduce(
+      (sum, item) => sum + item.eligibleSessionCount,
+      0,
+    );
+    const attended = items.reduce(
+      (sum, item) => sum + item.presentCount + item.lateCount,
+      0,
+    );
+    const avgAttendance = eligible
+      ? Math.round((1000 * attended) / eligible) / 10
+      : null;
     return { count: items.length, totalCredits, avgAttendance };
   }, [items]);
 
   return (
     <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: Math.max(insets.top, 14) + 8 }]}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+      <View
+        style={[styles.header, { paddingTop: Math.max(insets.top, 14) + 8 }]}
+      >
+        <View
+          style={{
+            flexDirection: 'row',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}
+        >
           <View>
             <Text style={styles.eyebrow}>DLU LMS</Text>
             <Text style={styles.title}>Học phần & Điểm số</Text>
@@ -84,7 +101,11 @@ export default function GradesScreen() {
               backgroundColor: '#E8F5E9',
             }}
           >
-            <Ionicons name="notifications-outline" size={18} color={DLU_GREEN} />
+            <Ionicons
+              name="notifications-outline"
+              size={18}
+              color={DLU_GREEN}
+            />
             <Text style={{ fontSize: 12, fontWeight: '700', color: DLU_GREEN }}>
               {unreadCount > 0 ? `${unreadCount} mới` : 'Thông báo'}
             </Text>
@@ -106,7 +127,11 @@ export default function GradesScreen() {
           </View>
           <View style={styles.kpiDivider} />
           <View style={styles.kpiCell}>
-            <Text style={styles.kpiVal}>{overview.avgAttendance}%</Text>
+            <Text style={styles.kpiVal}>
+              {overview.avgAttendance === null
+                ? '—'
+                : overview.avgAttendance + '%'}
+            </Text>
             <Text style={styles.kpiLabel}>Chuyên cần TB</Text>
           </View>
         </View>
@@ -159,7 +184,8 @@ export default function GradesScreen() {
                   <Text style={styles.name}>{item.className}</Text>
                   <Text style={styles.meta}>
                     {item.termName ? `${item.termName} · ` : ''}
-                    Vắng {item.absentPeriods}/{item.totalPeriods} tiết ({item.absentRate}%)
+                    Vắng {item.absentPeriods}/{item.totalPeriods} tiết (
+                    {item.absentRate}%)
                   </Text>
                   {item.warningStatus !== 'safe' && (
                     <Text
@@ -171,8 +197,14 @@ export default function GradesScreen() {
                         paddingHorizontal: 8,
                         paddingVertical: 2,
                         borderRadius: 999,
-                        color: item.warningStatus === 'exam_banned' ? '#C2413A' : '#A56A00',
-                        backgroundColor: item.warningStatus === 'exam_banned' ? '#FDEAE8' : '#FFF3D8',
+                        color:
+                          item.warningStatus === 'exam_banned'
+                            ? '#C2413A'
+                            : '#A56A00',
+                        backgroundColor:
+                          item.warningStatus === 'exam_banned'
+                            ? '#FDEAE8'
+                            : '#FFF3D8',
                       }}
                     >
                       {item.warningStatus === 'exam_banned'
@@ -192,11 +224,35 @@ export default function GradesScreen() {
                 </View>
               </View>
 
+              <Text style={styles.meta}>
+                {item.needsVerification ? 'Điểm cũ cần xác minh · ' : ''}
+                {item.asOf
+                  ? 'Cập nhật ' + new Date(item.asOf).toLocaleString('vi-VN')
+                  : 'Chưa có dữ liệu thật'}
+              </Text>
+              {item.lessons.map((l) => (
+                <Text key={l.externalId} style={styles.meta}>
+                  {new Date(l.openAt).toLocaleDateString('vi-VN')} · {l.title} ·{' '}
+                  {
+                    {
+                      present: 'Có mặt',
+                      late: 'Muộn',
+                      absent: 'Vắng',
+                      excused: 'Có phép',
+                      pending: 'Chờ duyệt',
+                      unmarked: 'Chưa ghi nhận',
+                    }[l.status]
+                  }
+                  {l.finalized ? '' : ' (chưa chốt)'}
+                </Text>
+              ))}
               <View style={styles.progressTrack}>
                 <View
                   style={[
                     styles.progressFill,
-                    { width: `${Math.min(100, Math.max(0, item.attendanceRate))}%` },
+                    {
+                      width: `${Math.min(100, Math.max(0, item.attendanceRate ?? 0))}%`,
+                    },
                   ]}
                 />
               </View>
@@ -204,8 +260,14 @@ export default function GradesScreen() {
               <View style={styles.scoresRow}>
                 <View style={styles.scoreCell}>
                   <Text style={styles.scoreLabel}>Chuyên cần</Text>
-                  <Text style={styles.scoreVal}>{item.attendanceScore}</Text>
-                  <Text style={styles.scoreSub}>{item.attendanceRate}%</Text>
+                  <Text style={styles.scoreVal}>
+                    {item.attendanceScore ?? '—'}
+                  </Text>
+                  <Text style={styles.scoreSub}>
+                    {item.attendanceRate === null
+                      ? '—'
+                      : item.attendanceRate + '%'}
+                  </Text>
                 </View>
                 <View style={styles.scoreCell}>
                   <Text style={styles.scoreLabel}>Giữa kỳ</Text>
@@ -258,7 +320,11 @@ const styles = StyleSheet.create({
   kpiCell: { flex: 1, alignItems: 'center', gap: 2 },
   kpiVal: { fontSize: 18, fontWeight: '700', color: '#FFFFFF' },
   kpiLabel: { fontSize: 11, color: '#BCD2C3' },
-  kpiDivider: { width: 1, height: 28, backgroundColor: 'rgba(255,255,255,0.16)' },
+  kpiDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+  },
   list: { padding: 16, gap: 12 },
   card: {
     backgroundColor: colors.surface,

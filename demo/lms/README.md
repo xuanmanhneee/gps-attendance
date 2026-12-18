@@ -1,5 +1,7 @@
 # LMS demo
 
+Xem [kịch bản demo tích hợp 3–5 phút và checklist D1–D3](../../plans/lms-03-completion-and-attendance.md) để chuẩn bị điện thoại, buổi đã chốt và chạy thử trước báo cáo.
+
 Đặc tả kiến trúc, dữ liệu, API và giới hạn hiện tại:
 [`spec/README.md`](spec/README.md).
 
@@ -11,7 +13,7 @@ qua REST API. Code được chia theo `database`, `courses`, `students`,
 ```text
 src/
   auth/          # xác thực web và mobile bằng tài khoản LMS
-  attendance-summary/ # API thống kê lớp; hiện trả mock data ổn định cho UI
+  attendance-summary/ # Báo cáo theo buổi từ Attendance
   courses/       # lớp, roster, tòa nhà và phiên LMS
   database/      # repository contract và SQLite implementation
   http/          # router cùng contract test
@@ -19,6 +21,37 @@ src/
   students/      # unit và user directory
   main.ts        # composition root
 ```
+
+## Chạy demo riêng và giữ dữ liệu khi khởi động lại
+
+Từ thư mục gốc nhánh `integration/lms`, dùng Docker Compose hỗ trợ `!override` và PowerShell 7. Chạy cả hai dịch vụ cùng lúc để chúng nhận cùng khóa mới. Không cần lưu khóa vào Git.
+
+```powershell
+$env:LMS_DEMO_KEY = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+docker compose -p gps-lms-private -f docker-compose.yml -f docker-compose.lms-demo.yml up -d --build --wait lms
+```
+
+Ba volume của `gps-lms-private` giữ SQLite (`lms_data`), PostgreSQL (`postgres_data`) và Redis AOF (`redis_data`). Để dừng rồi chạy lại đúng bản đang có, dùng `stop` rồi `start --wait` thay cho `up -d --build --wait lms` trong lệnh trên. Không dùng `down -v` hoặc xóa volume. Đăng nhập lại sau khi API LMS khởi động lại. Chỉ cổng 38301 được công bố trên loopback. Email mô phỏng, Play Integrity tắt.
+
+Sau khi cài phụ thuộc như bên dưới, chạy web riêng trong một terminal từ gốc repo.
+
+```powershell
+$env:LMS_API_URL = 'http://127.0.0.1:38301'
+$env:ATTENDANCE_API_URL = 'http://127.0.0.1:38301'
+pnpm -C demo/lms/lms-web dev --host 127.0.0.1 --port 38302 --strictPort
+```
+
+Mở [web riêng](http://127.0.0.1:38302). Dùng bản Android native DLU LMS và một terminal khác để chạy Metro qua USB. Cổng 38100 ở đây nằm trên điện thoại.
+
+```powershell
+adb reverse tcp:38100 tcp:38301
+adb reverse tcp:8081 tcp:8081
+adb reverse --list
+$env:EXPO_PUBLIC_API_URL = 'http://127.0.0.1:38100'
+pnpm -C demo/lms/mobile-client exec expo start --localhost --port 8081
+```
+
+Kiểm tra đích USB là 38301 trước khi điểm danh. Không trỏ tunnel vào 38301 hoặc 38302. Tài khoản mẫu dùng chung mật khẩu. Chỉ dùng tunnel có kiểm soát truy cập cho dữ liệu được phép chia sẻ.
 
 ## Cài đặt và chạy
 
@@ -40,7 +73,7 @@ biến môi trường tương ứng; Attendance server cần cùng `INTEGRATION_
 Để ký điểm danh, cài bản native bằng `pnpm -C demo/lms/mobile-client exec expo run:android`
 hoặc `expo run:ios` trên macOS. Expo Go thiếu module AttendanceKey.
 Mỗi lần điểm danh dùng userId và nonce từ challenge do Attendance cấp.
-Mobile xác thực hoàn toàn tại LMS. Module `integration` chỉ chuyển tiếp ba thao
+Mobile xác thực hoàn toàn tại LMS. Module `integration` chỉ chuyển tiếp bốn thao
 tác nghiệp vụ sang `ATTENDANCE_INTEGRATION_URL` bằng `INTEGRATION_API_KEY` và
 mã sinh viên đã xác thực; token LMS không được gửi sang Attendance.
 
@@ -69,13 +102,23 @@ danh theo tòa nhà và báo cáo từng lời gọi. LMS gọi Attendance API t
 `ATTENDANCE_INTEGRATION_URL`; lỗi kết nối hoặc API key được trả về giao diện,
 không tự chuyển sang dữ liệu mock.
 
-## API mock thống kê
+## Báo cáo và đồng bộ
 
-`GET /api/classes/:classId/attendance-summary` yêu cầu web session lecturer và
-trả `ApiResponse<ClassAttendanceSummary>`. Dữ liệu hiện có `source: "mock"`, 12
-phiên đã chốt cùng số lần có mặt, trễ, vắng, có phép và tỉ lệ của từng sinh viên.
-Mock được sinh ổn định từ roster để UI có thể phát triển trước khi nối records
-thật từ Attendance.
+`GET /api/classes/:classId/attendance-summary` dùng `POST /v1/integration/analytics/query`.
+LMS tra mã phiên theo lớp và người tạo. Giảng viên phụ trách và admin xem báo cáo.
+Chỉ giảng viên phụ trách cập nhật điểm và gửi cảnh báo. Sinh viên xem dữ liệu
+của mình qua `GET /v0/lms/grades/me`.
+
+Tỷ lệ tính theo số buổi có mặt hoặc muộn chia cho số buổi đã chốt thuộc danh
+sách điểm danh của sinh viên sau khi trừ buổi có phép. Mẫu số 0 cho kết quả
+`null`. Thiếu bản ghi hoặc chưa đồng bộ sẽ chặn tổng hợp. Điểm đã lưu trước
+khi chuyển nguồn cần giảng viên xác minh. Cảnh báo cũ được cách ly trong SQLite.
+
+LMS ghi thay đổi cùng việc đồng bộ trong một giao dịch SQLite. Worker chạy mỗi
+5 giây, tự thử lại lỗi mạng, 429 và 5xx. Admin kiểm tra và thử lại ở trang
+Tích hợp Attendance. Khi mất phản hồi tạo phiên, LMS tra externalId trước khi
+gửi lại. Dùng một tiến trình LMS cho mỗi tệp SQLite. Token nằm trong bộ nhớ
+nên khởi động lại cần đăng nhập lại. Khóa tài khoản thu hồi phiên LMS.
 
 ## API quản trị directory
 
@@ -106,6 +149,4 @@ Content-Type: application/json
 ```
 
 Role được tạo chỉ có `lecturer` hoặc `student`; admin chỉ được cấp bằng
-seed/ops. Mỗi request sẽ sync các dependency cần thiết sang Attendance; lớp được
-ánh xạ thành Tag và roster thành Tag assignments. Gọi lại cùng payload không tạo
-trùng và sẽ thử sync lại nếu lần trước lỗi.
+seed/ops. Lớp ánh xạ thành Tag và danh sách sinh viên thành Tag assignments.

@@ -1,3 +1,5 @@
+import { AnalyticsModule } from '../analytics/analytics.module';
+import { IntegrationAnalyticsService } from './integration-analytics.service';
 import { Module } from '@nestjs/common';
 
 import { RecordsModule } from '#records/records.module';
@@ -16,6 +18,7 @@ import { IntegrationService } from './integration.service';
 
 @Module({
   imports: [
+    AnalyticsModule,
     UnitModule,
     UsersModule,
     SessionsModule,
@@ -25,6 +28,7 @@ import { IntegrationService } from './integration.service';
   ],
   controllers: [IntegrationController, IntegrationMobileController],
   providers: [
+    IntegrationAnalyticsService,
     IntegrationService,
     IntegrationApiKeyGuard,
     {

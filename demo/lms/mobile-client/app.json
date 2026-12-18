@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "Dlu Attendance",
+    "name": "DLU LMS",
     "slug": "dlu-attendance",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "dluattendance",
+    "scheme": "dlulms",
     "userInterfaceStyle": "light",
     "ios": {
       "icon": "./assets/images/icon.png",
@@ -14,6 +14,7 @@
       }
     },
     "android": {
+      "package": "com.nhom09.dlulms",
       "adaptiveIcon": {
         "backgroundColor": "#006837",
         "foregroundImage": "./assets/images/android-icon-foreground.png"

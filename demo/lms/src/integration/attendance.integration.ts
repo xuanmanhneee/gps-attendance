@@ -1,3 +1,5 @@
+import { AttendanceApiError } from "./attendance-client.ts";
+import type { SyncJob } from "../database/sync-store.ts";
 import type { CourseService } from "../courses/course.service.ts";
 import type { StudentService } from "../students/student.service.ts";
 import type {
@@ -27,7 +29,7 @@ export class AttendanceIntegration {
   constructor(
     private readonly students: StudentService,
     private readonly courses: CourseService,
-    private readonly attendance: AttendanceGateway,
+    readonly attendance: AttendanceGateway,
   ) {}
   async sync(): Promise<
     AttendanceDirectorySync & { report: IntegrationCallReport[] }
@@ -69,39 +71,135 @@ export class AttendanceIntegration {
       await this.attendance.syncUsers([mapLmsUserToAttendance(user)]),
     );
   }
-  async syncClass(course: LmsClass): Promise<AttendanceDirectorySync> {
-    const units = await this.syncUnits();
-    const users = this.ensureSynced(
-      await this.attendance.syncUsers(
-        this.students.users().map(mapLmsUserToAttendance),
-      ),
+  private readonly syncedUsers = new Map<string, string>();
+  private running?: Promise<void>;
+  async drain() {
+    if (this.running) await this.running;
+    if (!this.running) {
+      this.running = this.process().finally(() => {
+        this.running = undefined;
+      });
+    }
+    return this.running;
+  }
+  private async process() {
+    const store = this.courses.repository.sync;
+    for (const job of store.jobs()) {
+      if (
+        job.kind === "cancel" &&
+        store.get("session", job.key)?.state === "PENDING"
+      ) continue;
+      if (
+        job.state === "FAILED" || job.retryAt > Date.now() ||
+        store.get(job.kind, job.key)?.id !== job.id
+      ) continue;
+      try {
+        await this.send(job);
+        store.finish(job.id, null);
+      } catch (error) {
+        const api = error instanceof AttendanceApiError ? error : null;
+        store.finish(
+          job.id,
+          api?.code ?? "LMS_SYNC_INVALID_DATA",
+          api?.retryable ?? false,
+        );
+        if (api?.retryable) break;
+      }
+    }
+  }
+  private async send(job: SyncJob) {
+    const payload = JSON.parse(job.payload);
+    if (job.kind === "cancel") {
+      const result = await this.attendance.cancelSession(job.key);
+      if (result.status !== "cancelled") {
+        throw new Error("Cancellation not confirmed");
+      }
+      return;
+    }
+    if (job.kind === "session" && job.attempts) {
+      try {
+        const existing = await this.attendance.getSession(job.key);
+        if (
+          existing.externalId === job.key &&
+          existing.title === payload.session.title &&
+          existing.participantCount === payload.participantCodes.length &&
+          Date.parse(existing.openAt ?? "") ===
+            Date.parse(payload.session.openAt) &&
+          Date.parse(existing.closeAt ?? "") ===
+            Date.parse(payload.session.closeAt)
+        ) return;
+        throw new Error("Conflicting externalId");
+      } catch (e) {
+        if (!(e instanceof AttendanceApiError && e.status === 404)) throw e;
+      }
+    }
+    await this.syncUnits();
+    if (job.kind === "units") return;
+    if (job.kind === "user") {
+      await this.syncUser(payload);
+      this.syncedUsers.set(
+        payload.code,
+        JSON.stringify(mapLmsUserToAttendance(payload)),
+      );
+      return;
+    }
+    const course: LmsClass | null = payload.course;
+    const codes: string[] = payload.codes ?? payload.participantCodes;
+    const organizer: string = payload.organizerCode ?? course!.lecturerCode;
+    const needed = new Set([organizer, ...codes]);
+    const users = this.students.users().filter((u) => needed.has(u.code));
+    if (users.length !== needed.size) throw new Error("Missing user");
+    const changed = users.map(mapLmsUserToAttendance).filter((u) =>
+      this.syncedUsers.get(u.code) !== JSON.stringify(u)
     );
-    const tags = this.ensureSynced(
-      await this.attendance.syncTags([
-        mapLmsCourseToAttendanceTag(
-          course,
-          this.courses.students(course.id),
-        ),
-      ]),
-    );
-    return { units, users, tags };
+    if (changed.length) {
+      this.ensureSynced(await this.attendance.syncUsers(changed));
+      for (const u of changed) this.syncedUsers.set(u.code, JSON.stringify(u));
+    }
+    if (course) {
+      // Không dùng roster lịch sử của phiên để thay thế danh sách lớp hiện tại.
+      const current = this.courses.find(course.id)!;
+      const roster = this.courses.students(current.id);
+      if (
+        job.kind === "class" ||
+        current.lecturerCode === organizer && roster.length === codes.length &&
+          roster.every((c) => needed.has(c))
+      ) {
+        this.ensureSynced(
+          await this.attendance.syncTags([
+            mapLmsCourseToAttendanceTag(current, roster),
+          ]),
+        );
+      }
+    }
+    if (job.kind === "session") {
+      const created = await this.attendance.createSession(
+        mapLmsSessionToAttendance(payload.session, organizer, codes),
+      );
+      if (
+        created.externalId !== job.key ||
+        created.participantCount !== codes.length
+      ) throw new Error("Invalid session");
+    }
   }
   async createAttendanceSession(
     session: LmsSession,
   ): Promise<AttendanceSessionView> {
-    if (session.classId === null) {
-      throw new Error("Phiên không gắn với lớp học");
+    await this.drain();
+    const job = this.courses.repository.sync.get(
+      "session",
+      session.externalId,
+    )!;
+    if (job.state === "SYNCED") {
+      return await this.attendance.getSession(session.externalId);
     }
-    const course = this.courses.find(session.classId);
-    if (!course) throw new Error("Không tìm thấy lớp học");
-    await this.syncClass(course);
-    return await this.attendance.createSession(
-      mapLmsSessionToAttendance(
-        session,
-        course.lecturerCode,
-        this.courses.students(course.id),
-      ),
-    );
+    return {
+      externalId: session.externalId,
+      status: "pending",
+      syncState: job.state,
+      participantCount: JSON.parse(job.payload).participantCodes.length,
+      finalized: false,
+    };
   }
   attendanceOptions() {
     return {
@@ -112,36 +210,26 @@ export class AttendanceIntegration {
   resolveParticipantCodes(unitCodes: string[], studentCodes: string[]) {
     return this.students.resolveParticipantCodes(unitCodes, studentCodes);
   }
-  async createGeneralAttendanceSession(
-    session: LmsSession,
-    lecturerCode: string,
-    participants: string[],
-  ): Promise<{
-    attendance: AttendanceSessionView;
-    participantCount: number;
-  }> {
-    await this.syncUnits();
-    const users = this.students.users().filter((candidate) =>
-      candidate.code === lecturerCode || participants.includes(candidate.code)
-    );
-    this.ensureSynced(
-      await this.attendance.syncUsers(users.map(mapLmsUserToAttendance)),
-    );
-    return {
-      attendance: await this.attendance.createSession(
-        mapLmsSessionToAttendance(session, lecturerCode, participants),
-      ),
-      participantCount: participants.length,
-    };
-  }
   getSession(externalId: string): Promise<AttendanceSessionView> {
     return this.attendance.getSession(externalId);
   }
   getRecords(externalId: string): Promise<AttendanceRecordsView> {
     return this.attendance.getRecords(externalId);
   }
-  cancelSession(externalId: string): Promise<AttendanceSessionView> {
-    return this.attendance.cancelSession(externalId);
+  async cancelSession(externalId: string) {
+    const store = this.courses.repository.sync;
+    if (
+      store.get("session", externalId)?.state &&
+      store.get("session", externalId)?.state !== "SYNCED"
+    ) throw new Error("Session not synced");
+    if (!store.get("cancel", externalId)) {
+      store.enqueue("cancel", externalId, {});
+    }
+    await this.drain();
+    if (store.get("cancel", externalId)?.state !== "SYNCED") {
+      throw new Error("Cancellation pending");
+    }
+    return await this.getSession(externalId);
   }
   report(): IntegrationCallReport[] {
     return this.attendance.report();

@@ -7,5 +7,6 @@ export interface DatabaseModule {
 export function createDatabase(path: string): DatabaseModule {
   const repository = new SqliteLmsRepository(path);
   repository.seed();
+  repository.sync.installTriggers();
   return { repository, close: () => repository.close() };
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   FiChevronDown,
   FiChevronRight,
@@ -9,6 +9,8 @@ import {
 } from 'react-icons/fi';
 import { useNavigate } from 'react-router-dom';
 import { lmsApi } from '../../api/lms-api';
+import { AsyncState } from '../../components/async-state';
+import { ComponentCard } from '../../components/ui/component-card';
 import { Badge } from '../../components/ui/badge';
 import type { AttendanceOptions, Building } from '../../types';
 import { buildUnitTree, type LmsUnitTreeNode } from './unit-tree';
@@ -100,7 +102,36 @@ function UnitTreeChoice({
   );
 }
 
-export function GeneralSessionForm({ buildings, options }: Props) {
+export function GeneralSessionPage() {
+  const [data, setData] = useState<Props | null>(null);
+  const [error, setError] = useState('');
+  function load() {
+    setError('');
+    Promise.all([lmsApi.buildings(), lmsApi.attendanceOptions()])
+      .then(([buildings, options]) => setData({ buildings, options }))
+      .catch((e) =>
+        setError(
+          e instanceof Error ? e.message : 'Không thể tải danh sách điểm danh',
+        ),
+      );
+  }
+  useEffect(load, []);
+  if (error) return <AsyncState kind="error" message={error} onRetry={load} />;
+  if (!data)
+    return (
+      <AsyncState kind="loading" message="Đang tải danh sách điểm danh…" />
+    );
+  return (
+    <ComponentCard
+      title="Tạo phiên điểm danh chung"
+      desc="Phiên này không tính vào điểm chuyên cần của lớp học phần."
+    >
+      <GeneralSessionForm {...data} />
+    </ComponentCard>
+  );
+}
+
+function GeneralSessionForm({ buildings, options }: Props) {
   const navigate = useNavigate();
   const [title, setTitle] = useState('Phiên điểm danh chung');
   const [buildingId, setBuildingId] = useState(buildings[0]?.id ?? 0);

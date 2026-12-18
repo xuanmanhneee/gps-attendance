@@ -71,7 +71,10 @@ export class AttendanceHttpClient {
         return await this.send<T>(path, options);
       } catch (error) {
         const normalized = this.normalizeError(error);
-        if (!normalized.retryable || attempt === this.maxAttempts) {
+        if (
+          (path === "/sessions" && options.method === "POST") ||
+          !normalized.retryable || attempt === this.maxAttempts
+        ) {
           throw normalized;
         }
         await this.sleep(this.retryDelay(attempt));
@@ -134,7 +137,7 @@ export class AttendanceHttpClient {
       `Attendance trả response sai contract (${status})`,
       status,
       "INTEGRATION_INVALID_RESPONSE",
-      status >= 500,
+      status === 429 || status >= 500,
     );
   }
 

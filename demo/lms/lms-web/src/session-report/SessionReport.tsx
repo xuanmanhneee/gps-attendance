@@ -44,7 +44,17 @@ export default function SessionReport({
       .then(([session, data]) => {
         if (cancelled) return;
         // Không tin dữ liệu sai hình dạng: coi như lỗi thay vì render bảng hỏng.
-        if (!session || !data || !Array.isArray(data.records)) {
+        if (
+          !session ||
+          !data ||
+          !Array.isArray(data.records) ||
+          session.externalId !== externalId ||
+          data.externalId !== externalId ||
+          session.finalized !== data.finalized ||
+          (session.finalized &&
+            session.participantCount !== data.records.length) ||
+          new Set(data.records.map((r) => r.code)).size !== data.records.length
+        ) {
           setState({ kind: 'error' });
           return;
         }
