@@ -28,16 +28,11 @@ import { DeviceAttestationService } from '../common/device-attestation/device-at
 import { MonitoringService } from '../health/monitoring.service';
 import { LocationTimestampCheck } from '../attendance-validation/checks/location-timestamp.check';
 import { DeviceAttestationChallengeService } from './device-attestation-challenge.service';
-import {
-  RedisPipelineReadCommand,
-  RedisService,
-} from '../redis/redis.service';
+import { RedisPipelineReadCommand, RedisService } from '../redis/redis.service';
 import { DynamicQrService } from '../attendance-sessions/dynamic-qr.service';
 import { DynamicBleBeaconService } from '../attendance-sessions/dynamic-ble-beacon.service';
 import { resolveBleCheckInPolicy } from './ble-check-in-policy';
-import {
-  AppAttestRegistrationService,
-} from '../common/device-attestation/app-attest-registration.service';
+import { AppAttestRegistrationService } from '../common/device-attestation/app-attest-registration.service';
 import {
   AppAttestProof,
   DeviceAttestationResult,
@@ -51,11 +46,19 @@ import {
   lecturerVerificationCacheKey,
 } from '../attendance-sessions/attendance-session-cache';
 import {
+  DEVICE_TRUST_CACHE_TTL_SECONDS,
   deviceTrustCacheKey,
   deviceBindingCacheKey,
   deviceTrustWarmCacheKey,
 } from '../device-trust/device-trust-cache';
 import { DeviceBindingService } from '../device-trust/device-binding.service';
+
+const TRUSTED_EXCEPTION_WAIVABLE_VERDICTS = new Set([
+  'TOKEN_MISSING',
+  'APP_ATTEST_PROOF_MISSING',
+  'PROVIDER_NOT_CONFIGURED',
+  'PROVIDER_CONFIGURATION_INVALID',
+]);
 
 @Injectable()
 export class AttendanceCheckInService {
@@ -72,8 +75,7 @@ export class AttendanceCheckInService {
     private readonly prisma: PrismaService,
     private readonly deviceAttestationService?: DeviceAttestationService,
     private readonly monitoringService?: MonitoringService,
-    private readonly locationTimestampCheck: LocationTimestampCheck =
-      new LocationTimestampCheck(),
+    private readonly locationTimestampCheck: LocationTimestampCheck = new LocationTimestampCheck(),
     @Optional()
     private readonly deviceAttestationChallengeService?: DeviceAttestationChallengeService,
     @Optional()
@@ -92,8 +94,11 @@ export class AttendanceCheckInService {
     dto: CheckInRequest,
     userId: number,
   ): Promise<AttendanceCheckInResult> {
-    const attestationService = this.deviceAttestationService ?? new DeviceAttestationService();
-    const monitoring = this.monitoringService ?? { recordCheckInOutcome: () => {} };
+    const attestationService =
+      this.deviceAttestationService ?? new DeviceAttestationService();
+    const monitoring = this.monitoringService ?? {
+      recordCheckInOutcome: () => {},
+    };
 
     // -------------------------------------------------------------------------
     // 1. Guard layer: kiểm tra phiên điểm danh
@@ -107,10 +112,11 @@ export class AttendanceCheckInService {
           dto.device.platform,
         )
       : undefined;
-    const session = await this.attendanceSessionsService.findCachedByIdForCheckIn(
-      dto.sessionId,
-      preloadedCache?.sessionContext,
-    );
+    const session =
+      await this.attendanceSessionsService.findCachedByIdForCheckIn(
+        dto.sessionId,
+        preloadedCache?.sessionContext,
+      );
 
     if (!session) {
       throw new NotFoundException({
@@ -120,10 +126,15 @@ export class AttendanceCheckInService {
     }
 
     const now = new Date();
-    if (session.status !== 'open' || now < session.openAt || now > session.closeAt) {
+    if (
+      session.status !== 'open' ||
+      now < session.openAt ||
+      now > session.closeAt
+    ) {
       throw new BadRequestException({
         code: AttendanceSessionErrorCode.SESSION_NOT_OPEN,
-        message: 'Phiên điểm danh hiện không mở hoặc đã hết thời gian điểm danh',
+        message:
+          'Phiên điểm danh hiện không mở hoặc đã hết thời gian điểm danh',
       });
     }
 
@@ -253,16 +264,19 @@ export class AttendanceCheckInService {
               where: {
                 userId_deviceId: { userId, deviceId: dto.device.deviceId },
               },
-              select: { trustStatus: true },
+              select: {
+                trustStatus: true,
+                trustedPermanentlyAt: true,
+              },
             });
           return registeredDevice?.trustStatus ?? 'UNVERIFIED';
         },
         preloadedCache
-            ? {
-                status: preloadedCache.deviceTrust,
-                rosterWarmed: preloadedCache.rosterWarmed,
-              }
-            : undefined,
+          ? {
+              status: preloadedCache.deviceTrust,
+              rosterWarmed: preloadedCache.rosterWarmed,
+            }
+          : undefined,
       ),
       this.deviceCheck.evaluate({
         sessionId: dto.sessionId,
@@ -270,6 +284,41 @@ export class AttendanceCheckInService {
         userId,
       }),
     ]);
+
+    const trustedException =
+      deviceTrustStatus === 'TRUSTED'
+        ? await this.prisma.registeredDevice.findUnique({
+            where: {
+              userId_deviceId: { userId, deviceId: dto.device.deviceId },
+            },
+            select: {
+              id: true,
+              trustedExceptionSessionId: true,
+              trustedExceptionExpiresAt: true,
+              trustedExceptionReason: true,
+              trustedExceptionUsedAt: true,
+              trustedPermanentlyAt: true,
+            },
+          })
+        : null;
+    if (deviceTrustStatus === 'TRUSTED') {
+      await this.attendanceSessionsService.recordCheckInDatabaseRead();
+    }
+    const trustedExceptionEligible = Boolean(
+      trustedException &&
+      trustedException.trustedExceptionSessionId === dto.sessionId &&
+      trustedException.trustedExceptionExpiresAt &&
+      trustedException.trustedExceptionExpiresAt > now &&
+      trustedException.trustedExceptionUsedAt === null &&
+      trustedException.trustedExceptionReason?.trim(),
+    );
+    const permanentlyTrusted = Boolean(trustedException?.trustedPermanentlyAt);
+    const effectiveDeviceTrustStatus =
+      deviceTrustStatus === 'TRUSTED' &&
+      !trustedExceptionEligible &&
+      !permanentlyTrusted
+        ? 'UNVERIFIED'
+        : deviceTrustStatus;
 
     const integrityToken = dto.integrity?.integrityToken;
     const nonce = dto.integrity?.nonce;
@@ -304,16 +353,16 @@ export class AttendanceCheckInService {
             reasons: ['ATTESTATION_CHALLENGE_INVALID'],
           };
 
-    const isTrustedDevice = deviceTrustStatus === 'TRUSTED';
+    const isTrustedDevice = trustedExceptionEligible && !permanentlyTrusted;
+    let challengeConsumed = false;
     if (
-      (dto.device.platform === 'android' ||
-        dto.device.platform === 'ios') &&
+      (dto.device.platform === 'android' || dto.device.platform === 'ios') &&
       !isLoadTestToken &&
       (attestation.isValid ||
         attestation.verdict === 'EXPO_GO_DEMO_ATTESTATION_BYPASSED' ||
         isTrustedDevice)
     ) {
-      const challengeConsumed =
+      challengeConsumed =
         nonceValue !== undefined &&
         challengeService !== undefined &&
         (await challengeService.consume(
@@ -379,23 +428,22 @@ export class AttendanceCheckInService {
     const latestLecturerVerification =
       await this.attendanceSessionsService.findLatestLecturerVerification(
         dto.sessionId,
-        preloadedCache
-          ? { raw: preloadedCache.lecturerAnchor }
-          : undefined,
+        preloadedCache ? { raw: preloadedCache.lecturerAnchor } : undefined,
       );
 
-    if (!attestation.isValid && !isTrustedDevice) {
-      if (attestation.verdict === 'DEVICE_ROOTED' || attestation.verdict === 'EMULATOR_DETECTED') {
-        await this.attemptRepository.completeAttempt(
-          attempt.attemptId,
-          'REJECTED',
-          ['DEVICE_BLOCKED'],
-        );
-        return { status: 'REJECTED', reasons: ['DEVICE_BLOCKED'] };
-      }
+    if (
+      !attestation.isValid &&
+      ['DEVICE_ROOTED', 'EMULATOR_DETECTED'].includes(attestation.verdict)
+    ) {
+      await this.attemptRepository.completeAttempt(
+        attempt.attemptId,
+        'REJECTED',
+        ['DEVICE_BLOCKED'],
+      );
+      return { status: 'REJECTED', reasons: ['DEVICE_BLOCKED'] };
     }
 
-    if (deviceTrustStatus === 'BLOCKED') {
+    if (effectiveDeviceTrustStatus === 'BLOCKED') {
       await this.attemptRepository.completeAttempt(
         attempt.attemptId,
         'REJECTED',
@@ -457,10 +505,65 @@ export class AttendanceCheckInService {
     const reasons: AttendanceCheckInReason[] = blePolicy.reasons;
     const validationStatus = blePolicy.status;
 
+    let trustedExceptionConsumed = false;
+    const attestationCanBeWaived =
+      isTrustedDevice &&
+      !attestation.isValid &&
+      !isDemoAttestationBypassed &&
+      challengeConsumed &&
+      validationStatus !== 'REJECTED' &&
+      TRUSTED_EXCEPTION_WAIVABLE_VERDICTS.has(attestation.verdict);
+    if (attestationCanBeWaived && trustedException) {
+      trustedExceptionConsumed = await this.prisma.$transaction(
+        async (transaction) => {
+          const result = await transaction.registeredDevice.updateMany({
+            where: {
+              id: trustedException.id,
+              trustStatus: 'TRUSTED',
+              trustedExceptionSessionId: dto.sessionId,
+              trustedExceptionExpiresAt: { gt: now },
+              trustedExceptionUsedAt: null,
+            },
+            data: {
+              trustStatus: 'UNVERIFIED',
+              trustedExceptionUsedAt: now,
+              trustedPermanentlyAt: null,
+            },
+          });
+          if (result.count !== 1) {
+            return false;
+          }
+          await transaction.auditLog.create({
+            data: {
+              actorUserId: userId,
+              action: 'DEVICE_TRUST_EXCEPTION_USED',
+              entityType: 'RegisteredDevice',
+              entityId: String(trustedException.id),
+              metadata: {
+                sessionId: dto.sessionId,
+                reason: trustedException.trustedExceptionReason,
+                verdict: attestation.verdict,
+              },
+            },
+          });
+          return true;
+        },
+      );
+      if (trustedExceptionConsumed) {
+        await this.redisService?.set(
+          deviceTrustCacheKey(userId, dto.device.deviceId),
+          'UNVERIFIED',
+          { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
+        );
+      }
+    }
+
     const finalStatus: 'VALID' | 'REVIEW' =
       validationStatus === 'VALID' &&
-      (attestation.isValid || isDemoAttestationBypassed || isTrustedDevice) &&
-      deviceTrustStatus !== 'UNVERIFIED'
+      (attestation.isValid ||
+        isDemoAttestationBypassed ||
+        trustedExceptionConsumed) &&
+      (effectiveDeviceTrustStatus !== 'UNVERIFIED' || trustedExceptionConsumed)
         ? 'VALID'
         : 'REVIEW';
     if (finalStatus === 'VALID' && blePolicy.indoorQrOverride) {
@@ -468,7 +571,7 @@ export class AttendanceCheckInService {
     }
     if (isDemoAttestationBypassed) {
       reasons.push('EXPO_GO_DEMO_ATTESTATION_BYPASSED');
-    } else if (!attestation.isValid && isTrustedDevice) {
+    } else if (!attestation.isValid && trustedExceptionConsumed) {
       reasons.push(
         'DEVICE_ATTESTATION_FAILED',
         'DEVICE_ATTESTATION_WAIVED_BY_ADMIN',
@@ -476,7 +579,7 @@ export class AttendanceCheckInService {
     } else if (!attestation.isValid) {
       reasons.push('DEVICE_ATTESTATION_FAILED');
     }
-    if (deviceTrustStatus === 'UNVERIFIED') {
+    if (effectiveDeviceTrustStatus === 'UNVERIFIED') {
       reasons.push('DEVICE_UNVERIFIED');
     }
 
@@ -491,10 +594,7 @@ export class AttendanceCheckInService {
       ]);
       return {
         status: 'REJECTED',
-        reasons: reasons as [
-          any,
-          ...any[],
-        ],
+        reasons: reasons as [any, ...any[]],
       };
     }
 
@@ -538,10 +638,7 @@ export class AttendanceCheckInService {
 
     return {
       status: 'REVIEW',
-      reasons: reasons as [
-        any,
-        ...any[],
-      ],
+      reasons: reasons as [any, ...any[]],
     };
   }
 
@@ -575,7 +672,9 @@ export class AttendanceCheckInService {
     );
     const strings = values.map((value) => {
       if (value !== null && typeof value !== 'string') {
-        throw new Error('Redis returned a non-string value for a check-in cache read');
+        throw new Error(
+          'Redis returned a non-string value for a check-in cache read',
+        );
       }
       return value;
     });

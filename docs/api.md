@@ -37,12 +37,31 @@ Các endpoint trả `void` hiện chỉ có field `success` sau khi serialize.
 | ------ | ------------------------ | ------------------------------------------------- | ------------------------ | ------------------------------- |
 | `POST` | `/v0/user/auth/login`    | Public; chỉ tài khoản `participant`               | `{ username, password }`; `username` nhận account username, user code hoặc email đã xác minh duy nhất | `{ accessToken, refreshToken }` |
 | `POST` | `/v0/user/auth/refresh`  | Public                                            | `{ refreshToken }`       | `{ accessToken, refreshToken }` |
-| `POST` | `/v0/admin/auth/login`   | Public; chỉ `admin` hoặc `organizer`              | `{ username, password }`; `username` nhận account username, user code hoặc email đã xác minh duy nhất | `{ accessToken, refreshToken }` |
-| `POST` | `/v0/admin/auth/refresh` | Public; token phải thuộc `admin` hoặc `organizer` | `{ refreshToken }`       | `{ accessToken, refreshToken }` |
+| `POST` | `/v0/admin/auth/login`   | Public; chỉ `admin` hoặc `organizer`              | `{ username, password, rememberMe? }`; `username` nhận account username, user code hoặc email đã xác minh duy nhất | `{ accessToken, csrfToken }`; refresh token đặt trong cookie HttpOnly |
+| `POST` | `/v0/admin/auth/google`  | Public; chỉ `admin` hoặc `organizer`              | `{ idToken }`             | `{ accessToken, csrfToken }`; refresh token đặt trong cookie HttpOnly |
+| `GET`  | `/v0/admin/auth/csrf`    | Public                                            | Không có                 | `{ csrfToken }`; đặt cookie CSRF |
+| `POST` | `/v0/admin/auth/refresh` | Refresh cookie + CSRF header                     | Header `X-CSRF-Token`    | `{ accessToken, csrfToken }`; refresh cookie được xoay |
+| `POST` | `/v0/admin/auth/logout`  | CSRF header nếu có refresh cookie                 | Header `X-CSRF-Token`    | `null`; thu hồi phiên và xóa cookie |
 | `POST` | `/v0/auth/forgot-password/request` | Public; giới hạn gửi lại 60 giây | `{ email }` | `{ message }`; phản hồi chung, không tiết lộ email có tài khoản hay không |
 | `POST` | `/v0/auth/forgot-password/confirm` | Public | `{ email, code, newPassword }` | `{ message }`; OTP 6 số có hiệu lực 5 phút |
 
 Đặt lại mật khẩu chỉ gửi OTP tới email đã xác minh. Mã sai quá 5 lần bị xóa; đổi mật khẩu sẽ thu hồi toàn bộ refresh session của tài khoản và ghi audit event `PASSWORD_RESET` sau khi transaction cập nhật thành công. Nếu gửi OTP qua SMTP thất bại, API trả lỗi dịch vụ thay vì trả response thành công giả.
+
+Ngoại lệ TRUSTED chỉ miễn lỗi thiếu token/proof hoặc cấu hình provider; không
+miễn nonce/challenge, GPS, root/emulator, verdict integrity xấu hay counter replay.
+
+Admin Dashboard chỉ giữ access token trong bộ nhớ; trình duyệt lưu marker phiên,
+không lưu access/refresh token. Refresh cookie dùng `SameSite=Lax` (và `Secure`
+ở production), nên Dashboard và API cần cùng site; `rememberMe=true` duy trì
+cookie tối đa 14 ngày, nếu không cookie hết hạn khi phiên trình duyệt kết thúc.
+Refresh/logout gửi header `X-CSRF-Token` khớp với cookie CSRF. Hợp đồng Mobile
+`/v0/user/auth/*` vẫn dùng Bearer token như trước.
+
+## Device trust
+
+| Method | Path | Quyền | Ý nghĩa |
+| ------ | ---- | ----- | ------- |
+| `POST` | `/v0/admin/devices/:id/approve` | JWT, `admin` hoặc `organizer` | Duyệt thiết bị đang `UNVERIFIED` thành `TRUSTED` lâu dài; các kiểm tra GPS và attestation khi điểm danh vẫn được áp dụng |
 
 ## Attendance sessions
 
@@ -159,6 +178,25 @@ Reason có thể trả về:
   `BLE_INVALID_TOKEN`, `BLE_WRONG_FLOOR`, `BLE_WEAK_SIGNAL`,
   `BLE_SESSION_MISMATCH`, `BLE_VERIFIED`.
 - Check-in: `TOO_MANY_ATTEMPTS`, `DUPLICATE_DEVICE`.
+
+## Device binding requests
+
+| Method | Path | Quyền | Body | Data trả về |
+| ------ | ---- | ----- | ---- | ----------- |
+| `GET` | `/v0/devices/me/binding-request` | JWT | Không có | Yêu cầu gần nhất của tài khoản hoặc `null` |
+| `POST` | `/v0/devices/me/binding-request` | JWT | `{ deviceId, platform, model?, reason }` | Yêu cầu vừa tạo hoặc yêu cầu đang chờ |
+| `GET` | `/v0/admin/device-binding-requests` | JWT, `admin` hoặc `organizer` | Không có | Danh sách yêu cầu `PENDING` |
+| `POST` | `/v0/admin/device-binding-requests/:id/approve` | JWT, `admin` hoặc `organizer` | Không có | Yêu cầu đã duyệt |
+| `POST` | `/v0/admin/device-binding-requests/:id/reject` | JWT, `admin` hoặc `organizer` | `{ note? }` | Yêu cầu đã từ chối |
+
+Lý do gửi yêu cầu dài 3–500 ký tự. Chỉ có một yêu cầu `PENDING` trên mỗi tài
+khoản và mỗi thiết bị. Khi duyệt, thiết bị mới được gắn và cấp trạng thái
+`TRUSTED` lâu dài; thiết bị cũ (nếu có) bị gỡ khỏi tài khoản. Trạng thái này chỉ
+bỏ yêu cầu xác minh trạng thái `UNVERIFIED`: check-in vẫn bắt buộc attestation
+hợp lệ, nonce/challenge, GPS và các kiểm tra chống root/emulator. Nó không miễn
+lỗi attestation, vị trí giả hoặc ngoài phạm vi. Thiết bị đang hoạt động trên
+một tài khoản khác không thể được duyệt cho đến khi liên kết cũ được gỡ.
+Check-in không tự gắn thiết bị trong lúc tài khoản có yêu cầu đang chờ.
 
 ## Attendance review
 

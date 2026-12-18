@@ -27,8 +27,10 @@ export class PrismaRefreshSessionRepository implements IRefreshSessionRepository
       familyId: string;
       expiresAt: Date;
     },
+    ctx?: ITransactionContext,
   ): Promise<void> {
-    await this.prisma.refreshSession.create({
+    const client = ctx ? this.client(ctx) : this.prisma;
+    await client.refreshSession.create({
       data: input,
     });
   }

@@ -36,10 +36,14 @@ describe('AttendanceCheckInService device trust', () => {
   };
   const validation = {
     distanceToCenter: jest.fn().mockReturnValue(0),
-    validate: jest.fn().mockReturnValue({ status: 'VALID', reasons: [], distance: 0 }),
+    validate: jest
+      .fn()
+      .mockReturnValue({ status: 'VALID', reasons: [], distance: 0 }),
   };
   const records = {
-    getBufferedBySessionAndUser: jest.fn().mockResolvedValue({ status: 'absent' }),
+    getBufferedBySessionAndUser: jest
+      .fn()
+      .mockResolvedValue({ status: 'absent' }),
     markPresent: jest.fn().mockResolvedValue(undefined),
   };
   const attemptCheck = {
@@ -48,7 +52,9 @@ describe('AttendanceCheckInService device trust', () => {
       isTooMany: false,
     }),
   };
-  const deviceCheck = { evaluate: jest.fn().mockResolvedValue({ isDuplicate: false }) };
+  const deviceCheck = {
+    evaluate: jest.fn().mockResolvedValue({ isDuplicate: false }),
+  };
   const deviceUsage = { markUsed: jest.fn().mockResolvedValue(undefined) };
   const attemptRepository = {
     completeAttempt: jest.fn().mockResolvedValue(undefined),
@@ -66,8 +72,24 @@ describe('AttendanceCheckInService device trust', () => {
   const challengeService = {
     consume: jest.fn().mockResolvedValue(true),
   };
+  const trustedException = {
+    id: 55,
+    trustedExceptionSessionId: 3,
+    trustedExceptionExpiresAt: new Date(Date.now() + 300_000),
+    trustedExceptionReason: 'Provider unavailable for this device',
+    trustedExceptionUsedAt: null,
+    trustedPermanentlyAt: null,
+  };
+  const exceptionUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
+  const exceptionAuditCreate = jest.fn().mockResolvedValue({});
   const prisma = {
     registeredDevice: { findUnique: jest.fn() },
+    $transaction: jest.fn((callback) =>
+      callback({
+        registeredDevice: { updateMany: exceptionUpdateMany },
+        auditLog: { create: exceptionAuditCreate },
+      }),
+    ),
   };
   const redis = {
     pipelineRead: jest.fn(),
@@ -83,7 +105,8 @@ describe('AttendanceCheckInService device trust', () => {
     }),
   };
 
-  const makeService = (withRedis = false, withQr = false) => new AttendanceCheckInService(
+  const makeService = (withRedis = false, withQr = false) =>
+    new AttendanceCheckInService(
       sessions as never,
       validation as never,
       records as never,
@@ -96,8 +119,8 @@ describe('AttendanceCheckInService device trust', () => {
       undefined,
       undefined,
       challengeService as never,
-      withRedis ? redis as never : undefined,
-      withQr ? dynamicQr as never : undefined,
+      withRedis ? (redis as never) : undefined,
+      withQr ? (dynamicQr as never) : undefined,
       undefined,
       undefined,
       deviceBinding as never,
@@ -113,7 +136,11 @@ describe('AttendanceCheckInService device trust', () => {
       isTooMany: false,
     });
     deviceCheck.evaluate.mockResolvedValue({ isDuplicate: false });
-    validation.validate.mockReturnValue({ status: 'VALID', reasons: [], distance: 0 });
+    validation.validate.mockReturnValue({
+      status: 'VALID',
+      reasons: [],
+      distance: 0,
+    });
     attemptRepository.getDeviceTrustStatus.mockResolvedValue('UNVERIFIED');
     attestation.verify.mockResolvedValue({
       isValid: false,
@@ -122,6 +149,15 @@ describe('AttendanceCheckInService device trust', () => {
     });
     attestation.isAuthorizedLoadTestToken.mockReturnValue(false);
     challengeService.consume.mockResolvedValue(true);
+    prisma.registeredDevice.findUnique.mockResolvedValue(null);
+    prisma.$transaction.mockImplementation((callback) =>
+      callback({
+        registeredDevice: { updateMany: exceptionUpdateMany },
+        auditLog: { create: exceptionAuditCreate },
+      }),
+    );
+    exceptionUpdateMany.mockResolvedValue({ count: 1 });
+    exceptionAuditCreate.mockResolvedValue({});
     dynamicQr.verify.mockReturnValue(false);
     deviceBinding.ensureBinding.mockResolvedValue({
       allowed: true,
@@ -170,9 +206,7 @@ describe('AttendanceCheckInService device trust', () => {
       databaseRead: true,
     });
 
-    await expect(
-      makeService().checkIn(request as never, 31),
-    ).resolves.toEqual({
+    await expect(makeService().checkIn(request as never, 31)).resolves.toEqual({
       status: 'REJECTED',
       reasons: ['DEVICE_ASSIGNED_TO_ANOTHER_ACCOUNT'],
     });
@@ -221,8 +255,62 @@ describe('AttendanceCheckInService device trust', () => {
     expect(challengeService.consume).not.toHaveBeenCalled();
   });
 
+  it('allows an approved permanently trusted device only with valid attestation', async () => {
+    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    prisma.registeredDevice.findUnique.mockResolvedValue({
+      ...trustedException,
+      trustedExceptionSessionId: null,
+      trustedExceptionExpiresAt: null,
+      trustedExceptionReason: null,
+      trustedPermanentlyAt: new Date(),
+    });
+    attestation.verify.mockResolvedValue({
+      isValid: true,
+      verdict: 'PLAY_INTEGRITY_VERIFIED',
+      reasons: [],
+    });
+
+    await expect(makeService().checkIn(request as never, 31)).resolves.toEqual({
+      status: 'VALID',
+    });
+
+    expect(challengeService.consume).toHaveBeenCalledWith(
+      31,
+      3,
+      'install-1',
+      'one-time-nonce',
+    );
+    expect(exceptionUpdateMany).not.toHaveBeenCalled();
+    expect(records.markPresent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        validationStatus: 'VALID',
+        reasons: [],
+      }),
+    );
+  });
+
+  it('does not let permanent trust bypass a failed device attestation', async () => {
+    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    prisma.registeredDevice.findUnique.mockResolvedValue({
+      ...trustedException,
+      trustedExceptionSessionId: null,
+      trustedExceptionExpiresAt: null,
+      trustedExceptionReason: null,
+      trustedPermanentlyAt: new Date(),
+    });
+
+    await expect(makeService().checkIn(request as never, 31)).resolves.toEqual({
+      status: 'REVIEW',
+      reasons: ['DEVICE_ATTESTATION_FAILED'],
+    });
+
+    expect(challengeService.consume).not.toHaveBeenCalled();
+    expect(exceptionUpdateMany).not.toHaveBeenCalled();
+  });
+
   it('consumes the one-time challenge and records the explicit Expo Go demo verdict', async () => {
     attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    prisma.registeredDevice.findUnique.mockResolvedValue(trustedException);
     attestation.verify.mockResolvedValue({
       isValid: false,
       verdict: 'EXPO_GO_DEMO_ATTESTATION_BYPASSED',
@@ -261,6 +349,7 @@ describe('AttendanceCheckInService device trust', () => {
         reasons: ['EXPO_GO_DEMO_ATTESTATION_BYPASSED'],
       }),
     );
+    expect(exceptionUpdateMany).not.toHaveBeenCalled();
   });
 
   it('rejects a device explicitly blocked by an administrator', async () => {
@@ -287,6 +376,7 @@ describe('AttendanceCheckInService device trust', () => {
       qrToken: 'signed-dynamic-qr',
     };
     attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    prisma.registeredDevice.findUnique.mockResolvedValue(trustedException);
     attestation.verify.mockResolvedValue({
       isValid: true,
       verdict: 'PLAY_INTEGRITY_VERIFIED',
@@ -320,6 +410,7 @@ describe('AttendanceCheckInService device trust', () => {
       qrToken: 'signed-dynamic-qr',
     };
     attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    prisma.registeredDevice.findUnique.mockResolvedValue(trustedException);
     attestation.verify.mockResolvedValue({
       isValid: true,
       verdict: 'PLAY_INTEGRITY_VERIFIED',
@@ -363,8 +454,9 @@ describe('AttendanceCheckInService device trust', () => {
     );
   });
 
-  it('allows an admin-trusted device through failed attestation and records the override', async () => {
+  it('waives a provider attestation failure once for an active session exception', async () => {
     attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    prisma.registeredDevice.findUnique.mockResolvedValue(trustedException);
 
     const result = await makeService().checkIn(request as never, 31);
 
@@ -378,11 +470,32 @@ describe('AttendanceCheckInService device trust', () => {
     expect(attemptRepository.completeAttempt).toHaveBeenCalledWith(
       'attempt-10',
       'APPROVED',
-      [
-        'DEVICE_ATTESTATION_FAILED',
-        'DEVICE_ATTESTATION_WAIVED_BY_ADMIN',
-      ],
+      ['DEVICE_ATTESTATION_FAILED', 'DEVICE_ATTESTATION_WAIVED_BY_ADMIN'],
     );
+    expect(exceptionUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: trustedException.id,
+        trustStatus: 'TRUSTED',
+        trustedExceptionSessionId: 3,
+        trustedExceptionExpiresAt: { gt: expect.any(Date) },
+        trustedExceptionUsedAt: null,
+      },
+      data: {
+        trustStatus: 'UNVERIFIED',
+        trustedExceptionUsedAt: expect.any(Date),
+        trustedPermanentlyAt: null,
+      },
+    });
+    expect(exceptionAuditCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'DEVICE_TRUST_EXCEPTION_USED',
+        metadata: expect.objectContaining({
+          sessionId: 3,
+          reason: trustedException.trustedExceptionReason,
+          verdict: 'TOKEN_MISSING',
+        }),
+      }),
+    });
     expect(records.markPresent).toHaveBeenCalledWith(
       expect.objectContaining({
         validationStatus: 'VALID',
@@ -394,29 +507,31 @@ describe('AttendanceCheckInService device trust', () => {
     );
   });
 
-  it('allows an admin-trusted device through an explicit rooted-device attestation verdict', async () => {
-    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
-    attestation.verify.mockResolvedValue({
-      isValid: false,
-      verdict: 'DEVICE_ROOTED',
-      reasons: ['DEVICE_ROOTED'],
-    });
+  it.each(['DEVICE_ROOTED', 'EMULATOR_DETECTED'])(
+    'does not waive %s verdicts',
+    async (verdict) => {
+      attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+      prisma.registeredDevice.findUnique.mockResolvedValue(trustedException);
+      attestation.verify.mockResolvedValue({
+        isValid: false,
+        verdict,
+        reasons: [verdict],
+      });
 
-    await expect(
-      makeService().checkIn(request as never, 31),
-    ).resolves.toEqual({ status: 'VALID' });
-    expect(attemptRepository.completeAttempt).toHaveBeenCalledWith(
-      'attempt-10',
-      'APPROVED',
-      [
-        'DEVICE_ATTESTATION_FAILED',
-        'DEVICE_ATTESTATION_WAIVED_BY_ADMIN',
-      ],
-    );
-  });
+      await expect(
+        makeService().checkIn(request as never, 31),
+      ).resolves.toEqual({
+        status: 'REJECTED',
+        reasons: ['DEVICE_BLOCKED'],
+      });
+      expect(exceptionUpdateMany).not.toHaveBeenCalled();
+      expect(records.markPresent).not.toHaveBeenCalled();
+    },
+  );
 
-  it('allows a trusted device even when its attestation challenge cannot be consumed', async () => {
+  it('does not waive a failed challenge or consume the exception', async () => {
     attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    prisma.registeredDevice.findUnique.mockResolvedValue(trustedException);
     attestation.verify.mockResolvedValue({
       isValid: true,
       verdict: 'PLAY_INTEGRITY_VERIFIED',
@@ -426,35 +541,16 @@ describe('AttendanceCheckInService device trust', () => {
 
     const result = await makeService().checkIn(request as never, 31);
 
-    expect(result).toEqual({ status: 'VALID' });
+    expect(result).toEqual({
+      status: 'REVIEW',
+      reasons: ['DEVICE_ATTESTATION_FAILED'],
+    });
     expect(challengeService.consume).toHaveBeenCalledWith(
       31,
       3,
       'install-1',
       'one-time-nonce',
     );
-    expect(attemptRepository.completeAttempt).toHaveBeenCalledWith(
-      'attempt-10',
-      'APPROVED',
-      [
-        'DEVICE_ATTESTATION_FAILED',
-        'DEVICE_ATTESTATION_WAIVED_BY_ADMIN',
-      ],
-    );
-  });
-
-  it('records an invalid challenge when an admin-trusted device overrides it', async () => {
-    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
-    attestation.verify.mockResolvedValue({
-      isValid: true,
-      verdict: 'PLAY_INTEGRITY_VERIFIED',
-      reasons: [],
-    });
-    challengeService.consume.mockResolvedValue(false);
-
-    const result = await makeService().checkIn(request as never, 31);
-
-    expect(result).toEqual({ status: 'VALID' });
     expect(attemptRepository.setAttestationResult).toHaveBeenCalledWith(
       'attempt-10',
       {
@@ -463,13 +559,107 @@ describe('AttendanceCheckInService device trust', () => {
         reasons: ['ATTESTATION_CHALLENGE_INVALID'],
       },
     );
-    expect(attemptRepository.completeAttempt).toHaveBeenCalledWith(
-      'attempt-10',
-      'APPROVED',
-      [
-        'DEVICE_ATTESTATION_FAILED',
-        'DEVICE_ATTESTATION_WAIVED_BY_ADMIN',
-      ],
+    expect(exceptionUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['wrong session', { trustedExceptionSessionId: 99 }],
+    ['expired', { trustedExceptionExpiresAt: new Date(Date.now() - 1_000) }],
+    ['already used', { trustedExceptionUsedAt: new Date() }],
+  ])('does not treat %s exceptions as eligible', (_label, override) => {
+    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    prisma.registeredDevice.findUnique.mockResolvedValue({
+      ...trustedException,
+      ...override,
+    });
+
+    return expect(
+      makeService().checkIn(request as never, 31),
+    ).resolves.toMatchObject({
+      status: 'REVIEW',
+      reasons: expect.arrayContaining(['DEVICE_UNVERIFIED']),
+    });
+  });
+
+  it('does not waive App Attest counter replay', async () => {
+    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    prisma.registeredDevice.findUnique.mockResolvedValue(trustedException);
+    attestation.verify.mockResolvedValue({
+      isValid: false,
+      verdict: 'APP_ATTEST_COUNTER_REPLAY',
+      reasons: ['APP_ATTEST_COUNTER_REPLAY'],
+    });
+
+    await expect(
+      makeService().checkIn(
+        {
+          ...request,
+          device: { ...request.device, platform: 'ios' },
+        } as never,
+        31,
+      ),
+    ).resolves.toEqual({
+      status: 'REVIEW',
+      reasons: ['DEVICE_ATTESTATION_FAILED'],
+    });
+    expect(exceptionUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('does not waive a provider verdict with an attestation nonce mismatch', async () => {
+    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    prisma.registeredDevice.findUnique.mockResolvedValue(trustedException);
+    attestation.verify.mockResolvedValue({
+      isValid: false,
+      verdict: 'ATTESTATION_NONCE_MISMATCH',
+      reasons: ['ATTESTATION_NONCE_MISMATCH'],
+    });
+
+    await expect(makeService().checkIn(request as never, 31)).resolves.toEqual({
+      status: 'REVIEW',
+      reasons: ['DEVICE_ATTESTATION_FAILED'],
+    });
+    expect(exceptionUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('does not waive rejected GPS evidence', async () => {
+    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    prisma.registeredDevice.findUnique.mockResolvedValue(trustedException);
+    validation.validate.mockReturnValue({
+      status: 'REJECTED',
+      reasons: ['OUT_OF_RANGE'],
+      distance: 90,
+    });
+
+    await expect(
+      makeService().checkIn(request as never, 31),
+    ).resolves.toMatchObject({
+      status: 'REJECTED',
+      reasons: expect.arrayContaining(['OUT_OF_RANGE']),
+    });
+    expect(exceptionUpdateMany).not.toHaveBeenCalled();
+    expect(records.markPresent).not.toHaveBeenCalled();
+  });
+
+  it('keeps the check-in in review if another request consumed the exception first', async () => {
+    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    prisma.registeredDevice.findUnique.mockResolvedValue(trustedException);
+    exceptionUpdateMany.mockResolvedValue({ count: 0 });
+
+    await expect(makeService().checkIn(request as never, 31)).resolves.toEqual({
+      status: 'REVIEW',
+      reasons: ['DEVICE_ATTESTATION_FAILED'],
+    });
+    expect(exceptionAuditCreate).not.toHaveBeenCalled();
+  });
+
+  it('does not mark attendance when exception audit logging fails', async () => {
+    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    prisma.registeredDevice.findUnique.mockResolvedValue(trustedException);
+    exceptionAuditCreate.mockRejectedValue(new Error('audit unavailable'));
+
+    await expect(makeService().checkIn(request as never, 31)).rejects.toThrow(
+      'audit unavailable',
     );
+    expect(records.markPresent).not.toHaveBeenCalled();
   });
 });

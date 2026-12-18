@@ -24,21 +24,23 @@ describe('tokenService', () => {
     });
   });
 
-  it('không ghi nhớ: giữ cặp token trong tab hiện tại', () => {
-    tokenService.set('access', 'refresh', false);
+  it('keeps access tokens in memory and stores no token in browser storage', () => {
+    tokenService.set('access', false);
 
     assert.equal(tokenService.get(), 'access');
-    assert.equal(sessionStorage.getItem('token'), 'access');
-    assert.equal(sessionStorage.getItem('refreshToken'), 'refresh');
+    assert.equal(sessionStorage.getItem('token'), null);
+    assert.equal(sessionStorage.getItem('refreshToken'), null);
+    assert.equal(sessionStorage.getItem('adminAuthSession'), 'cookie');
     assert.equal(localStorage.getItem('token'), null);
-    assert.equal(tokenService.getRefresh(), 'refresh');
+    assert.equal(tokenService.getRefresh(), 'cookie');
   });
 
-  it('ghi nhớ: lưu cặp token và xoá khi đăng xuất', () => {
-    tokenService.set('access', 'refresh');
+  it('remembers only a marker and removes it on logout', () => {
+    tokenService.set('access', true);
 
-    assert.equal(localStorage.getItem('token'), 'access');
-    assert.equal(tokenService.getRefresh(), 'refresh');
+    assert.equal(localStorage.getItem('token'), null);
+    assert.equal(localStorage.getItem('refreshToken'), null);
+    assert.equal(localStorage.getItem('adminAuthSession'), 'cookie');
     assert.equal(sessionStorage.getItem('token'), null);
 
     tokenService.remove();
@@ -46,23 +48,22 @@ describe('tokenService', () => {
     assert.equal(tokenService.getRefresh(), null);
   });
 
-  it('bỏ ghi nhớ ở lần đăng nhập sau thì xoá refresh token cũ', () => {
-    tokenService.set('old-access', 'old-refresh');
+  it('removes legacy browser-stored tokens when setting a session', () => {
+    localStorage.setItem('token', 'legacy-access');
+    localStorage.setItem('refreshToken', 'legacy-refresh');
     tokenService.set('new-access');
 
     assert.equal(tokenService.get(), 'new-access');
-    assert.equal(tokenService.getRefresh(), null);
+    assert.equal(tokenService.getRefresh(), 'cookie');
     assert.equal(localStorage.getItem('token'), null);
   });
 
-  it('thay token sau refresh nhưng giữ nguyên phạm vi lưu trữ phiên', () => {
-    tokenService.set('access', 'refresh', false);
+  it('replaces access tokens in memory only', () => {
+    tokenService.set('access');
+    tokenService.replace('new-access');
 
-    tokenService.replace('new-access', 'new-refresh');
-
-    assert.equal(sessionStorage.getItem('token'), 'new-access');
-    assert.equal(sessionStorage.getItem('refreshToken'), 'new-refresh');
-    assert.equal(localStorage.getItem('token'), null);
-    assert.equal(localStorage.getItem('refreshToken'), null);
+    assert.equal(tokenService.get(), 'new-access');
+    assert.equal(sessionStorage.getItem('token'), null);
+    assert.equal(sessionStorage.getItem('refreshToken'), null);
   });
 });

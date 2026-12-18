@@ -270,12 +270,15 @@ describe('PasswordResetService', () => {
       currentAccount.id,
       transactionContext,
     );
-    expect(auditLogService.record).toHaveBeenCalledWith({
-      actorUserId: currentUser.id,
-      action: 'PASSWORD_RESET',
-      entityType: 'account',
-      entityId: String(currentAccount.id),
-    });
+    expect(auditLogService.record).toHaveBeenCalledWith(
+      {
+        actorUserId: currentUser.id,
+        action: 'PASSWORD_RESET',
+        entityType: 'account',
+        entityId: String(currentAccount.id),
+      },
+      transactionContext,
+    );
     expect(values.has(`auth:pwd-reset:${email}`)).toBe(false);
   });
 

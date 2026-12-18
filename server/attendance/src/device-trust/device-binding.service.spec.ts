@@ -5,11 +5,13 @@ describe('DeviceBindingService', () => {
     findFirst: jest.fn(),
     findUnique: jest.fn(),
     update: jest.fn(),
-    create: jest.fn(),
+    create: jest.fn<Promise<unknown>, [Record<string, unknown>]>(),
   };
+  const deviceBindingRequest = { findUnique: jest.fn() };
   const prisma = {
     $transaction: jest.fn(),
     registeredDevice,
+    deviceBindingRequest,
   };
   const redis = { set: jest.fn() };
   const service = new DeviceBindingService(prisma as never, redis as never);
@@ -18,12 +20,13 @@ describe('DeviceBindingService', () => {
     jest.clearAllMocks();
     prisma.$transaction.mockImplementation(
       (callback: (transaction: typeof prisma) => unknown) =>
-        callback({ registeredDevice } as never),
+        callback({ registeredDevice, deviceBindingRequest } as never),
     );
     registeredDevice.findFirst.mockResolvedValue(null);
     registeredDevice.findUnique.mockResolvedValue(null);
     registeredDevice.create.mockResolvedValue({ trustStatus: 'UNVERIFIED' });
     registeredDevice.update.mockResolvedValue({ trustStatus: 'UNVERIFIED' });
+    deviceBindingRequest.findUnique.mockResolvedValue(null);
     redis.set.mockResolvedValue('OK');
   });
 
@@ -42,13 +45,13 @@ describe('DeviceBindingService', () => {
       databaseRead: true,
     });
 
-    expect(registeredDevice.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
+    expect(registeredDevice.create.mock.calls[0]?.[0]).toMatchObject({
+      data: {
         userId: 12,
         deviceId: 'device-12',
         isActive: true,
         trustStatus: 'UNVERIFIED',
-      }),
+      },
       select: { trustStatus: true },
     });
     expect(redis.set).toHaveBeenCalledWith(
@@ -74,6 +77,27 @@ describe('DeviceBindingService', () => {
     ).resolves.toMatchObject({
       allowed: false,
       reason: 'DEVICE_ASSIGNED_TO_ANOTHER_ACCOUNT',
+      databaseRead: true,
+    });
+
+    expect(registeredDevice.create).not.toHaveBeenCalled();
+    expect(redis.set).not.toHaveBeenCalled();
+  });
+
+  it('does not auto-bind a device while the account has a pending binding request', async () => {
+    deviceBindingRequest.findUnique.mockResolvedValue({ id: 8 });
+
+    await expect(
+      service.ensureBinding({
+        userId: 12,
+        deviceId: 'device-12',
+        platform: 'android',
+        model: 'Pixel',
+        cachedBindingDeviceId: 'NONE',
+      }),
+    ).resolves.toMatchObject({
+      allowed: false,
+      reason: 'ACCOUNT_DEVICE_CHANGE_REQUIRES_ADMIN',
       databaseRead: true,
     });
 

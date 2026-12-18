@@ -56,6 +56,10 @@ export class FetchHttpClient implements HttpClient {
       requestStartedAt: number,
       responseReceivedAt: number,
     ) => void,
+    private readonly requestOptions: {
+      credentials?: RequestCredentials;
+      getCsrfToken?: () => string | null;
+    } = {},
   ) {}
 
   async get<T>(path: string): Promise<T> {
@@ -119,6 +123,17 @@ export class FetchHttpClient implements HttpClient {
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
+    const requestPath = new URL(path, this.baseUrl || 'http://localhost')
+      .pathname;
+    if (
+      requestPath === '/v0/admin/auth/refresh' ||
+      requestPath === '/v0/admin/auth/logout'
+    ) {
+      const csrfToken = this.requestOptions.getCsrfToken?.();
+      if (csrfToken) {
+        headers['X-CSRF-Token'] = csrfToken;
+      }
+    }
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), API_TIMEOUT);
@@ -130,6 +145,7 @@ export class FetchHttpClient implements HttpClient {
         const response = await fetch(`${this.baseUrl}${path}`, {
           ...options,
           headers,
+          credentials: this.requestOptions.credentials ?? 'same-origin',
           signal: controller.signal,
         });
         const responseReceivedAt = Date.now();

@@ -1,4 +1,5 @@
 import { httpClient } from './http';
+import type { AdminDeviceBindingRequestResponse } from '@gps-attendance/shared';
 
 export interface RegisteredDeviceItem {
   id: number;
@@ -11,6 +12,10 @@ export interface RegisteredDeviceItem {
   platform: string;
   model: string | null;
   trustStatus: 'UNVERIFIED' | 'TRUSTED' | 'BLOCKED';
+  trustedExceptionSessionId: number | null;
+  trustedExceptionExpiresAt: string | null;
+  trustedExceptionReason: string | null;
+  trustedExceptionUsedAt: string | null;
   firstSeenAt: string;
   lastSeenAt: string;
   blockedAt: string | null;
@@ -33,6 +38,28 @@ export interface ReplaceDevicePayload {
 }
 
 export const deviceTrustApi = {
+  listBindingRequests() {
+    return httpClient.get<AdminDeviceBindingRequestResponse[]>(
+      '/v0/admin/device-binding-requests',
+    );
+  },
+
+  approveBindingRequest(id: number) {
+    return httpClient.post<{
+      id: number;
+      deviceId: string;
+      status: string;
+    }>(`/v0/admin/device-binding-requests/${id}/approve`);
+  },
+
+  rejectBindingRequest(id: number, note?: string) {
+    return httpClient.post<{
+      id: number;
+      deviceId: string;
+      status: string;
+    }>(`/v0/admin/device-binding-requests/${id}/reject`, { note });
+  },
+
   list(params?: {
     search?: string;
     trustStatus?: string;
@@ -53,7 +80,7 @@ export const deviceTrustApi = {
 
   updateTrust(
     id: number,
-    trustStatus: 'UNVERIFIED' | 'TRUSTED' | 'BLOCKED',
+    trustStatus: 'UNVERIFIED' | 'BLOCKED',
     note?: string,
   ) {
     return httpClient.patch<{
@@ -66,6 +93,17 @@ export const deviceTrustApi = {
       trustStatus: string;
       blockedAt: string | null;
     }>(`/v0/admin/devices/${id}/trust`, { trustStatus, note });
+  },
+
+  approvePermanently(id: number) {
+    return httpClient.post<{
+      id: number;
+      userCode: string;
+      userFullname: string;
+      deviceId: string;
+      trustStatus: 'TRUSTED';
+      trustedPermanentlyAt: string;
+    }>(`/v0/admin/devices/${id}/approve`);
   },
 
   replaceDevice(id: number, data: ReplaceDevicePayload) {

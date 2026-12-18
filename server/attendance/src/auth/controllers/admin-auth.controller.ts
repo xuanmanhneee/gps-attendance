@@ -5,16 +5,14 @@ import {
   Post,
   Body,
   Headers,
+  Get,
+  Res,
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiTags } from '@nestjs/swagger';
 
-import {
-  AuthErrorCode,
-  type ApiResponse,
-  type LoginResponse,
-} from '@gps-attendance/shared';
+import { AuthErrorCode, type ApiResponse } from '@gps-attendance/shared';
 
 import { AuthService } from '../auth.service';
 import { CurrentUser } from '../decorators/current-user.decorator';
@@ -24,12 +22,32 @@ import { LoginDto } from '../dto/login.dto';
 import { GoogleLoginDto } from '../dto/google-login.dto';
 import { Throttle } from '@nestjs/throttler';
 import { DeviceRateLimitGuard } from '../../common/guards/device-rate-limit.guard';
-import { RefreshTokenDto } from '../dto/refresh-token.dto';
+import type { FastifyHttpReply } from '../../common/http/fastify-http.types';
+import {
+  assertCsrfToken,
+  clearAdminAuthCookies,
+  getCookie,
+  isAdminAuthRememberMe,
+  newCsrfToken,
+  setAdminAuthCookies,
+  setCsrfCookie,
+} from '../admin-auth-cookie';
 
 @ApiTags('admin-auth')
 @Controller('v0/admin/auth')
 export class AdminAuthController {
   constructor(private readonly authService: AuthService) {}
+
+  private issueCookieResponse(
+    response: FastifyHttpReply,
+    refreshToken: string,
+    accessToken: string,
+    rememberMe = false,
+  ): ApiResponse<{ accessToken: string; csrfToken: string }> {
+    const csrfToken = newCsrfToken();
+    setAdminAuthCookies(response, refreshToken, csrfToken, rememberMe);
+    return { success: true, data: { accessToken, csrfToken } };
+  }
 
   @ApiOperation({
     summary: 'Admin đăng nhập, trả về access token',
@@ -41,7 +59,9 @@ export class AdminAuthController {
   @ApiBody({ type: LoginDto })
   async login(
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<ApiResponse<LoginResponse>> {
+    @Body() body: LoginDto,
+    @Res({ passthrough: true }) response: FastifyHttpReply,
+  ): Promise<ApiResponse<{ accessToken: string; csrfToken: string }>> {
     if (user.role !== 'admin' && user.role !== 'organizer') {
       throw new UnauthorizedException({
         code: AuthErrorCode.ROLE_NOT_ALLOWED,
@@ -49,10 +69,13 @@ export class AdminAuthController {
       });
     }
 
-    return {
-      success: true,
-      data: await this.authService.login(user),
-    };
+    const tokens = await this.authService.login(user);
+    return this.issueCookieResponse(
+      response,
+      tokens.refreshToken,
+      tokens.accessToken,
+      body.rememberMe === true,
+    );
   }
 
   @ApiOperation({ summary: 'Admin/giảng viên đăng nhập bằng Google ID token' })
@@ -63,25 +86,56 @@ export class AdminAuthController {
   @ApiBody({ type: GoogleLoginDto })
   async googleLogin(
     @Body() body: GoogleLoginDto,
-  ): Promise<ApiResponse<LoginResponse>> {
-    return {
-      success: true,
-      data: await this.authService.loginWithGoogle(body.idToken, [
-        'admin',
-        'organizer',
-      ]),
-    };
+    @Res({ passthrough: true }) response: FastifyHttpReply,
+  ): Promise<ApiResponse<{ accessToken: string; csrfToken: string }>> {
+    const tokens = await this.authService.loginWithGoogle(body.idToken, [
+      'admin',
+      'organizer',
+    ]);
+    return this.issueCookieResponse(
+      response,
+      tokens.refreshToken,
+      tokens.accessToken,
+    );
+  }
+
+  @Get('csrf')
+  csrf(
+    @Headers('cookie') cookieHeader: string | undefined,
+    @Res({ passthrough: true }) response: FastifyHttpReply,
+  ): ApiResponse<{ csrfToken: string }> {
+    const currentToken = getCookie(cookieHeader, 'gps_admin_csrf');
+    const csrfToken =
+      currentToken && /^[A-Za-z0-9_-]{43}$/.test(currentToken)
+        ? currentToken
+        : newCsrfToken();
+    if (csrfToken !== currentToken) {
+      setCsrfCookie(response, csrfToken);
+    }
+    return { success: true, data: { csrfToken } };
   }
 
   @Post('refresh')
-  async refresh(@Body() body: RefreshTokenDto): Promise<ApiResponse<LoginResponse>> {
-    return {
-      success: true,
-      data: await this.authService.refresh(body.refreshToken, [
-        'admin',
-        'organizer',
-      ]),
-    };
+  async refresh(
+    @Headers('cookie') cookieHeader: string | undefined,
+    @Headers('x-csrf-token') csrfHeader: string | undefined,
+    @Res({ passthrough: true }) response: FastifyHttpReply,
+  ): Promise<ApiResponse<{ accessToken: string; csrfToken: string }>> {
+    assertCsrfToken(cookieHeader, csrfHeader);
+    const refreshToken = getCookie(cookieHeader, 'gps_admin_refresh');
+    if (!refreshToken) {
+      throw new UnauthorizedException('Refresh session is missing');
+    }
+    const tokens = await this.authService.refresh(refreshToken, [
+      'admin',
+      'organizer',
+    ]);
+    return this.issueCookieResponse(
+      response,
+      tokens.refreshToken,
+      tokens.accessToken,
+      isAdminAuthRememberMe(cookieHeader),
+    );
   }
 
   @ApiOperation({
@@ -90,13 +144,20 @@ export class AdminAuthController {
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   async logout(
-    @Body('refreshToken') refreshToken?: string,
+    @Res({ passthrough: true }) response: FastifyHttpReply,
     @Headers('authorization') authHeader?: string,
+    @Headers('cookie') cookieHeader?: string,
+    @Headers('x-csrf-token') csrfHeader?: string,
   ): Promise<ApiResponse<null>> {
     const accessToken = authHeader?.startsWith('Bearer ')
       ? authHeader.slice(7)
       : undefined;
+    const refreshToken = getCookie(cookieHeader, 'gps_admin_refresh');
+    if (refreshToken) {
+      assertCsrfToken(cookieHeader, csrfHeader);
+    }
     await this.authService.logout(accessToken, refreshToken);
+    clearAdminAuthCookies(response);
     return {
       success: true,
       data: null,

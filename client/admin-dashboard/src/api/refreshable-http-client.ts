@@ -2,26 +2,30 @@ import {
   ApiError,
   type ConditionalGetResult,
   type HttpClient,
-  type LoginResponse,
 } from '@gps-attendance/shared';
+
+interface WebAuthSession {
+  accessToken: string;
+  csrfToken: string;
+}
 
 const isUnauthorized = (error: unknown): error is ApiError =>
   error instanceof ApiError && error.status === 401;
 
 export const createRefreshableHttpClient = (
   client: HttpClient,
-  refreshSession: (refreshToken: string) => Promise<LoginResponse>,
+  refreshSession: () => Promise<WebAuthSession>,
   getRefreshToken: () => string | null,
-  saveSession: (session: LoginResponse) => void,
+  saveSession: (session: WebAuthSession) => void,
   onUnauthorized: () => void,
 ): HttpClient => {
-  let refreshInFlight: Promise<LoginResponse> | null = null;
+  let refreshInFlight: Promise<WebAuthSession> | null = null;
 
-  const refresh = (refreshToken: string): Promise<LoginResponse> => {
+  const refresh = (): Promise<WebAuthSession> => {
     if (!refreshInFlight) {
-      refreshInFlight = refreshSession(refreshToken)
+      refreshInFlight = refreshSession()
         .then((session) => {
-          if (getRefreshToken() === refreshToken) {
+          if (getRefreshToken()) {
             saveSession(session);
           }
           return session;
@@ -55,13 +59,12 @@ export const createRefreshableHttpClient = (
         throw error;
       }
 
-      const refreshToken = getRefreshToken();
-      if (!refreshToken) {
+      if (!getRefreshToken()) {
         onUnauthorized();
         throw error;
       }
 
-      await refresh(refreshToken);
+      await refresh();
 
       try {
         return await operation();

@@ -1,0 +1,7 @@
+D:\Do-An-Chuyen-Nganh\gps-attendance-main\client\windows-ble-broadcaster\publish\windows-ble-broadcaster.exe
+D:\Do-An-Chuyen-Nganh\gps-attendance-main\client\windows-ble-broadcaster\publish\windows-ble-broadcaster.dll
+D:\Do-An-Chuyen-Nganh\gps-attendance-main\client\windows-ble-broadcaster\publish\windows-ble-broadcaster.deps.json
+D:\Do-An-Chuyen-Nganh\gps-attendance-main\client\windows-ble-broadcaster\publish\windows-ble-broadcaster.runtimeconfig.json
+D:\Do-An-Chuyen-Nganh\gps-attendance-main\client\windows-ble-broadcaster\publish\windows-ble-broadcaster.pdb
+D:\Do-An-Chuyen-Nganh\gps-attendance-main\client\windows-ble-broadcaster\publish\Microsoft.Windows.SDK.NET.dll
+D:\Do-An-Chuyen-Nganh\gps-attendance-main\client\windows-ble-broadcaster\publish\WinRT.Runtime.dll

@@ -9,11 +9,16 @@ export function createHttpClient(
     requestStartedAt: number,
     responseReceivedAt: number,
   ) => void,
+  requestOptions?: {
+    credentials?: RequestCredentials;
+    getCsrfToken?: () => string | null;
+  },
 ) {
   return new FetchHttpClient(
     baseUrl,
     getToken,
     onUnauthorized,
     onServerTime,
+    requestOptions,
   );
 }

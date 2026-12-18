@@ -1,7 +1,7 @@
 import { AuditLogService } from './audit-log.service';
 
 describe('AuditLogService', () => {
-  it('cắt reason về tối đa 500 ký tự trước khi append', async () => {
+  it('cuts the reason to a maximum of 500 characters before appending', async () => {
     const repository = { create: jest.fn().mockResolvedValue(undefined) };
     const service = new AuditLogService(repository);
 

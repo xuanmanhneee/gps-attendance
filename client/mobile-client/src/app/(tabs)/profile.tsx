@@ -4,11 +4,13 @@ import {
   Alert,
   AppState,
   Linking,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -19,7 +21,11 @@ import * as Device from 'expo-device';
 import * as IntentLauncher from 'expo-intent-launcher';
 import * as Location from 'expo-location';
 import * as Network from 'expo-network';
-import type { StudentAttendanceSummary, UserProfileResponse } from '@gps-attendance/shared';
+import type {
+  DeviceBindingRequestResponse,
+  StudentAttendanceSummary,
+  UserProfileResponse,
+} from '@gps-attendance/shared';
 
 import { AttendanceAPI, type MyDevice } from '../../api/attendance.api';
 import { DluLogo } from '../../components/dlu-logo';
@@ -29,6 +35,7 @@ import { useAuth } from '../../context/auth-context';
 import { userApi } from '../../api/user.api';
 import { checkDeviceSecurity } from '../../services/integrity';
 import { withExponentialBackoff } from '../../services/retry';
+import { getDeviceId } from '../../services/device-id';
 import {
   getBluetoothState,
   requestBluetoothPermissions,
@@ -42,7 +49,7 @@ type SettingsTarget = 'gps' | 'wifi' | 'bluetooth' | 'app';
 type MyDeviceState =
   | { status: 'loading' }
   | { status: 'error' }
-  | { status: 'loaded'; device: MyDevice | null };
+  | { status: 'loaded'; device: MyDevice | null; currentDeviceId: string };
 
 function StatusRow({
   icon,
@@ -101,6 +108,12 @@ export default function ProfileScreen() {
   const [myDeviceState, setMyDeviceState] = useState<MyDeviceState>({
     status: 'loading',
   });
+  const [deviceBindingRequest, setDeviceBindingRequest] =
+    useState<DeviceBindingRequestResponse | null>(null);
+  const [showBindingRequestModal, setShowBindingRequestModal] = useState(false);
+  const [bindingRequestReason, setBindingRequestReason] = useState('');
+  const [isSubmittingBindingRequest, setIsSubmittingBindingRequest] =
+    useState(false);
   const [gpsState, setGpsState] = useState<PermissionState>('unknown');
   const [bluetoothState, setBluetoothState] =
     useState<BluetoothState>('Unknown');
@@ -193,17 +206,69 @@ export default function ProfileScreen() {
     }
     setMyDeviceState({ status: 'loading' });
     try {
-      const response = await AttendanceAPI.getMyDevice(token);
-      setMyDeviceState(
-        response.success
-          ? { status: 'loaded', device: response.data }
-          : { status: 'error' },
-      );
+      const [deviceResponse, requestResponse, currentDeviceId] = await Promise.all([
+        AttendanceAPI.getMyDevice(token),
+        AttendanceAPI.getMyDeviceBindingRequest(token),
+        getDeviceId(),
+      ]);
+      if (!deviceResponse.success || !requestResponse.success) {
+        setMyDeviceState({ status: 'error' });
+        return;
+      }
+      setMyDeviceState({
+        status: 'loaded',
+        device: deviceResponse.data,
+        currentDeviceId,
+      });
+      setDeviceBindingRequest(requestResponse.data);
     } catch (error) {
       console.warn('Unable to load account-bound device:', error);
       setMyDeviceState({ status: 'error' });
     }
   }, [token]);
+
+  const submitDeviceBindingRequest = async () => {
+    const reason = bindingRequestReason.trim();
+    if (reason.length < 3) {
+      appAlert('Thiếu lý do', 'Vui lòng nhập lý do dài ít nhất 3 ký tự.');
+      return;
+    }
+    if (!token) return;
+
+    try {
+      setIsSubmittingBindingRequest(true);
+      const response = await AttendanceAPI.submitDeviceBindingRequest(
+        {
+          deviceId: await getDeviceId(),
+          platform:
+            Platform.OS === 'ios'
+              ? 'ios'
+              : Platform.OS === 'android'
+                ? 'android'
+                : 'web',
+          model: Device.modelName ?? undefined,
+          reason,
+        },
+        token,
+      );
+      if (!response.success) {
+        appAlert('Không gửi được yêu cầu', response.message);
+        return;
+      }
+      setDeviceBindingRequest(response.data);
+      setBindingRequestReason('');
+      setShowBindingRequestModal(false);
+      appAlert(
+        'Đã gửi yêu cầu',
+        'Yêu cầu đang chờ Admin/Organizer duyệt. Thiết bị mới chưa được tin cậy tự động.',
+      );
+    } catch (error) {
+      console.error('Unable to submit device binding request:', error);
+      appAlert('Không gửi được yêu cầu', 'Vui lòng thử lại sau.');
+    } finally {
+      setIsSubmittingBindingRequest(false);
+    }
+  };
 
   useEffect(() => {
     void loadProfile();
@@ -220,7 +285,10 @@ export default function ProfileScreen() {
           );
         });
     const appStateSubscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void refreshDeviceStatus();
+      if (state === 'active') {
+        void refreshDeviceStatus();
+        void loadMyDevice();
+      }
     });
 
     return () => {
@@ -673,6 +741,40 @@ export default function ProfileScreen() {
               Chưa có thiết bị được gắn với tài khoản.
             </Text>
           )}
+          {deviceBindingRequest ? (
+            <View style={styles.bindingRequestStatus}>
+              <Text style={styles.deviceLabel}>
+                Yêu cầu gần nhất:{' '}
+                {deviceBindingRequest.status === 'PENDING'
+                  ? 'Đang chờ duyệt'
+                  : deviceBindingRequest.status === 'APPROVED'
+                    ? 'Đã được duyệt'
+                    : 'Đã bị từ chối'}
+              </Text>
+              {deviceBindingRequest.status === 'REJECTED' &&
+              deviceBindingRequest.reviewerNote ? (
+                <Text style={styles.deviceBindingError}>
+                  Ghi chú: {deviceBindingRequest.reviewerNote}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+          {deviceBindingRequest?.status !== 'PENDING' &&
+          myDeviceState.status === 'loaded' &&
+          myDeviceState.device?.deviceId !== myDeviceState.currentDeviceId ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setShowBindingRequestModal(true)}
+              style={({ pressed }) => [
+                styles.bindingRequestButton,
+                pressed && styles.rowPressed,
+              ]}
+            >
+              <Text style={styles.bindingRequestButtonText}>
+                Yêu cầu gắn thiết bị hiện tại
+              </Text>
+            </Pressable>
+          ) : null}
           <DeviceRow icon="cellphone" label="Thiết bị" value={Device.modelName ?? 'Không xác định'} />
           <View style={styles.divider} />
           <DeviceRow icon="application-outline" label="Phiên bản app" value={appVersion} />
@@ -709,6 +811,56 @@ export default function ProfileScreen() {
         onConfirm={confirmLogout}
         onCancel={() => setShowLogoutConfirm(false)}
       />
+      <Modal
+        visible={showBindingRequestModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowBindingRequestModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.bindingRequestModal}>
+            <Text style={styles.bindingRequestModalTitle}>
+              Yêu cầu gắn thiết bị
+            </Text>
+            <Text style={styles.bindingRequestModalDescription}>
+              Khi được duyệt, thiết bị sẽ được gắn và tin cậy lâu dài. Các kiểm
+              tra GPS, attestation và bảo mật vẫn được áp dụng khi điểm danh.
+            </Text>
+            <TextInput
+              accessibilityLabel="Lý do yêu cầu gắn thiết bị"
+              value={bindingRequestReason}
+              onChangeText={setBindingRequestReason}
+              placeholder="Nhập lý do (ví dụ: đổi điện thoại)"
+              maxLength={500}
+              multiline
+              editable={!isSubmittingBindingRequest}
+              style={styles.bindingRequestInput}
+            />
+            <View style={styles.bindingRequestActions}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={isSubmittingBindingRequest}
+                onPress={() => setShowBindingRequestModal(false)}
+                style={styles.bindingRequestCancel}
+              >
+                <Text style={styles.bindingRequestCancelText}>Hủy</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={isSubmittingBindingRequest}
+                onPress={() => void submitDeviceBindingRequest()}
+                style={styles.bindingRequestButton}
+              >
+                {isSubmittingBindingRequest ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.bindingRequestButtonText}>Gửi yêu cầu</Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -741,6 +893,17 @@ const styles = StyleSheet.create({
   deviceBindingLoading: { marginVertical: 12 },
   deviceBindingMessage: { paddingVertical: 10 },
   deviceBindingError: { color: '#C2413A', fontSize: 10, fontWeight: '600' },
+  bindingRequestStatus: { gap: 4, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#DDE9E0' },
+  bindingRequestButton: { minHeight: 38, marginVertical: 8, paddingHorizontal: 12, borderRadius: 9, backgroundColor: COLORS.primary, alignItems: 'center', justifyContent: 'center' },
+  bindingRequestButtonText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
+  modalBackdrop: { flex: 1, padding: 22, justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.45)' },
+  bindingRequestModal: { padding: 16, borderRadius: 14, backgroundColor: '#FFFFFF', gap: 12 },
+  bindingRequestModalTitle: { color: '#18382A', fontSize: 15, fontWeight: '800' },
+  bindingRequestModalDescription: { color: '#5D7063', fontSize: 11, lineHeight: 16 },
+  bindingRequestInput: { minHeight: 86, padding: 10, borderWidth: 1, borderColor: '#C9D8CE', borderRadius: 8, color: '#18382A', textAlignVertical: 'top' },
+  bindingRequestActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 9 },
+  bindingRequestCancel: { minHeight: 38, paddingHorizontal: 14, justifyContent: 'center' },
+  bindingRequestCancelText: { color: '#5D7063', fontSize: 10, fontWeight: '700' },
   statusRow: { minHeight: 39, flexDirection: 'row', alignItems: 'center', gap: 9 },
   rowPressed: { opacity: 0.65 },
   statusLabel: { flex: 1, color: '#34443A', fontSize: 10, fontWeight: '600' },

@@ -96,19 +96,19 @@ describe('DeviceRateLimitGuard', () => {
     ]);
   });
 
-  it('preserves IP/device throttling for unauthenticated login requests', async () => {
+  it('uses the trusted request IP, not a client-supplied forwarded header', async () => {
     await expect(
       guard.canActivate(
         contextFor({
           headers: { 'x-forwarded-for': '192.0.2.1' },
-          ip: '127.0.0.1',
+          ip: '198.51.100.24',
           body: { deviceId: 'phone-1' },
         }),
       ),
     ).resolves.toBe(true);
 
     expect(rateLimitService.allowRequests).toHaveBeenCalledWith([
-      { key: 'ip:192.0.2.1', limit: 60, ttlSeconds: 60 },
+      { key: 'ip:198.51.100.24', limit: 60, ttlSeconds: 60 },
       { key: 'device:phone-1', limit: 30, ttlSeconds: 60 },
     ]);
   });

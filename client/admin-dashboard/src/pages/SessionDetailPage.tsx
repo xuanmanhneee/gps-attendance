@@ -115,8 +115,7 @@ const getBleEvidenceSummary = (metadata?: Record<string, unknown> | null) => {
         ? (statusLabels[ble.status] ?? ble.status)
         : 'Chưa có dữ liệu',
     details: details.join(' · '),
-    reason:
-      typeof ble.reason === 'string' ? formatReason(ble.reason) : null,
+    reason: typeof ble.reason === 'string' ? formatReason(ble.reason) : null,
   };
 };
 
@@ -392,17 +391,22 @@ const SessionDetailPage = () => {
   ) => {
     const note = window.prompt(
       trustStatus === 'TRUSTED'
-        ? 'Ghi chú xác minh thiết bị:'
+        ? 'Lý do miễn attestation một lượt trong phiên hiện tại (bắt buộc, tối thiểu 3 ký tự):'
         : 'Ghi chú lý do chặn thiết bị:',
       '',
     );
     if (note === null) return;
+    if (trustStatus === 'TRUSTED' && note.trim().length < 3) {
+      window.alert('Vui lòng nhập lý do tối thiểu 3 ký tự.');
+      return;
+    }
     try {
       setDeviceUpdatingId(registeredDeviceId);
       await attendanceSessionsApi.updateDeviceTrust(
         registeredDeviceId,
         trustStatus,
         note.trim() || undefined,
+        trustStatus === 'TRUSTED' ? Number(id) : undefined,
       );
       setSession(
         normalizeSessionDetail(
@@ -505,7 +509,9 @@ const SessionDetailPage = () => {
       toast.success('Đã cập nhật trạng thái và ghi nhật ký kiểm toán.');
     } catch (error) {
       console.error('Không thể cập nhật trạng thái điểm danh:', error);
-      toast.error('Không thể cập nhật trạng thái. Vui lòng tải lại và thử lại.');
+      toast.error(
+        'Không thể cập nhật trạng thái. Vui lòng tải lại và thử lại.',
+      );
     } finally {
       setIsStatusOverrideSubmitting(false);
     }
@@ -572,8 +578,7 @@ const SessionDetailPage = () => {
   );
 
   const attemptsList = session.attempts ?? [];
-  const canDeleteSession =
-    user?.role === 'admin' || user?.role === 'organizer';
+  const canDeleteSession = user?.role === 'admin' || user?.role === 'organizer';
   const totalAttemptPages = Math.ceil(attemptsList.length / ATTEMPTS_PAGE_SIZE);
   const pagedAttempts = attemptsList.slice(
     (attemptPage - 1) * ATTEMPTS_PAGE_SIZE,
@@ -695,7 +700,8 @@ const SessionDetailPage = () => {
                 Mã QR điểm danh
               </h2>
               <p className="mt-1 text-sm text-slate-500">
-                Mã tự đổi sau mỗi 30 giây. Chiếu mã này để sinh viên quét tại lớp.
+                Mã tự đổi sau mỗi 30 giây. Chiếu mã này để sinh viên quét tại
+                lớp.
               </p>
             </div>
             {dynamicQr && Date.parse(dynamicQr.expiresAt) > qrClock ? (
@@ -717,7 +723,9 @@ const SessionDetailPage = () => {
               </>
             ) : (
               <div className="grid h-64 w-64 place-items-center rounded-lg bg-slate-100 text-sm text-slate-500">
-                {dynamicQrLoading ? 'Đang tạo mã QR...' : 'Đang làm mới mã QR...'}
+                {dynamicQrLoading
+                  ? 'Đang tạo mã QR...'
+                  : 'Đang làm mới mã QR...'}
               </div>
             )}
             {dynamicQrError && (
@@ -1194,9 +1202,7 @@ const SessionDetailPage = () => {
                         </td>
                         <td className="px-4 py-2.5 text-xs">
                           {(() => {
-                            const ble = getBleEvidenceSummary(
-                              attempt.metadata,
-                            );
+                            const ble = getBleEvidenceSummary(attempt.metadata);
                             return ble ? (
                               <span title={ble.reason ?? undefined}>
                                 <span className="font-medium text-slate-700">
@@ -1254,7 +1260,7 @@ const SessionDetailPage = () => {
                                       )
                                     }
                                     className="rounded bg-emerald-50 hover:bg-emerald-100 px-1.5 py-1 text-[10px] font-semibold text-emerald-800 disabled:opacity-50"
-                                    title="Duyệt tin cậy thiết bị này"
+                                    title="Miễn thiếu token/proof hoặc lỗi cấu hình provider đúng một lượt; nonce, GPS, root, emulator và replay vẫn bị kiểm tra"
                                   >
                                     Trust
                                   </button>
@@ -1353,7 +1359,9 @@ const SessionDetailPage = () => {
                     <div>
                       <p className="text-sm font-semibold text-slate-800">
                         {auditEventLabels[event.eventType] ?? event.eventType}
-                        {event.attemptId ? ` · Attempt #${event.attemptId}` : ''}
+                        {event.attemptId
+                          ? ` · Attempt #${event.attemptId}`
+                          : ''}
                       </p>
                       <p className="mt-0.5 text-xs text-slate-600">
                         {event.reasons.map(formatReason).join(', ')}

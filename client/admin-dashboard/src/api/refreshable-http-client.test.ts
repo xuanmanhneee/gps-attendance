@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { ApiError, type HttpClient, type LoginResponse } from '@gps-attendance/shared';
+import { ApiError, type HttpClient } from '@gps-attendance/shared';
 
 import { createRefreshableHttpClient } from './refreshable-http-client.ts';
 
 const unauthorized = () => new ApiError(null, 'Access token expired', 401);
+type WebAuthSession = { accessToken: string; csrfToken: string };
 
 const createMockClient = (
   get: <T>(path: string) => Promise<T>,
@@ -27,7 +28,7 @@ const createMockClient = (
 describe('refreshable HTTP client', () => {
   it('refreshes an expired access token and retries the request', async () => {
     let accessToken = 'expired-access';
-    let refreshToken: string | null = 'refresh-1';
+    let hasRefreshSession = true;
     let refreshCalls = 0;
     let unauthorizedCalls = 0;
     const client = createRefreshableHttpClient(
@@ -37,14 +38,14 @@ describe('refreshable HTTP client', () => {
         }
         return 'profile' as T;
       }),
-      async (): Promise<LoginResponse> => {
+      async (): Promise<WebAuthSession> => {
         refreshCalls += 1;
-        return { accessToken: 'new-access', refreshToken: 'refresh-2' };
+        return { accessToken: 'new-access', csrfToken: 'csrf-2' };
       },
-      () => refreshToken,
+      () => (hasRefreshSession ? 'cookie' : null),
       (session) => {
         accessToken = session.accessToken;
-        refreshToken = session.refreshToken;
+        hasRefreshSession = Boolean(session.csrfToken);
       },
       () => {
         unauthorizedCalls += 1;
@@ -54,16 +55,16 @@ describe('refreshable HTTP client', () => {
     assert.equal(await client.get<string>('/v0/users/me'), 'profile');
     assert.equal(refreshCalls, 1);
     assert.equal(accessToken, 'new-access');
-    assert.equal(refreshToken, 'refresh-2');
+    assert.equal(hasRefreshSession, true);
     assert.equal(unauthorizedCalls, 0);
   });
 
   it('shares one refresh request between concurrent unauthorized calls', async () => {
     let accessToken = 'expired-access';
-    let refreshToken: string | null = 'refresh-1';
+    let hasRefreshSession = true;
     let refreshCalls = 0;
-    let resolveRefresh!: (session: LoginResponse) => void;
-    const pendingRefresh = new Promise<LoginResponse>((resolve) => {
+    let resolveRefresh!: (session: WebAuthSession) => void;
+    const pendingRefresh = new Promise<WebAuthSession>((resolve) => {
       resolveRefresh = resolve;
     });
     const client = createRefreshableHttpClient(
@@ -77,10 +78,9 @@ describe('refreshable HTTP client', () => {
         refreshCalls += 1;
         return pendingRefresh;
       },
-      () => refreshToken,
+      () => (hasRefreshSession ? 'cookie' : null),
       (session) => {
         accessToken = session.accessToken;
-        refreshToken = session.refreshToken;
       },
       () => assert.fail('Unexpected unauthorized callback'),
     );
@@ -88,7 +88,7 @@ describe('refreshable HTTP client', () => {
     const first = client.get<string>('/first');
     const second = client.get<string>('/second');
     await Promise.resolve();
-    resolveRefresh({ accessToken: 'new-access', refreshToken: 'refresh-2' });
+    resolveRefresh({ accessToken: 'new-access', csrfToken: 'csrf-2' });
 
     assert.deepEqual(await Promise.all([first, second]), ['/first', '/second']);
     assert.equal(refreshCalls, 1);
@@ -101,12 +101,12 @@ describe('refreshable HTTP client', () => {
       createMockClient(
         async <T>() => null as T,
         async <T>() => {
-        throw unauthorized();
+          throw unauthorized();
         },
       ),
       async () => {
         refreshCalls += 1;
-        return { accessToken: 'new-access', refreshToken: 'refresh-2' };
+        return { accessToken: 'new-access', csrfToken: 'csrf-2' };
       },
       () => 'refresh-1',
       () => undefined,

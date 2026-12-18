@@ -130,13 +130,20 @@ export const attendanceSessionsApi = {
     registeredDeviceId: number,
     trustStatus: 'UNVERIFIED' | 'TRUSTED' | 'BLOCKED',
     note?: string,
+    sessionId?: number,
   ) {
     return httpClient.patch<{
       id: number;
       userCode: string;
       deviceId: string;
       trustStatus: 'UNVERIFIED' | 'TRUSTED' | 'BLOCKED';
-    }>(`/v0/admin/devices/${registeredDeviceId}/trust`, { trustStatus, note });
+      trustedExceptionSessionId?: number | null;
+      trustedExceptionExpiresAt?: string | null;
+    }>(`/v0/admin/devices/${registeredDeviceId}/trust`, {
+      trustStatus,
+      note,
+      sessionId,
+    });
   },
 
   getAll() {

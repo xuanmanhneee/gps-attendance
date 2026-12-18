@@ -4,8 +4,6 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: gps_attendance_db
-    ports:
-      - "5432:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-gps_attendance}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
@@ -23,8 +21,6 @@ services:
   redis:
     image: redis:7.4-alpine
     container_name: gps_attendance_redis
-    ports:
-      - "6379:6379"
     command:
       - redis-server
       - --appendonly
@@ -78,6 +74,8 @@ services:
       WORKER_SHARDS: ${WORKER_SHARDS:-2}
       APP_ROLE: api
       LOAD_TEST_MODE: 'false'
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-127.0.0.1/32,::1/128,172.28.0.0/16}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
       DATABASE_URL: postgresql://${POSTGRES_USER:-gps_attendance}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-gps_attendance}?schema=public
       REDIS_HOST: redis
       REDIS_PORT: 6379
@@ -86,8 +84,10 @@ services:
       REDIS_MASTER_NAME: ${REDIS_MASTER_NAME:-}
       REDIS_SENTINEL_PASSWORD: ${REDIS_SENTINEL_PASSWORD:-}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      REFRESH_TOKEN_SECRET: ${REFRESH_TOKEN_SECRET:?Set REFRESH_TOKEN_SECRET in .env}
       ATTENDANCE_QR_SECRET: ${ATTENDANCE_QR_SECRET:?Set ATTENDANCE_QR_SECRET in .env}
-      EMAIL_VERIFICATION_SECRET: ${EMAIL_VERIFICATION_SECRET:-}
+      EMAIL_VERIFICATION_SECRET: ${EMAIL_VERIFICATION_SECRET:?Set EMAIL_VERIFICATION_SECRET in .env}
+      ENABLE_EXPO_GO_DEMO_ATTESTATION_BYPASS: ${ENABLE_EXPO_GO_DEMO_ATTESTATION_BYPASS:-false}
       EMAIL_SMTP_HOST: ${EMAIL_SMTP_HOST:-}
       EMAIL_SMTP_PORT: ${EMAIL_SMTP_PORT:-587}
       EMAIL_SMTP_SECURE: ${EMAIL_SMTP_SECURE:-false}
@@ -125,7 +125,6 @@ services:
       <<: *backend_environment
       APP_ROLE: worker
       DB_POOL_MAX: ${DB_POOL_WORKER_MAX:-${DB_POOL_MAX:-3}}
-      EMAIL_VERIFICATION_SECRET: ''
       EMAIL_SMTP_HOST: ''
       EMAIL_SMTP_USER: ''
       EMAIL_SMTP_PASSWORD: ''
@@ -143,7 +142,7 @@ services:
   load-balancer:
     image: nginx:1.28-alpine
     ports:
-      - "3000:80"
+      - "127.0.0.1:3000:80"
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
@@ -162,7 +161,7 @@ services:
       dockerfile: client/admin-dashboard/Dockerfile
     container_name: gps_attendance_dashboard
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     depends_on:
       load-balancer:
         condition: service_healthy
@@ -171,3 +170,9 @@ services:
 volumes:
   postgres_data:
   redis_data:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${DOCKER_NETWORK_SUBNET:-172.28.0.0/16}

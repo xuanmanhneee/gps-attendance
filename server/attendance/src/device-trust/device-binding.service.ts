@@ -9,8 +9,7 @@ import {
 } from './device-trust-cache';
 
 export type DeviceBindingConflictReason =
-  | 'DEVICE_ASSIGNED_TO_ANOTHER_ACCOUNT'
-  | 'ACCOUNT_DEVICE_CHANGE_REQUIRES_ADMIN';
+  'DEVICE_ASSIGNED_TO_ANOTHER_ACCOUNT' | 'ACCOUNT_DEVICE_CHANGE_REQUIRES_ADMIN';
 
 export type DeviceBindingResult =
   | {
@@ -39,10 +38,7 @@ export class DeviceBindingService {
     cachedBindingDeviceId?: string | null;
     cachedTrustStatus?: string | null;
   }): Promise<DeviceBindingResult> {
-    if (
-      input.cachedBindingDeviceId &&
-      input.cachedBindingDeviceId !== 'NONE'
-    ) {
+    if (input.cachedBindingDeviceId && input.cachedBindingDeviceId !== 'NONE') {
       if (input.cachedBindingDeviceId !== input.deviceId) {
         return {
           allowed: false,
@@ -102,21 +98,33 @@ export class DeviceBindingService {
           return { allowed: true, trustStatus: updated.trustStatus };
         }
 
-        const historicalDevice =
-          await transaction.registeredDevice.findUnique({
-            where: {
-              userId_deviceId: {
-                userId: input.userId,
-                deviceId: input.deviceId,
-              },
-            },
+        const pendingRequest =
+          await transaction.deviceBindingRequest.findUnique({
+            where: { pendingUserId: input.userId },
+            select: { id: true },
           });
+        if (pendingRequest) {
+          return {
+            allowed: false,
+            reason: 'ACCOUNT_DEVICE_CHANGE_REQUIRES_ADMIN',
+          };
+        }
+
+        const historicalDevice = await transaction.registeredDevice.findUnique({
+          where: {
+            userId_deviceId: {
+              userId: input.userId,
+              deviceId: input.deviceId,
+            },
+          },
+        });
         const boundDevice = historicalDevice
           ? await transaction.registeredDevice.update({
               where: { id: historicalDevice.id },
               data: {
                 isActive: true,
                 trustStatus: DeviceTrustStatus.UNVERIFIED,
+                trustedPermanentlyAt: null,
                 blockedAt: null,
                 platform: input.platform,
                 model: input.model,

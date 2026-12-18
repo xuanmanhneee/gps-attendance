@@ -107,6 +107,12 @@ enum DeviceTrustStatus {
   BLOCKED
 }
 
+enum DeviceBindingRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 enum IntegrityProvider {
   PLAY_INTEGRITY
   APP_ATTEST
@@ -227,6 +233,8 @@ model User {
   lecturerLocationVerifications LecturerLocationVerification[]
   attendanceHistoryEvents       AttendanceHistoryEvent[]       @relation("AttendanceHistorySubject")
   actedAttendanceHistoryEvents  AttendanceHistoryEvent[]       @relation("AttendanceHistoryActor")
+  requestedDeviceBindingRequests DeviceBindingRequest[]        @relation("DeviceBindingRequestRequester")
+  reviewedDeviceBindingRequests  DeviceBindingRequest[]        @relation("DeviceBindingRequestReviewer")
   createdCourses                Course[]                       @relation("CourseCreator")
   tags                          UserTag[]
 
@@ -326,6 +334,7 @@ model AttendanceSession {
   attempts                      AttendanceAttempt[]
   historyEvents                 AttendanceHistoryEvent[]
   integrityChecks               DeviceIntegrityCheck[]
+  trustedExceptionDevices       RegisteredDevice[]             @relation("TrustedExceptionSession")
   notifications                 Notification[]
   lecturerLocationVerifications LecturerLocationVerification[]
   webhookDeliveries             WebhookDelivery[]
@@ -648,6 +657,11 @@ model RegisteredDevice {
   platform    String            @db.VarChar(20)
   model       String?           @db.VarChar(150)
   trustStatus DeviceTrustStatus @default(UNVERIFIED) @map("trust_status")
+  trustedPermanentlyAt DateTime? @map("trusted_permanently_at")
+  trustedExceptionSessionId Int? @map("trusted_exception_session_id")
+  trustedExceptionExpiresAt DateTime? @map("trusted_exception_expires_at")
+  trustedExceptionReason String? @map("trusted_exception_reason") @db.VarChar(500)
+  trustedExceptionUsedAt DateTime? @map("trusted_exception_used_at")
   appAttestKeyId String?        @map("app_attest_key_id") @db.VarChar(256)
   appAttestPublicKey String?    @map("app_attest_public_key") @db.Text
   appAttestCounter BigInt       @default(0) @map("app_attest_counter")
@@ -658,11 +672,36 @@ model RegisteredDevice {
   updatedAt   DateTime          @updatedAt @map("updated_at")
 
   user            User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trustedExceptionSession AttendanceSession? @relation("TrustedExceptionSession", fields: [trustedExceptionSessionId], references: [id], onDelete: SetNull)
   integrityChecks DeviceIntegrityCheck[]
 
   @@unique([userId, deviceId])
   @@index([trustStatus])
+  @@index([trustedExceptionSessionId, trustedExceptionExpiresAt])
   @@map("registered_devices")
+}
+
+model DeviceBindingRequest {
+  id              Int                        @id @default(autoincrement())
+  userId          Int                        @map("user_id")
+  deviceId        String                     @map("device_id") @db.VarChar(255)
+  platform        String                     @db.VarChar(20)
+  model           String?                    @db.VarChar(150)
+  reason          String                     @db.VarChar(500)
+  status          DeviceBindingRequestStatus @default(PENDING)
+  requestedAt     DateTime                   @default(now()) @map("requested_at")
+  reviewedAt      DateTime?                  @map("reviewed_at")
+  reviewerUserId  Int?                       @map("reviewer_user_id")
+  reviewerNote    String?                    @map("reviewer_note") @db.VarChar(500)
+  pendingUserId   Int?                       @unique @map("pending_user_id")
+  pendingDeviceId String?                    @unique @map("pending_device_id") @db.VarChar(255)
+
+  requester User  @relation("DeviceBindingRequestRequester", fields: [userId], references: [id], onDelete: Cascade)
+  reviewer  User? @relation("DeviceBindingRequestReviewer", fields: [reviewerUserId], references: [id], onDelete: SetNull)
+
+  @@index([status, requestedAt])
+  @@index([userId, requestedAt])
+  @@map("device_binding_requests")
 }
 
 model DeviceIntegrityCheck {

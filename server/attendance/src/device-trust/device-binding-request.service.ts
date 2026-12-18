@@ -1,0 +1,462 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  DeviceBindingRequestStatus,
+  DeviceTrustStatus,
+  Prisma,
+} from '@prisma/client';
+import { DeviceTrustErrorCode } from '@gps-attendance/shared';
+import type {
+  AdminDeviceBindingRequestResponse,
+  DeviceBindingRequestPayload,
+  DeviceBindingRequestResponse,
+} from '@gps-attendance/shared';
+import { PrismaService } from '../common/database/prisma.service';
+import { RedisService } from '../redis/redis.service';
+import {
+  DEVICE_TRUST_CACHE_TTL_SECONDS,
+  deviceBindingCacheKey,
+  deviceTrustCacheKey,
+} from './device-trust-cache';
+
+@Injectable()
+export class DeviceBindingRequestService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly redisService: RedisService,
+  ) {}
+
+  async getLatestForUser(
+    userId: number,
+  ): Promise<DeviceBindingRequestResponse | null> {
+    const request = await this.prisma.deviceBindingRequest.findFirst({
+      where: { userId },
+      orderBy: { requestedAt: 'desc' },
+    });
+    return request ? this.toResponse(request) : null;
+  }
+
+  async submit(
+    userId: number,
+    dto: DeviceBindingRequestPayload,
+  ): Promise<DeviceBindingRequestResponse> {
+    const deviceId = dto.deviceId.trim();
+    const reason = dto.reason.trim();
+    if (!deviceId || reason.length < 3) {
+      throw new BadRequestException({
+        code: DeviceTrustErrorCode.BINDING_REQUEST_REASON_REQUIRED,
+        message: 'Mã thiết bị và lý do yêu cầu là bắt buộc',
+      });
+    }
+
+    const existingDevice = await this.prisma.registeredDevice.findFirst({
+      where: { userId, deviceId, isActive: true },
+      select: { id: true },
+    });
+    if (existingDevice) {
+      throw new ConflictException({
+        code: DeviceTrustErrorCode.DEVICE_ALREADY_LINKED,
+        message: 'Thiết bị này đã được gắn với tài khoản',
+      });
+    }
+
+    const pending = await this.prisma.deviceBindingRequest.findUnique({
+      where: { pendingUserId: userId },
+    });
+    if (pending) return this.toResponse(pending);
+
+    try {
+      return await this.prisma.$transaction(async (transaction) => {
+        const request = await transaction.deviceBindingRequest.create({
+          data: {
+            userId,
+            deviceId,
+            platform: dto.platform,
+            model: dto.model?.trim() || null,
+            reason,
+            status: DeviceBindingRequestStatus.PENDING,
+            pendingUserId: userId,
+            pendingDeviceId: deviceId,
+          },
+        });
+
+        await transaction.auditLog.create({
+          data: {
+            actorUserId: userId,
+            action: 'DEVICE_BINDING_REQUEST_SUBMITTED',
+            entityType: 'DeviceBindingRequest',
+            entityId: String(request.id),
+            metadata: {
+              deviceId,
+              platform: dto.platform,
+              model: dto.model?.trim() || null,
+              reason,
+            },
+          },
+        });
+
+        return this.toResponse(request);
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        const [userRequest, deviceRequest] = await Promise.all([
+          this.prisma.deviceBindingRequest.findUnique({
+            where: { pendingUserId: userId },
+          }),
+          this.prisma.deviceBindingRequest.findUnique({
+            where: { pendingDeviceId: deviceId },
+          }),
+        ]);
+        if (userRequest) return this.toResponse(userRequest);
+        if (deviceRequest) {
+          throw new ConflictException({
+            code: DeviceTrustErrorCode.BINDING_REQUEST_DEVICE_PENDING,
+            message: 'Thiết bị đang có yêu cầu gắn với tài khoản khác',
+          });
+        }
+      }
+      throw error;
+    }
+  }
+
+  async listPending(): Promise<AdminDeviceBindingRequestResponse[]> {
+    const requests = await this.prisma.deviceBindingRequest.findMany({
+      where: { status: DeviceBindingRequestStatus.PENDING },
+      orderBy: { requestedAt: 'asc' },
+      include: {
+        requester: {
+          select: { id: true, code: true, fullname: true, email: true },
+        },
+      },
+    });
+
+    return requests.map((request) => ({
+      ...this.toResponse(request),
+      userId: request.requester.id,
+      userCode: request.requester.code,
+      userFullname: request.requester.fullname,
+      userEmail: request.requester.email,
+    }));
+  }
+
+  async approve(
+    requestId: number,
+    reviewerUserId: number,
+  ): Promise<DeviceBindingRequestResponse> {
+    const requestToApprove = await this.prisma.deviceBindingRequest.findUnique({
+      where: { id: requestId },
+      select: { userId: true, deviceId: true, status: true },
+    });
+    if (!requestToApprove) {
+      throw new NotFoundException({
+        code: DeviceTrustErrorCode.BINDING_REQUEST_NOT_FOUND,
+        message: 'Không tìm thấy yêu cầu gắn thiết bị',
+      });
+    }
+    if (requestToApprove.status !== DeviceBindingRequestStatus.PENDING) {
+      throw this.alreadyResolvedException();
+    }
+
+    await Promise.all([
+      this.redisService.del(deviceBindingCacheKey(requestToApprove.userId)),
+      this.redisService.del(
+        deviceTrustCacheKey(requestToApprove.userId, requestToApprove.deviceId),
+      ),
+    ]);
+
+    try {
+      const approved = await this.prisma.$transaction(
+        async (transaction) => {
+          const request = await transaction.deviceBindingRequest.findUnique({
+            where: { id: requestId },
+            include: {
+              requester: {
+                select: { id: true, code: true, fullname: true },
+              },
+            },
+          });
+          if (!request) {
+            throw new NotFoundException({
+              code: DeviceTrustErrorCode.BINDING_REQUEST_NOT_FOUND,
+              message: 'Không tìm thấy yêu cầu gắn thiết bị',
+            });
+          }
+          if (request.status !== DeviceBindingRequestStatus.PENDING) {
+            throw this.alreadyResolvedException();
+          }
+
+          const activeOwner = await transaction.registeredDevice.findFirst({
+            where: { deviceId: request.deviceId, isActive: true },
+            select: { id: true, userId: true },
+          });
+          if (activeOwner && activeOwner.userId !== request.userId) {
+            throw new ConflictException({
+              code: DeviceTrustErrorCode.DEVICE_ASSIGNED_TO_ANOTHER_ACCOUNT,
+              message:
+                'Thiết bị đang được gắn với tài khoản khác; cần gỡ liên kết trước khi duyệt',
+            });
+          }
+
+          const activeDevice = await transaction.registeredDevice.findFirst({
+            where: { userId: request.userId, isActive: true },
+          });
+          const trustedPermanentlyAt = new Date();
+          let linkedDevice: { id: number; trustStatus: DeviceTrustStatus };
+
+          if (activeDevice?.deviceId === request.deviceId) {
+            linkedDevice = await transaction.registeredDevice.update({
+              where: { id: activeDevice.id },
+              data: {
+                trustStatus: DeviceTrustStatus.TRUSTED,
+                trustedPermanentlyAt,
+                blockedAt: null,
+                trustedExceptionSessionId: null,
+                trustedExceptionExpiresAt: null,
+                trustedExceptionReason: null,
+                trustedExceptionUsedAt: null,
+                lastSeenAt: new Date(),
+              },
+              select: { id: true, trustStatus: true },
+            });
+          } else {
+            if (activeDevice) {
+              const now = new Date();
+              await transaction.registeredDevice.update({
+                where: { id: activeDevice.id },
+                data: {
+                  isActive: false,
+                  trustStatus: DeviceTrustStatus.BLOCKED,
+                  trustedPermanentlyAt: null,
+                  blockedAt: now,
+                  trustedExceptionSessionId: null,
+                  trustedExceptionExpiresAt: null,
+                  trustedExceptionReason: null,
+                  trustedExceptionUsedAt: null,
+                },
+              });
+            }
+
+            const historicalDevice =
+              await transaction.registeredDevice.findUnique({
+                where: {
+                  userId_deviceId: {
+                    userId: request.userId,
+                    deviceId: request.deviceId,
+                  },
+                },
+              });
+            const now = new Date();
+            linkedDevice = historicalDevice
+              ? await transaction.registeredDevice.update({
+                  where: { id: historicalDevice.id },
+                  data: {
+                    isActive: true,
+                    platform: request.platform,
+                    model: request.model,
+                    trustStatus: DeviceTrustStatus.TRUSTED,
+                    trustedPermanentlyAt,
+                    blockedAt: null,
+                    trustedExceptionSessionId: null,
+                    trustedExceptionExpiresAt: null,
+                    trustedExceptionReason: null,
+                    trustedExceptionUsedAt: null,
+                    lastSeenAt: now,
+                  },
+                  select: { id: true, trustStatus: true },
+                })
+              : await transaction.registeredDevice.create({
+                  data: {
+                    userId: request.userId,
+                    deviceId: request.deviceId,
+                    platform: request.platform,
+                    model: request.model,
+                    trustStatus: DeviceTrustStatus.TRUSTED,
+                    trustedPermanentlyAt,
+                    isActive: true,
+                    lastSeenAt: now,
+                  },
+                  select: { id: true, trustStatus: true },
+                });
+          }
+
+          const reviewedAt = new Date();
+          const updatedRequest =
+            await transaction.deviceBindingRequest.updateMany({
+              where: {
+                id: request.id,
+                status: DeviceBindingRequestStatus.PENDING,
+              },
+              data: {
+                status: DeviceBindingRequestStatus.APPROVED,
+                reviewerUserId,
+                reviewedAt,
+                reviewerNote: null,
+                pendingUserId: null,
+                pendingDeviceId: null,
+              },
+            });
+          if (updatedRequest.count !== 1) {
+            throw this.alreadyResolvedException();
+          }
+
+          await transaction.auditLog.create({
+            data: {
+              actorUserId: reviewerUserId,
+              action: 'DEVICE_BINDING_REQUEST_APPROVED',
+              entityType: 'DeviceBindingRequest',
+              entityId: String(request.id),
+              metadata: {
+                userId: request.userId,
+                userCode: request.requester.code,
+                oldDeviceId:
+                  activeDevice?.deviceId === request.deviceId
+                    ? null
+                    : (activeDevice?.deviceId ?? null),
+                newDeviceId: request.deviceId,
+                registeredDeviceId: linkedDevice.id,
+                trustStatus: linkedDevice.trustStatus,
+                trustedPermanentlyAt: trustedPermanentlyAt.toISOString(),
+                reason: request.reason,
+              },
+            },
+          });
+
+          return {
+            ...request,
+            status: DeviceBindingRequestStatus.APPROVED,
+            reviewerUserId,
+            reviewedAt,
+            reviewerNote: null,
+          };
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+
+      await Promise.all([
+        this.redisService.set(
+          deviceBindingCacheKey(approved.userId),
+          approved.deviceId,
+          { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
+        ),
+        this.redisService.set(
+          deviceTrustCacheKey(approved.userId, approved.deviceId),
+          DeviceTrustStatus.TRUSTED,
+          { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
+        ),
+      ]);
+      return this.toResponse(approved);
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException({
+          code: DeviceTrustErrorCode.DEVICE_ASSIGNED_TO_ANOTHER_ACCOUNT,
+          message:
+            'Thiết bị đang được gắn với tài khoản khác; cần gỡ liên kết trước khi duyệt',
+        });
+      }
+      throw error;
+    }
+  }
+
+  async reject(
+    requestId: number,
+    reviewerUserId: number,
+    note?: string,
+  ): Promise<DeviceBindingRequestResponse> {
+    return this.prisma.$transaction(async (transaction) => {
+      const request = await transaction.deviceBindingRequest.findUnique({
+        where: { id: requestId },
+      });
+      if (!request) {
+        throw new NotFoundException({
+          code: DeviceTrustErrorCode.BINDING_REQUEST_NOT_FOUND,
+          message: 'Không tìm thấy yêu cầu gắn thiết bị',
+        });
+      }
+      if (request.status !== DeviceBindingRequestStatus.PENDING) {
+        throw this.alreadyResolvedException();
+      }
+
+      const reviewedAt = new Date();
+      const updatedRequest = await transaction.deviceBindingRequest.updateMany({
+        where: {
+          id: request.id,
+          status: DeviceBindingRequestStatus.PENDING,
+        },
+        data: {
+          status: DeviceBindingRequestStatus.REJECTED,
+          reviewerUserId,
+          reviewedAt,
+          reviewerNote: note?.trim() || null,
+          pendingUserId: null,
+          pendingDeviceId: null,
+        },
+      });
+      if (updatedRequest.count !== 1) {
+        throw this.alreadyResolvedException();
+      }
+
+      await transaction.auditLog.create({
+        data: {
+          actorUserId: reviewerUserId,
+          action: 'DEVICE_BINDING_REQUEST_REJECTED',
+          entityType: 'DeviceBindingRequest',
+          entityId: String(request.id),
+          metadata: {
+            userId: request.userId,
+            deviceId: request.deviceId,
+            reason: request.reason,
+            reviewerNote: note?.trim() || null,
+          },
+        },
+      });
+
+      return this.toResponse({
+        ...request,
+        status: DeviceBindingRequestStatus.REJECTED,
+        reviewedAt,
+        reviewerNote: note?.trim() || null,
+      });
+    });
+  }
+
+  private toResponse(request: {
+    id: number;
+    deviceId: string;
+    platform: string;
+    model: string | null;
+    reason: string;
+    status: DeviceBindingRequestStatus;
+    requestedAt: Date;
+    reviewedAt: Date | null;
+    reviewerNote: string | null;
+  }): DeviceBindingRequestResponse {
+    return {
+      id: request.id,
+      deviceId: request.deviceId,
+      platform: request.platform,
+      model: request.model,
+      reason: request.reason,
+      status: request.status,
+      requestedAt: request.requestedAt.toISOString(),
+      reviewedAt: request.reviewedAt?.toISOString() ?? null,
+      reviewerNote: request.reviewerNote,
+    };
+  }
+
+  private alreadyResolvedException(): ConflictException {
+    return new ConflictException({
+      code: DeviceTrustErrorCode.BINDING_REQUEST_ALREADY_RESOLVED,
+      message: 'Yêu cầu này đã được xử lý',
+    });
+  }
+}

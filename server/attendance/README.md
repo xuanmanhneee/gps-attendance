@@ -75,7 +75,7 @@ src/
 | File | Việc |
 |---|---|
 | `auth.module.ts` | JwtModule async (`JWT_SECRET`, `EXPIRES_IN`), import Users + Account |
-| `auth.service.ts` | validate bcrypt, `login()` access+refresh, `refresh()` |
+| `auth.service.ts` | validate bcrypt, issue/rotate refresh sessions and record auth audit events transactionally |
 | `controllers/user-auth.controller.ts` | Login/refresh/logout cho student |
 | `controllers/admin-auth.controller.ts` | Login/refresh/logout cho lecturer/admin |
 | `strategies/local.strategy.ts` | username/password |
@@ -90,7 +90,15 @@ src/
 | `types/authenticated-request.ts` | Request + user |
 | `auth.service.spec.ts`, `guards/roles.guard.spec.ts` | unit test |
 
-Logout endpoint tồn tại ở cả hai controller. `AuthService` dùng Redis blacklist để thu hồi token; client vẫn phải xóa token local.
+Mobile giữ hợp đồng Bearer: login/refresh trả access và refresh token trong response.
+Admin Dashboard nhận access token ngắn hạn trong bộ nhớ; refresh token chỉ nằm
+trong cookie `HttpOnly`, `SameSite=Lax` và `Secure` ở production. Admin refresh
+và logout cần gửi `X-CSRF-Token` khớp cookie CSRF. Dashboard/API phải được triển
+khai cùng site (ví dụ cùng domain gốc); cấu hình CORS phải liệt kê origin cụ thể
+và bật credentials. Login, refresh, logout và reset mật khẩu ghi audit trong
+cùng transaction với thay đổi session liên quan; audit lỗi làm transaction thất bại.
+`rememberMe=true` đặt cookie refresh/marker có hạn 14 ngày và được duy trì qua
+các lần refresh; mặc định cookie chỉ tồn tại trong phiên trình duyệt.
 
 ### 4.2 `account/` — tài khoản đăng nhập
 
@@ -225,11 +233,22 @@ Các controller versioned dùng prefix `/v0`; riêng ping root là `/`. Các API
 | POST | `/v0/user/auth/login` | student |
 | POST | `/v0/user/auth/refresh` | body `refreshToken` |
 | POST | `/v0/user/auth/logout` | student, revoke token |
-| POST | `/v0/admin/auth/login` | lecturer/admin |
-| POST | `/v0/admin/auth/refresh` | |
-| POST | `/v0/admin/auth/logout` | lecturer/admin, revoke token |
+| POST | `/v0/admin/auth/login` | lecturer/admin; trả access token + CSRF token và đặt refresh cookie HttpOnly |
+| POST | `/v0/admin/auth/google` | lecturer/admin; cùng hợp đồng cookie với login |
+| GET | `/v0/admin/auth/csrf` | Cấp CSRF token cookie/body |
+| POST | `/v0/admin/auth/refresh` | Cookie refresh + header `X-CSRF-Token`; xoay refresh session |
+| POST | `/v0/admin/auth/logout` | Header `X-CSRF-Token`; thu hồi session và xóa cookie |
 
-Trả `{ accessToken, refreshToken }`. Access: `JWT_SECRET` / `EXPIRES_IN` (mặc định 1h). Refresh: `REFRESH_TOKEN_SECRET` / `REFRESH_TOKEN_EXPIRES_IN` (mặc định 14d).
+Access token dùng `JWT_SECRET` / `EXPIRES_IN`; refresh token dùng
+`REFRESH_TOKEN_SECRET` / `REFRESH_TOKEN_EXPIRES_IN` (mặc định 14 ngày).
+
+Ngoại lệ attestation `TRUSTED` chỉ được cấp cho thiết bị đang hoạt động, trong
+một phiên đang mở do admin hoặc organizer có quyền quản lý tạo, có lý do tối
+thiểu 3 ký tự và hết hạn khi phiên đóng. Ngoại lệ chỉ dùng một lần và chỉ miễn
+token/proof bị thiếu hoặc provider chưa được cấu hình/cấu hình không hợp lệ;
+nonce/challenge, GPS, phát hiện root/emulator, verdict integrity thất bại và
+App Attest counter chống replay vẫn bắt buộc. Thiếu/lỗi attestation không có
+ngoại lệ hợp lệ sẽ ở trạng thái `REVIEW`, không tự thành `VALID`.
 
 ### Health / ping
 
@@ -376,7 +395,13 @@ Không commit giá trị thật. `prisma/seed.ts` chỉ cho phép chạy `NODE_E
 
 `Dockerfile`: multi-stage Node 20 Alpine, build shared + `prisma generate` + `nest build`, chạy production.
 
-Compose (root): PostgreSQL `5432`, Redis `6379`, backend `3000`, dashboard `8080`. Backend code cung cấp `GET /v0/health`; `docker-compose.yml` hiện đang healthcheck `/health`, vì vậy cần đồng bộ cấu hình này nếu container bị đánh unhealthy.
+Compose production (root): PostgreSQL và Redis chỉ truy cập trong Docker network; API ingress `3000` và dashboard `8080` chỉ bind vào loopback để reverse proxy bên ngoài kết thúc TLS. External ingress phải ghi đè `X-Forwarded-For` bằng IP client đã xác thực, gửi `X-Forwarded-Proto: https`, và chỉ được nằm trong `TRUSTED_PROXY_CIDRS`. Mạng Compose mặc định dùng `172.28.0.0/16`; `nginx.conf` chỉ tin forwarding từ loopback và dải này. Nếu subnet xung đột, đồng bộ `DOCKER_NETWORK_SUBNET`, `TRUSTED_PROXY_CIDRS`, `nginx.conf` và cấu hình ingress. TLS/CSP được quản lý tại external ingress, không được cấu hình trong Nginx nội bộ này.
+
+Local development cần mở cổng database/Redis cho tiến trình chạy trên host bằng override riêng:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres redis
+```
 
 Unit: `src/**/*.spec.ts` (auth, geo, validation, health, request-id, roles).
 
@@ -397,8 +422,9 @@ Từ root:
 
 ```bash
 pnpm install
-docker compose up -d postgres redis
-# tạo server/attendance/.env từ .env.example và điền local secrets
+# Copy root .env.example to .env and set POSTGRES_PASSWORD.
+# Copy server/attendance/.env.example to server/attendance/.env for the API.
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres redis
 cd server/attendance
 pnpm exec prisma migrate dev
 pnpm exec prisma db seed
@@ -425,7 +451,7 @@ Không chạy lệnh này nếu database đã tồn tại; không dùng `migrate
 pnpm.cmd --filter @gps-attendance/attendance exec prisma migrate deploy
 ```
 
-Nếu dùng PostgreSQL của Docker Compose lần đầu, `docker compose up -d postgres` tự tạo database theo `POSTGRES_DB` (mặc định `gps_attendance`). Nếu volume PostgreSQL đã được khởi tạo trước đó, thay đổi `POSTGRES_DB` trong môi trường Compose không tự tạo thêm database; hãy tạo database thủ công như trên. Không xóa volume PostgreSQL để xử lý lỗi này vì thao tác đó có thể xóa dữ liệu khác.
+Nếu dùng PostgreSQL của Docker Compose lần đầu, `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres` tự tạo database theo `POSTGRES_DB` (mặc định `gps_attendance`). Nếu volume PostgreSQL đã được khởi tạo trước đó, thay đổi `POSTGRES_DB` trong môi trường Compose không tự tạo thêm database; hãy tạo database thủ công như trên. Không xóa volume PostgreSQL để xử lý lỗi này vì thao tác đó có thể xóa dữ liệu khác.
 
 ---
 

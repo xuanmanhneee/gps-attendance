@@ -13,6 +13,8 @@ import type {
   StudentAttendanceSummary,
   AttendanceHistoryEventDto,
   BleBeaconToken,
+  DeviceBindingRequestPayload,
+  DeviceBindingRequestResponse,
 } from '@gps-attendance/shared';
 
 export type AttendanceHistoryItem = StudentAttendanceHistoryItemDto;
@@ -55,6 +57,26 @@ function invalidateSessionsCache(): void {
 export const AttendanceAPI = {
   getMyDevice(token: string): Promise<ApiResponse<MyDevice | null>> {
     return http.get<ApiResponse<MyDevice | null>>('/v0/devices/me', token);
+  },
+
+  getMyDeviceBindingRequest(
+    token: string,
+  ): Promise<ApiResponse<DeviceBindingRequestResponse | null>> {
+    return http.get<ApiResponse<DeviceBindingRequestResponse | null>>(
+      '/v0/devices/me/binding-request',
+      token,
+    );
+  },
+
+  submitDeviceBindingRequest(
+    payload: DeviceBindingRequestPayload,
+    token: string,
+  ): Promise<ApiResponse<DeviceBindingRequestResponse>> {
+    return http.post<ApiResponse<DeviceBindingRequestResponse>>(
+      '/v0/devices/me/binding-request',
+      payload,
+      token,
+    );
   },
 
   /**

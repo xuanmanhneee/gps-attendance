@@ -1,43 +1,37 @@
-const TOKEN_KEY = 'token';
-const REFRESH_TOKEN_KEY = 'refreshToken';
+const ACCESS_TOKEN_KEY = 'token';
+const REFRESH_SESSION_MARKER = 'adminAuthSession';
+
+let accessToken: string | null = null;
 
 export const tokenService = {
   get(): string | null {
-    return sessionStorage.getItem(TOKEN_KEY) ?? localStorage.getItem(TOKEN_KEY);
+    return accessToken;
   },
 
   getRefresh(): string | null {
     return (
-      sessionStorage.getItem(REFRESH_TOKEN_KEY) ??
-      localStorage.getItem(REFRESH_TOKEN_KEY)
+      sessionStorage.getItem(REFRESH_SESSION_MARKER) ??
+      localStorage.getItem(REFRESH_SESSION_MARKER)
     );
   },
 
-  set(
-    accessToken: string,
-    refreshToken?: string,
-    rememberMe = Boolean(refreshToken),
-  ): void {
+  set(token: string, rememberMe = false): void {
     this.remove();
+    accessToken = token;
     const storage = rememberMe ? localStorage : sessionStorage;
-    storage.setItem(TOKEN_KEY, accessToken);
-    if (refreshToken) {
-      storage.setItem(REFRESH_TOKEN_KEY, refreshToken);
-    }
+    storage.setItem(REFRESH_SESSION_MARKER, 'cookie');
   },
 
-  replace(accessToken: string, refreshToken: string): void {
-    const storage = localStorage.getItem(REFRESH_TOKEN_KEY)
-      ? localStorage
-      : sessionStorage;
-    storage.setItem(TOKEN_KEY, accessToken);
-    storage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+  replace(token: string): void {
+    accessToken = token;
   },
 
   remove(): void {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(REFRESH_TOKEN_KEY);
-    sessionStorage.removeItem(TOKEN_KEY);
-    sessionStorage.removeItem(REFRESH_TOKEN_KEY);
+    accessToken = null;
+    for (const storage of [localStorage, sessionStorage]) {
+      storage.removeItem(ACCESS_TOKEN_KEY);
+      storage.removeItem('refreshToken');
+      storage.removeItem(REFRESH_SESSION_MARKER);
+    }
   },
 };

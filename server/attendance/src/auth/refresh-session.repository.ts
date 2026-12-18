@@ -6,13 +6,16 @@ export type RefreshRotationResult =
   | { status: 'invalid' };
 
 export interface IRefreshSessionRepository {
-  create(input: {
-    accountId: number;
-    tokenHash: string;
-    jti: string;
-    familyId: string;
-    expiresAt: Date;
-  }): Promise<void>;
+  create(
+    input: {
+      accountId: number;
+      tokenHash: string;
+      jti: string;
+      familyId: string;
+      expiresAt: Date;
+    },
+    ctx?: ITransactionContext,
+  ): Promise<void>;
 
   rotate(
     input: {

@@ -240,12 +240,15 @@ export class PasswordResetService {
         );
       }
       await this.refreshSessionRepository.revokeAllByAccountId(account.id, ctx);
-    });
-    await this.auditLogService.record({
-      actorUserId: user.id,
-      action: 'PASSWORD_RESET',
-      entityType: 'account',
-      entityId: String(account.id),
+      await this.auditLogService.record(
+        {
+          actorUserId: user.id,
+          action: 'PASSWORD_RESET',
+          entityType: 'account',
+          entityId: String(account.id),
+        },
+        ctx,
+      );
     });
 
     return { message: 'Mật khẩu đã được cập nhật thành công.' };

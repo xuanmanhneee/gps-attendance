@@ -117,6 +117,10 @@ Screen (app/**)
 | 5   | POST   | `/v0/attendance/check-in`        | JWT                               | `CheckInResponse`               |
 | 6   | POST   | `/v0/attendance/review-requests` | JWT, `participant`                | Không có data                   |
 
+Admin Dashboard dùng refresh cookie `HttpOnly` + CSRF double-submit; access
+token chỉ giữ trong RAM. API/Dashboard cần cùng site để cookie `SameSite=Lax`
+hoạt động. Luồng Mobile `/v0/user/auth/*` giữ nguyên hợp đồng Bearer token.
+
 `CheckInResponse` là discriminated union: `{ status: 'VALID' }` hoặc
 `{ status: 'REVIEW' | 'REJECTED', reasons: [...] }`. Khi nhận `REVIEW`, mobile
 có thể gọi endpoint gửi yêu cầu xác nhận; client không gửi reasons.
@@ -207,7 +211,7 @@ bằng dữ liệu thật → nhận kết quả → cập nhật trạng thái.
 ```bash
 pnpm install
 pnpm build:shared
-pnpm dev:server     # http://localhost:3000 (cần docker compose up -d cho Postgres/Redis)
+pnpm dev:server     # http://localhost:3000 (cần docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres redis)
 pnpm dev:mobile     # quét QR bằng Expo Go (dùng thiết bị thật cho GPS)
 ```
 

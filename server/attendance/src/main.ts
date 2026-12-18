@@ -14,6 +14,7 @@ import { getAppRole } from './app-role';
 import { assertLoadTestModeAllowed } from './load-test-mode.guard';
 import { assertExpoGoDemoAttestationBypassAllowed } from './expo-go-demo-attestation.guard';
 import { MonitoringService } from './health/monitoring.service';
+import { getProductionSecurityConfig } from './production-security-config';
 
 function printBanner(url: string, docsUrl: string) {
   const lines = [
@@ -42,6 +43,7 @@ function printBanner(url: string, docsUrl: string) {
 async function bootstrap() {
   assertLoadTestModeAllowed();
   assertExpoGoDemoAttestationBypassAllowed();
+  const securityConfig = getProductionSecurityConfig();
   const appRole = getAppRole();
   const logger = new WinstonJsonLogger('Nest');
   const app = await NestFactory.create<NestFastifyApplication>(
@@ -50,6 +52,10 @@ async function bootstrap() {
       bodyLimit: 1_048_576,
       skipMiddie: true,
       ajv: { customOptions: { coerceTypes: false } },
+      trustProxy:
+        securityConfig.trustedProxyCidrs.length > 0
+          ? securityConfig.trustedProxyCidrs
+          : false,
     }),
     { logger },
   );
@@ -78,31 +84,9 @@ async function bootstrap() {
 
   app.useGlobalFilters(new ApiExceptionFilter());
 
-  const defaultCorsOrigins = [
-    'http://localhost:8081',
-    'http://127.0.0.1:8081',
-    'http://localhost:5173',
-    'http://127.0.0.1:5173',
-    'http://localhost:3000',
-    'http://127.0.0.1:3000',
-  ];
-
-  const corsOrigin = process.env.CORS_ORIGIN;
-  const allowedOrigins = corsOrigin
-    ? [
-        ...new Set([
-          ...defaultCorsOrigins,
-          ...corsOrigin
-            .split(',')
-            .map((o) => o.trim())
-            .filter(Boolean),
-        ]),
-      ]
-    : defaultCorsOrigins;
-
   app.enableCors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) {
+      if (!origin || securityConfig.allowedCorsOrigins.includes(origin)) {
         callback(null, true);
         return;
       }
@@ -115,6 +99,7 @@ async function bootstrap() {
       'Content-Type',
       'Authorization',
       'X-Api-Key',
+      'X-CSRF-Token',
       'ngrok-skip-browser-warning',
       'X-Requested-With',
       'Accept',

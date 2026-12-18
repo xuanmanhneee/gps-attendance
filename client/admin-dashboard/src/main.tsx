@@ -8,18 +8,18 @@ import App from './App.tsx';
 const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 const application = (
   <AuthProvider>
-    <App />
+    <StrictMode>
+      <App />
+    </StrictMode>
   </AuthProvider>
 );
 
 createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    {googleClientId ? (
-      <GoogleOAuthProvider clientId={googleClientId}>
-        {application}
-      </GoogleOAuthProvider>
-    ) : (
-      application
-    )}
-  </StrictMode>,
+  googleClientId ? (
+    <GoogleOAuthProvider clientId={googleClientId}>
+      {application}
+    </GoogleOAuthProvider>
+  ) : (
+    application
+  ),
 );

@@ -11,6 +11,7 @@ import { authApi } from '../api/auth.api';
 import { clearGetCache } from '../api/http';
 import { usersApi } from '../api/users.api';
 import { tokenService } from '../services/token.service';
+import { csrfTokenService } from '../services/csrf-token.service';
 import { AuthContext } from './auth-context-value';
 import type { AuthContextValue } from './auth-context-value';
 
@@ -28,15 +29,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const loadUser = async () => {
     const token = tokenService.get();
 
-    if (!token && !tokenService.getRefresh()) {
-      setIsLoading(false);
-      return;
-    }
-
     try {
+      if (!token) {
+        const { csrfToken } = await authApi.csrf();
+        csrfTokenService.set(csrfToken);
+        const session = await authApi.refresh();
+        tokenService.set(session.accessToken);
+        csrfTokenService.set(session.csrfToken);
+      }
       setUser(await usersApi.getMe());
     } catch {
       tokenService.remove();
+      csrfTokenService.clear();
       clearGetCache();
       setUser(null);
     } finally {
@@ -59,11 +63,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   const establishSession = async (
-    accessToken: string,
-    refreshToken: string,
+    session: { accessToken: string; csrfToken: string },
     rememberMe = false,
   ) => {
-    tokenService.set(accessToken, refreshToken, rememberMe);
+    tokenService.set(session.accessToken, rememberMe);
+    csrfTokenService.set(session.csrfToken);
     clearGetCache();
     setUser(await usersApi.getMe());
   };
@@ -72,14 +76,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setIsLoading(true);
 
     try {
-      const response = await authApi.login(request);
-      await establishSession(
-        response.accessToken,
-        response.refreshToken,
-        rememberMe,
-      );
+      const response = await authApi.login(request, rememberMe);
+      await establishSession(response, rememberMe);
     } catch (error) {
       tokenService.remove();
+      csrfTokenService.clear();
       clearGetCache();
       setUser(null);
       throw error;
@@ -93,9 +94,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     try {
       const response = await authApi.googleLogin(request);
-      await establishSession(response.accessToken, response.refreshToken);
+      await establishSession(response);
     } catch (error) {
       tokenService.remove();
+      csrfTokenService.clear();
       clearGetCache();
       setUser(null);
       throw error;
@@ -126,10 +128,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const accessToken = tokenService.get();
     const refreshToken = tokenService.getRefresh();
     const logoutRequest =
-      accessToken || refreshToken
-        ? authApi.logout(refreshToken ?? undefined)
-        : undefined;
+      accessToken || refreshToken ? authApi.logout() : undefined;
     tokenService.remove();
+    csrfTokenService.clear();
     clearGetCache();
     setUser(null);
 

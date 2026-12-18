@@ -41,13 +41,7 @@ export class DeviceRateLimitGuard implements CanActivate {
     }
 
     const req = context.switchToHttp().getRequest<DeviceRateLimitRequest>();
-    const forwarded = req.headers['x-forwarded-for'];
-    const clientIp =
-      (Array.isArray(forwarded) ? forwarded[0] : forwarded)
-        ?.split(',')[0]
-        ?.trim() ??
-      req.ip ??
-      'unknown';
+    const clientIp = req.ip ?? 'unknown';
     const deviceHeader = req.headers['x-device-id'];
     const deviceId =
       (Array.isArray(deviceHeader) ? deviceHeader[0] : deviceHeader) ??

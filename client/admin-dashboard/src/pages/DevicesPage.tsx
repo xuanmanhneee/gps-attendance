@@ -8,6 +8,7 @@ import {
   type RegisteredDeviceItem,
   type ReplaceDevicePayload,
 } from '../api/device-trust.api';
+import type { AdminDeviceBindingRequestResponse } from '@gps-attendance/shared';
 
 type FilterStatus = 'ALL' | 'UNVERIFIED' | 'TRUSTED' | 'BLOCKED';
 
@@ -15,11 +16,19 @@ export default function DevicesPage() {
   const { user, logout } = useAuth();
 
   const [devices, setDevices] = useState<RegisteredDeviceItem[]>([]);
+  const [bindingRequests, setBindingRequests] = useState<
+    AdminDeviceBindingRequestResponse[]
+  >([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize] = useState(15);
   const [totalPages, setTotalPages] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
+  const [isLoadingBindingRequests, setIsLoadingBindingRequests] =
+    useState(false);
+  const [reviewingRequestId, setReviewingRequestId] = useState<number | null>(
+    null,
+  );
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<FilterStatus>('ALL');
@@ -28,7 +37,8 @@ export default function DevicesPage() {
   const [updatingId, setUpdatingId] = useState<number | null>(null);
 
   // Modal đổi máy / thay thế thiết bị
-  const [selectedDevice, setSelectedDevice] = useState<RegisteredDeviceItem | null>(null);
+  const [selectedDevice, setSelectedDevice] =
+    useState<RegisteredDeviceItem | null>(null);
   const [modalMode, setModalMode] = useState<'reset' | 'replace'>('reset');
   const [newModel, setNewModel] = useState('');
   const [newPlatform, setNewPlatform] = useState('android');
@@ -56,9 +66,69 @@ export default function DevicesPage() {
     }
   }, [page, pageSize, search, statusFilter]);
 
+  const loadBindingRequests = useCallback(async () => {
+    try {
+      setIsLoadingBindingRequests(true);
+      setBindingRequests(await deviceTrustApi.listBindingRequests());
+    } catch (err) {
+      console.error('Lỗi khi tải yêu cầu gắn thiết bị:', err);
+      toast.error('Không thể tải hàng chờ yêu cầu gắn thiết bị.');
+    } finally {
+      setIsLoadingBindingRequests(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadDevices();
   }, [loadDevices]);
+
+  useEffect(() => {
+    void loadBindingRequests();
+  }, [loadBindingRequests]);
+
+  const handleReviewBindingRequest = async (
+    request: AdminDeviceBindingRequestResponse,
+    action: 'approve' | 'reject',
+  ) => {
+    let note: string | undefined;
+    if (action === 'approve') {
+      if (
+        !window.confirm(
+          `Duyệt yêu cầu của ${request.userFullname}? Thiết bị sẽ được gắn và đánh dấu TRUSTED lâu dài. Các kiểm tra GPS và attestation vẫn được áp dụng.`,
+        )
+      ) {
+        return;
+      }
+    } else {
+      const input = window.prompt(
+        `Nhập ghi chú từ chối yêu cầu của ${request.userFullname} (không bắt buộc):`,
+        '',
+      );
+      if (input === null) return;
+      note = input.trim() || undefined;
+    }
+
+    try {
+      setReviewingRequestId(request.id);
+      if (action === 'approve') {
+        await deviceTrustApi.approveBindingRequest(request.id);
+        toast.success(
+          `Đã duyệt yêu cầu của ${request.userFullname}; thiết bị đã TRUSTED.`,
+        );
+      } else {
+        await deviceTrustApi.rejectBindingRequest(request.id, note);
+        toast.success(`Đã từ chối yêu cầu của ${request.userFullname}.`);
+      }
+      await Promise.all([loadBindingRequests(), loadDevices()]);
+    } catch (err) {
+      console.error('Lỗi khi duyệt yêu cầu gắn thiết bị:', err);
+      toast.error(
+        'Không thể xử lý yêu cầu. Có thể thiết bị vẫn đang gắn với tài khoản khác.',
+      );
+    } finally {
+      setReviewingRequestId(null);
+    }
+  };
 
   // Thống kê nhanh
   const stats = useMemo(() => {
@@ -76,31 +146,55 @@ export default function DevicesPage() {
 
   const handleTrustChange = async (
     deviceId: number,
-    newStatus: 'TRUSTED' | 'BLOCKED' | 'UNVERIFIED',
+    newStatus: 'BLOCKED' | 'UNVERIFIED',
   ) => {
     const promptMsg =
-      newStatus === 'TRUSTED'
-        ? 'Xác nhận DUYỆT TIN CẬY thiết bị này? Trạng thái TRUSTED sẽ miễn mọi lỗi attestation (kể cả nonce không hợp lệ hoặc phát hiện root/emulator); thiết bị BLOCKED vẫn bị từ chối. Nhập ghi chú nếu có:'
-        : newStatus === 'BLOCKED'
-          ? 'Xác nhận CHẶN thiết bị này? Nhập lý do chặn:'
-          : 'Xác nhận GỠ CHẶN thiết bị này? Thiết bị sẽ chuyển về UNVERIFIED, không được tin cậy tự động và vẫn cần xác minh. Nhập ghi chú nếu có:';
+      newStatus === 'BLOCKED'
+        ? 'Xác nhận CHẶN thiết bị này? Nhập lý do chặn:'
+        : 'Xác nhận GỠ CHẶN thiết bị này? Thiết bị sẽ chuyển về UNVERIFIED, không được tin cậy tự động và vẫn cần xác minh. Nhập ghi chú nếu có:';
     const noteInput = window.prompt(promptMsg, '');
     if (noteInput === null) return;
 
     try {
       setUpdatingId(deviceId);
-      await deviceTrustApi.updateTrust(deviceId, newStatus, noteInput.trim() || undefined);
+      await deviceTrustApi.updateTrust(
+        deviceId,
+        newStatus,
+        noteInput.trim() || undefined,
+      );
       toast.success(
-        newStatus === 'TRUSTED'
-          ? 'Đã duyệt tin cậy thiết bị thành công!'
-          : newStatus === 'BLOCKED'
-            ? 'Đã chặn thiết bị thành công!'
-            : 'Đã gỡ chặn thiết bị. Thiết bị chuyển sang trạng thái Chờ xác minh.',
+        newStatus === 'BLOCKED'
+          ? 'Đã chặn thiết bị thành công!'
+          : 'Đã gỡ chặn thiết bị. Thiết bị chuyển sang trạng thái Chờ xác minh.',
       );
       void loadDevices();
     } catch (err) {
       console.error('Lỗi cập nhật device trust:', err);
       toast.error('Không thể cập nhật trạng thái thiết bị.');
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleApproveDevice = async (device: RegisteredDeviceItem) => {
+    if (
+      !window.confirm(
+        `Duyệt thiết bị của ${device.userFullname}? Thiết bị sẽ được đánh dấu TRUSTED lâu dài. GPS và attestation vẫn được kiểm tra khi điểm danh.`,
+      )
+    ) {
+      return;
+    }
+
+    try {
+      setUpdatingId(device.id);
+      await deviceTrustApi.approvePermanently(device.id);
+      toast.success(
+        `Đã duyệt thiết bị của ${device.userFullname}; thiết bị đã TRUSTED lâu dài.`,
+      );
+      await loadDevices();
+    } catch (err) {
+      console.error('Lỗi khi duyệt thiết bị:', err);
+      toast.error('Không thể duyệt thiết bị. Hãy tải lại danh sách và thử lại.');
     } finally {
       setUpdatingId(null);
     }
@@ -112,7 +206,9 @@ export default function DevicesPage() {
     setNewModel('');
     setNewPlatform(device.platform || 'android');
     setNewDeviceId('');
-    setNote(`Sinh viên ${device.userFullname} (${device.userCode}) đổi điện thoại`);
+    setNote(
+      `Sinh viên ${device.userFullname} (${device.userCode}) đổi điện thoại`,
+    );
   };
 
   const handleCloseModal = () => {
@@ -128,7 +224,10 @@ export default function DevicesPage() {
       setIsSubmittingModal(true);
       if (modalMode === 'reset') {
         // Đặt lại thiết bị để sinh viên liên kết máy mới
-        await deviceTrustApi.resetDevice(selectedDevice.id, note.trim() || undefined);
+        await deviceTrustApi.resetDevice(
+          selectedDevice.id,
+          note.trim() || undefined,
+        );
         toast.success(
           `Đã đặt lại thiết bị cho sinh viên ${selectedDevice.userFullname}. Sinh viên có thể dùng điện thoại mới điểm danh.`,
         );
@@ -172,7 +271,9 @@ export default function DevicesPage() {
               📱 Quản lý thiết bị & Đăng ký chính chủ
             </h1>
             <p className="text-sm text-slate-600 mt-1">
-              Kiểm soát thiết bị sinh viên theo cơ chế <strong>Device Trust</strong>. Duyệt tin cậy máy đầu kỳ và hỗ trợ cập nhật khi sinh viên đổi điện thoại.
+              Kiểm soát thiết bị sinh viên theo cơ chế{' '}
+              <strong>Device Trust</strong>. Duyệt tin cậy máy đầu kỳ và hỗ trợ
+              cập nhật khi sinh viên đổi điện thoại.
             </p>
           </div>
           <button
@@ -188,22 +289,119 @@ export default function DevicesPage() {
         {/* Stats Row */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 my-6">
           <div className="bg-white border border-gray-800 rounded-xl p-4">
-            <span className="text-xs font-medium text-slate-600 uppercase tracking-wider">Tổng thiết bị ghi nhận</span>
-            <div className="mt-2 text-2xl font-bold text-slate-900">{total}</div>
+            <span className="text-xs font-medium text-slate-600 uppercase tracking-wider">
+              Tổng thiết bị ghi nhận
+            </span>
+            <div className="mt-2 text-2xl font-bold text-slate-900">
+              {total}
+            </div>
           </div>
           <div className="bg-white border border-gray-800 rounded-xl p-4">
-            <span className="text-xs font-medium text-emerald-700 uppercase tracking-wider">Đã xác minh (TRUSTED)</span>
-            <div className="mt-2 text-2xl font-bold text-emerald-700">{stats.trusted}</div>
+            <span className="text-xs font-medium text-emerald-700 uppercase tracking-wider">
+              Thiết bị TRUSTED / ngoại lệ
+            </span>
+            <div className="mt-2 text-2xl font-bold text-emerald-700">
+              {stats.trusted}
+            </div>
           </div>
           <div className="bg-white border border-gray-800 rounded-xl p-4">
-            <span className="text-xs font-medium text-amber-700 uppercase tracking-wider">Chờ phê duyệt (UNVERIFIED)</span>
-            <div className="mt-2 text-2xl font-bold text-amber-700">{stats.unverified}</div>
+            <span className="text-xs font-medium text-amber-700 uppercase tracking-wider">
+              Chờ phê duyệt (UNVERIFIED)
+            </span>
+            <div className="mt-2 text-2xl font-bold text-amber-700">
+              {stats.unverified}
+            </div>
           </div>
           <div className="bg-white border border-gray-800 rounded-xl p-4">
-            <span className="text-xs font-medium text-rose-700 uppercase tracking-wider">Bị chặn (BLOCKED)</span>
-            <div className="mt-2 text-2xl font-bold text-rose-700">{stats.blocked}</div>
+            <span className="text-xs font-medium text-rose-700 uppercase tracking-wider">
+              Bị chặn (BLOCKED)
+            </span>
+            <div className="mt-2 text-2xl font-bold text-rose-700">
+              {stats.blocked}
+            </div>
           </div>
         </div>
+
+        <section className="bg-white border border-gray-800 rounded-xl p-4 mb-6">
+          <div className="flex items-center justify-between gap-3 mb-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Yêu cầu gắn thiết bị từ Mobile
+              </h2>
+              <p className="text-xs text-slate-600 mt-1">
+                Duyệt sẽ gắn thiết bị và cấp TRUSTED lâu dài. GPS, attestation
+                và các kiểm tra bảo mật khác vẫn được yêu cầu khi điểm danh.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadBindingRequests()}
+              disabled={isLoadingBindingRequests}
+              className="rounded-lg border border-gray-700 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-[#edf4ef] disabled:opacity-50"
+            >
+              {isLoadingBindingRequests ? 'Đang tải...' : 'Làm mới'}
+            </button>
+          </div>
+          {bindingRequests.length === 0 ? (
+            <p className="py-4 text-center text-xs text-slate-500">
+              {isLoadingBindingRequests
+                ? 'Đang tải yêu cầu...'
+                : 'Không có yêu cầu nào đang chờ duyệt.'}
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {bindingRequests.map((request) => (
+                <article
+                  key={request.id}
+                  className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-[#f8fbf9] p-3 lg:flex-row lg:items-center lg:justify-between"
+                >
+                  <div className="min-w-0 space-y-1 text-xs">
+                    <div className="font-semibold text-slate-900">
+                      {request.userFullname} ({request.userCode})
+                      {request.userEmail ? ` · ${request.userEmail}` : ''}
+                    </div>
+                    <div className="text-slate-700">
+                      {request.model || 'Thiết bị chưa rõ model'} ·{' '}
+                      {request.platform.toUpperCase()}
+                    </div>
+                    <div className="break-all font-mono text-slate-600">
+                      {request.deviceId}
+                    </div>
+                    <div className="text-slate-700">
+                      Lý do: {request.reason}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Gửi lúc{' '}
+                      {new Date(request.requestedAt).toLocaleString('vi-VN')}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 gap-2">
+                    <button
+                      type="button"
+                      disabled={reviewingRequestId === request.id}
+                      onClick={() =>
+                        void handleReviewBindingRequest(request, 'approve')
+                      }
+                      className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                    >
+                      Duyệt
+                    </button>
+                    <button
+                      type="button"
+                      disabled={reviewingRequestId === request.id}
+                      onClick={() =>
+                        void handleReviewBindingRequest(request, 'reject')
+                      }
+                      className="rounded-lg bg-rose-700 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
+                    >
+                      Từ chối
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
 
         {/* Filter and Search Bar */}
         <div className="bg-white border border-gray-800 rounded-xl p-4 mb-6 flex flex-col md:flex-row gap-4 justify-between items-center">
@@ -289,9 +487,15 @@ export default function DevicesPage() {
                       >
                         {/* Sinh viên */}
                         <td className="py-3 px-4">
-                          <div className="font-semibold text-slate-900">{device.userFullname}</div>
-                          <div className="text-xs text-green-800 font-mono mt-0.5">MSSV: {device.userCode}</div>
-                          <div className="text-[11px] text-slate-600">{device.userEmail}</div>
+                          <div className="font-semibold text-slate-900">
+                            {device.userFullname}
+                          </div>
+                          <div className="text-xs text-green-800 font-mono mt-0.5">
+                            MSSV: {device.userCode}
+                          </div>
+                          <div className="text-[11px] text-slate-600">
+                            {device.userEmail}
+                          </div>
                         </td>
 
                         {/* Model & Platform */}
@@ -340,16 +544,44 @@ export default function DevicesPage() {
                             </span>
                           ) : (
                             <>
-                              {isTrusted && (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-xs font-semibold text-emerald-800">
-                                  ✓ Tin cậy (TRUSTED)
-                                </span>
+                              {device.trustedExceptionSessionId !== null && (
+                                <div className="flex flex-col items-center gap-1">
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-xs font-semibold text-emerald-800">
+                                    {device.trustedExceptionUsedAt
+                                      ? 'Ngoại lệ đã sử dụng'
+                                      : device.trustedExceptionExpiresAt &&
+                                          new Date(
+                                            device.trustedExceptionExpiresAt,
+                                          ) <= new Date()
+                                        ? 'Ngoại lệ đã hết hạn'
+                                        : 'Ngoại lệ phiên (TRUSTED)'}
+                                  </span>
+                                  {device.trustedExceptionExpiresAt && (
+                                    <span className="text-[10px] text-slate-500">
+                                      Hết hạn{' '}
+                                      {new Date(
+                                        device.trustedExceptionExpiresAt,
+                                      ).toLocaleString('vi-VN')}
+                                    </span>
+                                  )}
+                                  {device.trustedExceptionUsedAt && (
+                                    <span className="text-[10px] text-amber-700">
+                                      Đã sử dụng
+                                    </span>
+                                  )}
+                                </div>
                               )}
                               {isUnverified && (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-semibold text-amber-800">
                                   ⏳ Chờ duyệt (UNVERIFIED)
                                 </span>
                               )}
+                              {isTrusted &&
+                                device.trustedExceptionSessionId === null && (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-xs font-semibold text-emerald-800">
+                                    ✓ Tin cậy lâu dài
+                                  </span>
+                                )}
                               {isBlocked && (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-800">
                                   ✕ Đã chặn (BLOCKED)
@@ -361,9 +593,16 @@ export default function DevicesPage() {
 
                         {/* Last seen */}
                         <td className="py-3 px-4 text-xs text-gray-400">
-                          <div>{new Date(device.lastSeenAt).toLocaleString('vi-VN')}</div>
+                          <div>
+                            {new Date(device.lastSeenAt).toLocaleString(
+                              'vi-VN',
+                            )}
+                          </div>
                           <div className="text-[10px] text-gray-600 mt-0.5">
-                            Đăng ký: {new Date(device.firstSeenAt).toLocaleDateString('vi-VN')}
+                            Đăng ký:{' '}
+                            {new Date(device.firstSeenAt).toLocaleDateString(
+                              'vi-VN',
+                            )}
                           </div>
                         </td>
 
@@ -376,48 +615,60 @@ export default function DevicesPage() {
                               </span>
                             ) : (
                               <>
-                            {isBlocked && (
-                              <button
-                                type="button"
-                                disabled={updatingId === device.id}
-                                onClick={() => void handleTrustChange(device.id, 'UNVERIFIED')}
-                                className="rounded bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1 text-xs font-semibold text-amber-800 transition-colors disabled:opacity-50"
-                              >
-                                Gỡ chặn
-                              </button>
-                            )}
-                            {/* Nút Trust */}
-                            {!isTrusted && (
-                              <button
-                                type="button"
-                                disabled={updatingId === device.id}
-                                onClick={() => void handleTrustChange(device.id, 'TRUSTED')}
-                                className="rounded bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 text-xs font-semibold text-emerald-800 transition-colors disabled:opacity-50"
-                              >
-                                Duyệt Trust
-                              </button>
-                            )}
+                                {isUnverified && (
+                                  <button
+                                    type="button"
+                                    disabled={updatingId === device.id}
+                                    onClick={() =>
+                                      void handleApproveDevice(device)
+                                    }
+                                    className="rounded bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 text-xs font-semibold text-emerald-800 transition-colors disabled:opacity-50"
+                                  >
+                                    Duyệt tin cậy
+                                  </button>
+                                )}
+                                {isBlocked && (
+                                  <button
+                                    type="button"
+                                    disabled={updatingId === device.id}
+                                    onClick={() =>
+                                      void handleTrustChange(
+                                        device.id,
+                                        'UNVERIFIED',
+                                      )
+                                    }
+                                    className="rounded bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1 text-xs font-semibold text-amber-800 transition-colors disabled:opacity-50"
+                                  >
+                                    Gỡ chặn
+                                  </button>
+                                )}
+                                {/* Nút Block */}
+                                {!isBlocked && (
+                                  <button
+                                    type="button"
+                                    disabled={updatingId === device.id}
+                                    onClick={() =>
+                                      void handleTrustChange(
+                                        device.id,
+                                        'BLOCKED',
+                                      )
+                                    }
+                                    className="rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-800 transition-colors disabled:opacity-50"
+                                  >
+                                    Chặn
+                                  </button>
+                                )}
 
-                            {/* Nút Block */}
-                            {!isBlocked && (
-                              <button
-                                type="button"
-                                disabled={updatingId === device.id}
-                                onClick={() => void handleTrustChange(device.id, 'BLOCKED')}
-                                className="rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-800 transition-colors disabled:opacity-50"
-                              >
-                                Chặn
-                              </button>
-                            )}
-
-                            {/* Nút Đổi điện thoại */}
-                            <button
-                              type="button"
-                              onClick={() => handleOpenChangeDeviceModal(device)}
-                              className="rounded bg-green-50 hover:bg-green-100 border border-green-200 px-2.5 py-1 text-xs font-semibold text-green-800 transition-colors"
-                            >
-                              🔄 Đổi máy
-                            </button>
+                                {/* Nút Đổi điện thoại */}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleOpenChangeDeviceModal(device)
+                                  }
+                                  className="rounded bg-green-50 hover:bg-green-100 border border-green-200 px-2.5 py-1 text-xs font-semibold text-green-800 transition-colors"
+                                >
+                                  🔄 Đổi máy
+                                </button>
                               </>
                             )}
                           </div>
@@ -464,17 +715,23 @@ export default function DevicesPage() {
             <div className="my-4 rounded-xl bg-[#f6faf7] border border-gray-800 p-3.5 text-xs text-gray-700 space-y-1">
               <div>
                 <span className="text-gray-500">Sinh viên:</span>{' '}
-                <strong className="text-slate-900">{selectedDevice.userFullname}</strong> (MSSV: {selectedDevice.userCode})
+                <strong className="text-slate-900">
+                  {selectedDevice.userFullname}
+                </strong>{' '}
+                (MSSV: {selectedDevice.userCode})
               </div>
               <div>
                 <span className="text-slate-600">Thiết bị hiện tại:</span>{' '}
                 <span className="text-amber-800 font-medium">
-                  {selectedDevice.model || 'Không rõ'} ({selectedDevice.platform})
+                  {selectedDevice.model || 'Không rõ'} (
+                  {selectedDevice.platform})
                 </span>
               </div>
               <div className="truncate">
                 <span className="text-slate-600">Device ID:</span>{' '}
-                <code className="text-slate-700">{selectedDevice.deviceId}</code>
+                <code className="text-slate-700">
+                  {selectedDevice.deviceId}
+                </code>
               </div>
             </div>
 
@@ -507,12 +764,19 @@ export default function DevicesPage() {
             <form onSubmit={handleSubmitChangeDevice}>
               {modalMode === 'reset' ? (
                 <div className="rounded-xl bg-green-50 border border-green-200 p-4 mb-4 text-xs text-slate-700 space-y-2">
-                  <p className="font-semibold text-green-800">💡 Hướng dẫn quy trình:</p>
+                  <p className="font-semibold text-green-800">
+                    💡 Hướng dẫn quy trình:
+                  </p>
                   <p>
-                    Hệ thống sẽ <strong>gỡ bỏ đăng ký của điện thoại cũ</strong>. Khi sinh viên đăng nhập và điểm danh bằng điện thoại mới, hệ thống sẽ tự động ghi nhận máy mới để giảng viên phê duyệt tin cậy.
+                    Hệ thống sẽ <strong>gỡ bỏ đăng ký của điện thoại cũ</strong>
+                    . Khi sinh viên đăng nhập và điểm danh bằng điện thoại mới,
+                    hệ thống sẽ tự động ghi nhận máy mới để giảng viên phê duyệt
+                    tin cậy.
                   </p>
                   <div className="mt-2">
-                    <label className="block text-slate-700 font-medium mb-1">Ghi chú xác nhận đổi máy:</label>
+                    <label className="block text-slate-700 font-medium mb-1">
+                      Ghi chú xác nhận đổi máy:
+                    </label>
                     <input
                       type="text"
                       value={note}
@@ -539,7 +803,9 @@ export default function DevicesPage() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">Hệ điều hành:</label>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Hệ điều hành:
+                    </label>
                     <select
                       value={newPlatform}
                       onChange={(e) => setNewPlatform(e.target.value)}
@@ -564,7 +830,9 @@ export default function DevicesPage() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">Ghi chú xác nhận:</label>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Ghi chú xác nhận:
+                    </label>
                     <input
                       type="text"
                       value={note}

@@ -2,6 +2,7 @@ import * as bcrypt from 'bcryptjs';
 import {
   Inject,
   Injectable,
+  Logger,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -33,6 +34,7 @@ interface IssuedTokens {
 @Injectable()
 export class AuthService {
   private readonly googleOAuthClient = new OAuth2Client();
+  private readonly logger = new Logger(AuthService.name);
 
   constructor(
     private readonly accountService: AccountService,
@@ -44,7 +46,7 @@ export class AuthService {
     private readonly refreshSessionRepository: IRefreshSessionRepository,
     @Inject(UNIT_OF_WORK)
     private readonly unitOfWork: IUnitOfWork,
-    private readonly auditLogService?: AuditLogService,
+    private readonly auditLogService: AuditLogService,
   ) {}
 
   /**
@@ -141,6 +143,7 @@ export class AuthService {
       });
       payload = ticket.getPayload();
     } catch (error) {
+      this.logGoogleVerificationFailure(error);
       if (error instanceof gaxios.GaxiosError) {
         throw new ServiceUnavailableException({
           code: AuthErrorCode.GOOGLE_AUTH_UNAVAILABLE,
@@ -233,6 +236,20 @@ export class AuthService {
     });
   }
 
+  private logGoogleVerificationFailure(error: unknown): void {
+    const errorName = error instanceof Error ? error.name : 'UnknownError';
+    const message =
+      error instanceof Error
+        ? error.message.replace(
+            /\b[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,
+            '[REDACTED_JWT]',
+          )
+        : 'A non-Error value was thrown during verification';
+    this.logger.warn(
+      `Google ID token verification failed (${errorName}): ${message.slice(0, 500)}`,
+    );
+  }
+
   /**
    * Cấp token và lưu refresh session ban đầu.
    */
@@ -246,23 +263,30 @@ export class AuthService {
     }
 
     const issued = this.issueTokens(user);
-    await this.refreshSessionRepository.create({
-      accountId: account.id,
-      tokenHash: this.hashToken(issued.response.refreshToken),
-      jti: issued.refreshJti,
-      familyId: issued.familyId,
-      expiresAt: issued.refreshExpiresAt,
-    });
-
-    void this.auditLogService?.record({
-      actorUserId: user.userId,
-      action: 'USER_LOGIN',
-      entityType: 'auth',
-      entityId: String(user.userId),
-      metadata: {
-        username: user.username,
-        role: user.role,
-      },
+    await this.unitOfWork.runInTransaction(async (ctx) => {
+      await this.refreshSessionRepository.create(
+        {
+          accountId: account.id,
+          tokenHash: this.hashToken(issued.response.refreshToken),
+          jti: issued.refreshJti,
+          familyId: issued.familyId,
+          expiresAt: issued.refreshExpiresAt,
+        },
+        ctx,
+      );
+      await this.auditLogService.record(
+        {
+          actorUserId: user.userId,
+          action: 'USER_LOGIN',
+          entityType: 'auth',
+          entityId: String(user.userId),
+          metadata: {
+            username: user.username,
+            role: user.role,
+          },
+        },
+        ctx,
+      );
     });
 
     return issued.response;
@@ -279,9 +303,7 @@ export class AuthService {
       payload = this.jwtService.verify<JwtPayload & { exp?: number }>(
         refreshToken,
         {
-          secret: this.configService.getOrThrow<string>(
-            'REFRESH_TOKEN_SECRET',
-          ),
+          secret: this.configService.getOrThrow<string>('REFRESH_TOKEN_SECRET'),
           issuer,
           audience,
         },
@@ -314,8 +336,8 @@ export class AuthService {
       role: user.role,
     };
     const issued = this.issueTokens(identity);
-    const result = await this.unitOfWork.runInTransaction((ctx) =>
-      this.refreshSessionRepository.rotate(
+    const result = await this.unitOfWork.runInTransaction(async (ctx) => {
+      const rotation = await this.refreshSessionRepository.rotate(
         {
           currentHash: this.hashToken(refreshToken),
           currentJti: payload.jti!,
@@ -324,8 +346,30 @@ export class AuthService {
           nextExpiresAt: issued.refreshExpiresAt,
         },
         ctx,
-      ),
-    );
+      );
+      if (
+        rotation.status === 'rotated' ||
+        rotation.status === 'reuse-detected'
+      ) {
+        await this.auditLogService.record(
+          {
+            actorUserId: identity.userId,
+            action:
+              rotation.status === 'rotated'
+                ? 'USER_REFRESH_TOKEN'
+                : 'REFRESH_TOKEN_REUSE_DETECTED',
+            entityType: 'auth',
+            entityId: String(identity.userId),
+            metadata: {
+              username: identity.username,
+              role: identity.role,
+            },
+          },
+          ctx,
+        );
+      }
+      return rotation;
+    });
 
     if (result.status === 'reuse-detected') {
       await this.blacklistJtis(result.jtis, issued.refreshExpiresAt);
@@ -344,17 +388,6 @@ export class AuthService {
       this.tokenTtl(payload.exp, 1209600),
       'jti',
     );
-    await this.auditLogService?.record({
-      actorUserId: identity.userId,
-      action: 'USER_REFRESH_TOKEN',
-      entityType: 'auth',
-      entityId: String(identity.userId),
-      metadata: {
-        username: identity.username,
-        role: identity.role,
-      },
-    });
-
     return issued.response;
   }
 
@@ -375,12 +408,31 @@ export class AuthService {
         refreshToken,
         this.configService.getOrThrow<string>('REFRESH_TOKEN_SECRET'),
       );
-      familyJtis = await this.unitOfWork.runInTransaction((ctx) =>
-        this.refreshSessionRepository.revokeFamilyByTokenHash(
-          this.hashToken(refreshToken),
+    }
+
+    const actorUserId = accessPayload?.sub ?? refreshPayload?.sub;
+    if (accessToken || refreshToken) {
+      familyJtis = await this.unitOfWork.runInTransaction(async (ctx) => {
+        const revokedJtis = refreshToken
+          ? await this.refreshSessionRepository.revokeFamilyByTokenHash(
+              this.hashToken(refreshToken),
+              ctx,
+            )
+          : [];
+        await this.auditLogService.record(
+          {
+            ...(actorUserId ? { actorUserId } : {}),
+            action: 'USER_LOGOUT',
+            entityType: 'auth',
+            metadata: {
+              hasAccessToken: Boolean(accessToken),
+              hasRefreshToken: Boolean(refreshToken),
+            },
+          },
           ctx,
-        ),
-      );
+        );
+        return revokedJtis;
+      });
     }
 
     if (accessToken) {
@@ -404,19 +456,6 @@ export class AuthService {
       );
     }
     await this.blacklistJtis(familyJtis, refreshPayload?.exp);
-
-    if (accessToken || refreshToken) {
-      const actorUserId = accessPayload?.sub ?? refreshPayload?.sub;
-      await this.auditLogService?.record({
-        ...(actorUserId ? { actorUserId } : {}),
-        action: 'USER_LOGOUT',
-        entityType: 'auth',
-        metadata: {
-          hasAccessToken: Boolean(accessToken),
-          hasRefreshToken: Boolean(refreshToken),
-        },
-      });
-    }
   }
 
   async isTokenBlacklisted(token: string): Promise<boolean> {
@@ -446,9 +485,8 @@ export class AuthService {
     } as SignOptions & { secret: string };
     const refreshTokenOptions = {
       secret: this.configService.getOrThrow<string>('REFRESH_TOKEN_SECRET'),
-      expiresIn: (this.configService.get<string>(
-        'REFRESH_TOKEN_EXPIRES_IN',
-      ) ?? '14d') as SignOptions['expiresIn'],
+      expiresIn: (this.configService.get<string>('REFRESH_TOKEN_EXPIRES_IN') ??
+        '14d') as SignOptions['expiresIn'],
       issuer: this.issuer(),
       audience: this.audience(),
     } as SignOptions & { secret: string };
@@ -457,7 +495,11 @@ export class AuthService {
       refreshTokenOptions,
     );
     const decoded = this.jwtService.decode(refreshToken);
-    if (!decoded || typeof decoded === 'string' || typeof decoded.exp !== 'number') {
+    if (
+      !decoded ||
+      typeof decoded === 'string' ||
+      typeof decoded.exp !== 'number'
+    ) {
       throw new Error('Signed refresh token is missing an expiration claim');
     }
 

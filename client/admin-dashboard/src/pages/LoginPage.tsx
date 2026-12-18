@@ -18,6 +18,7 @@ import campusLogo from '../../../mobile-client/assets/images/logo-dlu.png';
 const LoginPage = () => {
   const navigate = useNavigate();
   const [showPassword, setShowPassword] = useState<boolean>(false);
+  const [rememberMe, setRememberMe] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const togglePasswordView = () => setShowPassword(!showPassword);
   const {
@@ -33,7 +34,7 @@ const LoginPage = () => {
     setLoginError(null);
 
     try {
-      await login(data);
+      await login(data, rememberMe);
 
       toast.success('Đăng nhập thành công!');
 
@@ -48,9 +49,7 @@ const LoginPage = () => {
             setLoginError('Sai tên đăng nhập hoặc mật khẩu.');
             break;
           case AuthErrorCode.ACCOUNT_NOT_LINKED:
-            setLoginError(
-              'Tài khoản chưa được liên kết với hồ sơ người dùng.',
-            );
+            setLoginError('Tài khoản chưa được liên kết với hồ sơ người dùng.');
             break;
           case AuthErrorCode.ROLE_NOT_ALLOWED:
             setLoginError(
@@ -58,14 +57,16 @@ const LoginPage = () => {
             );
             break;
           default: {
-            const detail = error.message || 'Máy chủ trả về lỗi không xác định.';
+            const detail =
+              error.message || 'Máy chủ trả về lỗi không xác định.';
             setLoginError(`Đăng nhập thất bại (${error.status}): ${detail}`);
           }
         }
         toast.error(error.message);
         return;
       }
-      const message = error instanceof Error ? error.message : 'Lỗi không xác định.';
+      const message =
+        error instanceof Error ? error.message : 'Lỗi không xác định.';
       setLoginError(
         `Không thể kết nối tới máy chủ. Kiểm tra backend và địa chỉ API. Chi tiết: ${message}`,
       );
@@ -99,7 +100,6 @@ const LoginPage = () => {
       toast.error(message);
     }
   };
-
 
   return (
     <main className="relative flex min-h-screen items-center justify-center overflow-x-hidden bg-[#F7FBF8] px-4 py-8 text-slate-800 sm:py-12">
@@ -142,17 +142,25 @@ const LoginPage = () => {
           </div>
 
           <div className="w-full space-y-3">
-            <label htmlFor="username" className="block text-xs font-semibold text-slate-700">
+            <label
+              htmlFor="username"
+              className="block text-xs font-semibold text-slate-700"
+            >
               Tài khoản
             </label>
             <div className="flex w-full items-center gap-3 rounded-xl border border-emerald-100 bg-slate-50 px-3 py-3 text-[#006837] transition focus-within:border-[#006837] focus-within:ring-2 focus-within:ring-emerald-100">
-              <RiAccountCircleFill className="shrink-0 text-lg" aria-hidden="true" />
+              <RiAccountCircleFill
+                className="shrink-0 text-lg"
+                aria-hidden="true"
+              />
               <input
                 id="username"
                 type="text"
                 placeholder="Username hoặc email"
                 autoComplete="username"
-                {...register('username', { required: 'Vui lòng nhập Username' })}
+                {...register('username', {
+                  required: 'Vui lòng nhập Username',
+                })}
                 className="w-full bg-transparent text-sm text-slate-900 outline-none placeholder:text-slate-400 sm:text-base"
               />
             </div>
@@ -162,7 +170,10 @@ const LoginPage = () => {
               </span>
             )}
 
-            <label htmlFor="password" className="block pt-1 text-xs font-semibold text-slate-700">
+            <label
+              htmlFor="password"
+              className="block pt-1 text-xs font-semibold text-slate-700"
+            >
               Mật khẩu
             </label>
             <div className="flex w-full items-center gap-3 rounded-xl border border-emerald-100 bg-slate-50 px-3 py-3 text-[#006837] transition focus-within:border-[#006837] focus-within:ring-2 focus-within:ring-emerald-100">
@@ -172,7 +183,9 @@ const LoginPage = () => {
                 type={showPassword ? 'text' : 'password'}
                 placeholder="Nhập mật khẩu"
                 autoComplete="current-password"
-                {...register('password', { required: 'Vui lòng nhập Password' })}
+                {...register('password', {
+                  required: 'Vui lòng nhập Password',
+                })}
                 className="w-full bg-transparent text-sm text-slate-900 outline-none placeholder:text-slate-400 sm:text-base"
               />
               <button
@@ -190,6 +203,16 @@ const LoginPage = () => {
               </span>
             )}
           </div>
+
+          <label className="flex w-full items-center gap-2 text-sm text-slate-600">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(event) => setRememberMe(event.target.checked)}
+              className="accent-[#006837]"
+            />
+            Ghi nhớ đăng nhập trong 14 ngày
+          </label>
 
           {loginError && (
             <div
@@ -216,7 +239,9 @@ const LoginPage = () => {
 
           <div className="flex w-full flex-col items-center gap-2">
             {googleClientConfigured ? (
-              <div className={isLoading ? 'pointer-events-none opacity-50' : ''}>
+              <div
+                className={isLoading ? 'pointer-events-none opacity-50' : ''}
+              >
                 <GoogleLogin
                   onSuccess={handleGoogleSuccess}
                   onError={() => {

@@ -10,7 +10,12 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiQuery,
+  ApiTags,
+} from '@nestjs/swagger';
 import type { ApiResponse } from '@gps-attendance/shared';
 import { DeviceTrustStatus } from '@prisma/client';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -30,7 +35,11 @@ export class DeviceTrustController {
   constructor(private readonly deviceTrustService: DeviceTrustService) {}
 
   @ApiOperation({ summary: 'Lấy danh sách thiết bị sinh viên đã đăng ký' })
-  @ApiQuery({ name: 'search', required: false, description: 'Tìm theo MSSV, tên SV, mã thiết bị, model' })
+  @ApiQuery({
+    name: 'search',
+    required: false,
+    description: 'Tìm theo MSSV, tên SV, mã thiết bị, model',
+  })
   @ApiQuery({ name: 'trustStatus', required: false, enum: DeviceTrustStatus })
   @ApiQuery({ name: 'page', required: false })
   @ApiQuery({ name: 'limit', required: false })
@@ -41,7 +50,9 @@ export class DeviceTrustController {
     @Query('trustStatus') trustStatus?: DeviceTrustStatus,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
-  ): Promise<ApiResponse<Awaited<ReturnType<DeviceTrustService['listDevices']>>>> {
+  ): Promise<
+    ApiResponse<Awaited<ReturnType<DeviceTrustService['listDevices']>>>
+  > {
     const data = await this.deviceTrustService.listDevices({
       search,
       trustStatus,
@@ -58,32 +69,73 @@ export class DeviceTrustController {
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateDeviceTrustDto,
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<ApiResponse<Awaited<ReturnType<DeviceTrustService['updateTrust']>>>> {
-    const data = await this.deviceTrustService.updateTrust(id, user.userId, dto);
+  ): Promise<
+    ApiResponse<Awaited<ReturnType<DeviceTrustService['updateTrust']>>>
+  > {
+    const data = await this.deviceTrustService.updateTrust(
+      id,
+      user.userId,
+      dto,
+      user.role,
+    );
     return { success: true, data };
   }
 
-  @ApiOperation({ summary: 'Cập nhật/thay thế thiết bị khi sinh viên đổi điện thoại mới' })
+  @ApiOperation({ summary: 'Duyệt thiết bị và cấp tin cậy lâu dài' })
+  @Roles('admin', 'organizer')
+  @Post(':id/approve')
+  async approvePermanently(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<
+    ApiResponse<
+      Awaited<ReturnType<DeviceTrustService['approvePermanently']>>
+    >
+  > {
+    const data = await this.deviceTrustService.approvePermanently(
+      id,
+      user.userId,
+    );
+    return { success: true, data };
+  }
+
+  @ApiOperation({
+    summary: 'Cập nhật/thay thế thiết bị khi sinh viên đổi điện thoại mới',
+  })
   @Roles('admin', 'organizer')
   @Post(':id/replace')
   async replaceDevice(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: ReplaceDeviceDto,
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<ApiResponse<Awaited<ReturnType<DeviceTrustService['replaceDevice']>>>> {
-    const data = await this.deviceTrustService.replaceDevice(id, user.userId, dto);
+  ): Promise<
+    ApiResponse<Awaited<ReturnType<DeviceTrustService['replaceDevice']>>>
+  > {
+    const data = await this.deviceTrustService.replaceDevice(
+      id,
+      user.userId,
+      dto,
+    );
     return { success: true, data };
   }
 
-  @ApiOperation({ summary: 'Đặt lại (reset/xóa) thiết bị để sinh viên liên kết máy mới' })
+  @ApiOperation({
+    summary: 'Đặt lại (reset/xóa) thiết bị để sinh viên liên kết máy mới',
+  })
   @Roles('admin', 'organizer')
   @Delete(':id')
   async resetDevice(
     @Param('id', ParseIntPipe) id: number,
     @Query('note') note: string | undefined,
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<ApiResponse<Awaited<ReturnType<DeviceTrustService['resetDevice']>>>> {
-    const data = await this.deviceTrustService.resetDevice(id, user.userId, note);
+  ): Promise<
+    ApiResponse<Awaited<ReturnType<DeviceTrustService['resetDevice']>>>
+  > {
+    const data = await this.deviceTrustService.resetDevice(
+      id,
+      user.userId,
+      note,
+    );
     return { success: true, data };
   }
 }

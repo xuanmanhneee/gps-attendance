@@ -52,4 +52,6 @@ EXPOSE 3000
 
 WORKDIR /app/server/attendance
 
+USER node
+
 CMD ["node", "dist/main.js"]

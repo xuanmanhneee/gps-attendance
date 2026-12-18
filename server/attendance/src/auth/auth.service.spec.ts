@@ -1,4 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { Logger, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { LoginTicket } from 'google-auth-library';
@@ -10,6 +10,7 @@ import { UsersService } from '../users/users.service';
 import { AuthenticatedUser } from './types/authenticated-user.type';
 import type { IRefreshSessionRepository } from './refresh-session.repository';
 import type { IUnitOfWork } from '../common/unit-of-work/unit-of-work.interface';
+import { AuditLogService } from '../common/audit/audit-log.service';
 
 describe('AuthService', () => {
   let authService: AuthService;
@@ -23,6 +24,7 @@ describe('AuthService', () => {
   };
   let refreshSessionRepository: jest.Mocked<IRefreshSessionRepository>;
   let unitOfWork: jest.Mocked<IUnitOfWork>;
+  let auditLogService: jest.Mocked<Pick<AuditLogService, 'record'>>;
   let tokenCounter: number;
 
   const mockUser: AuthenticatedUser = {
@@ -60,16 +62,18 @@ describe('AuthService', () => {
       }),
       findByCode: jest.fn().mockResolvedValue(undefined),
       findAllByEmail: jest.fn().mockResolvedValue([]),
-      updateProfile: jest.fn().mockImplementation(
-        async (id: number, data: { emailVerified?: boolean }) => ({
-          id,
-          code: '2312686',
-          role: 'participant',
-          fullname: 'Nguyen Van A',
-          email: 'student@example.edu',
-          emailVerified: data.emailVerified,
-        }),
-      ),
+      updateProfile: jest
+        .fn()
+        .mockImplementation(
+          async (id: number, data: { emailVerified?: boolean }) => ({
+            id,
+            code: '2312686',
+            role: 'participant',
+            fullname: 'Nguyen Van A',
+            email: 'student@example.edu',
+            emailVerified: data.emailVerified,
+          }),
+        ),
     };
     jwtService = {
       sign: jest.fn().mockImplementation(() => `mock-token-${++tokenCounter}`),
@@ -109,6 +113,9 @@ describe('AuthService', () => {
         async (work: (ctx: object) => Promise<unknown>) => work({}),
       ) as jest.MockedFunction<IUnitOfWork['runInTransaction']>,
     };
+    auditLogService = {
+      record: jest.fn().mockResolvedValue(undefined),
+    };
 
     authService = new AuthService(
       accountService as AccountService,
@@ -118,6 +125,7 @@ describe('AuthService', () => {
       redisService as never,
       refreshSessionRepository,
       unitOfWork,
+      auditLogService as never,
     );
   });
 
@@ -345,6 +353,26 @@ describe('AuthService', () => {
       ).rejects.toThrow(UnauthorizedException);
       expect(findAllByEmail.mock.calls).toHaveLength(0);
     });
+
+    it('logs a sanitized verification cause without logging the ID token', async () => {
+      const idToken = 'header.payload.signature';
+      const verifyIdToken = mockGoogleVerifier(verifiedGooglePayload);
+      verifyIdToken.mockRejectedValue(
+        new Error(`Wrong recipient for ${idToken}`),
+      );
+      const warning = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+
+      await expect(
+        authService.loginWithGoogle(idToken, ['participant']),
+      ).rejects.toThrow(UnauthorizedException);
+
+      const warningMessage = String(warning.mock.calls[0]?.[0]);
+      expect(warningMessage).toContain('Wrong recipient');
+      expect(warningMessage).toContain('[REDACTED_JWT]');
+      expect(warningMessage).not.toContain(idToken);
+    });
   });
 
   describe('login', () => {
@@ -361,6 +389,7 @@ describe('AuthService', () => {
           familyId: expect.any(String),
           expiresAt: expect.any(Date),
         }),
+        {},
       );
       expect(jwtService.sign).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -374,6 +403,15 @@ describe('AuthService', () => {
           audience: 'gps-attendance-app',
         }),
       );
+    });
+
+    it('does not issue a session when login audit recording fails', async () => {
+      auditLogService.record.mockRejectedValue(new Error('audit unavailable'));
+
+      await expect(authService.login(mockUser)).rejects.toThrow(
+        'audit unavailable',
+      );
+      expect(refreshSessionRepository.create).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -460,7 +498,9 @@ describe('AuthService', () => {
 
       await authService.logout('access-token', 'refresh-token');
 
-      expect(refreshSessionRepository.revokeFamilyByTokenHash).toHaveBeenCalled();
+      expect(
+        refreshSessionRepository.revokeFamilyByTokenHash,
+      ).toHaveBeenCalled();
       expect(redisService.setBlacklistToken).toHaveBeenCalledWith(
         'access-token',
         86400,
