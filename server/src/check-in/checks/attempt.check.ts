@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 
-import { ATTENDANCE_CHECK_IN_ATTEMPT_REPOSITORY } from '../attendance-check-in.token';
-import { IAttendanceCheckInAttemptRepository } from '../repositories/attendance-check-in-attempt.repository';
+import { CHECK_IN_ATTEMPT_REPOSITORY } from '../check-in.token';
+import { ICheckInAttemptRepository } from '../repositories/check-in-attempt.repository';
 
 @Injectable()
 export class AttemptCheck {
@@ -9,8 +9,8 @@ export class AttemptCheck {
   private readonly ATTEMPT_WINDOW_SECONDS = 2 * 60;
 
   constructor(
-    @Inject(ATTENDANCE_CHECK_IN_ATTEMPT_REPOSITORY)
-    private readonly attemptRepository: IAttendanceCheckInAttemptRepository,
+    @Inject(CHECK_IN_ATTEMPT_REPOSITORY)
+    private readonly attemptRepository: ICheckInAttemptRepository,
   ) {}
 
   async evaluate(input: {

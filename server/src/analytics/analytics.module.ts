@@ -1,18 +1,18 @@
-import { LiveAttendanceSource } from './infra/redis/live-attendance-source';
+import { LiveRecordSource } from './infra/redis/live-record-source';
 import { Module } from '@nestjs/common';
 import { AnalyticsController } from './analytics.controller';
 import { AnalyticsService } from './analytics.service';
-import { ATTENDANCE_ANALYTICS_REPOSITORY } from './attendance-analytics.repository.token';
-import { PrismaAttendanceAnalyticsRepository } from './infra/prisma/prisma-attendance-analytics.repository';
+import { ANALYTICS_REPOSITORY } from './analytics.repository.token';
+import { PrismaAnalyticsRepository } from './infra/prisma/prisma-analytics.repository';
 @Module({
   controllers: [AnalyticsController],
   exports: [AnalyticsService],
   providers: [
-    LiveAttendanceSource,
+    LiveRecordSource,
     AnalyticsService,
     {
-      provide: ATTENDANCE_ANALYTICS_REPOSITORY,
-      useClass: PrismaAttendanceAnalyticsRepository,
+      provide: ANALYTICS_REPOSITORY,
+      useClass: PrismaAnalyticsRepository,
     },
   ],
 })

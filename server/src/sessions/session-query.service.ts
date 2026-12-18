@@ -1,5 +1,5 @@
 import type { AttendanceNotice, AttendanceParticipantResponse } from '@gps-attendance/shared';
-import type { MySessionsDto, StatisticsDto } from './dto/attendance-query.dto';
+import type { MySessionsDto, StatisticsDto } from './dto/session-query.dto';
 import {
   BadRequestException,
   ServiceUnavailableException,
@@ -8,12 +8,12 @@ import {
 } from '@nestjs/common';
 import { SessionsService } from './sessions.service';
 import { ReviewsService } from '../reviews/reviews.service';
-import { isReviewWindowOpen } from '../reviews/attendance-review.constants';
+import { isReviewWindowOpen } from '../reviews/review.constants';
 import { RecordsService } from '../records/records.service';
 import { UsersService } from '../users/users.service';
 import { UserFilterService } from '../users/user-filter.service';
-import { AttendanceSession } from './attendance-session.model';
-import { AttendanceRecord } from '../records/attendance-record.model';
+import { AttendanceSession } from './session.model';
+import { AttendanceRecord } from '../records/record.model';
 import { User } from '../users/user.model';
 import {
   AttendanceSessionResponse,

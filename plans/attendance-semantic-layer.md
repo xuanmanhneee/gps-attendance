@@ -28,7 +28,7 @@ Ví dụ xem đồng thời lượt đã chốt và tạm tính trong hai phiên
 }
 ```
 
-- Lọc quyền, thời gian và phiên trong PostgreSQL trước khi đọc Redis. [LiveAttendanceSource](../server/src/analytics/infra/redis/live-attendance-source.ts) đọc nguyên tử từng lô tối đa 8 phiên bằng Lua. Mỗi dòng chỉ chứa ID phiên, ID người, trạng thái và hai cờ hiệu chỉnh, chờ duyệt.
+- Lọc quyền, thời gian và phiên trong PostgreSQL trước khi đọc Redis. [LiveRecordSource](../server/src/analytics/infra/redis/live-record-source.ts) đọc nguyên tử từng lô tối đa 8 phiên bằng Lua. Mỗi dòng chỉ chứa ID phiên, ID người, trạng thái và hai cờ hiệu chỉnh, chờ duyệt.
 - Trong transaction Repeatable Read, đọc lại các phiên chưa flush. Nếu phiên vừa flush, bỏ bản Redis và dùng PostgreSQL. Nếu thiếu dữ liệu cần thiết hoặc lệch roster, trả 503. Không có giao dịch nguyên tử chung giữa Redis và PostgreSQL hoặc giữa các lô Redis.
 - Dùng `jsonb_to_recordset` và `UNION ALL` trước khi nhóm, đếm phân biệt, tính tỷ lệ, lọc nhóm, sắp xếp và phân trang. Mỗi truy vấn chốt một mốc `asOf`. Phiên đang mở hoặc đang chờ flush làm `provisional` của báo cáo bằng true, ngay cả khi lọc mã người không có kết quả.
 - Với lượt vắng, hiệu chỉnh thủ công được ưu tiên. Nếu chưa hiệu chỉnh, còn hạn duyệt và có yêu cầu thì tính `pending`. Nếu chưa có yêu cầu và phiên đang mở thì tính `unmarked`. Các lượt còn lại giữ nguyên trạng thái.
@@ -54,7 +54,7 @@ Mốc trước khi sửa code là `aad82b4`. Không cần migration, biến môi
 }
 ```
 
-**Cách đọc code.** [Hợp đồng chung](../packages/shared/src/api/attendance-analytics/index.ts) quy định các trường công khai. [Bộ kiểm tra](../server/src/analytics/dto/attendance-analytics-query.dto.ts) kiểm tra JSON gốc, kể cả những trường thừa. [Service](../server/src/analytics/analytics.service.ts) xác định phạm vi từ JWT. [Repository](../server/src/analytics/infra/prisma/prisma-attendance-analytics.repository.ts) ánh xạ tên trường sang biểu thức SQL đã đăng ký. Giá trị lọc được bind riêng. Thêm một chỉ số cần cập nhật danh mục shared, biểu thức trong repository, miền giá trị khi lọc nếu khác số đếm hoặc tỷ lệ, và fixture kiểm thử.
+**Cách đọc code.** [Hợp đồng chung](../packages/shared/src/api/attendance-analytics/index.ts) quy định các trường công khai. [Bộ kiểm tra](../server/src/analytics/dto/analytics-query.dto.ts) kiểm tra JSON gốc, kể cả những trường thừa. [Service](../server/src/analytics/analytics.service.ts) xác định phạm vi từ JWT. [Repository](../server/src/analytics/infra/prisma/prisma-analytics.repository.ts) ánh xạ tên trường sang biểu thức SQL đã đăng ký. Giá trị lọc được bind riêng. Thêm một chỉ số cần cập nhật danh mục shared, biểu thức trong repository, miền giá trị khi lọc nếu khác số đếm hoặc tỷ lệ, và fixture kiểm thử.
 
 Với truy vấn trên, SQL nhóm theo tháng mở phiên và đơn vị hiện tại rồi tính tỷ lệ trên từng nhóm. Điều kiện dưới 80% áp dụng ở truy vấn ngoài, sau khi tính đủ mẫu số. Các lần đọc PostgreSQL để đối soát roster và tổng hợp dùng cùng snapshot Repeatable Read. Mỗi câu lệnh có giới hạn 4 giây, transaction 10 giây. Phiên đã flush nhưng lệch roster trong phạm vi xét sẽ làm cả báo cáo trả 503, kể cả khi bộ lọc người dùng chỉ chọn một phần roster.
 
@@ -89,7 +89,7 @@ Một dòng đầu vào tương ứng một cặp `(sessionId, userId)` duy nh�
 
 - Lọc theo `openAt >= from AND openAt < until`. Bắt buộc cả hai mốc ISO 8601 có offset. Nhóm ngày/tháng theo `Asia/Ho_Chi_Minh` cho bản đầu. Khi dùng SQL kiểm tra kiểu cột và quy ước UTC của Prisma trước khi chuyển múi giờ.
 - Luôn loại `cancelled`. Trạng thái còn lại tính từ giờ mở và đóng. Một phiên đã hoàn tất vẫn có thể lưu `pending`. Phạm vi `finalized` dùng `flushedAt IS NOT NULL` và `closeAt <= asOf - REVIEW_RESOLUTION_WINDOW_MS`. Theo lịch bình thường hệ thống chỉ flush sau hạn duyệt 10 phút. Với phiên cũ có roster SQL NULL, yêu cầu tối thiểu một record theo cách kiểm tra của GET cũ.
-- [Luồng flush](../server/src/records/infra/redis/prisma-attendance-record.repository.ts) kiểm tra roster và đặt mốc flush trong transaction. Trước khi bật API, đối soát các phiên cũ đã flush với tập user ID thực tế, gồm cả trường hợp đủ số lượng nhưng sai người. Xử lý dữ liệu thiếu hoặc sai trước khi mở phạm vi tương ứng. Nếu không bảo đảm được điều kiện này, thêm kiểm tra theo lô cùng snapshot và trả lỗi khi lệch. Không trả số liệu một phần như thể đã đủ.
+- [Luồng flush](../server/src/records/infra/redis/prisma-record.repository.ts) kiểm tra roster và đặt mốc flush trong transaction. Trước khi bật API, đối soát các phiên cũ đã flush với tập user ID thực tế, gồm cả trường hợp đủ số lượng nhưng sai người. Xử lý dữ liệu thiếu hoặc sai trước khi mở phạm vi tương ứng. Nếu không bảo đảm được điều kiện này, thêm kiểm tra theo lô cùng snapshot và trả lỗi khi lệch. Không trả số liệu một phần như thể đã đủ.
 - Đọc trạng thái mới nhất tại lúc truy vấn. Sửa điểm danh sau chốt có thể làm đổi số lịch sử. `asOf` là thời điểm xét điều kiện, không phải khả năng xem lại dữ liệu tại một thời điểm bất kỳ.
 - `currentUnitId` lấy từ `users.unit_id` hiện tại. Người chuyển đơn vị sẽ làm thay đổi phân nhóm quá khứ. Tạm hoãn nhóm theo tag vì quan hệ nhiều-nhiều có thể nhân số lượt. Nếu chỉ lọc tag sau này, ưu tiên `EXISTS` và kiểm tra quyền sở hữu tag.
 

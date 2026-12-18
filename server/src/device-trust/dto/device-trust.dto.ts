@@ -15,7 +15,7 @@ import {
   type ReplaceDevicePayload,
 } from '@gps-attendance/shared';
 
-import { RegisterDeviceDto } from '../../check-in/attendance-check-in.dto';
+import { RegisterDeviceDto } from '../../check-in/check-in.dto';
 
 export class CreateDeviceRequestDto extends RegisterDeviceDto {
   @IsOptional()

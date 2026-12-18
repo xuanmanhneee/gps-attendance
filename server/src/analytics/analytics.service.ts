@@ -3,7 +3,7 @@ import {
   AttendanceSessionErrorCode,
   type AbsenceReport,
 } from '@gps-attendance/shared';
-import type { StatisticsDto } from '../sessions/dto/attendance-query.dto';
+import type { StatisticsDto } from '../sessions/dto/session-query.dto';
 import {
   Inject,
   Injectable,
@@ -12,15 +12,15 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
-import type { IAttendanceAnalyticsRepository } from './attendance-analytics.repository';
-import { ATTENDANCE_ANALYTICS_REPOSITORY } from './attendance-analytics.repository.token';
-import { validateAnalyticsQuery } from './dto/attendance-analytics-query.dto';
+import type { IAnalyticsRepository } from './analytics.repository';
+import { ANALYTICS_REPOSITORY } from './analytics.repository.token';
+import { validateAnalyticsQuery } from './dto/analytics-query.dto';
 
 @Injectable()
 export class AnalyticsService {
   constructor(
-    @Inject(ATTENDANCE_ANALYTICS_REPOSITORY)
-    private readonly repository: IAttendanceAnalyticsRepository,
+    @Inject(ANALYTICS_REPOSITORY)
+    private readonly repository: IAnalyticsRepository,
   ) {}
   private creatorId(viewer: AuthenticatedUser) {
     if (viewer.role !== 'admin' && viewer.role !== 'organizer')

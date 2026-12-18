@@ -2,9 +2,9 @@ import { Injectable } from '@nestjs/common';
 import type { AttendanceValidationReason } from '@gps-attendance/shared';
 
 import {
-  AttendanceValidationInput,
-  AttendanceValidationResult,
-} from './attendance-validation.types';
+  CheckInValidationInput,
+  CheckInValidationResult,
+} from './check-in-validation.types';
 import { AccuracyCheck } from './checks/accuracy.check';
 import { LocationCheck } from './checks/location.check';
 import { LocationTimestampCheck } from './checks/location-timestamp.check';
@@ -45,7 +45,7 @@ export class CheckInValidationService {
     return this.accuracyCheck.maxAccuracyMeters;
   }
 
-  validate(input: AttendanceValidationInput): AttendanceValidationResult {
+  validate(input: CheckInValidationInput): CheckInValidationResult {
     const rejected: AttendanceValidationReason[] = [];
     const review: AttendanceValidationReason[] = [];
     let inside = false;

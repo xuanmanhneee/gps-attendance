@@ -1,13 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
 
-import { ATTENDANCE_CHECK_IN_DEVICE_USAGE_REPOSITORY } from '../attendance-check-in.token';
-import { IAttendanceCheckInDeviceUsageRepository } from '../repositories/attendance-check-in-device-usage.repository';
+import { CHECK_IN_DEVICE_USAGE_REPOSITORY } from '../check-in.token';
+import { ICheckInDeviceUsageRepository } from '../repositories/check-in-device-usage.repository';
 
 @Injectable()
 export class DeviceCheck {
   constructor(
-    @Inject(ATTENDANCE_CHECK_IN_DEVICE_USAGE_REPOSITORY)
-    private readonly deviceUsageRepository: IAttendanceCheckInDeviceUsageRepository,
+    @Inject(CHECK_IN_DEVICE_USAGE_REPOSITORY)
+    private readonly deviceUsageRepository: ICheckInDeviceUsageRepository,
   ) {}
 
   async evaluate(input: {

@@ -4,11 +4,11 @@ import Redis from 'ioredis';
 import { AppModule } from '../../src/app.module';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { AnalyticsService } from '../../src/analytics/analytics.service';
-import { LiveAttendanceSource } from '../../src/analytics/infra/redis/live-attendance-source';
+import { LiveRecordSource } from '../../src/analytics/infra/redis/live-record-source';
 import {
   bufferKeyFor,
   reviewKeyFor,
-} from '../../src/sessions/attendance-session-keys';
+} from '../../src/sessions/session-keys';
 import type { AttendanceStatus } from '@gps-attendance/shared';
 
 const integration =
@@ -262,7 +262,7 @@ integration(
             absentSessionIds: [done],
           },
         ]);
-        const source = app.get(LiveAttendanceSource);
+        const source = app.get(LiveRecordSource);
         const snapshot = await source.read([closing]);
         jest.spyOn(source, 'read').mockImplementationOnce(async (ids) => {
           expect(ids).toEqual([closing]);

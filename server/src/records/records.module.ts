@@ -1,42 +1,42 @@
 import { Module } from '@nestjs/common';
-import { InMemoryAttendanceRecordStore } from './infra/in-memory-attendance-record.repository';
+import { InMemoryRecordStore } from './infra/in-memory-record.repository';
 import {
   ATTEMPT_REPOSITORY,
-  ATTENDANCE_RECORD_BUFFER,
-  ATTENDANCE_RECORD_REPOSITORY,
+  RECORD_BUFFER,
+  RECORD_REPOSITORY,
   DEVICE_USAGE_REPOSITORY,
-} from './attendance-record.token';
+} from './record.token';
 import { RecordsService } from './records.service';
-import { PrismaAttendanceRecordRepository } from './infra/redis/prisma-attendance-record.repository';
-import { RedisAttendanceCheckInAttemptRepository } from '#check-in/infra/redis/redis-attendance-checkin-attempt.repository';
-import { RedisAttendanceCheckInDeviceUsageRepository } from '#check-in/infra/redis/redis-attendance-checkin-device-usage.repository';
-import { RedisAttendanceRecordBuffer } from './infra/redis/redis-attendance-record-buffer';
+import { PrismaRecordRepository } from './infra/redis/prisma-record.repository';
+import { RedisCheckInAttemptRepository } from '#check-in/infra/redis/redis-check-in-attempt.repository';
+import { RedisCheckInDeviceUsageRepository } from '#check-in/infra/redis/redis-check-in-device-usage.repository';
+import { RedisRecordBuffer } from './infra/redis/redis-record.buffer';
 import { RedisModule } from '#redis/redis.module';
 
 @Module({
   imports: [RedisModule],
 
   providers: [
-    InMemoryAttendanceRecordStore,
+    InMemoryRecordStore,
     RecordsService,
     {
-      provide: ATTENDANCE_RECORD_REPOSITORY,
-      useClass: PrismaAttendanceRecordRepository,
+      provide: RECORD_REPOSITORY,
+      useClass: PrismaRecordRepository,
     },
 
     {
-      provide: ATTENDANCE_RECORD_BUFFER,
-      useClass: RedisAttendanceRecordBuffer,
+      provide: RECORD_BUFFER,
+      useClass: RedisRecordBuffer,
     },
 
     {
       provide: ATTEMPT_REPOSITORY,
-      useClass: RedisAttendanceCheckInAttemptRepository,
+      useClass: RedisCheckInAttemptRepository,
     },
 
     {
       provide: DEVICE_USAGE_REPOSITORY,
-      useClass: RedisAttendanceCheckInDeviceUsageRepository,
+      useClass: RedisCheckInDeviceUsageRepository,
     },
   ],
 

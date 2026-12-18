@@ -15,7 +15,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
-import { RegisterDeviceDto } from '../check-in/attendance-check-in.dto';
+import { RegisterDeviceDto } from '../check-in/check-in.dto';
 import {
   ChallengeService,
   CHALLENGE_TTL_SEC,

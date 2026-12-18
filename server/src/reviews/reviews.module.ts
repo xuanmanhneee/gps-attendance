@@ -4,10 +4,10 @@ import { RecordsModule } from '../records/records.module';
 import { AuditLogModule } from '../audit-log/audit-log.module';
 import { RedisModule } from '../redis/redis.module';
 import { ReviewsService } from './reviews.service';
-import { ATTENDANCE_REVIEW_REPOSITORY } from './attendance-review.repository.token';
-import { RedisAttendanceReviewRepository } from './infra/redis/redis-attendance-review.repository';
-import { ATTENDANCE_REVIEW_HISTORY_REPOSITORY } from './attendance-review-history.repository.token';
-import { AuditLogAttendanceReviewHistoryRepository } from './infra/audit-log/audit-log-attendance-review-history.repository';
+import { REVIEW_REPOSITORY } from './review.repository.token';
+import { RedisReviewRepository } from './infra/redis/redis-review.repository';
+import { REVIEW_HISTORY_REPOSITORY } from './review-history.repository.token';
+import { AuditLogReviewHistoryRepository } from './infra/audit-log/audit-log-review-history.repository';
 
 @Module({
   imports: [RecordsModule, RedisModule, AuditLogModule],
@@ -15,18 +15,18 @@ import { AuditLogAttendanceReviewHistoryRepository } from './infra/audit-log/aud
   providers: [
     ReviewsService,
     {
-      provide: ATTENDANCE_REVIEW_REPOSITORY,
-      useClass: RedisAttendanceReviewRepository,
+      provide: REVIEW_REPOSITORY,
+      useClass: RedisReviewRepository,
     },
     {
-      provide: ATTENDANCE_REVIEW_HISTORY_REPOSITORY,
-      useClass: AuditLogAttendanceReviewHistoryRepository,
+      provide: REVIEW_HISTORY_REPOSITORY,
+      useClass: AuditLogReviewHistoryRepository,
     },
   ],
   exports: [
     ReviewsService,
-    ATTENDANCE_REVIEW_REPOSITORY,
-    ATTENDANCE_REVIEW_HISTORY_REPOSITORY,
+    REVIEW_REPOSITORY,
+    REVIEW_HISTORY_REPOSITORY,
   ],
 })
 export class ReviewsModule {}

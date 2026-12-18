@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { verifyDeviceProof } from '../../device-trust/device-proof';
 import type { Device, DeviceIntegrity, Location } from '@gps-attendance/shared';
 
-import { AttendanceValidationSignals } from '../../check-in-validation/attendance-validation.types';
+import { CheckInValidationSignals } from '../../check-in-validation/check-in-validation.types';
 import {
   INTEGRITY_VERIFIER,
   type IntegrityVerifier,
@@ -19,7 +19,7 @@ export type CollectSignalsResult =
       approved: boolean;
       fingerprint: string;
       registeredDeviceId: number | null;
-      signals: AttendanceValidationSignals;
+      signals: CheckInValidationSignals;
     }
   | {
       ok: false;
@@ -51,7 +51,7 @@ export class CheckInSignalsService {
     location: Location;
   }): Promise<CollectSignalsResult> {
     const { userId, sessionId, device, integrity } = input;
-    let verdict: AttendanceValidationSignals['integrity'] = 'skipped';
+    let verdict: CheckInValidationSignals['integrity'] = 'skipped';
 
     if (
       !integrity.nonce ||

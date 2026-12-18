@@ -26,7 +26,7 @@ Sau khi xác minh, chỉ đặt schedule_pending = true cho ID cần dựng lạ
 
 ## Kiểm tra trước phát hành
 
-Dùng PostgreSQL và Redis riêng như [.github/workflows/standalone.yml](../.github/workflows/standalone.yml). Không trỏ URL test vào dữ liệu thật. Đã thử restart Redis AOF và kiểm tra lại 5 khóa mẫu gồm cờ, kết quả, hàng chờ và hai khóa lịch. Bộ test attendance-recovery kiểm tra mất dữ liệu phiên, lỗi ghi và chạy lại trên PostgreSQL và Redis riêng.
+Dùng PostgreSQL và Redis riêng như [.github/workflows/standalone.yml](../.github/workflows/standalone.yml). Không trỏ URL test vào dữ liệu thật. Đã thử restart Redis AOF và kiểm tra lại 5 khóa mẫu gồm cờ, kết quả, hàng chờ và hai khóa lịch. Bộ test [recovery](../server/test/records/infra/recovery.spec.ts) kiểm tra mất dữ liệu phiên, lỗi ghi và chạy lại trên PostgreSQL và Redis riêng.
 
 Bản cài nội bộ dùng profile preview trong client/mobile-client/eas.json. Trước phát hành cần kiểm tra khóa ký, API đích, cấu hình Play Integrity và thử trên Android thật. Thử đổi tài khoản, khởi động lại với hai lựa chọn ghi nhớ, GPS vùng biên, từ chối camera, mất mạng, quét lặp và duyệt đồng thời. Đóng, đợi flush, hiệu chỉnh và so lịch sử với Excel.
 

@@ -108,7 +108,7 @@ flowchart LR
 **Nguồn**
 
 - docs/architecture.md
-- server/src/records/infra/redis/prisma-attendance-record.repository.ts
+- server/src/records/infra/redis/prisma-record.repository.ts
 -->
 
 ---

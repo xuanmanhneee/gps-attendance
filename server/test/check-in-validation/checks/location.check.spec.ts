@@ -1,6 +1,6 @@
 import { Location } from '@gps-attendance/shared';
 
-import { AttendanceSession } from '../../../src/sessions/attendance-session.model';
+import { AttendanceSession } from '../../../src/sessions/session.model';
 import { GeoService } from '../../../src/geo/geo.service';
 import { LocationCheck } from '../../../src/check-in-validation/checks/location.check';
 

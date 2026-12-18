@@ -16,14 +16,14 @@ import { AuditLogService } from '../audit-log/audit-log.service';
 import {
   CheckInChallengeRequestDto,
   CheckInRequestDto,
-} from './attendance-check-in.dto';
+} from './check-in.dto';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
-import { ResolveAttendanceReviewDto } from './attendance-review.dto';
+import { ResolveReviewDto } from './review.dto';
 import type {
   AttendanceReviewCandidateResponse,
   AttendanceReviewHistoryResponse,
@@ -123,7 +123,7 @@ export class CheckInController {
   async resolveReview(
     @Param('sessionId', ParseIntPipe) sessionId: number,
     @Param('userId', ParseIntPipe) userId: number,
-    @Body() dto: ResolveAttendanceReviewDto,
+    @Body() dto: ResolveReviewDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.checkInService.resolveReview(

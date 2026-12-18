@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { Location } from '@gps-attendance/shared';
-import { AttendanceSession } from '../../sessions/attendance-session.model';
+import { AttendanceSession } from '../../sessions/session.model';
 import { GeoService } from '../../geo/geo.service';
-import { LocationCheckResult } from '../attendance-validation.types';
+import { LocationCheckResult } from '../check-in-validation.types';
 
 @Injectable()
 export class LocationCheck {

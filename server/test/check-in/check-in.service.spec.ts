@@ -5,11 +5,11 @@ import {
 } from '@gps-attendance/shared';
 
 import { CheckInService } from '../../src/check-in/check-in.service';
-import { CheckInRequestDto } from '../../src/check-in/attendance-check-in.dto';
-import { InMemoryAttendanceRecordStore } from '../../src/records/infra/in-memory-attendance-record.repository';
+import { CheckInRequestDto } from '../../src/check-in/check-in.dto';
+import { InMemoryRecordStore } from '../../src/records/infra/in-memory-record.repository';
 import { ReviewsService } from '../../src/reviews/reviews.service';
-import { InMemoryAttendanceReviewRepository } from '../../src/reviews/infra/in-memory/in-memory-attendance-review.repository';
-import { InMemoryAttendanceReviewHistoryRepository } from '../../src/reviews/infra/in-memory/in-memory-attendance-review-history.repository';
+import { InMemoryReviewRepository } from '../../src/reviews/infra/in-memory/in-memory-review.repository';
+import { InMemoryReviewHistoryRepository } from '../../src/reviews/infra/in-memory/in-memory-review-history.repository';
 
 const session = {
   id: 1,
@@ -40,7 +40,7 @@ describe('CheckInService concurrent requests', () => {
   const validate = jest.fn();
   const log = jest.fn();
   const risk = { score: jest.fn() };
-  let records: InMemoryAttendanceRecordStore;
+  let records: InMemoryRecordStore;
   let reviews: ReviewsService;
   const signals = {
     requiresChallenge: false,
@@ -64,7 +64,7 @@ describe('CheckInService concurrent requests', () => {
       },
     }));
 
-    records = new InMemoryAttendanceRecordStore();
+    records = new InMemoryRecordStore();
     for (const userId of [1, 2]) {
       await records.upsertRecord({
         sessionId: 1,
@@ -82,7 +82,7 @@ describe('CheckInService concurrent requests', () => {
         records.getRecord(sessionId, userId),
       markPresent: (
         input: Parameters<
-          InMemoryAttendanceRecordStore['tryMarkPresentAndClaimDevice']
+          InMemoryRecordStore['tryMarkPresentAndClaimDevice']
         >[0],
         deviceId: string,
         ttl: number,
@@ -103,8 +103,8 @@ describe('CheckInService concurrent requests', () => {
         ),
     };
     reviews = new ReviewsService(
-      new InMemoryAttendanceReviewRepository(),
-      new InMemoryAttendanceReviewHistoryRepository(),
+      new InMemoryReviewRepository(),
+      new InMemoryReviewHistoryRepository(),
       recordsService as never,
     );
     service = new CheckInService(

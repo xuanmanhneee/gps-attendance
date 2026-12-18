@@ -1,4 +1,4 @@
-import { LiveAttendanceSource } from '../../src/analytics/infra/redis/live-attendance-source';
+import { LiveRecordSource } from '../../src/analytics/infra/redis/live-record-source';
 import { Test } from '@nestjs/testing';
 import type { Server } from 'node:http';
 import type { INestApplication } from '@nestjs/common';
@@ -12,7 +12,7 @@ import {
   attendanceSummary,
   REVIEW_RESOLUTION_WINDOW_MS,
 } from '@gps-attendance/shared';
-import { PrismaAttendanceAnalyticsRepository } from '../../src/analytics/infra/prisma/prisma-attendance-analytics.repository';
+import { PrismaAnalyticsRepository } from '../../src/analytics/infra/prisma/prisma-analytics.repository';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../../src/prisma/generated/client';
 import { PrismaModule } from '../../src/prisma/prisma.module';
@@ -80,7 +80,7 @@ const url = process.env.ANALYTICS_TEST_DATABASE_URL;
         },
       ],
     })
-      .overrideProvider(LiveAttendanceSource)
+      .overrideProvider(LiveRecordSource)
       .useValue({ read: () => new Map() })
       .overrideProvider(PrismaService)
       .useValue(db)
@@ -205,9 +205,9 @@ const url = process.env.ANALYTICS_TEST_DATABASE_URL;
     const [session] = await db.$queryRaw<
       { closed: Date }[]
     >`SELECT date_trunc('milliseconds',close_at) AS closed FROM attendance_sessions WHERE id=5`;
-    const repository = new PrismaAttendanceAnalyticsRepository(
+    const repository = new PrismaAnalyticsRepository(
       db as PrismaService,
-      app.get(LiveAttendanceSource),
+      app.get(LiveRecordSource),
     );
     const report = (delta: number) =>
       repository.query(

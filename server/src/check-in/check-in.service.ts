@@ -31,7 +31,7 @@ import { track } from '../audit-log/request-activity';
 import { RiskService } from '../risk/risk.service';
 import type { ILoggerFactory } from '../common/logging/logger.factory';
 import type { ILogger } from '../common/logging/logger.interface';
-import { CheckInRequestDto } from './attendance-check-in.dto';
+import { CheckInRequestDto } from './check-in.dto';
 import { AttemptCheck } from './checks/attempt.check';
 import { CHALLENGE_TTL_SEC } from './signals/challenge.service';
 import { CheckInSignalsService } from './signals/check-in-signals.service';
@@ -39,7 +39,7 @@ import { ReviewsService } from '../reviews/reviews.service';
 import {
   isReviewWindowOpen,
   REVIEW_RESOLUTION_WINDOW_MS,
-} from '../reviews/attendance-review.constants';
+} from '../reviews/review.constants';
 
 @Injectable()
 export class CheckInService {

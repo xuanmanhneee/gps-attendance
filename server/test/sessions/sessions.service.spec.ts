@@ -12,10 +12,10 @@ import {
 import { CheckInService } from '../../src/check-in/check-in.service';
 import { SessionsService } from '../../src/sessions/sessions.service';
 import { RecordsService } from '../../src/records/records.service';
-import { InMemoryAttendanceRecordStore } from '../../src/records/infra/in-memory-attendance-record.repository';
-import { CreateAttendanceSessionDto } from '../../src/sessions/dto/create-attendance-session.dto';
-import { UpdateAttendanceSessionDto } from '../../src/sessions/dto/update-attendance-session.dto';
-import { InMemoryAttendanceSessionRepository } from '../../src/sessions/infra/in-memory/in-memory-attendance-session.repository';
+import { InMemoryRecordStore } from '../../src/records/infra/in-memory-record.repository';
+import { CreateSessionDto } from '../../src/sessions/dto/create-session.dto';
+import { UpdateSessionDto } from '../../src/sessions/dto/update-session.dto';
+import { InMemorySessionRepository } from '../../src/sessions/infra/in-memory/in-memory-session.repository';
 // chỉnh path đúng theo project
 
 jest.mock('@gps-attendance/shared', () => ({
@@ -29,7 +29,7 @@ const OTHER = 2;
 const min = (n: number) => new Date(NOW.getTime() + n * 60_000);
 
 describe('SessionsService', () => {
-  let repo: InMemoryAttendanceSessionRepository;
+  let repo: InMemorySessionRepository;
   let service: SessionsService;
   let redis: {
     get: jest.Mock;
@@ -59,7 +59,7 @@ describe('SessionsService', () => {
     });
 
   const patch = (id: number, dto: object, userId = OWNER) =>
-    service.update(id, dto as UpdateAttendanceSessionDto, userId);
+    service.update(id, dto as UpdateSessionDto, userId);
 
   // lấy mã lỗi từ exception của Nest
   const codeOf = async (promise: Promise<unknown>) => {
@@ -75,7 +75,7 @@ describe('SessionsService', () => {
     jest.useFakeTimers({ now: NOW });
     jest.mocked(isValidUserFilterCriteria).mockReturnValue(true);
 
-    repo = new InMemoryAttendanceSessionRepository();
+    repo = new InMemorySessionRepository();
     const values = new Map<string, string>();
     redis = {
       get: jest.fn(async (key: string) => values.get(key) ?? null),
@@ -160,7 +160,7 @@ describe('SessionsService', () => {
   it.each(['cancelled', 'review', 'cancelled-after-snapshot'] as const)(
     'F02: job đã claim không flush trong trạng thái %s',
     async (state) => {
-      const buffer = new InMemoryAttendanceRecordStore();
+      const buffer = new InMemoryRecordStore();
       const bulkUpsert = jest.fn().mockResolvedValue('persisted');
       const logger = { create: () => ({ log: jest.fn(), warn: jest.fn() }) };
       const realRecords = new RecordsService(
@@ -279,7 +279,7 @@ describe('SessionsService', () => {
           openAt: openAt.toISOString(),
           closeAt: closeAt.toISOString(),
           participantCriteria: { codeFilter: { include: ['S1'] } },
-        } as CreateAttendanceSessionDto,
+        } as CreateSessionDto,
         OWNER,
       );
 
