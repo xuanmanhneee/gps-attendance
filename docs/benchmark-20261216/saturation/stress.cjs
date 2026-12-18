@@ -109,6 +109,8 @@ async function main() {
       'integrity',
       'capacity',
       'deadline',
+      'control',
+      'retry',
     ].includes(profile)
   ) {
     await wait(750);

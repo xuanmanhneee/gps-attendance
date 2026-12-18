@@ -85,12 +85,13 @@ const withRefresh = async <T>(
     const refreshToken = tokenService.getRefresh();
     try {
       await refreshAccessToken();
-    } catch {
-      if (tokenService.getRefresh() === refreshToken) {
+    } catch (refreshError) {
+      if (refreshError instanceof ApiError && refreshError.status === 401 &&
+          tokenService.getRefresh() === refreshToken) {
         tokenService.remove();
         window.dispatchEvent(new Event('auth:expired'));
       }
-      throw error;
+      throw refreshError;
     }
 
     return request();

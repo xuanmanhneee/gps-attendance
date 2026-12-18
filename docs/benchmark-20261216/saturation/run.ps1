@@ -6,7 +6,7 @@ $env:PERF='false'
 foreach($case in $Cases){
   $env:SIDE=$case.Substring(0,1)
   $env:PROFILE=$case.Substring(1)
-  $integrity=$case -in @('bnat','bintegrity','bcapacity','bdeadline')
+  $integrity=$case -in @('bnat','bintegrity','bcapacity','bdeadline','bcontrol','bretry')
   $classes=$integrity -or $case -in @('bclasses','bbusy','bpeak')
   $env:USERS_COUNT=if($classes){'3000'}else{'10000'}
   $a=$env:SIDE -eq 'a'
@@ -20,7 +20,6 @@ foreach($case in $Cases){
   if($classes){$files+=@('-f','classes.yaml')}
   if($integrity){
     if($case -in @('bcapacity','bdeadline')){$env:API_CPU='4'}
-    $env:LOGIN_LIMIT=if($case -eq 'bnat'){'1000'}else{'3000'}
     $files+=@('-f','integrity.yaml')
   }
   if($a){$files+=@('-f','limit.yaml')}

@@ -48,15 +48,20 @@ Nếu tài khoản bị khóa, vô hiệu hóa hoặc vai trò đã đổi, API 
 
 ### Giới hạn tốc độ
 
-Login, refresh và logout trả `429` với code `TOO_MANY_REQUESTS` khi vượt:
+Khi vượt giới hạn, API trả `429` với code `TOO_MANY_REQUESTS`.
 
-- **Theo username**: tối đa `LOGIN_MAX_FAILURES` (mặc định 10) lần đăng nhập
+- **Đăng nhập** giới hạn theo username để người dùng chung IP qua NAT hoặc
+  CGNAT không chặn lẫn nhau. Tối đa `LOGIN_MAX_FAILURES` (mặc định 10) lần thử
   trong `LOGIN_FAILURE_WINDOW_SEC` (mặc định 300 giây). Mỗi lần thử được tính
-  trước khi xác thực và bộ đếm được xoá khi đăng nhập đúng. Kẻ xấu có thể cố ý
-  khoá tạm một username; đổi lại không thể dò mật khẩu.
-- **Theo IP**: `AUTH_IP_LIMIT_PER_MIN` (mặc định 1000) yêu cầu/phút. Mức này đủ
-  cho cả một giảng đường dùng chung NAT đăng nhập cùng lúc. Khi chạy sau proxy
-  phải đặt `TRUST_PROXY`, nếu không mọi client dùng chung bộ đếm của proxy.
+  trước khi xác thực và bộ đếm được xoá khi đăng nhập đúng. Khi hàng chờ
+  bcrypt đầy, API trả `503` với code `SERVICE_UNAVAILABLE`.
+- **Thử lại đăng nhập** khi API trả `503 SERVICE_UNAVAILABLE` kèm
+  `Retry-After: 2` do hàng chờ đầy. Mobile và dashboard chờ ngẫu nhiên 2–5
+  giây rồi thử lại tối đa hai lần. Sai mật khẩu, 429 và lỗi mạng không kích
+  hoạt cơ chế này.
+- **Refresh và logout** không dùng giới hạn theo IP. Refresh xoay token một
+  lần cho mỗi token còn hiệu lực. Logout thu hồi phiên theo hash của token.
+  Client không tự gửi lại hai thao tác này khi gặp 503.
 
 Bộ đếm nằm trong Redis nên dùng chung giữa các instance. Nếu Redis lỗi, giới
 hạn bị bỏ qua (fail-open) để không chặn đăng nhập.

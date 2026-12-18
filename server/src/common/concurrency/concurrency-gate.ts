@@ -48,6 +48,7 @@ export class ConcurrencyGate {
         new HttpException(
           {
             code: CommonErrorCode.SERVICE_UNAVAILABLE,
+            retryAfter: 2,
             message: 'Hệ thống đang quá tải, vui lòng thử lại sau ít giây',
           },
           HttpStatus.SERVICE_UNAVAILABLE,

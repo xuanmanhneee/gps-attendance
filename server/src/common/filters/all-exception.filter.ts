@@ -18,6 +18,7 @@ import { ILoggerFactory } from '../logging/logger.factory';
 import { LOGGER_FACTORY } from '../logging/logger.token';
 
 interface ErrorPayload {
+  retryAfter?: number;
   code?: ApiErrorCode;
   // ValidationPipe ném message dạng string[] (mỗi phần tử là 1 lỗi của 1 field),
   // không phải string như trước đây giả định.
@@ -61,6 +62,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
       // chuỗi mặc định "Bad Request Exception" (vì raw message là mảng), nên
       // phải lấy chi tiết từ payload.message thì log mới có ích.
       const detail = this.describeMessage(payload.message, exception.message);
+      if (status === 503 && payload.retryAfter) {
+        res.setHeader('Retry-After', payload.retryAfter);
+      }
       track({ code: payload.code ?? this.defaultCodeFor(status) });
 
       if (status >= 500) {

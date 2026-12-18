@@ -7,6 +7,7 @@ import { Test } from '@nestjs/testing';
 import Redis from 'ioredis';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
+import { AuthService } from '../src/auth/auth.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { RecordsService } from '../src/records/records.service';
 import { ResponseInterceptor } from '../src/common/interceptors/response.interceptor';
@@ -67,6 +68,21 @@ integration(
       );
       const [owner, other, administrator, ...students] = people;
       try {
+        for (const [authPath, person] of [
+          ['/v0/user/auth', students[0]],
+          ['/v0/admin/auth', owner],
+        ] as const) {
+          const { refreshToken } = await app.get(AuthService).login({
+            userId: person.id, username: person.code, role: person.role,
+          });
+          const refresh = (token: string) =>
+            http.post(authPath + '/refresh').send({ refreshToken: token });
+          const rotated = await refresh(refreshToken).expect(200);
+          await refresh(refreshToken).expect(401);
+          const next = rotated.body.data.refreshToken;
+          await http.post(authPath + '/logout').send({ refreshToken: next }).expect(200);
+          await refresh(next).expect(401);
+        }
         const devices = await Promise.all(
           students.map(async (user) => {
             const pair = generateKeyPairSync('ec', {

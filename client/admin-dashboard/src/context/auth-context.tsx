@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 
-import type { LoginRequest } from '@gps-attendance/shared';
+import { ApiError, type LoginRequest } from '@gps-attendance/shared';
 
 import { authApi } from '../api/auth.api';
 import { clearGetCache } from '../api/http';
@@ -30,8 +30,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     try {
       setUser(await usersApi.getMe());
-    } catch {
-      tokenService.remove();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401 && tokenService.get() === token) {
+        tokenService.remove();
+      }
       clearGetCache();
       setUser(null);
     } finally {

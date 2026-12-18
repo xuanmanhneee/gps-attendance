@@ -4,9 +4,14 @@ const { users, request, run, readRecords } = require('/load.cjs');
 const { classes } = require('/perf-data/load-data.json');
 
 module.exports = async function classesLoad(profile) {
-  const integrity = ['nat', 'integrity', 'capacity', 'deadline'].includes(
-    profile,
-  );
+  const integrity = [
+    'nat',
+    'integrity',
+    'capacity',
+    'deadline',
+    'control',
+    'retry',
+  ].includes(profile);
   const loginPercent = integrity ? 100 : profile === 'classes' ? 10 : 30;
   assert.equal(users.length, 3000);
   assert.equal(classes.length, 60);
@@ -24,6 +29,29 @@ module.exports = async function classesLoad(profile) {
   };
   const errors = {};
   const accepted = new Set();
+  const attempts = new Map();
+  let client;
+  if (profile === 'retry' || profile === 'control') {
+    client = require('/app/packages/shared/dist').createHttpClient(
+      'http://api:3000',
+    );
+    const send = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+      const { username } = JSON.parse(options.body);
+      attempts.set(username, (attempts.get(username) || 0) + 1);
+      const response = await send(url, options);
+      if (profile === 'control' && response.status === 503) {
+        // Đối chứng cùng client và máy chủ, chỉ ẩn tín hiệu thử lại.
+        const headers = new Headers(response.headers);
+        headers.delete('Retry-After');
+        return new Response(response.body, {
+          status: response.status,
+          headers,
+        });
+      }
+      return response;
+    };
+  }
   let withinMinute = 0;
   let loginsWithinMinute = 0;
   async function timed(name, action) {
@@ -76,10 +104,13 @@ module.exports = async function classesLoad(profile) {
     const begin = performance.now();
     if ((slot * 37) % 100 < loginPercent) {
       const login = await timed('login', async () => {
-        const data = await getData(null, 'user/auth/login', {
+        const credentials = {
           username: 'load-student-' + String(i + 1).padStart(6, '0'),
           password: 'performance-test-only',
-        });
+        };
+        const data = client
+          ? await client.post('/v0/user/auth/login', credentials)
+          : await getData(null, 'user/auth/login', credentials);
         assert.ok(data.accessToken);
         return data;
       });
@@ -115,6 +146,23 @@ module.exports = async function classesLoad(profile) {
   }
   await Promise.all([...users.map(student), ...classes.map(teacher)]);
   const wall = performance.now() - start;
+  if (client) {
+    assert.equal(attempts.size, 3000);
+    assert.ok(
+      Math.max(...attempts.values()) <= (profile === 'control' ? 1 : 3),
+    );
+    const retried = users.filter(
+      (_, i) =>
+        attempts.get('load-student-' + String(i + 1).padStart(6, '0')) > 1,
+    );
+    console.log(
+      JSON.stringify({
+        requests: [...attempts.values()].reduce((a, b) => a + b, 0),
+        retried: retried.length,
+        recovered: retried.filter((u) => accepted.has(u.userId)).length,
+      }),
+    );
+  }
   console.log(
     JSON.stringify({
       loginPercent,
