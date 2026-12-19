@@ -479,6 +479,37 @@ integration(
         records: [{ status: 'present', code: 'P' }],
       });
       if (process.env.SDK_TEST_DENO === '1') {
+        // Fixture SDK đồng bộ giảng viên, sinh viên và tạo phiên ngoài O/P.
+        const demoUsers = {
+          code: {
+            in: [
+              ...Array.from({ length: 3 }, (_, i) => `GV00${i + 1}`),
+              ...Array.from(
+                { length: 20 },
+                (_, i) => `SV${String(i + 1).padStart(3, '0')}`,
+              ),
+            ],
+          },
+        };
+        const demoUnits = {
+          externalId: {
+            in: [
+              'DLU',
+              'CNTT',
+              'QTKD',
+              'NN',
+              'CNTT-K47',
+              'CNTT-K48',
+              'QTKD-K47',
+              'NN-K47',
+            ],
+          },
+        };
+        const useMappers = !!process.env.SDK_LMS_DIR;
+        if (useMappers) {
+          expect(await db.user.count({ where: demoUsers })).toBe(0);
+          expect(await db.unit.count({ where: demoUnits })).toBe(0);
+        }
         await db.sessionAssignment.create({
           data: { sessionId, userId: person.id },
         });
@@ -488,6 +519,16 @@ integration(
           await db.sessionAssignment.deleteMany({
             where: { sessionId, userId: person.id },
           });
+          if (useMappers) {
+            await db.$transaction([
+              db.attendanceSession.deleteMany({ where: { creator: demoUsers } }),
+              db.tag.deleteMany({ where: { owner: demoUsers } }),
+              db.user.deleteMany({ where: demoUsers }),
+              db.unit.deleteMany({ where: demoUnits }),
+            ]);
+            expect(await db.user.count({ where: demoUsers })).toBe(0);
+            expect(await db.unit.count({ where: demoUnits })).toBe(0);
+          }
         }
       }
       await http
