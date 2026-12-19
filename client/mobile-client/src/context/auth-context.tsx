@@ -183,8 +183,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const profile = await userApi.getProfile();
       setUser(profile);
     } catch (error) {
-      console.error('Login error:', error);
-
       await removeTokens();
       setToken(null);
       setUser(null);

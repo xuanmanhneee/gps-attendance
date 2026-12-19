@@ -56,7 +56,11 @@ export const Input = ({
           </TouchableOpacity>
         ))}
       </View>
-      {error && <Text style={styles.error}>{error}</Text>}
+      {error ? (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {error}
+        </Text>
+      ) : null}
     </View>
   );
 };
