@@ -1,9 +1,15 @@
 import type { ITransactionContext } from '#common/unit-of-work/unit-of-work.interface';
-import type { Account } from './account.model';
+import type { Account, CreateAccountInput } from './account.model';
 import type { AuthenticatedUser } from '#auth/types/authenticated-user.type';
 
 export interface IAccountRepository {
-  findActiveUsers(userIds: number[]): Promise<AuthenticatedUser[]>;
+  findActiveUsers(
+    sessionIds: string[],
+  ): Promise<(AuthenticatedUser & { sid: string })[]>;
+  findAccess(
+    userId: number,
+    ctx?: ITransactionContext,
+  ): Promise<AuthenticatedUser | undefined>;
 
   findById(id: number, ctx?: ITransactionContext): Promise<Account | undefined>;
 
@@ -17,12 +23,5 @@ export interface IAccountRepository {
     ctx?: ITransactionContext,
   ): Promise<Account | undefined>;
 
-  create(
-    data: {
-      userId: number;
-      username: string;
-      passwordHash: string;
-    },
-    ctx?: ITransactionContext,
-  ): Promise<Account>;
+  create(data: CreateAccountInput, ctx?: ITransactionContext): Promise<Account>;
 }

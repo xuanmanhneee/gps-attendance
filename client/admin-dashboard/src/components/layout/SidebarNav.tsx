@@ -2,8 +2,8 @@ import { NavLink } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { riskApi } from '../../api/risk.api';
 
-import { getNavigationForRole } from '../../config/navigation';
-import { useRole } from '../../hooks/useRole';
+import { getNavigation } from '../../config/navigation';
+import { useAuth } from '../../hooks/useAuth';
 import { useTranslation } from '../../hooks/useTranslation';
 import { NAVIGATION_ICONS } from './navigation-icons';
 
@@ -12,12 +12,13 @@ interface SidebarNavProps {
 }
 
 export const SidebarNav = ({ isCollapsed }: SidebarNavProps) => {
-  const role = useRole();
+  const { user } = useAuth();
   const { t } = useTranslation();
 
-  const items = getNavigationForRole(role);
+  const items = user ? getNavigation(user) : [];
   const [alerts, setAlerts] = useState(0);
   useEffect(() => {
+    if (!user?.permissions.includes('risk.alerts')) return;
     let live = true;
     const load = () => {
       if (!document.hidden)
@@ -36,7 +37,7 @@ export const SidebarNav = ({ isCollapsed }: SidebarNavProps) => {
       clearInterval(timer);
       window.removeEventListener('risk-updated', load);
     };
-  }, [role]);
+  }, [user]);
 
   return (
     <nav aria-label={t('app.primaryNavAria')} className="space-y-0.5">

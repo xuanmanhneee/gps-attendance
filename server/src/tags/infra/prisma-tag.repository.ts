@@ -1,3 +1,4 @@
+import { hidden } from '../../permissions/policy';
 // prisma-tag.repository.ts
 import { Injectable } from '@nestjs/common';
 import { Tag, CreateTagRecord, UpdateTagRecord } from '../tag.model';
@@ -12,7 +13,6 @@ export class PrismaTagRepository implements ITagRepository {
   async create(input: CreateTagRecord): Promise<Tag> {
     const record = await this.prisma.tag.create({
       data: {
-        externalCode: input.externalCode,
         name: input.name,
         ownerId: input.ownerId,
       },
@@ -25,7 +25,6 @@ export class PrismaTagRepository implements ITagRepository {
       where: { id },
       data: {
         ...(input.name !== undefined && { name: input.name }),
-        ...(input.ownerId !== undefined && { ownerId: input.ownerId }),
       },
     });
     return this.toDomain(record);
@@ -40,13 +39,6 @@ export class PrismaTagRepository implements ITagRepository {
     return record ? this.toDomain(record) : null;
   }
 
-  async findByExternalCode(externalCode: string): Promise<Tag | null> {
-    const record = await this.prisma.tag.findUnique({
-      where: { externalCode },
-    });
-    return record ? this.toDomain(record) : null;
-  }
-
   async findByOwner(ownerId: number): Promise<Tag[]> {
     const records = await this.prisma.tag.findMany({ where: { ownerId } });
     return records.map((r) => this.toDomain(r));
@@ -54,11 +46,20 @@ export class PrismaTagRepository implements ITagRepository {
 
   // ---- Quan hệ n-n qua bảng join UserTag ----
 
-  async assignToUser(tagId: number, userId: number): Promise<void> {
-    await this.prisma.userTag.upsert({
-      where: { tagId_userId: { tagId, userId } },
-      create: { tagId, userId },
-      update: {}, // đã tồn tại thì không làm gì, tránh lỗi unique constraint
+  async assignToUser(
+    tagId: number,
+    userId: number,
+    units?: number[] | null,
+  ): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const [user] = await tx.$queryRaw<
+        { unit_id: number }[]
+      >`SELECT unit_id FROM users WHERE id=${userId} AND active FOR SHARE`;
+      if (!user || (units && !units.includes(user.unit_id))) hidden();
+      await tx.userTag.createMany({
+        data: [{ sourceId: this.prisma.sourceId, tagId, userId }],
+        skipDuplicates: true,
+      });
     });
   }
 
@@ -68,21 +69,12 @@ export class PrismaTagRepository implements ITagRepository {
     });
   }
 
-  async replaceUserIds(tagId: number, userIds: number[]): Promise<void> {
-    await this.prisma.$transaction([
-      this.prisma.userTag.deleteMany({
-        where: { tagId, userId: { notIn: userIds } },
-      }),
-      this.prisma.userTag.createMany({
-        data: userIds.map((userId) => ({ tagId, userId })),
-        skipDuplicates: true,
-      }),
-    ]);
-  }
-
-  async findUserIdsByTag(tagId: number): Promise<number[]> {
+  async findUserIdsByTag(
+    tagId: number,
+    units?: number[] | null,
+  ): Promise<number[]> {
     const rows = await this.prisma.userTag.findMany({
-      where: { tagId },
+      where: { tagId, ...(units ? { user: { unitId: { in: units } } } : {}) },
       select: { userId: true },
     });
     return rows.map((r) => r.userId);
@@ -100,7 +92,6 @@ export class PrismaTagRepository implements ITagRepository {
   private toDomain(record: PrismaTag): Tag {
     return {
       id: record.id,
-      externalCode: record.externalCode,
       name: record.name,
       ownerId: record.ownerId,
       createdAt: record.createdAt,

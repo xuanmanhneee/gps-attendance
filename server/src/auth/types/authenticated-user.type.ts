@@ -1,7 +1,6 @@
-import type { Role } from '@gps-attendance/shared';
-
-export interface AuthenticatedUser {
-  userId: number;
+import type { Actor } from '../../permissions/actor';
+export interface AuthenticatedUser extends Actor {
   username: string;
-  role: Role;
+  subject?: string;
+  permissions?: string[];
 }

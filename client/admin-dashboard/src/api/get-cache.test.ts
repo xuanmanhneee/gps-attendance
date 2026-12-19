@@ -48,8 +48,8 @@ describe('GET cache', () => {
   it('không dùng cache của tài khoản trước', async () => {
     const cache = createGetCache();
     cache.setScope('account-a');
-    assert.equal(await cache.get('/v0/users/me', async () => 'A', 60_000), 'A');
+    assert.equal(await cache.get('/v2/users/me', async () => 'A', 60_000), 'A');
     cache.setScope('account-b');
-    assert.equal(await cache.get('/v0/users/me', async () => 'B', 60_000), 'B');
+    assert.equal(await cache.get('/v2/users/me', async () => 'B', 60_000), 'B');
   });
 });

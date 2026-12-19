@@ -1,3 +1,4 @@
+import { authorize, unitScope, hidden } from '../permissions/policy';
 import {
   BadRequestException,
   ConflictException,
@@ -42,25 +43,35 @@ export class UnitService {
     @Inject(UNIT_OF_WORK) private readonly uow: IUnitOfWork,
   ) {}
 
-  findById(id: number): Promise<Unit | null> {
+  async findById(id: number): Promise<Unit | null> {
+    const ids = await unitScope('unit.read');
+    if (ids && !ids.includes(id)) hidden();
+    const unit = await this.unitRepository.findById(id);
+    if (!unit) hidden();
+    return ids && unit.parentId && !ids.includes(unit.parentId)
+      ? { ...unit, parentId: null }
+      : unit;
+  }
+
+  async assignmentTarget(id: number) {
+    authorize('user.assignUnit');
     return this.unitRepository.findById(id);
   }
 
-  findByIds(ids: number[]): Promise<Unit[]> {
-    return this.unitRepository.findByIds(ids);
-  }
-
-  findByExternalCode(code: string): Promise<Unit | null> {
-    return this.unitRepository.findByExternalCode(code);
-  }
-
-  findAll(): Promise<Unit[]> {
-    return this.unitRepository.findAll();
+  async findAll(): Promise<Unit[]> {
+    const ids = await unitScope('unit.read');
+    if (!ids) return this.unitRepository.findAll();
+    return (await this.unitRepository.findByIds(ids)).map((u) => ({
+      ...u,
+      parentId: u.parentId && ids.includes(u.parentId) ? u.parentId : null,
+    }));
   }
 
   /** Dựng cây từ toàn bộ Unit hiện có. */
   async getForest(ctx?: ITransactionContext): Promise<UnitForest> {
-    const forest = new UnitForest(await this.unitRepository.findAll(ctx));
+    const forest = new UnitForest(
+      ctx ? await this.unitRepository.findAll(ctx) : await this.findAll(),
+    );
     if (
       forest.trees.reduce((total, tree) => total + tree.size, 0) !== forest.size
     ) {
@@ -72,7 +83,11 @@ export class UnitService {
     return forest;
   }
 
-  async deletePreview(id: number, ctx?: ITransactionContext) {
+  async deletePreview(id: number) {
+    authorize('unit.preview');
+    return this.preview(id);
+  }
+  private async preview(id: number, ctx?: ITransactionContext) {
     const preview = await this.unitRepository.deletePreview(id, ctx);
     if (!preview)
       throw new NotFoundException({
@@ -83,10 +98,11 @@ export class UnitService {
   }
 
   async delete(id: number, confirmation: string) {
+    authorize('unit.delete');
     requireConfirmation(confirmation);
     return this.uow.runInTransaction(async (ctx) => {
       await this.unitRepository.lockTree(ctx);
-      const { children, users } = await this.deletePreview(id, ctx);
+      const { children, users } = await this.preview(id, ctx);
       if (children)
         throw new ConflictException({
           code: UnitErrorCode.HAS_CHILDREN,
@@ -103,6 +119,7 @@ export class UnitService {
   }
 
   async create(input: CreateUnitInput): Promise<Unit> {
+    authorize('unit.create');
     return this.uow.runInTransaction(async (ctx) => {
       await this.unitRepository.lockTree(ctx);
       const parentId = input.parentId ?? null;
@@ -112,13 +129,14 @@ export class UnitService {
           : await this.unitRepository.findById(parentId, ctx);
       if (parentId !== null && !parent) throw parentNotFound();
       return this.unitRepository.create(
-        { externalCode: input.externalCode, name: input.name, parentId, level: parent ? parent.level + 1 : 0 },
+        { name: input.name, parentId, level: parent ? parent.level + 1 : 0 },
         ctx,
       );
     });
   }
 
   async update(id: number, input: UpdateUnitInput): Promise<Unit> {
+    authorize('unit.update');
     return this.uow.runInTransaction(async (ctx) => {
       await this.unitRepository.lockTree(ctx);
       const forest = await this.getForest(ctx);
@@ -129,15 +147,14 @@ export class UnitService {
           message: 'Unit not found',
         });
       if (input.parentId === undefined || input.parentId === unit.parentId) {
-        if (input.name === undefined && input.externalCode === undefined)
+        if (input.name === undefined)
           return {
             id,
             name: unit.name,
-            externalCode: unit.externalCode,
             parentId: unit.parentId,
             level: unit.level,
           };
-        return this.unitRepository.update(id, { name: input.name, externalCode: input.externalCode }, ctx);
+        return this.unitRepository.update(id, { name: input.name }, ctx);
       }
 
       requireConfirmation(input.confirmation);
@@ -158,7 +175,7 @@ export class UnitService {
       let level = parent ? parent.level + 1 : 0;
       const updated = await this.unitRepository.update(
         id,
-        { name: input.name, externalCode: input.externalCode, parentId, level },
+        { name: input.name, parentId, level },
         ctx,
       );
       // Ghi gộp theo từng cấp để nhánh rộng không cần một truy vấn cho mỗi nút.

@@ -3,11 +3,12 @@ const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
 const {
+  apiVersion = 0,
   sessionId: defaultSessionId,
   users,
   latitude,
   longitude,
-} = require('/perf-data/load-data.json');
+} = require(process.env.LOAD_DATA_PATH || '/perf-data/load-data.json');
 const a = process.argv[2] === 'a',
   lms = process.argv[2] === 'c',
   mock = process.argv[3] === 'test';
@@ -17,13 +18,14 @@ const agent = new http.Agent({
   keepAlive: true,
   maxSockets: users.length > 2550 ? 10000 : 2000,
 });
+const apiPrefix = apiVersion === 2 ? '/v2' : '/v0';
 function request(user, path, body) {
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
-        host: lms ? 'lms' : 'api',
-        port: lms ? 3100 : 3000,
-        path: '/v0/' + path,
+        host: process.env.LOOPBACK_PORT ? '127.0.0.1' : lms ? 'lms' : 'api',
+        port: Number(process.env.LOOPBACK_PORT) || (lms ? 3100 : 3000),
+        path: apiPrefix + '/' + path,
         agent,
         method: body ? 'POST' : 'GET',
         headers: {
@@ -209,8 +211,8 @@ async function main() {
     await batch('read', users.slice(0, 300));
   }
 }
-const Redis = require('/app/node_modules/ioredis');
-const db = new Redis(6379, 'redis');
+const Redis = require(process.env.LOOPBACK_PORT ? 'ioredis' : '/app/node_modules/ioredis');
+const db = new Redis({ host:process.env.LOOPBACK_PORT ? '127.0.0.1' : 'redis', port:Number(process.env.REDIS_PORT)||6379, keyPrefix:apiVersion===2?'source:1:':'' });
 async function readRecords(sessionId = defaultSessionId) {
   const values = await db.hvals('attendance:buffer:' + sessionId);
   return values
@@ -245,6 +247,7 @@ if (require.main === module)
       agent.destroy();
     });
 module.exports = {
+  apiPrefix,
   users,
   sessionId: defaultSessionId,
   db,

@@ -1,11 +1,23 @@
+import {
+  SessionProjection,
+  sessionProjection,
+  authorizeRecords,
+  denied,
+  authorize,
+  authorizeAny,
+  sessionScope,
+  checkSession,
+  rejectGrants,
+  hidden,
+  unitScope,
+  current,
+} from '../permissions/policy';
 import { requestMetrics } from '../audit-log/request-audit';
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Inject,
   Injectable,
-  NotFoundException,
 } from '@nestjs/common';
 import {
   AttendanceSessionErrorCode,
@@ -15,10 +27,7 @@ import {
 } from '@gps-attendance/shared';
 
 import { randomUUID } from 'node:crypto';
-import type {
-  CorrectRecordDto,
-  MySessionsDto,
-} from './dto/session-query.dto';
+import type { CorrectRecordDto, MySessionsDto } from './dto/session-query.dto';
 import { issueQr } from './dynamic-qr.service';
 import { Interval } from '@nestjs/schedule';
 import type { IJobScheduler } from '#job-scheduler/job-scheduler.interface';
@@ -76,12 +85,6 @@ const isRosterInitDue = (session: AttendanceSession): boolean =>
 const isOwner = (session: AttendanceSession, userId: number): boolean =>
   session.createdBy === userId;
 
-const notOwnerError = () =>
-  new ForbiddenException({
-    code: AttendanceSessionErrorCode.FORBIDDEN,
-    message: 'Chỉ giảng viên tạo session này mới được thao tác',
-  });
-
 const criteriaLockedError = () =>
   new ConflictException({
     code: AttendanceSessionErrorCode.CRITERIA_LOCKED,
@@ -111,20 +114,32 @@ export class SessionsService {
   }
 
   onModuleInit() {
+    const jobId = (payload: { sessionId: number }) => {
+      if (
+        !payload ||
+        Object.keys(payload).length !== 1 ||
+        !Number.isSafeInteger(payload.sessionId) ||
+        payload.sessionId < 1
+      )
+        throw new Error('Job phiên không hợp lệ');
+      return payload.sessionId;
+    };
     this.jobScheduler.onJob<{ sessionId: number }>(
       'attendance:init-roster',
-      async (payload) => this.initializeRoster(payload.sessionId),
+      async (payload) => this.initializeRoster(jobId(payload)),
     );
     this.jobScheduler.onJob<{ sessionId: number }>(
       'attendance:flush',
-      ({ sessionId }) => this.flushIfDue(sessionId),
+      (payload) => this.flushIfDue(jobId(payload)),
     );
   }
 
   noticeState(userId: number) {
+    authorize('notice.read', userId);
     return this.sessionRepository.noticeState(userId);
   }
   noticeDecisions(userId: number) {
+    authorize('notice.read', userId);
     return this.sessionRepository.noticeDecisions(userId);
   }
   saveNotice(
@@ -134,6 +149,7 @@ export class SessionsService {
     kind: string,
     previous?: string,
   ) {
+    authorize('notice.read', userId);
     return this.sessionRepository.saveNotice(
       userId,
       id,
@@ -143,10 +159,12 @@ export class SessionsService {
     );
   }
   async readNotice(userId: number, id: number, version: string) {
+    authorize('notice.ack', userId);
     await this.sessionRepository.readNotice(userId, id, version);
     return { read: true };
   }
   places(ownerId: number) {
+    authorize('place.read', ownerId);
     return this.sessionRepository.places(ownerId);
   }
   async savePlace(
@@ -154,19 +172,30 @@ export class SessionsService {
     place: import('./dto/place.dto').PlaceDto,
     id?: number,
   ) {
-    const saved = await this.sessionRepository.savePlace(
-      ownerId,
-      place,
-      id,
-    );
-    if (!saved) throw notOwnerError();
+    authorize(id === undefined ? 'place.create' : 'place.update', ownerId);
+    rejectGrants(place);
+    const saved = await this.sessionRepository.savePlace(ownerId, place, id);
+    if (!saved) hidden();
     return saved;
   }
 
   async create(
     dto: CreateSessionDto,
     createdBy: number,
+    link?: { externalId: string; integrationDigest: string },
   ): Promise<AttendanceSession> {
+    authorize('session.create', createdBy);
+    if (
+      link &&
+      (!dto.participantCriteria?.codeFilter?.include?.length ||
+        dto.participantCriteria.tagFilter ||
+        dto.participantCriteria.unitFilter)
+    )
+      denied();
+    rejectGrants(dto);
+    const createUnits = await unitScope('session.create');
+    if (createUnits)
+      await current().repository.checkUser(createdBy, createUnits);
     // 1. Giá trị dẫn xuất
     const openAt = new Date(dto.openAt);
     const closeAt = new Date(dto.closeAt);
@@ -190,6 +219,12 @@ export class SessionsService {
       createdBy,
     );
 
+    const criteria = link
+      ? {
+          ...dto.participantCriteria,
+          ...(createUnits ? { rosterUnitIds: createUnits } : {}),
+        }
+      : await this.scopedCriteria(dto.participantCriteria, createUnits);
     if (dto.seriesId) {
       const previous = await this.sessionRepository.occurrence(
         createdBy,
@@ -200,6 +235,8 @@ export class SessionsService {
     }
     // 3. Ghi
     const session = await this.sessionRepository.create({
+      ...link,
+      ...(createUnits ? { createUnits } : {}),
       seriesId: dto.seriesId,
       title: dto.title,
       latitude: dto.latitude,
@@ -213,7 +250,7 @@ export class SessionsService {
     try {
       await this.redisService.set(
         criteriaKeyFor(session.id),
-        JSON.stringify(dto.participantCriteria),
+        JSON.stringify(criteria),
       );
       await this.schedule(
         'flush',
@@ -239,8 +276,10 @@ export class SessionsService {
     userId: number,
     pendingOnly = false,
   ): Promise<AttendanceSession> {
+    const actor = authorize('session.update', userId);
+    rejectGrants(dto);
     // 1. Load + giá trị dẫn xuất
-    const session = await this.findById(sessionId);
+    const session = await this.load(sessionId);
 
     const openAt = dto.openAt ? new Date(dto.openAt) : session.openAt;
     const closeAt = dto.closeAt ? new Date(dto.closeAt) : session.closeAt;
@@ -253,7 +292,7 @@ export class SessionsService {
     const initAt = openAt.getTime() - ROSTER_INIT_BUFFER_MS;
 
     // 2. Guards (rẻ trước, tốn I/O sau)
-    if (!isOwner(session, userId)) throw notOwnerError();
+    await checkSession('session.update', session, userId);
     if (isEnded || (pendingOnly && session.status !== 'pending')) {
       throw new ConflictException({
         code: AttendanceSessionErrorCode.UPDATE_INVALID_STATUS,
@@ -296,6 +335,9 @@ export class SessionsService {
 
     // 3. Ghi
     // Nếu init vừa chốt roster, lỗi từ Lua phải rollback cả PATCH.
+    const criteria = dto.participantCriteria
+      ? await this.scopedCriteria(dto.participantCriteria, null)
+      : null;
     const updated = await this.sessionRepository.update(
       sessionId,
       {
@@ -311,12 +353,13 @@ export class SessionsService {
             const saved = await this.redisService.eval(
               UPDATE_CRITERIA_SCRIPT,
               [criteriaKeyFor(sessionId), rosterInitializedKeyFor(sessionId)],
-              [JSON.stringify(dto.participantCriteria)],
+              [JSON.stringify(criteria)],
             );
             if (!saved) throw criteriaLockedError();
           }
         : undefined,
       session,
+      sessionScope(actor, 'session.update'),
     );
 
     if (dto.closeAt) {
@@ -339,9 +382,10 @@ export class SessionsService {
     return this.withComputedStatus(updated);
   }
 
-  private async ownedOpenSession(id: number, userId: number) {
-    const session = await this.findById(id);
-    if (!isOwner(session, userId)) throw notOwnerError();
+  private async ownedOpenSession(id: number, userId: number, qr = false) {
+    const session = await this.load(id);
+    if (qr) await checkSession('session.qr', session, userId);
+    else if (!isOwner(session, userId)) hidden();
     if (session.status !== 'open')
       throw new ConflictException({
         code: AttendanceSessionErrorCode.INVALID_TIME_RANGE,
@@ -351,7 +395,8 @@ export class SessionsService {
   }
 
   async getQr(id: number, userId: number) {
-    const session = await this.ownedOpenSession(id, userId);
+    authorize('session.qr', userId);
+    const session = await this.ownedOpenSession(id, userId, true);
     const qr = issueQr(id);
     return {
       ...qr,
@@ -362,6 +407,7 @@ export class SessionsService {
   }
 
   async closeNow(id: number, userId: number) {
+    authorize('session.finalize', userId);
     const session = await this.ownedOpenSession(id, userId);
     const updated = await this.sessionRepository.update(
       id,
@@ -389,8 +435,10 @@ export class SessionsService {
     actorId: number,
     dto: CorrectRecordDto,
   ) {
-    const session = await this.findById(id);
-    if (!isOwner(session, actorId)) throw notOwnerError();
+    authorize('record.correct', actorId);
+    rejectGrants(dto);
+    const session = await this.load(id);
+    if (!isOwner(session, actorId)) hidden();
     if (
       session.status !== 'closed' ||
       !(await this.recordsService.correct({
@@ -416,6 +464,8 @@ export class SessionsService {
   }
 
   async participantSessions(userId: number, query: MySessionsDto) {
+    if (!sessionProjection('mine', 'notice')) denied();
+    authorizeAny(['session.mine', 'notice.read'], userId);
     const now = new Date();
     const sessions = await this.sessionRepository.participantSessions(
       userId,
@@ -430,13 +480,14 @@ export class SessionsService {
     userId: number,
     pendingOnly = false,
   ): Promise<AttendanceSession> {
+    authorize('session.cancel', userId);
     // 1. Load + giá trị dẫn xuất
-    const session = await this.findById(sessionId);
+    const session = await this.load(sessionId);
     const isEnded =
       session.status === 'closed' || session.status === 'cancelled';
 
     // 2. Guards
-    if (!isOwner(session, userId)) throw notOwnerError();
+    if (!isOwner(session, userId)) hidden();
     if (isEnded || (pendingOnly && session.status !== 'pending')) {
       if (session.status === 'cancelled')
         await this.cleanupCancelled(sessionId);
@@ -506,30 +557,52 @@ export class SessionsService {
     }
     const result = await this.recordsService.flushSessionToDb(sessionId);
     this.devices?.release(sessionId);
-    if (result === 'cancelled') return this.cleanupCancelled(sessionId, 'flush');
-
-    if (!session.finalizedAt)
-      await this.sessionRepository.update(sessionId, {
-        finalizedAt: new Date(),
-      });
+    if (result === 'cancelled') await this.cleanupCancelled(sessionId, 'flush');
   }
 
   // null = roster đã khởi tạo hoặc session đã huỷ, không còn criteria
+  private async scopedCriteria(
+    criteria: UserFilterCriteria,
+    creation: number[] | null,
+  ) {
+    const units = await unitScope('roster.preview');
+    const rosterUnitIds =
+      creation && units
+        ? creation.filter((id) => units.includes(id))
+        : (creation ?? units);
+    if (!rosterUnitIds) return criteria;
+    if (!rosterUnitIds.length) hidden();
+    return { ...criteria, rosterUnitIds };
+  }
   async getCriteria(
     sessionId: number,
     userId: number,
   ): Promise<UserFilterCriteria | null> {
-    const session = await this.findById(sessionId);
+    authorize('roster.criteria', userId);
+    const session = await this.load(sessionId);
 
-    if (!isOwner(session, userId)) throw notOwnerError();
+    if (!isOwner(session, userId)) hidden();
 
-    return this.getPendingCriteria(sessionId);
+    const criteria = await this.getPendingCriteria(sessionId);
+    if (!criteria) return null;
+    const { unitFilter, codeFilter, tagFilter } = criteria;
+    return { unitFilter, codeFilter, tagFilter };
   }
 
   // Criteria chỉ tồn tại trước khi roster được khởi tạo xong.
   async getPendingCriteria(
     sessionId: number,
   ): Promise<UserFilterCriteria | null> {
+    if (!sessionProjection('detail', 'mine', 'notice'))
+      await authorizeRecords(sessionId, ['roster.criteria']);
+    authorizeAny([
+      'session.read',
+      'session.live',
+      'record.read',
+      'session.mine',
+      'notice.read',
+      'roster.criteria',
+    ]);
     if (
       (await this.redisService.get(rosterInitializedKeyFor(sessionId))) === '1'
     ) {
@@ -540,7 +613,9 @@ export class SessionsService {
   }
 
   async findAll(): Promise<AttendanceSession[]> {
-    const sessions = await this.sessionRepository.findAll();
+    const sessions = await this.sessionRepository.findAll(
+      sessionScope(authorize('session.list'), 'session.list'),
+    );
 
     return sessions.map((session) => this.withComputedStatus(session));
   }
@@ -548,43 +623,60 @@ export class SessionsService {
   async findById(
     id: number,
     includeRoster = false,
+    action:
+      | 'session.read'
+      | 'record.read'
+      | 'session.live'
+      | 'review.read'
+      | 'review.decide'
+      | 'attendance.checkin' = 'session.read',
+  ) {
+    const actor = authorize(action);
+    const session = await this.load(id, includeRoster);
+    if (action !== 'attendance.checkin')
+      await checkSession(action, session, actor.userId);
+    return session;
+  }
+  private async load(
+    id: number,
+    includeRoster = false,
   ): Promise<AttendanceSession> {
     // Cache có thể còn lịch cũ nếu cả SET và DEL đều lỗi sau commit.
-    const session = await this.sessionRepository.findById(
-      id,
-      includeRoster,
-    );
+    const session = await this.sessionRepository.findById(id, includeRoster);
 
-    if (!session) {
-      throw new NotFoundException({
-        code: AttendanceSessionErrorCode.NOT_FOUND,
-        message: `Không tìm thấy session id=${id}`,
-      });
-    }
+    if (!session) hidden();
 
     return this.withComputedStatus(session);
   }
 
   async findByIds(ids: number[]): Promise<AttendanceSession[]> {
+    if (!sessionProjection('mine', 'notice', 'history')) {
+      authorize('session.read');
+      for (const id of ids) await authorizeRecords(id, ['session.read']);
+    } else authorizeAny(['session.mine', 'notice.read', 'review.history']);
     const sessions = await this.sessionRepository.findByIds(ids);
     return sessions.map((session) => this.withComputedStatus(session));
   }
 
   async findByUser(userId: number): Promise<AttendanceSession[]> {
+    authorize('session.mine', userId);
     const records = await this.recordsService.findByUser(userId);
     const sessionIds = records.map((r) => r.sessionId);
 
     if (sessionIds.length === 0) return [];
 
-    const sessions =
-      await this.sessionRepository.findByIds(sessionIds);
+    const sessions = await this.sessionRepository.findByIds(sessionIds);
 
     return sessions.map((session) => this.withComputedStatus(session));
   }
 
-  async findByCreator(createdBy: number): Promise<AttendanceSession[]> {
-    const sessions =
-      await this.sessionRepository.findByCreator(createdBy);
+  async findByCreator(
+    createdBy: number,
+    mine = false,
+  ): Promise<AttendanceSession[]> {
+    if (mine) authorize('session.list', createdBy, 'own');
+    else authorize('session.listByCreator');
+    const sessions = await this.sessionRepository.findByCreator(createdBy);
 
     return sessions.map((session) => this.withComputedStatus(session));
   }
@@ -613,6 +705,7 @@ export class SessionsService {
     await this.jobScheduler.cancel(`init-roster:${sessionId}`);
   }
 
+  @SessionProjection('roster')
   private async initializeRoster(sessionId: number): Promise<void> {
     const session = await this.sessionRepository.findById(sessionId);
     if (!session || session.status === 'cancelled') {
@@ -660,8 +753,7 @@ export class SessionsService {
     if (!state || state === 'initializing') {
       const resolved = await this.userFilterService.resolveUserIds(criteria);
       // Bộ lọc lớn có thể chạy qua thời điểm đổi lịch hoặc hủy.
-      const current =
-        await this.sessionRepository.findById(sessionId);
+      const current = await this.sessionRepository.findById(sessionId);
       if (!current || current.status === 'cancelled') return;
       if (!isRosterInitDue(current)) {
         await this.schedule(
@@ -703,7 +795,7 @@ export class SessionsService {
   }
 
   private async scheduleFlushIfClosed(sessionId: number): Promise<void> {
-    const session = await this.findById(sessionId);
+    const session = await this.load(sessionId);
     if (session.status === 'closed') {
       const flushAt = new Date(
         Math.max(
@@ -744,6 +836,7 @@ export class SessionsService {
   }
 
   async operations() {
+    authorize('operations.read');
     return {
       ...requestMetrics(),
       overdue: await this.overdueIds(),

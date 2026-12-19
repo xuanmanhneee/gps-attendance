@@ -1,3 +1,4 @@
+import { Require } from '../permissions/policy';
 import {
   Body,
   Controller,
@@ -6,30 +7,29 @@ import {
   ParseIntPipe,
   Patch,
   Post,
-  UseGuards,
 } from '@nestjs/common';
 import { CheckInService } from './check-in.service';
-import { CheckInLoadGuard } from './check-in-load.guard';
-import {
-  CheckInChallengeRequestDto,
-  CheckInRequestDto,
-} from './check-in.dto';
+import { activity, track } from '../audit-log/request-activity';
+import { requestEntries } from '../audit-log/request-audit';
+import { AuditLogService } from '../audit-log/audit-log.service';
+import { CheckInChallengeRequestDto, CheckInRequestDto } from './check-in.dto';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { RolesGuard } from '../auth/guards/roles.guard';
-import { Roles } from '../auth/decorators/roles.decorator';
+import {
+  ApiBearerAuth,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import { ResolveReviewDto } from './review.dto';
-import type {
-  AttendanceReviewCandidateResponse,
-  AttendanceReviewHistoryResponse,
-} from '@gps-attendance/shared';
 
 @ApiTags('attendance')
-@Controller('v0/attendance')
+@Controller('v2/attendance')
 export class CheckInController {
-  constructor(private readonly checkInService: CheckInService) {}
+  constructor(
+    private readonly checkInService: CheckInService,
+    private readonly audit: AuditLogService,
+  ) {}
 
   @ApiBearerAuth()
   @ApiOperation({
@@ -37,8 +37,7 @@ export class CheckInController {
     description:
       'Nonce chữ ký dùng một lần, gắn với user và phiên, hết hạn sau 120 giây.',
   })
-  @UseGuards(CheckInLoadGuard, JwtAuthGuard, RolesGuard)
-  @Roles('participant')
+  @Require('attendance.checkin')
   @Post('challenge')
   async challenge(
     @Body() dto: CheckInChallengeRequestDto,
@@ -53,26 +52,38 @@ export class CheckInController {
     description:
       'VALID ghi nhận có mặt. ACTION_REQUIRED hướng dẫn quét QR hoặc gặp giảng viên. REVIEW chỉ tạo khi chủ động yêu cầu. REJECTED không ghi nhận.',
   })
-  @UseGuards(CheckInLoadGuard, JwtAuthGuard, RolesGuard)
-  @Roles('participant')
+  @Require('attendance.checkin')
   @Post('check-in')
   async checkIn(
     @Body() dto: CheckInRequestDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.checkInService.checkIn(dto, user.userId);
+    track({ userId: user.userId, sessionId: dto.sessionId });
+    const result = await this.checkInService.checkIn(dto, user.userId);
+    track({
+      result: result.status,
+      reasons: 'reasons' in result ? result.reasons : undefined,
+    });
+    const ctx = activity.getStore();
+    if (ctx) {
+      const [entry] = requestEntries('/v2/attendance/check-in', 201, ctx);
+      // Ghi cờ trước khi trả kết quả để lần thử tiếp theo thấy điểm mới.
+      if (entry?.flags?.length) {
+        await this.audit.record(entry);
+        ctx.recorded = true;
+      }
+    }
+    return result;
   }
 
   @ApiBearerAuth()
   @ApiOperation({
     summary: 'Lịch sử duyệt của người tổ chức hiện tại',
   })
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('organizer')
+  @ApiOkResponse({ schema: { type: 'array', items: { type: 'object' } } })
+  @Require('review.history')
   @Get('reviews/history')
-  async listMyReviewHistory(
-    @CurrentUser() user: AuthenticatedUser,
-  ): Promise<AttendanceReviewHistoryResponse[]> {
+  async listMyReviewHistory(@CurrentUser() user: AuthenticatedUser) {
     return this.checkInService.listReviewHistory(user.userId);
   }
 
@@ -80,13 +91,13 @@ export class CheckInController {
   @ApiOperation({
     summary: 'Liệt kê review candidate của phiên (organizer tạo phiên)',
   })
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('organizer')
+  @ApiOkResponse({ schema: { type: 'array', items: { type: 'object' } } })
+  @Require('review.read')
   @Get('sessions/:sessionId/reviews')
   async listReviewCandidates(
     @Param('sessionId', ParseIntPipe) sessionId: number,
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<AttendanceReviewCandidateResponse[]> {
+  ) {
     return this.checkInService.listReviewCandidates(sessionId, user.userId);
   }
 
@@ -96,8 +107,7 @@ export class CheckInController {
     description:
       'Chỉ xử lý từ openAt đến closeAt cộng cửa sổ chốt 10 phút. Quyết định khóa record và được ghi audit log.',
   })
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('organizer')
+  @Require('review.decide')
   @Patch('sessions/:sessionId/reviews/:userId')
   async resolveReview(
     @Param('sessionId', ParseIntPipe) sessionId: number,

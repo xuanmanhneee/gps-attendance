@@ -1,3 +1,4 @@
+import { useAuth } from '../../hooks/useAuth';
 import { useRef, useState } from 'react';
 import { MdCheckCircle, MdClose, MdWarningAmber } from 'react-icons/md';
 
@@ -34,12 +35,15 @@ export const AttendanceReviewDecisionDialog = ({
   onConfirm,
 }: AttendanceReviewDecisionDialogProps) => {
   const { t } = useTranslation();
+  const permissions = useAuth().user?.permissions;
   const [reason, setReason] = useState('');
   const [trustDevice, setTrustDevice] = useState(false);
   const reasonRef = useRef<HTMLTextAreaElement>(null);
   const isApprove = decision === 'approve';
   const device =
-    isApprove && candidate.reasons.includes('DEVICE_UNVERIFIED')
+    permissions?.includes('device.trustFromReview') &&
+    isApprove &&
+    candidate.reasons.includes('DEVICE_UNVERIFIED')
       ? candidate.device
       : undefined;
   const normalizedReason = reason.trim();

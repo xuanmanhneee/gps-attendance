@@ -1,6 +1,6 @@
 import type { RiskAction, RiskPage } from '@gps-attendance/shared';
 import { httpClient } from './http';
-const path = '/v0/risk-flags';
+const path = '/v2/risk-flags';
 export const riskApi = {
   alerts: () => httpClient.getFresh<number>(path + '/alerts'),
   list(page: number, view: string, userId?: number) {

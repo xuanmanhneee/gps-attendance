@@ -14,7 +14,6 @@ const buildCandidate = (overrides: Record<string, unknown> = {}) => ({
   student: {
     code: '2312345',
     fullname: 'Nguyễn Văn A',
-    role: 'participant',
   },
   reasons: ['LOW_CONFIDENCE_SCORE'],
   ...overrides,
@@ -59,7 +58,7 @@ describe('isAttendanceReviewCandidate', () => {
     );
   });
 
-  it('từ chối id, role, reason hoặc danh sách reason không hợp lệ', () => {
+  it('từ chối id, fullname, reason hoặc danh sách reason không hợp lệ', () => {
     assert.equal(
       isAttendanceReviewCandidate(buildCandidate({ reviewId: '' })),
       false,
@@ -71,7 +70,7 @@ describe('isAttendanceReviewCandidate', () => {
     assert.equal(
       isAttendanceReviewCandidate(
         buildCandidate({
-          student: { code: '1', fullname: 'A', role: 'student' },
+          student: { code: '1', fullname: null },
         }),
       ),
       false,

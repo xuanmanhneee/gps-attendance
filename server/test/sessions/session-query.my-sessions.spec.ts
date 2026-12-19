@@ -1,3 +1,4 @@
+import { authenticated } from '../security/actor';
 import { SessionQueryService } from '../../src/sessions/session-query.service';
 
 const session = {
@@ -18,12 +19,14 @@ describe('SessionQueryService.getMySessions', () => {
   const sessions = { findByIds: jest.fn() };
   const records = { findByUser: jest.fn() };
   const reviews = { hasPendingReview: jest.fn() };
-  const service = new SessionQueryService(
-    sessions as never,
-    records as never,
-    {} as never,
-    {} as never,
-    reviews as never,
+  const service = authenticated(
+    new SessionQueryService(
+      sessions as never,
+      records as never,
+      {} as never,
+      {} as never,
+      reviews as never,
+    ),
   );
 
   it('lịch dùng criteria trước khi chốt, đổi thành viên không tạo record và không lộ GPS', async () => {
@@ -31,17 +34,19 @@ describe('SessionQueryService.getMySessions', () => {
       .fn()
       .mockResolvedValueOnce([3])
       .mockResolvedValue([]);
-    const query = new SessionQueryService(
-      {
-        participantSessions: jest
-          .fn()
-          .mockResolvedValue([{ ...session, status: 'pending' }]),
-        getPendingCriteria: jest.fn().mockResolvedValue({}),
-      } as never,
-      { getBySessionAndUser: jest.fn().mockResolvedValue(null) } as never,
-      {} as never,
-      { resolveUserIds } as never,
-      reviews as never,
+    const query = authenticated(
+      new SessionQueryService(
+        {
+          participantSessions: jest
+            .fn()
+            .mockResolvedValue([{ ...session, status: 'pending' }]),
+          getPendingCriteria: jest.fn().mockResolvedValue({}),
+        } as never,
+        { getBySessionAndUser: jest.fn().mockResolvedValue(null) } as never,
+        {} as never,
+        { resolveUserIds } as never,
+        reviews as never,
+      ),
     );
     const opts = {
       scope: 'calendar' as const,

@@ -81,12 +81,21 @@ export class RedisService implements OnModuleDestroy {
     return this.redis.eval(script, keys.length, ...keys, ...args);
   }
 
-  scan(
+  async scan(
     cursor: string,
     matchPattern: string,
     count: number,
   ): Promise<[string, string[]]> {
-    return this.redis.scan(cursor, 'MATCH', matchPattern, 'COUNT', count);
+    // ioredis không tự thêm keyPrefix vào mẫu SCAN.
+    const prefix = this.redis.options?.keyPrefix ?? '';
+    const [next, keys] = await this.redis.scan(
+      cursor,
+      'MATCH',
+      prefix + matchPattern,
+      'COUNT',
+      count,
+    );
+    return [next, keys.map((key) => key.slice(prefix.length))];
   }
 
   sadd(key: string, ...members: string[]): Promise<number> {

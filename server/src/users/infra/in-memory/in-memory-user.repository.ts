@@ -3,7 +3,6 @@ import type { IUserRepository } from '../../user.repository';
 import type { User } from '../../user.model';
 import type { ITransactionContext } from '#common/unit-of-work/unit-of-work.interface';
 import { mockUsers } from '#common/mock-data/users.mock';
-import { mockAccounts } from '#common/mock-data/accounts.mock';
 import { CreateUserDto } from '#user/dto/create-user.dto';
 
 export class InMemoryUserRepository implements IUserRepository {
@@ -39,29 +38,11 @@ export class InMemoryUserRepository implements IUserRepository {
     return this.users.filter((user) => idSet.has(user.id));
   }
 
-  async findByCodes(codes: string[]): Promise<User[]> {
-    const codeSet = new Set(codes);
-    return this.users.filter((user) => codeSet.has(user.code));
-  }
-
   async findByCode(
     code: string,
     _ctx?: ITransactionContext,
   ): Promise<User | undefined> {
     return this.users.find((user) => user.code === code);
-  }
-
-  async findByAccountId(
-    accountId: number,
-    _ctx?: ITransactionContext,
-  ): Promise<User | undefined> {
-    const account = mockAccounts.find((account) => account.id === accountId);
-
-    if (!account) {
-      return undefined;
-    }
-
-    return this.users.find((user) => user.id === account.userId);
   }
 
   async findByUnitIds(
@@ -89,7 +70,6 @@ export class InMemoryUserRepository implements IUserRepository {
     const user: User = {
       id: this.nextId++,
       code: data.code,
-      role: data.role,
       unitId: data.unitId,
       fullname: data.fullname,
       createdAt: now,
@@ -99,16 +79,5 @@ export class InMemoryUserRepository implements IUserRepository {
     this.users.push(user);
 
     return user;
-  }
-
-  async update(
-    id: number,
-    data: Partial<Pick<User, 'fullname' | 'role' | 'unitId'>>,
-  ): Promise<User> {
-    const index = this.users.findIndex((user) => user.id === id);
-    if (index < 0) throw new Error(`User ${id} not found`);
-    const updated = { ...this.users[index], ...data, updatedAt: new Date() };
-    this.users[index] = updated;
-    return updated;
   }
 }

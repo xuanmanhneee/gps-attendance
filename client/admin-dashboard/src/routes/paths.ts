@@ -27,10 +27,3 @@ export const buildSessionDetailPath = (sessionId: number): string =>
 
 export const buildSessionEditPath = (sessionId: number): string =>
   `/sessions/${sessionId}/edit`;
-
-/**
- * Trang đầu tiên của từng vai trò sau khi đăng nhập.
- * Organizer không có trang tổng quan: vào thẳng danh sách phiên điểm danh.
- */
-export const getHomePath = (role: string | undefined): string =>
-  role === 'organizer' ? ROUTE_PATHS.attendanceSessions : ROUTE_PATHS.overview;

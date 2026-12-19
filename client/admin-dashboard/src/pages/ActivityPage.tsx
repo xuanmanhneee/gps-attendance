@@ -6,6 +6,9 @@ import {
   type ActivityPage as Results,
 } from '@gps-attendance/shared';
 import { activityApi, type ActivityFilters } from '../api/activity.api';
+import { activityReason, integrityLabel } from '../config/activity';
+import { dictionaries } from '../i18n';
+import type { TranslationKey } from '../i18n/translation-keys';
 import {
   EmptyState,
   ErrorState,
@@ -13,7 +16,7 @@ import {
 } from '../components/ui/DataState';
 import { PageContainer } from '../components/ui/PageContainer';
 import { Panel, PanelBody, PanelFooter } from '../components/ui/Panel';
-import { useRole } from '../hooks/useRole';
+import { useAuth } from '../hooks/useAuth';
 import { useTranslation } from '../hooks/useTranslation';
 
 const initial: ActivityFilters = {
@@ -50,7 +53,7 @@ function tone(action: string) {
 
 export default function ActivityPage() {
   const { t, locale } = useTranslation();
-  const admin = useRole() === 'admin';
+  const auditAll = !!useAuth().user?.auditAll;
   const [filters, setFilters] = useState(initial);
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
@@ -77,11 +80,11 @@ export default function ActivityPage() {
       current = false;
       clearTimeout(timer);
     };
-  }, [filters, page, revision, invalid, admin]);
+  }, [filters, page, revision, invalid, auditAll]);
   return (
     <PageContainer>
       <Panel>
-        {!admin && (
+        {!auditAll && (
           <p className="px-5 pt-4 text-sm text-muted">{t('activity.scope')}</p>
         )}
         <div className="flex flex-wrap items-end gap-3 border-b border-line p-4">
@@ -95,7 +98,7 @@ export default function ActivityPage() {
               'until',
             ] as const
           ).map((key) => {
-            if (!admin && key === 'device') return null;
+            if (!auditAll && key === 'device') return null;
             const date = key === 'from' || key === 'until';
             return (
               <label
@@ -111,7 +114,7 @@ export default function ActivityPage() {
                   >
                     <option value="">{t('activity.all')}</option>
                     {actions
-                      .filter((a) => admin || organizerActions.includes(a))
+                      .filter((a) => auditAll || organizerActions.includes(a))
                       .map((a) => (
                         <option key={a} value={a}>
                           {t(`activity.${a}`)}
@@ -186,6 +189,10 @@ export default function ActivityPage() {
                 {result.items.map((row) => {
                   const [id, user] = row.entityId.split(':');
                   const play = row.play;
+                  const permission = row.entityType === 'PERMISSION';
+                  const label = permission
+                    ? `activity.permission.${row.action}`
+                    : `activity.${row.action}`;
                   return (
                     <tr key={row.id} className="hover:bg-surface-subtle">
                       <td className="whitespace-nowrap px-5 py-3 tabular-nums">
@@ -201,39 +208,57 @@ export default function ActivityPage() {
                             tone(row.action)
                           }
                         >
-                          {actions.includes(row.action)
-                            ? t(`activity.${row.action}`)
-                            : row.action}
+                          {Object.hasOwn(dictionaries[locale], label)
+                            ? t(label as TranslationKey)
+                            : permission
+                              ? t('activity.access')
+                              : row.action}
                         </span>
                       </td>
                       <td className="px-5 py-3">
-                        {row.entityType === AuditEntityType.AUTH
-                          ? '—'
-                          : row.entityType === AuditEntityType.RISK_FLAG
-                            ? t('risk.flag', { id })
-                            : row.entityType ===
-                                AuditEntityType.REGISTERED_DEVICE
-                              ? t('activity.deviceLabel', { id })
-                              : t('activity.sessionLabel', { id })}
-                        {user && (
+                        {permission
+                          ? /^\d+$/.test(row.entityId)
+                            ? t('activity.resource', { id })
+                            : t('activity.access')
+                          : row.entityType === AuditEntityType.AUTH
+                            ? '—'
+                            : row.entityType === AuditEntityType.RISK_FLAG
+                              ? t('risk.flag', { id })
+                              : row.entityType ===
+                                  AuditEntityType.REGISTERED_DEVICE
+                                ? t('activity.deviceLabel', { id })
+                                : t('activity.sessionLabel', { id })}
+                        {!permission && user && (
                           <div className="text-xs text-muted">
                             {t('activity.user', { id: user })}
                           </div>
                         )}
-                        {admin && row.device && (
+                        {auditAll && row.device && (
                           <div className="font-mono text-xs text-muted">
                             {row.device}
                           </div>
                         )}
                       </td>
                       <td className="max-w-md break-words px-5 py-3">
-                        {row.reason || (!row.integrity ? '—' : '')}
+                        {permission ? (
+                          <details className="text-xs">
+                            <summary className="cursor-pointer text-accent-strong">
+                              {t('activity.technical')}
+                            </summary>
+                            <code className="break-all">
+                              {row.action} · {row.entityId}
+                            </code>
+                          </details>
+                        ) : (
+                          activityReason(row, t) || (!row.integrity ? '—' : '')
+                        )}
                         {row.integrity && (
                           <div className="text-xs text-muted">
-                            Integrity · {row.integrity}
+                            {t('activity.integrity')} ·{' '}
+                            {integrityLabel(row.integrity, t)}
                           </div>
                         )}
-                        {admin && play && (
+                        {auditAll && play && (
                           <details className="mt-1 text-xs">
                             <summary className="cursor-pointer text-accent-strong">
                               Play Integrity

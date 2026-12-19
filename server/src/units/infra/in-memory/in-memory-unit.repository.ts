@@ -1,6 +1,6 @@
 import IUnitRepository from '../../unit.repository';
 import { Unit } from '../../unit.model';
-import { mockUsers } from '#common/mock-data/users.mock';
+import { mockUsers, mockParticipantIds } from '#common/mock-data/users.mock';
 import { mockUnits } from '#common/mock-data/units.mock';
 
 export class InMemoryUnitRepository implements IUnitRepository {
@@ -31,11 +31,6 @@ export class InMemoryUnitRepository implements IUnitRepository {
     return Promise.resolve(units.map((unit) => this.clone(unit)));
   }
 
-  findByExternalCode(externalCode: string): Promise<Unit | null> {
-    const unit = this.units.find((item) => item.externalCode === externalCode);
-    return Promise.resolve(unit ? this.clone(unit) : null);
-  }
-
   findAll(): Promise<Unit[]> {
     return Promise.resolve(this.units.map((unit) => this.clone(unit)));
   }
@@ -44,11 +39,9 @@ export class InMemoryUnitRepository implements IUnitRepository {
     name: string;
     parentId: number | null;
     level: number;
-    externalCode?: string | null;
   }): Promise<Unit> {
     const unit: Unit = {
       id: this.nextId++,
-      externalCode: data.externalCode ?? null,
       name: data.name,
       parentId: data.parentId,
       level: data.level,
@@ -65,7 +58,6 @@ export class InMemoryUnitRepository implements IUnitRepository {
       name?: string;
       parentId?: number | null;
       level?: number;
-      externalCode?: string | null;
     },
   ): Promise<Unit> {
     const index = this.units.findIndex((unit) => unit.id === id);
@@ -85,9 +77,6 @@ export class InMemoryUnitRepository implements IUnitRepository {
       ...(data.level !== undefined && {
         level: data.level,
       }),
-      ...(data.externalCode !== undefined && {
-        externalCode: data.externalCode,
-      }),
     };
 
     this.units[index] = updated;
@@ -101,7 +90,8 @@ export class InMemoryUnitRepository implements IUnitRepository {
     return {
       children: this.units.filter((unit) => unit.parentId === id).length,
       users: users.length,
-      participants: users.filter((user) => user.role === 'participant').length,
+      participants: users.filter((user) => mockParticipantIds.has(user.id))
+        .length,
     };
   }
 

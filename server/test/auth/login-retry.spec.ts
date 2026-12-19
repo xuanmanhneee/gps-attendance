@@ -20,7 +20,7 @@ it('dừng ngay khi đăng nhập thành công và giữ nguyên dữ liệu g�
     .mockResolvedValueOnce(
       Response.json({ success: true, data: { accessToken: 'ok' } }),
     );
-  const login = client.post('/v0/user/auth/login', {
+  const login = client.post('/v2/user/auth/login', {
     username: 'sv01',
     password: 'test',
   });
@@ -32,14 +32,14 @@ it('dừng ngay khi đăng nhập thành công và giữ nguyên dữ liệu g�
 
 it.each(['user', 'admin'])(
   'đăng nhập %s thử lại tối đa hai lần khi quá tải',
-  async (role) => {
+  async (clientName) => {
     jest.useFakeTimers();
     jest.spyOn(Math, 'random').mockReturnValue(0.5);
     const send = jest
       .spyOn(global, 'fetch')
       .mockImplementation(async () => busy());
     const result = expect(
-      client.post('/v0/' + role + '/auth/login', {}),
+      client.post('/v2/' + clientName + '/auth/login', {}),
     ).rejects.toMatchObject({ status: 503 });
     await jest.advanceTimersByTimeAsync(3499);
     expect(send).toHaveBeenCalledTimes(1);
@@ -50,9 +50,9 @@ it.each(['user', 'admin'])(
 );
 
 it.each([
-  '/v0/user/auth/refresh',
-  '/v0/admin/auth/logout',
-  '/v0/attendance/check-in',
+  '/v2/user/auth/refresh',
+  '/v2/admin/auth/logout',
+  '/v2/attendance/check-in',
 ])('không gửi lại %s', async (path) => {
   const send = jest.spyOn(global, 'fetch').mockResolvedValueOnce(busy());
   await expect(client.post(path)).rejects.toMatchObject({ status: 503 });
@@ -70,7 +70,7 @@ it.each([401, 429, 503])(
           { status, headers: status === 503 ? {} : { 'Retry-After': '2' } },
         ),
       );
-    await expect(client.post('/v0/user/auth/login')).rejects.toMatchObject({
+    await expect(client.post('/v2/user/auth/login')).rejects.toMatchObject({
       status,
     });
     expect(send).toHaveBeenCalledTimes(1);

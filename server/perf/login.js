@@ -50,7 +50,7 @@ export const options = {
 
 const post = (username, password, endpoint) =>
   http.post(
-    `${apiUrl}/v0/user/auth/login`,
+    `${apiUrl}/v2/user/auth/login`,
     JSON.stringify({ username, password }),
     { headers: { 'Content-Type': 'application/json' }, tags: { endpoint } },
   );

@@ -16,7 +16,7 @@ import {
 } from '../components/ui/DataState';
 import { PageContainer } from '../components/ui/PageContainer';
 import { Panel, PanelBody, PanelFooter } from '../components/ui/Panel';
-import { useRole } from '../hooks/useRole';
+import { useAuth } from '../hooks/useAuth';
 import { useTranslation } from '../hooks/useTranslation';
 
 type Action = Exclude<RiskAction, 'EXPLAIN'>;
@@ -29,8 +29,11 @@ const tone = {
   high: 'bg-danger-soft text-danger',
   critical: 'bg-danger-soft text-danger',
 };
-function choices(row: RiskItem, admin: boolean): Action[] {
-  if (!admin) return row.active && !row.referral ? ['REFER'] : [];
+function choices(row: RiskItem, riskAll: boolean): Action[] {
+  if (!riskAll)
+    return row.active && row.status === 'OPEN' && !row.referral
+      ? ['REFER']
+      : [];
   const actions: Action[] = [];
   if (row.active) {
     if (row.status === 'OPEN') actions.push('CONFIRM', 'DISMISS');
@@ -42,7 +45,8 @@ function choices(row: RiskItem, admin: boolean): Action[] {
 }
 export default function RiskPage() {
   const { t, locale } = useTranslation();
-  const admin = useRole() === 'admin';
+  const { user } = useAuth();
+  const riskAll = !!user?.riskAll;
   const [view, setView] = useState('all');
   const [userId, setUserId] = useState<number>();
   const [page, setPage] = useState(1);
@@ -69,7 +73,7 @@ export default function RiskPage() {
     return () => {
       current = false;
     };
-  }, [page, view, userId, revision, admin]);
+  }, [page, view, userId, revision, riskAll]);
   async function save() {
     if (!edit || saving || !note.trim()) return;
     setSaving(true);
@@ -89,7 +93,7 @@ export default function RiskPage() {
       <Panel>
         <div className="flex flex-wrap items-center gap-3 border-b border-line p-4">
           <p className="mr-auto max-w-2xl text-sm text-muted">
-            {t(admin ? 'risk.admin' : 'risk.organizer')}
+            {t(riskAll ? 'risk.admin' : 'risk.organizer')}
           </p>
           {userId && (
             <button
@@ -116,7 +120,7 @@ export default function RiskPage() {
                 'all',
                 'active',
                 'referred',
-                ...(admin ? ['high' as const] : []),
+                ...(riskAll ? ['high' as const] : []),
               ] as const
             ).map((v) => (
               <option key={v} value={v}>
@@ -148,7 +152,7 @@ export default function RiskPage() {
                       'activity.account',
                       'navigation.risk',
                       'devices.status',
-                      ...(admin ? ['risk.score' as const] : []),
+                      ...(riskAll ? ['risk.score' as const] : []),
                       'risk.action',
                     ] as const
                   ).map((k) => (
@@ -223,7 +227,7 @@ export default function RiskPage() {
                             : t('risk.noPoints')}
                         </div>
                       </td>
-                      {admin && (
+                      {riskAll && (
                         <td className="px-4 py-4">
                           <span
                             className={
@@ -247,18 +251,24 @@ export default function RiskPage() {
                       )}
                       <td className="px-4 py-4">
                         <div className="flex max-w-56 flex-wrap gap-2">
-                          {choices(row, admin).map((action) => (
-                            <button
-                              className={button}
-                              key={action}
-                              onClick={() => {
-                                setNote('');
-                                setEdit({ row, action });
-                              }}
-                            >
-                              {t(`risk.${action}`)}
-                            </button>
-                          ))}
+                          {choices(row, riskAll)
+                            .filter((action) =>
+                              user?.permissions.some(
+                                (p) => p === 'risk.' + action.toLowerCase(),
+                              ),
+                            )
+                            .map((action) => (
+                              <button
+                                className={button}
+                                key={action}
+                                onClick={() => {
+                                  setNote('');
+                                  setEdit({ row, action });
+                                }}
+                              >
+                                {t(`risk.${action}`)}
+                              </button>
+                            ))}
                         </div>
                       </td>
                     </tr>

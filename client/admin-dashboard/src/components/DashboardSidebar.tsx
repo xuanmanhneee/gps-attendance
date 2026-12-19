@@ -1,6 +1,4 @@
-import { NAVIGATION_GROUP_LABEL_KEYS } from '../config/navigation';
 import { useAuth } from '../hooks/useAuth';
-import { useRole } from '../hooks/useRole';
 import { useTranslation } from '../hooks/useTranslation';
 import { Brand } from './layout/Brand';
 import { SidebarNav } from './layout/SidebarNav';
@@ -8,7 +6,6 @@ import { SidebarNav } from './layout/SidebarNav';
 const DashboardSidebar = ({ isCollapsed }: { isCollapsed: boolean }) => {
   const { t } = useTranslation();
   const { user } = useAuth();
-  const role = useRole();
 
   const initial = user?.fullname?.trim().charAt(0).toUpperCase() || 'U';
 
@@ -22,7 +19,9 @@ const DashboardSidebar = ({ isCollapsed }: { isCollapsed: boolean }) => {
     >
       <div
         className={`flex h-14 shrink-0 items-center px-2.5 ${
-          isCollapsed ? 'justify-center' : 'justify-center md:justify-start md:px-4'
+          isCollapsed
+            ? 'justify-center'
+            : 'justify-center md:justify-start md:px-4'
         }`}
       >
         <Brand isCollapsed={isCollapsed} />
@@ -35,7 +34,7 @@ const DashboardSidebar = ({ isCollapsed }: { isCollapsed: boolean }) => {
       >
         {!isCollapsed && (
           <p className="mb-1.5 hidden px-2.5 text-[11px] font-medium text-muted-soft md:block">
-            {t(NAVIGATION_GROUP_LABEL_KEYS[role])}
+            {t('app.primaryNavAria')}
           </p>
         )}
         <SidebarNav isCollapsed={isCollapsed} />
@@ -60,7 +59,7 @@ const DashboardSidebar = ({ isCollapsed }: { isCollapsed: boolean }) => {
               {user?.fullname}
             </p>
             <p className="truncate text-[11px] capitalize text-muted-soft">
-              {role}
+              {user?.code}
             </p>
           </div>
         </div>

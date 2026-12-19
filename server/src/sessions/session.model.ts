@@ -14,10 +14,12 @@ export interface AttendanceSession {
   createdBy: number; // user.id
   createdAt: Date;
   updatedAt: Date;
-  finalizedAt?: Date | null;
 }
 
 export interface CreateSessionRecord {
+  externalId?: string;
+  integrationDigest?: string;
+  createUnits?: number[];
   seriesId?: string;
   title: string;
   latitude: number;
@@ -38,6 +40,5 @@ export type UpdateSessionRecord = Partial<
     | 'openAt'
     | 'closeAt'
     | 'status'
-    | 'finalizedAt'
   >
 >;

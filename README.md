@@ -1,6 +1,6 @@
 # GPS Attendance System
 
-Tài liệu: [API hiện tại](docs/api.md) · [Kiến trúc](docs/architecture.md) ·
+[API v2 và phân quyền](docs/integration/permissions-v2.md) · [Nghiệm thu](plans/perm-06.md) · [Kiến trúc](docs/architecture.md) ·
 [Quy ước code](docs/conventions/)
 
 Hệ thống điểm danh tự động sử dụng định vị GPS thời gian thực, kết hợp các cơ chế chống gian lận (giả mạo vị trí, trùng thiết bị) và kiến trúc đảm bảo chịu tải khi nhiều sinh viên điểm danh cùng lúc.
@@ -104,7 +104,11 @@ Kiểm tra container đã chạy: `docker ps`.
 pnpm --filter @gps-attendance/attendance prisma migrate dev
 ```
 
-Lệnh này áp dụng schema vào database và tự sinh lại Prisma Client.
+Trên DB sạch chạy `pnpm -C server exec prisma generate`, `pnpm -C server exec prisma migrate deploy` và `pnpm -C server exec prisma db seed`. Seed gán quyền trực tiếp cho từng người dùng. Xem [API quản lý quyền và S2S](docs/integration/permissions-v2.md).
+
+Migration `20261221000000_direct_permissions` chuyển quyền của tài khoản hiện có sang User trước khi bỏ bảng nhóm. Nguồn S2S cần cấp quyền cho từng mã người dùng trước khi gọi nghiệp vụ.
+
+Migration `20261220000000_internal_roles` xóa dữ liệu quyền và schema của adapter cũ. Dùng DB Attendance mới cùng seed, không chạy nâng cấp tại chỗ nếu cần giữ dữ liệu.
 
 ### 4. (Tuỳ chọn) Xem dữ liệu trực quan
 
@@ -126,11 +130,11 @@ subdomain về đúng cổng trên máy chủ. Các cổng này khớp với nh�
 | LMS API | `lms-api.imxuanmanh.io.vn` | `http://127.0.0.1:38100` |
 | LMS Web | `lms.imxuanmanh.io.vn` | `http://127.0.0.1:38082` |
 
-Nhánh `standalone` chạy hai dịch vụ Attendance. Dùng `PORT=38000` và
+API và dashboard chạy riêng. Dùng `PORT=38000` và
 `CORS_ORIGINS` như trong `server/.env.example`. Đặt `EXPO_PUBLIC_API_URL` của
 mobile và `VITE_API_BASE_URL` của Dashboard thành `https://gps-api.imxuanmanh.io.vn`.
 Khi đổi URL, build lại APK. Nếu chạy trực tiếp trên máy có tunnel, khởi động
-PostgreSQL và Redis theo mục 2 ở trên. Nếu đã có container standalone, dùng
+PostgreSQL và Redis theo mục 2 ở trên. Nếu đã có container cũ, dùng
 `docker start gps-attendance-standalone-postgres-1 gps-attendance-standalone-redis-1`
 để giữ nguyên volume và cấu hình cổng loopback.
 

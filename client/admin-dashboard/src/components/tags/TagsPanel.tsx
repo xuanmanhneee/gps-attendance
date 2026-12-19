@@ -1,3 +1,4 @@
+import { useAuth } from '../../hooks/useAuth';
 import { useMemo, useState } from 'react';
 import { MdAdd, MdDelete, MdPeople } from 'react-icons/md';
 
@@ -42,6 +43,7 @@ export const TagsPanel = ({
   onToastSuccess,
 }: TagsPanelProps) => {
   const { t } = useTranslation();
+  const permissions = useAuth().user?.permissions;
   const { locale } = useLocale();
   const {
     tags,
@@ -120,7 +122,8 @@ export const TagsPanel = ({
     try {
       await deleteTag(target.id);
 
-      if (assignmentState.selectedTag?.id === target.id) assignmentState.close();
+      if (assignmentState.selectedTag?.id === target.id)
+        assignmentState.close();
 
       setDeletingTag(null);
       onToastSuccess(t('tags.deleteSuccess'));
@@ -214,6 +217,7 @@ export const TagsPanel = ({
                   <span className="inline-flex items-center gap-2">
                     <button
                       type="button"
+                      disabled={!permissions?.includes('tag.members')}
                       onClick={() => assignmentState.openFor(tag)}
                       aria-label={`${t('tags.manageUsers')}: ${tag.name}`}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-transparent px-3 py-1.5 text-[12px] font-bold text-accent-strong transition-colors hover:border-accent-strong/40 hover:bg-accent-soft"
@@ -223,6 +227,7 @@ export const TagsPanel = ({
                     </button>
                     <button
                       type="button"
+                      disabled={!permissions?.includes('tag.delete')}
                       onClick={() => openDelete(tag)}
                       aria-label={`${t('tags.delete')}: ${tag.name}`}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-transparent px-3 py-1.5 text-[12px] font-bold text-danger transition-colors hover:border-danger/40 hover:bg-danger-soft"
@@ -246,11 +251,13 @@ export const TagsPanel = ({
         title={t('tags.title')}
         description={t('pages.tags.description')}
         action={
-          <PrimaryButton
-            label={t('tags.create')}
-            icon={MdAdd}
-            onClick={openCreate}
-          />
+          permissions?.includes('tag.create') && (
+            <PrimaryButton
+              label={t('tags.create')}
+              icon={MdAdd}
+              onClick={openCreate}
+            />
+          )
         }
       />
 
@@ -302,4 +309,3 @@ export const TagsPanel = ({
     </>
   );
 };
-

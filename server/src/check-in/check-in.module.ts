@@ -25,6 +25,7 @@ import { RedisCheckInDeviceUsageRepository } from './infra/redis/redis-check-in-
 import { CheckInSignalsService } from './signals/check-in-signals.service';
 
 @Module({
+  exports: [CheckInService],
   imports: [
     DeviceTrustModule,
     RiskModule,
@@ -54,6 +55,5 @@ import { CheckInSignalsService } from './signals/check-in-signals.service';
   ],
 
   controllers: [CheckInController],
-  exports: [CheckInService],
 })
 export class CheckInModule {}

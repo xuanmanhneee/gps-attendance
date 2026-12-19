@@ -1,3 +1,4 @@
+import { Require } from '../permissions/policy';
 import {
   Body,
   Controller,
@@ -7,14 +8,10 @@ import {
   ParseIntPipe,
   Patch,
   Post,
-  UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth } from '@nestjs/swagger';
 import { UnitTreeResponse } from '@gps-attendance/shared';
 
-import { Roles } from '../auth/decorators/roles.decorator';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { RolesGuard } from '../auth/guards/roles.guard';
 import { CreateUnitDto } from './dto/create-unit.dto';
 import { DeleteUnitDto } from './dto/delete-unit.dto';
 import { UpdateUnitDto } from './dto/update-unit.dto';
@@ -23,18 +20,17 @@ import { UnitNode } from './unit-tree.model';
 import { UnitService } from './units.service';
 
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Controller('units')
+@Controller('v2/units')
 export class UnitController {
   constructor(private readonly unitService: UnitService) {}
 
-  @Roles('admin', 'organizer')
+  @Require('unit.read')
   @Get()
   async findAll(): Promise<Unit[]> {
     return this.unitService.findAll();
   }
 
-  @Roles('admin', 'organizer')
+  @Require('unit.read')
   @Get('tree')
   async getTree(): Promise<UnitTreeResponse[]> {
     const forest = await this.unitService.getForest();
@@ -42,31 +38,31 @@ export class UnitController {
     return forest.trees.map((tree) => this.serialize(tree.root));
   }
 
-  @Roles('admin')
+  @Require('unit.preview')
   @Get(':id/delete-preview')
   deletePreview(@Param('id', ParseIntPipe) id: number) {
     return this.unitService.deletePreview(id);
   }
 
-  @Roles('admin')
+  @Require('unit.delete')
   @Delete(':id')
   delete(@Param('id', ParseIntPipe) id: number, @Body() input: DeleteUnitDto) {
     return this.unitService.delete(id, input.confirmation);
   }
 
-  @Roles('admin', 'organizer')
+  @Require('unit.read')
   @Get(':id')
   async findById(@Param('id', ParseIntPipe) id: number): Promise<Unit | null> {
     return this.unitService.findById(id);
   }
 
-  @Roles('admin')
+  @Require('unit.create')
   @Post()
   async create(@Body() input: CreateUnitDto): Promise<Unit> {
     return this.unitService.create(input);
   }
 
-  @Roles('admin')
+  @Require('unit.update')
   @Patch(':id')
   async update(
     @Param('id', ParseIntPipe) id: number,

@@ -1,5 +1,9 @@
 # Lộ trình hoàn thiện GPS Attendance
 
+[Kế hoạch refactor phân quyền](refactor-phan-quyen.md) · **Đã migrate DB 5430 và kiểm thử trên trình duyệt cùng Android thật.** Ứng dụng nội bộ quản lý Account và Role. Hệ thống ngoài bỏ qua cả hai. Attendance Core chỉ dùng User và Permission để phân quyền.
+
+Tham khảo [kế hoạch SDK điểm danh](sdk-diem-danh.md) và [các mốc PERM-00 đến PERM-06](phan-quyen-sdk.md) để đối chiếu với thiết kế trước refactor. Khi có khác biệt về phân quyền, áp dụng kế hoạch refactor ở trên.
+
 > Ảnh chụp hiện trạng: 2026-10-28. Đây là kế hoạch triển khai, chưa phải cam kết lịch phát hành. Mỗi file `phase-*.md` là một nhóm công việc có thể chia tiếp thành issue/PR. Khi bắt đầu một phase, xác nhận lại hiện trạng vì code có thể đã thay đổi.
 
 ## Mục tiêu hoàn thành

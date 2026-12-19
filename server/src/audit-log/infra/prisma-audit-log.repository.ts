@@ -21,9 +21,9 @@ export class PrismaAuditLogRepository implements IAuditLogRepository {
     ownerId: number | null,
   ): Promise<ActivityPage> {
     const { page, account, action, sessionId, device, from, until } = query;
-    const admin = ownerId === null;
+    const all = ownerId === null;
     const where: Prisma.Sql[] = [];
-    if (!admin)
+    if (!all)
       where.push(Prisma.sql`s.created_by=${ownerId} AND (
       (l.entity_type='AttendanceSession' AND l.metadata->>'member'='true' AND l.action IN ('CHECK_IN_VALID','CHECK_IN_REVIEW','CHECK_IN_ACTION_REQUIRED','CHECK_IN_REJECTED','DEVICE_SHARED'))
       OR (l.entity_type='AttendanceRecord' AND l.action IN ('REVIEW_RESOLVED','RECORD_CORRECTED')))`);
@@ -32,13 +32,13 @@ export class PrismaAuditLogRepository implements IAuditLogRepository {
         Prisma.sql`((l.entity_type='AttendanceSession' AND l.actor_id=${query.participantId}) OR (l.entity_type='AttendanceRecord' AND split_part(l.entity_id,':',2)=${String(query.participantId)}))`,
       );
     if (account)
-      where.push(Prisma.sql`strpos(lower(a.username),lower(${account})) > 0`);
+      where.push(Prisma.sql`strpos(lower(a.code),lower(${account})) > 0`);
     if (action) where.push(Prisma.sql`l.action=${action}`);
     if (sessionId) where.push(Prisma.sql`s.id=${sessionId}`);
     if (from) where.push(Prisma.sql`l.created_at>=${new Date(from)}`);
     if (until) where.push(Prisma.sql`l.created_at<${new Date(until)}`);
     const deviceKey = Prisma.sql`coalesce(l.metadata->>'device',left(d.fingerprint,16))`;
-    if (admin && device)
+    if (all && device)
       where.push(
         Prisma.sql`strpos(${deviceKey},lower(${device.slice(0, 16)})) > 0`,
       );
@@ -46,14 +46,14 @@ export class PrismaAuditLogRepository implements IAuditLogRepository {
     const rows = await this.prisma.$queryRaw<
       (Omit<ActivityItem, 'createdAt'> & { createdAt: Date })[]
     >(Prisma.sql`
-      SELECT l.id::text AS id,l.created_at AS "createdAt",l.action,a.username AS actor,
+      SELECT l.id::text AS id,l.created_at AS "createdAt",l.action,a.code AS actor,
         l.entity_type AS "entityType",l.entity_id AS "entityId",
         nullif(concat_ws(' · ',coalesce(l.new_value->>'trustStatus',l.new_value->>'status'),l.reason),'') AS reason,
-        ${admin ? deviceKey : Prisma.sql`NULL`} AS device,
+        ${all ? deviceKey : Prisma.sql`NULL`} AS device,
         l.metadata->>'integrity' AS integrity,
-        ${admin ? Prisma.sql`l.metadata->'play'` : Prisma.sql`NULL`} AS play
+        ${all ? Prisma.sql`l.metadata->'play'` : Prisma.sql`NULL`} AS play
       FROM audit_logs l
-      LEFT JOIN accounts a ON a.user_id=l.actor_id
+      LEFT JOIN users a ON a.id=l.actor_id
       LEFT JOIN attendance_sessions s ON l.entity_type IN ('AttendanceSession','AttendanceRecord')
         AND s.id::text=split_part(l.entity_id,':',1)
       LEFT JOIN registered_devices d ON l.entity_type='RegisteredDevice' AND d.id::text=l.entity_id
@@ -68,32 +68,42 @@ export class PrismaAuditLogRepository implements IAuditLogRepository {
     };
   }
 
-  async create(entry: AuditEntry): Promise<void> {
-    await this.prisma.auditLog.create({
-      data: {
-        riskFlags: entry.flags?.length
-          ? {
-              createMany: {
-                skipDuplicates: true,
-                data: entry.flags.map((f) => ({
-                  ...f,
-                  points: RiskPoints[f.kind],
-                })),
-              },
-            }
-          : undefined,
-        reviewKey: entry.reviewKey,
-        createdAt: entry.createdAt,
-        entityType: entry.entityType,
-        entityId: entry.entityId,
-        action: entry.action,
-        actorId: entry.actorId,
-        reason: entry.reason,
-        oldValue: entry.oldValue as Prisma.InputJsonValue | undefined,
-        newValue: entry.newValue as Prisma.InputJsonValue | undefined,
-        metadata: entry.metadata as Prisma.InputJsonValue | undefined,
-      },
+  async create(entry: AuditEntry, ...related: AuditEntry[]): Promise<void> {
+    const data = ({
+      flags,
+      ...event
+    }: AuditEntry): Prisma.AuditLogCreateManyInput => ({
+      ...event,
+      oldValue: event.oldValue as Prisma.InputJsonValue | undefined,
+      newValue: event.newValue as Prisma.InputJsonValue | undefined,
+      metadata: event.metadata as Prisma.InputJsonValue | undefined,
     });
+    const events = [entry, ...related];
+    if (!events.some((e) => e.flags?.length)) {
+      await this.prisma.auditLog.createMany({ data: events.map(data) });
+      return;
+    }
+    await Promise.all(
+      events.map((event) =>
+        this.prisma.auditLog.create({
+          select: { id: true },
+          data: {
+            ...data(event),
+            riskFlags: event.flags?.length
+              ? {
+                  createMany: {
+                    skipDuplicates: true,
+                    data: event.flags.map((f) => ({
+                      ...f,
+                      points: RiskPoints[f.kind],
+                    })),
+                  },
+                }
+              : undefined,
+          },
+        }),
+      ),
+    );
   }
 
   async find(query: AuditLogQuery): Promise<AuditLogRecord[]> {

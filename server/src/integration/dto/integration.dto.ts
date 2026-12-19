@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -14,8 +15,8 @@ import {
   IsNotEmpty,
   IsNumber,
   IsOptional,
-  IsPositive,
   IsString,
+  Matches,
   MaxLength,
   ValidateNested,
 } from 'class-validator';
@@ -23,11 +24,13 @@ import {
 export class IntegrationUnitDto {
   @IsString()
   @IsNotEmpty()
+  @Matches(/^\S(?:.*\S)?$/)
   @MaxLength(100)
   externalCode!: string;
 
   @IsString()
   @IsNotEmpty()
+  @Matches(/^\S(?:.*\S)?$/)
   @MaxLength(150)
   name!: string;
 
@@ -49,19 +52,19 @@ export class SyncIntegrationUnitsDto {
 export class IntegrationUserDto {
   @IsString()
   @IsNotEmpty()
+  @Matches(/^\S(?:.*\S)?$/)
   @MaxLength(50)
   code!: string;
 
   @IsString()
   @IsNotEmpty()
+  @Matches(/^\S(?:.*\S)?$/)
   @MaxLength(150)
   fullname!: string;
 
-  @IsIn(['organizer', 'participant'])
-  role!: 'organizer' | 'participant';
-
   @IsString()
   @IsNotEmpty()
+  @Matches(/^\S(?:.*\S)?$/)
   @MaxLength(100)
   unitCode!: string;
 }
@@ -78,14 +81,17 @@ export class SyncIntegrationUsersDto {
 export class IntegrationTagDto {
   @IsString()
   @IsNotEmpty()
+  @Matches(/^\S(?:.*\S)?$/)
   @MaxLength(100)
   externalCode!: string;
   @IsString()
   @IsNotEmpty()
+  @Matches(/^\S(?:.*\S)?$/)
   @MaxLength(100)
   name!: string;
   @IsString()
   @IsNotEmpty()
+  @Matches(/^\S(?:.*\S)?$/)
   @MaxLength(50)
   organizerCode!: string;
   @IsArray()
@@ -93,6 +99,8 @@ export class IntegrationTagDto {
   @ArrayMaxSize(5000)
   @ArrayUnique()
   @IsString({ each: true })
+  @Matches(/^\S(?:.*\S)?$/, { each: true })
+  @MaxLength(50, { each: true })
   participantCodes!: string[];
 }
 
@@ -108,16 +116,13 @@ export class SyncIntegrationTagsDto {
 export class CreateIntegrationSessionDto {
   @IsString()
   @IsNotEmpty()
+  @Matches(/^\S(?:.*\S)?$/)
   @MaxLength(100)
   externalId!: string;
 
   @IsString()
   @IsNotEmpty()
-  @MaxLength(50)
-  organizerCode!: string;
-
-  @IsString()
-  @IsNotEmpty()
+  @Matches(/^\S(?:.*\S)?$/)
   @MaxLength(255)
   title!: string;
 
@@ -128,13 +133,15 @@ export class CreateIntegrationSessionDto {
   longitude!: number;
 
   @IsNumber()
-  @IsPositive()
+  @ApiProperty({ minimum: 0.01, maximum: 999999.99 })
+  @Min(0.01)
+  @Max(999999.99)
   radius!: number;
 
-  @IsDateString()
+  @IsDateString({ strict: true })
   openAt!: string;
 
-  @IsDateString()
+  @IsDateString({ strict: true })
   closeAt!: string;
 
   @IsArray()
@@ -142,15 +149,12 @@ export class CreateIntegrationSessionDto {
   @ArrayMaxSize(5000)
   @ArrayUnique()
   @IsString({ each: true })
+  @Matches(/^\S(?:.*\S)?$/, { each: true })
+  @MaxLength(50, { each: true })
   participantCodes!: string[];
 }
 
 export class IntegrationAnalyticsDto {
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(50)
-  organizerCode!: string;
-
   @IsArray()
   @ArrayUnique()
   @ArrayMinSize(1)

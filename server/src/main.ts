@@ -1,3 +1,4 @@
+import { runtimeSource } from './prisma/runtime-source';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
@@ -34,7 +35,7 @@ function printBanner(url: string, docsUrl: string) {
 
 const isProduction = process.env.NODE_ENV === 'production';
 
-// Secret yếu cho phép giả mạo JWT của bất kỳ role nào, nên production phải
+// Secret yếu cho phép giả mạo JWT của bất kỳ người dùng nào, nên production phải
 // từ chối khởi động thay vì chạy với secret rỗng/ngắn.
 function assertJwtSecret() {
   const secret = process.env.JWT_SECRET ?? '';
@@ -67,7 +68,7 @@ function corsOptions() {
 }
 
 async function bootstrap() {
-  assertJwtSecret();
+  if (runtimeSource() === 1) assertJwtSecret();
 
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger: new AppBootstrapLogger(),
@@ -100,6 +101,7 @@ async function bootstrap() {
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
+      forbidNonWhitelisted: runtimeSource() !== 1,
       transform: true,
     }),
   );
@@ -107,7 +109,7 @@ async function bootstrap() {
   const config = new DocumentBuilder()
     .setTitle('Attendance API')
     .setDescription('API cho hệ thống điểm danh')
-    .setVersion('1.0')
+    .setVersion('2.0')
     .addBearerAuth()
     .build();
 

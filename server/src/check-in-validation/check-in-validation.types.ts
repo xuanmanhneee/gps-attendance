@@ -1,6 +1,7 @@
 import {
   Location,
   Device,
+  AttendanceValidationStatus,
   AttendanceValidationReason,
 } from '@gps-attendance/shared';
 

@@ -1,3 +1,4 @@
+import { Require } from '../permissions/policy';
 import {
   Body,
   Controller,
@@ -8,12 +9,8 @@ import {
   Patch,
   Post,
   Query,
-  UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { RolesGuard } from '../auth/guards/roles.guard';
-import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import {
@@ -27,26 +24,25 @@ import { DeviceTrustService } from './device-trust.service';
 
 @ApiTags('device-trust')
 @ApiBearerAuth()
-@Controller('v0/admin/devices')
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Roles('admin', 'organizer')
+@Controller('v2/admin/devices')
 export class DeviceTrustController {
   constructor(private readonly devices: DeviceTrustService) {}
 
+  @Require('device.read', 'all')
   @Get()
   @ApiOperation({ summary: 'Tra cứu thiết bị đã đăng ký' })
   listDevices(@Query() query: ListDevicesDto) {
     return this.devices.listDevices(query);
   }
 
+  @Require('device.request.read', 'all')
   @Get('requests')
-  @Roles('admin')
   requests() {
     return this.devices.requests();
   }
 
+  @Require('device.request.decide')
   @Post('requests/:id/decision')
-  @Roles('admin')
   decide(
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() user: AuthenticatedUser,
@@ -55,6 +51,7 @@ export class DeviceTrustController {
     return this.devices.decide(id, user.userId, dto.status, dto.note);
   }
 
+  @Require('device.trust')
   @Patch(':id/trust')
   @ApiOperation({ summary: 'Duyệt, chặn hoặc bỏ duyệt thiết bị' })
   updateTrust(
@@ -65,8 +62,8 @@ export class DeviceTrustController {
     return this.devices.updateTrust(id, user.userId, dto);
   }
 
+  @Require('device.replace')
   @Post(':id/replace')
-  @Roles('admin')
   @ApiOperation({ summary: 'Thay thế thiết bị' })
   replaceDevice(
     @Param('id', ParseIntPipe) id: number,
@@ -76,6 +73,7 @@ export class DeviceTrustController {
     return this.devices.replaceDevice(id, user.userId, dto);
   }
 
+  @Require('device.reset')
   @Delete(':id')
   @ApiOperation({ summary: 'Xóa liên kết thiết bị' })
   resetDevice(

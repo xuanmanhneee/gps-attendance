@@ -24,7 +24,7 @@ export class FetchHttpClient implements HttpClient {
       body: body !== undefined ? JSON.stringify(body) : undefined,
     };
     const login =
-      path === '/v0/user/auth/login' || path === '/v0/admin/auth/login';
+      path === '/v2/user/auth/login' || path === '/v2/admin/auth/login';
     for (let attempt = 0; ; attempt++) {
       try {
         return await this.request<T>(path, options);

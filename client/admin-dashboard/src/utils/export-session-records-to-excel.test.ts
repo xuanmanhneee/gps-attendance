@@ -6,7 +6,7 @@ import { attendanceSummary } from '@gps-attendance/shared';
 test('không lẫn chờ duyệt, chưa điểm danh và vắng hoặc xuất GPS', () => {
   const participants = (['pending', 'unmarked', 'locked'] as const).map(
     (reviewState, i) => ({
-      user: { code: String(i), fullname: 'User', role: 'participant' as const },
+      user: { code: String(i), fullname: 'User' },
       status: 'absent' as const,
       reviewState,
       checkedInAt: null,

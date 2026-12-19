@@ -39,24 +39,12 @@ export class PrismaUnitRepository implements IUnitRepository {
     return this.client(ctx).unit.findMany({ where: { id: { in: ids } } });
   }
 
-  findByExternalCode(
-    externalCode: string,
-    ctx?: ITransactionContext,
-  ): Promise<Unit | null> {
-    return this.client(ctx).unit.findUnique({ where: { externalCode } });
-  }
-
   findAll(ctx?: ITransactionContext): Promise<Unit[]> {
     return this.client(ctx).unit.findMany();
   }
 
   create(
-    data: {
-      name: string;
-      parentId: number | null;
-      level: number;
-      externalCode?: string | null;
-    },
+    data: { name: string; parentId: number | null; level: number },
     ctx?: ITransactionContext,
   ): Promise<Unit> {
     return this.client(ctx).unit.create({ data });
@@ -64,12 +52,7 @@ export class PrismaUnitRepository implements IUnitRepository {
 
   update(
     id: number,
-    data: {
-      name?: string;
-      parentId?: number | null;
-      level?: number;
-      externalCode?: string | null;
-    },
+    data: { name?: string; parentId?: number | null; level?: number },
     ctx?: ITransactionContext,
   ): Promise<Unit> {
     return this.client(ctx).unit.update({ where: { id }, data });
@@ -85,10 +68,12 @@ export class PrismaUnitRepository implements IUnitRepository {
       select: { _count: { select: { children: true, users: true } } },
     });
     if (!unit) return null;
-    const participants = await db.user.count({
-      where: { unitId: id, role: 'participant' },
-    });
-    return { ...unit._count, participants };
+    return {
+      ...unit._count,
+      participants: await db.user.count({
+        where: { unitId: id, attendanceRecords: { some: {} } },
+      }),
+    };
   }
 
   delete(id: number, ctx: ITransactionContext): Promise<void> {

@@ -1,40 +1,18 @@
-import { AnalyticsModule } from '../analytics/analytics.module';
-import { IntegrationAnalyticsService } from './integration-analytics.service';
 import { Module } from '@nestjs/common';
-
-import { RecordsModule } from '#records/records.module';
-import { CheckInModule } from '#check-in/check-in.module';
-import { SessionsModule } from '#sessions/sessions.module';
-import { UnitModule } from '#units/units.module';
-import { UsersModule } from '#user/users.module';
-import { TagModule } from '../tags/tag.module';
-
-import { IntegrationApiKeyGuard } from './integration-api-key.guard';
+import { SessionsModule } from '../sessions/sessions.module';
+import { AnalyticsModule } from '../analytics/analytics.module';
+import { CheckInModule } from '../check-in/check-in.module';
 import { IntegrationController } from './integration.controller';
-import { IntegrationMobileController } from './integration-mobile.controller';
-import { PrismaIntegrationSessionLinkRepository } from './infra/prisma/prisma-integration-session-link.repository';
-import { INTEGRATION_SESSION_LINK_REPOSITORY } from './integration-session-link.token';
 import { IntegrationService } from './integration.service';
-
+import { INTEGRATION_REPOSITORY } from './integration.repository';
+import { PrismaIntegrationRepository } from './prisma-integration.repository';
 @Module({
-  imports: [
-    AnalyticsModule,
-    UnitModule,
-    UsersModule,
-    SessionsModule,
-    RecordsModule,
-    CheckInModule,
-    TagModule,
-  ],
-  controllers: [IntegrationController, IntegrationMobileController],
+  imports: [SessionsModule, AnalyticsModule, CheckInModule],
+  controllers: [IntegrationController],
   providers: [
-    IntegrationAnalyticsService,
     IntegrationService,
-    IntegrationApiKeyGuard,
-    {
-      provide: INTEGRATION_SESSION_LINK_REPOSITORY,
-      useClass: PrismaIntegrationSessionLinkRepository,
-    },
+    { provide: INTEGRATION_REPOSITORY, useClass: PrismaIntegrationRepository },
   ],
+  exports: [],
 })
 export class IntegrationModule {}

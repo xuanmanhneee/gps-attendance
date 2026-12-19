@@ -1,12 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import { useState } from 'react';
-import {
-  FiArrowRight,
-  FiEye,
-  FiEyeOff,
-  FiLock,
-  FiUser,
-} from 'react-icons/fi';
+import { FiArrowRight, FiEye, FiEyeOff, FiLock, FiUser } from 'react-icons/fi';
 import { useForm } from 'react-hook-form';
 import { toast } from 'react-toastify';
 
@@ -14,7 +8,6 @@ import { ApiError, AuthErrorCode } from '@gps-attendance/shared';
 import type { LoginRequest } from '@gps-attendance/shared';
 import { ThemeToggle } from '../components/layout/ThemeToggle';
 import { useAuth } from '../hooks/useAuth';
-import { ROUTE_PATHS } from '../routes/paths';
 
 type LoginFormValues = LoginRequest & { rememberMe: boolean };
 
@@ -48,7 +41,7 @@ const LoginPage = () => {
 
       toast.success('Đăng nhập thành công!');
 
-      navigate(ROUTE_PATHS.overview, { replace: true });
+      navigate('/', { replace: true });
     } catch (error) {
       if (error instanceof ApiError) {
         const message = error.code ? loginErrorMessages[error.code] : undefined;

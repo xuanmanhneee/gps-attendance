@@ -1,3 +1,4 @@
+import type { ResourcePermissions } from '../../api/permissions';
 // attendance-session.types.ts
 import type { UserFilterCriteria, UserResponse } from '../users';
 import type {
@@ -19,7 +20,8 @@ export interface AttendanceSessionResponse {
   status: SessionStatus;
 }
 
-export interface AttendanceSessionDetailResponse extends AttendanceSessionResponse {
+export interface AttendanceSessionDetailResponse
+  extends AttendanceSessionResponse, ResourcePermissions {
   provisional?: boolean;
   participants: AttendanceParticipantResponse[];
   /** Danh sách tạm từ criteria; null sau khi roster đã khởi tạo. */
@@ -59,7 +61,7 @@ export interface CreateAttendanceSessionRequest {
 }
 
 /**
- * Body của PATCH /v0/attendance-sessions/:id.
+ * Body của PATCH /v2/attendance-sessions/:id.
  *
  * Mọi field đều optional, chỉ gửi field cần đổi. Backend còn chặn theo trạng thái:
  * - phiên `open`: chỉ được gửi `closeAt`

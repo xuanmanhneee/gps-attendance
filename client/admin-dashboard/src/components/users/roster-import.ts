@@ -12,7 +12,7 @@ export function previewRoster(
   const names = new Map(targets.map((item) => [item.id, item.name]));
   const seen = new Set<string>();
   return rows.map((cells, index) => {
-    const [code = '', raw = '', fullname = '', username = '', , role = ''] =
+    const [code = '', raw = '', fullname = '', username = '', , login = ''] =
       cells.map((value) => String(value).trim());
     const password = String(cells[4] ?? '');
     const user = directory.get(code),
@@ -26,7 +26,7 @@ export function previewRoster(
     else if (assigned) {
       if (!user) error = 'Mã chưa tồn tại';
       else if (assigned.get(target)?.has(user.id)) error = 'Đã gán tag';
-    } else if (fullname || username || password || role) {
+    } else if (fullname || username || password || login) {
       if (user) error = 'Mã đã tồn tại';
       else if (
         !fullname ||
@@ -34,11 +34,18 @@ export function previewRoster(
         username.length > 50 ||
         password.length < 6 ||
         password.length > 100 ||
-        (role !== 'participant' && role !== 'organizer')
+        (login !== 'mobile.login' && login !== 'dashboard.login')
       )
-        error = 'Kiểm tra họ tên, tài khoản, mật khẩu và role';
+        error = 'Kiểm tra họ tên, tài khoản, mật khẩu và quyền đăng nhập';
       else
-        account = { code, unitId: target, fullname, username, password, role };
+        account = {
+          code,
+          unitId: target,
+          fullname,
+          username,
+          password,
+          login,
+        };
     } else if (!user) error = 'Mã chưa tồn tại';
     else if (user.unitId === target) error = 'Đã thuộc đơn vị';
     seen.add(key);
@@ -47,7 +54,7 @@ export function previewRoster(
       code,
       target,
       userId: user?.id ?? 0,
-      label: [user?.fullname ?? fullname, username, role, names.get(target)]
+      label: [user?.fullname ?? fullname, username, login, names.get(target)]
         .filter(Boolean)
         .join(' · '),
       error,

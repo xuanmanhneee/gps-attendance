@@ -13,7 +13,7 @@ describe('cờ rủi ro', () => {
     device: 'verified',
   };
   it('chỉ ghi một lỗi trùng thiết bị cho người thử, không cộng thêm dùng chung', () => {
-    const events = requestEntries('/v0/attendance/check-in', 201, {
+    const events = requestEntries('/v2/attendance/check-in', 201, {
       ...attempt,
       shared: true,
       reasons: ['DUPLICATE_DEVICE'],

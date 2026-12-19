@@ -20,6 +20,15 @@ export const unauthenticatedHttpClient = createHttpClient(baseUrl);
 
 let refreshPromise: Promise<void> | null = null;
 
+let forbidden: (() => Promise<void>) | undefined;
+let reloading = false;
+export function subscribeForbidden(handler: () => Promise<void>) {
+  forbidden = handler;
+  return () => {
+    forbidden = undefined;
+  };
+}
+
 function isUnauthorized(error: unknown): boolean {
   return error instanceof ApiError && error.status === 401;
 }
@@ -32,7 +41,7 @@ async function refreshSession(): Promise<void> {
     if (!refreshToken) throw new Error('Missing refresh token');
 
     const nextTokens = await unauthenticatedHttpClient.post<LoginResponse>(
-      '/v0/user/auth/refresh',
+      '/v2/user/auth/refresh',
       { refreshToken },
     );
     if (getRefreshToken() !== refreshToken)
@@ -66,8 +75,27 @@ async function requestWithRefresh<T>(
   const assertCurrent = () => {
     if (version !== getSessionVersion()) throw new Error('Phiên đã thay đổi');
   };
+  const send = async () => {
+    try {
+      return await request();
+    } catch (error) {
+      if (
+        version === getSessionVersion() &&
+        error instanceof ApiError &&
+        error.status === 403 &&
+        forbidden &&
+        !reloading
+      ) {
+        reloading = true;
+        void forbidden().finally(() => {
+          reloading = false;
+        });
+      }
+      throw error;
+    }
+  };
   try {
-    const result = await request();
+    const result = await send();
     assertCurrent();
     return result;
   } catch (error) {
@@ -82,7 +110,7 @@ async function requestWithRefresh<T>(
 
       assertCurrent();
       if (!retry) throw new Error('Phiên đã làm mới. Hãy điểm danh lại.');
-      const result = await request();
+      const result = await send();
       assertCurrent();
       return result;
     } catch (retryError) {
@@ -99,7 +127,7 @@ export const httpClient: HttpClient = {
   post: <T>(path: string, body?: unknown) =>
     requestWithRefresh(
       () => authenticatedClient.post<T>(path, body),
-      path !== '/v0/attendance/check-in',
+      path !== '/v2/attendance/check-in',
     ),
   put: <T>(path: string, body?: unknown) =>
     requestWithRefresh(() => authenticatedClient.put<T>(path, body)),

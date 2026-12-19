@@ -3,13 +3,18 @@ import { ConfigService } from '@nestjs/config';
 import { JwtStrategy } from '../../src/auth/strategies/jwt.strategy';
 import { JwtAuthGuard } from '../../src/auth/guards/jwt-auth.guard';
 
-const payload = { sub: 1, role: 'participant', username: 'old' } as const;
-const user = { userId: 1, role: 'participant', username: 'current' };
+const payload = {
+  sub: 1,
+  ver: 2,
+  sid: 'ea43f97d-9f30-4fe8-85a2-61aa52ccf443',
+} as const;
+const other = 'ea43f97d-9f30-4fe8-85a2-61aa52ccf444';
+const user = { userId: 1, username: 'current' };
 
-it('gom theo userId, kiểm tra từng role và đọc lại khi tài khoản bị khóa', async () => {
+it('gom theo session id, kiểm tra từng phiên và đọc lại khi tài khoản bị khóa', async () => {
   const findActiveUsers = jest
     .fn()
-    .mockResolvedValueOnce([user])
+    .mockResolvedValueOnce([{ ...user, sid: payload.sid }])
     .mockResolvedValue([]);
   const strategy = new JwtStrategy(new ConfigService({ JWT_SECRET: 'test' }), {
     findActiveUsers,
@@ -20,15 +25,28 @@ it('gom theo userId, kiểm tra từng role và đọc lại khi tài khoản b�
       UnauthorizedException,
     ),
     expect(
-      strategy.validate({ ...payload, role: 'admin' }),
+      strategy.validate({ ...payload, sub: 2, sid: other }),
+    ).rejects.toBeInstanceOf(UnauthorizedException),
+    expect(
+      strategy.validate({ ...payload, role: 'admin' } as typeof payload),
     ).rejects.toBeInstanceOf(UnauthorizedException),
   ]);
   expect(findActiveUsers).toHaveBeenCalledTimes(1);
-  expect(findActiveUsers).toHaveBeenCalledWith([1, 2]);
+  expect(findActiveUsers).toHaveBeenCalledWith([payload.sid, other]);
   await expect(strategy.validate(payload)).rejects.toBeInstanceOf(
     UnauthorizedException,
   );
   expect(findActiveUsers).toHaveBeenCalledTimes(2);
+});
+
+it('từ chối JWT đời cũ trước khi đọc DB', async () => {
+  const strategy = new JwtStrategy(
+    new ConfigService({ JWT_SECRET: 'test' }),
+    {} as never,
+  );
+  await expect(
+    strategy.validate({ sub: 1, role: 'participant' } as never),
+  ).rejects.toBeInstanceOf(UnauthorizedException);
 });
 
 it('không trả lỗi token khi truy vấn lỗi và không giữ lại đợt lỗi', async () => {
@@ -36,7 +54,7 @@ it('không trả lỗi token khi truy vấn lỗi và không giữ lại đợt 
   const findActiveUsers = jest
     .fn()
     .mockRejectedValueOnce(failure)
-    .mockResolvedValue([user]);
+    .mockResolvedValue([{ ...user, sid: payload.sid }]);
   const strategy = new JwtStrategy(new ConfigService({ JWT_SECRET: 'test' }), {
     findActiveUsers,
   } as never);

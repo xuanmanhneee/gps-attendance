@@ -186,7 +186,7 @@ export function createAttendanceClient(
       metrics.challenges++;
       try {
         const data = await httpClient.post<CheckInChallengeResponse>(
-          '/v0/attendance/challenge',
+          '/v2/attendance/challenge',
           {
             sessionId: id,
           } satisfies CheckInChallengeRequest,
@@ -401,7 +401,7 @@ export function createAttendanceClient(
     buildCheckInPayload,
     getSessions: (query) =>
       httpClient.get<MyAttendanceSessionResponse[]>(
-        '/v0/attendance-sessions/me' +
+        '/v2/attendance-sessions/me' +
           (query
             ? '?' +
               new URLSearchParams(
@@ -420,7 +420,7 @@ export function createAttendanceClient(
         state.assertCurrent();
         metrics.sendAt = now();
         const result = await httpClient.post<CheckInResponse>(
-          '/v0/attendance/check-in',
+          '/v2/attendance/check-in',
           {
             ...payload,
             ...(requestReview && { requestReview }),

@@ -1,6 +1,6 @@
 import { Unit } from '#units/unit.model';
 
-const rawMockUnits: Omit<Unit, 'externalCode'>[] = [
+export const mockUnits: Unit[] = [
   // ===== Trường Đại học =====
   {
     id: 1,
@@ -131,8 +131,3 @@ const rawMockUnits: Omit<Unit, 'externalCode'>[] = [
     level: 1,
   },
 ];
-
-export const mockUnits: Unit[] = rawMockUnits.map((unit) => ({
-  ...unit,
-  externalCode: null,
-}));

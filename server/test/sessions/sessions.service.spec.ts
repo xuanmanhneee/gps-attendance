@@ -1,3 +1,4 @@
+import { authenticated } from '../security/actor';
 // sessions.service.spec.ts
 import {
   BadRequestException,
@@ -43,7 +44,6 @@ describe('SessionsService', () => {
   let records: {
     initializeForSession: jest.Mock;
     clearSessionBuffer: jest.Mock;
-    flushSessionToDb: jest.Mock;
   };
   let reviews: { clearSession: jest.Mock; updateSessionExpiry: jest.Mock };
 
@@ -123,7 +123,6 @@ describe('SessionsService', () => {
     userFilter = { assertTagsOwnedBy: jest.fn(), resolveUserIds: jest.fn() };
     records = {
       initializeForSession: jest.fn(),
-      flushSessionToDb: jest.fn().mockResolvedValue('persisted'),
       clearSessionBuffer: jest.fn((id) =>
         redis.del(`attendance:session:${id}:roster-initialized`),
       ),
@@ -133,14 +132,16 @@ describe('SessionsService', () => {
       updateSessionExpiry: jest.fn(),
     };
 
-    service = new SessionsService(
-      repo,
-      userFilter as never,
-      records as never,
-      reviews as never,
-      redis as never,
-      scheduler as never,
-      { create: () => ({ warn: jest.fn() }) } as never,
+    service = authenticated(
+      new SessionsService(
+        repo,
+        userFilter as never,
+        records as never,
+        reviews as never,
+        redis as never,
+        scheduler as never,
+        { create: () => ({ warn: jest.fn() }) } as never,
+      ),
     );
     service.onModuleInit();
   });
@@ -159,20 +160,6 @@ describe('SessionsService', () => {
     if (jobs.get(key) === scheduled) jobs.delete(key);
   };
 
-  it('chỉ chốt kết quả sau khi tác vụ flush chạy lại thành công', async () => {
-    const { id } = await seed(min(-60), min(-30));
-    await service.findById(id);
-    records.flushSessionToDb.mockRejectedValueOnce(new Error('DB lỗi'));
-
-    await expect(runFlush(id)).rejects.toThrow('DB lỗi');
-    expect((await repo.findById(id))?.finalizedAt).toBeNull();
-
-    await runFlush(id);
-    expect(records.flushSessionToDb).toHaveBeenCalledWith(id);
-    expect((await repo.findById(id))?.finalizedAt).toEqual(NOW);
-    expect((await service.findById(id)).finalizedAt).toEqual(NOW);
-  });
-
   it.each(['cancelled', 'review', 'cancelled-after-snapshot'] as const)(
     'F02: job đã claim không flush trong trạng thái %s',
     async (state) => {
@@ -185,14 +172,16 @@ describe('SessionsService', () => {
         logger as never,
       );
       scheduler.onJob.mockClear();
-      const sessions = new SessionsService(
-        repo,
-        userFilter as never,
-        realRecords,
-        reviews as never,
-        redis as never,
-        scheduler as never,
-        logger as never,
+      const sessions = authenticated(
+        new SessionsService(
+          repo,
+          userFilter as never,
+          realRecords,
+          reviews as never,
+          redis as never,
+          scheduler as never,
+          logger as never,
+        ),
       );
       sessions.onModuleInit();
       const { id } = await seed(min(-60), min(-5));
@@ -207,7 +196,6 @@ describe('SessionsService', () => {
         jest.setSystemTime(min(6));
       }
       await runFlush(id);
-      expect((await repo.findById(id))?.finalizedAt).toBeNull();
       expect(bulkUpsert).toHaveBeenCalledTimes(
         state === 'cancelled-after-snapshot' ? 1 : 0,
       );
@@ -373,7 +361,13 @@ describe('SessionsService', () => {
           await expect(create(min(2), min(60))).rejects.toThrow(
             'Lỗi giữa hai lô',
           );
-          const [session] = await repo.findAll();
+          const [session] = await repo.findAll({
+            userId: 1,
+            all: true,
+            own: true,
+            units: [],
+            assigned: [],
+          });
           await runInit(session.id);
         } else {
           await create(min(2), min(60));
@@ -394,7 +388,13 @@ describe('SessionsService', () => {
           'Redis lỗi',
         );
 
-        const [session] = await repo.findAll();
+        const [session] = await repo.findAll({
+          userId: 1,
+          all: true,
+          own: true,
+          units: [],
+          assigned: [],
+        });
         expect(await service.getPendingCriteria(session.id)).toEqual({
           codeFilter: { include: ['S1'] },
         });
@@ -804,18 +804,19 @@ describe('SessionsService', () => {
     expect((await service.findById(id)).status).toBe(
       action === 'cancel' ? 'cancelled' : 'pending',
     );
-    const checkIn = new CheckInService(
-      service,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      { create: () => ({}) } as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      { record: jest.fn() } as never,
+    const checkIn = authenticated(
+      new CheckInService(
+        service,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        { create: () => ({}) } as never,
+        {} as never,
+        {} as never,
+        {} as never,
+      ),
     );
     expect(
       await codeOf(checkIn.checkIn({ sessionId: id } as never, OTHER)),

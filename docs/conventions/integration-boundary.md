@@ -1,6 +1,6 @@
 # Ranh giới tích hợp hệ thống ngoài
 
-Attendance cung cấp inbound port HTTP trung tính tại `/v1/integration`. Port
+Attendance cung cấp inbound port HTTP trung tính tại `/v2/integration`. Port
 này chỉ dùng ngôn ngữ domain Attendance: `Unit`, `User`, `Tag`, `Session`,
 `organizer` và `participant`.
 
@@ -8,7 +8,7 @@ Adapter thuộc hệ thống ngoài hoặc một connector do đơn vị triển
 Adapter chịu trách nhiệm:
 
 - Đọc API, webhook hoặc database hợp lệ của hệ thống nguồn.
-- Ánh xạ entity và role nguồn sang contract Attendance.
+- Ánh xạ dữ liệu nguồn, chỉ gửi mã người dùng và quyền trực tiếp sang Attendance.
 - Tạo tên, external code và roster snapshot trước khi gửi.
 - Giữ API key phía server; không chuyển token nguồn vào Attendance.
 

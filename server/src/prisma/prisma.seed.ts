@@ -17,13 +17,17 @@ const prisma = new PrismaClient({
 });
 
 async function main() {
-  const units = await seedUnits(prisma);
-
-  const users = await seedUsers(prisma, units);
-
-  await seedAccounts(prisma, users);
-
-  await seedTags(prisma, users);
+  await prisma.$transaction(
+    async (tx) => {
+      if (await tx.account.findUnique({ where: { username: 'admin01' } }))
+        return;
+      const units = await seedUnits(tx);
+      const users = await seedUsers(tx, units);
+      await seedAccounts(tx, users);
+      await seedTags(tx, users);
+    },
+    { timeout: 30000 },
+  );
 }
 
 main()

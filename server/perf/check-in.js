@@ -72,7 +72,7 @@ export const options = {
 
 export function background() {
   const index = exec.scenario.iterationInTest % users.length;
-  const api = __ENV.API_URL + '/v0/';
+  const api = __ENV.API_URL + '/v2/';
   const auth = (token) => ({ headers: { Authorization: 'Bearer ' + token } });
   const start = Date.now();
   const me = http.get(

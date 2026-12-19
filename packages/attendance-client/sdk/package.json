@@ -1,0 +1,21 @@
+{
+  "name": "@gps-attendance/sdk",
+  "version": "0.1.0-alpha.1",
+  "main": "./attendance-client/sdk/core.js",
+  "types": "./attendance-client/sdk/core.d.ts",
+  "exports": {
+    ".": "./attendance-client/sdk/core.js",
+    "./core": "./attendance-client/sdk/core.js",
+    "./mobile": "./attendance-client/sdk/mobile.js",
+    "./server": "./attendance-client/sdk/server.js",
+    "./package.json": "./package.json"
+  },
+  "peerDependencies": {
+    "expo": "~54.0.37"
+  },
+  "peerDependenciesMeta": {
+    "expo": {
+      "optional": true
+    }
+  }
+}

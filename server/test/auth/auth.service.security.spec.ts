@@ -3,6 +3,7 @@ import * as bcrypt from 'bcrypt';
 import { createHash } from 'node:crypto';
 
 import { AuthService } from '../../src/auth/auth.service';
+import { ConcurrencyGate } from '../../src/common/concurrency/concurrency-gate';
 
 // bcrypt là native module nên không spyOn được; bọc lại để đếm lời gọi compare.
 jest.mock('bcrypt', () => {
@@ -12,20 +13,38 @@ jest.mock('bcrypt', () => {
 
 describe('AuthService bảo mật', () => {
   const accounts = { findByUsername: jest.fn() };
-  const users = { findById: jest.fn() };
   const refreshSessions = { revoke: jest.fn() };
+  const attempts = { beginAttempt: jest.fn(), recordSuccess: jest.fn() };
   const service = new AuthService(
     accounts as never,
-    users as never,
     {} as never,
     refreshSessions as never,
     {} as never,
+    attempts as never,
   );
 
   beforeEach(() => {
+    attempts.beginAttempt.mockClear();
     accounts.findByUsername.mockReset();
-    users.findById.mockReset();
     refreshSessions.revoke.mockReset();
+  });
+
+  it('không tính lượt thử khi hàng đợi bcrypt đầy', async () => {
+    const gate = jest
+      .spyOn(ConcurrencyGate.prototype, 'acquire')
+      .mockRejectedValueOnce(new Error('overloaded'));
+    try {
+      await expect(service.validateUser('sv01', 'x')).rejects.toThrow(
+        'overloaded',
+      );
+      expect(attempts.beginAttempt).not.toHaveBeenCalled();
+    } finally {
+      gate.mockRestore();
+    }
+    await expect(service.validateUser('sv01', 'x')).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(attempts.beginAttempt).toHaveBeenCalledWith('sv01');
   });
 
   it('username không tồn tại vẫn tốn một lần bcrypt.compare (chống dò username qua thời gian)', async () => {

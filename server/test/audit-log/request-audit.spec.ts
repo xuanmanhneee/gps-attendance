@@ -16,7 +16,7 @@ describe('Nhật ký hoạt động', () => {
       token: 'secret',
       location: { latitude: 10 },
     };
-    const events = requestEntries('/v0/attendance/check-in', 201, context);
+    const events = requestEntries('/v2/attendance/check-in', 201, context);
     expect(events).toMatchObject([
       {
         actorId: 5,
@@ -43,7 +43,7 @@ describe('Nhật ký hoạt động', () => {
           });
           await Promise.resolve();
           return requestEntries(
-            '/v0/attendance/check-in',
+            '/v2/attendance/check-in',
             201,
             activity.getStore()!,
           );
@@ -59,13 +59,13 @@ describe('Nhật ký hoạt động', () => {
     ]);
   });
   it('ghi nhận đăng nhập thất bại trước controller', () => {
-    expect(requestEntries('/v0/admin/auth/login', 401, {})).toMatchObject([
+    expect(requestEntries('/v2/admin/auth/login', 401, {})).toMatchObject([
       { action: 'LOGIN_FAILED', reason: 'HTTP_401' },
     ]);
     expect(
-      requestEntries('/v0/user/auth/login', 200, { userId: 6 }),
+      requestEntries('/v2/user/auth/login', 200, { userId: 6 }),
     ).toMatchObject([{ action: 'LOGIN_SUCCESS', actorId: 6 }]);
-    expect(requestEntries('/v0/user/auth/refresh', 401, {})).toEqual([]);
+    expect(requestEntries('/v2/user/auth/refresh', 401, {})).toEqual([]);
   });
   it('giữ 14 ngày UTC và bỏ qua file khác', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'attendance-test-'));

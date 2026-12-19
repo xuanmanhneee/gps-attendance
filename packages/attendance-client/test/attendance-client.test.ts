@@ -1,4 +1,8 @@
-import { createHttpClient, serverNow } from '@gps-attendance/shared';
+import {
+  createHttpClient,
+  deviceProofMessage,
+  serverNow,
+} from '@gps-attendance/shared';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -10,6 +14,29 @@ import {
   createAttendanceClient,
   getParticipantSessionStatus,
 } from '../src/index';
+
+test('giữ đúng nội dung ký đăng ký và điểm danh của ứng dụng đã cài', () => {
+  const device = {
+    deviceId: 'd1',
+    platform: 'android',
+    model: 'Máy thử',
+  } as const;
+  const location = {
+    latitude: 11.9,
+    longitude: 108.4,
+    accuracy: 5.5,
+    timestamp: 1700000000000.6,
+    isMockLocation: true,
+  };
+  assert.equal(
+    deviceProofMessage(8, 'n', device, 'pk'),
+    '["gps-register-v1",8,"n","pk","d1","android","Máy thử"]',
+  );
+  assert.equal(
+    deviceProofMessage(8, 'n', device, 'pk', { sessionId: 7, location }),
+    '["gps-check-in-v1",8,"n","pk","d1","android","Máy thử",7,11.9,108.4,5.5,1700000000001,true]',
+  );
+});
 
 test('owns session and check-in requests', async () => {
   let submitted: CheckInRequest | undefined;
@@ -52,8 +79,8 @@ test('owns session and check-in requests', async () => {
   await client.getSessions();
   await client.checkIn(7);
 
-  assert.equal(getPath, '/v0/attendance-sessions/me');
-  assert.equal(postPath, '/v0/attendance/check-in');
+  assert.equal(getPath, '/v2/attendance-sessions/me');
+  assert.equal(postPath, '/v2/attendance/check-in');
   assert.equal(submitted?.sessionId, 7);
   assert.equal(submitted?.integrity.integrityToken, 'token-7');
   assert.equal(submitted?.device.deviceId, 'device-1');
@@ -62,7 +89,7 @@ test('owns session and check-in requests', async () => {
   await client.getSessions({ scope: 'history', before: 55, limit: 21 });
   assert.equal(
     getPath,
-    '/v0/attendance-sessions/me?scope=history&before=55&limit=21',
+    '/v2/attendance-sessions/me?scope=history&before=55&limit=21',
   );
   await client.checkIn(7, 'shared-qr');
   assert.equal(submitted?.qrToken, 'shared-qr');
@@ -77,7 +104,7 @@ test('xin challenge trước khi dựng bằng chứng và gửi nonce kèm chec
       post: async <T>(path: string, body?: unknown) => {
         posts.push({ path, body });
         return (
-          path === '/v0/attendance/challenge'
+          path === '/v2/attendance/challenge'
             ? { userId: 8, nonce: 'n-123', expiresInSec: 120 }
             : { status: 'VALID' }
         ) as T;
@@ -113,7 +140,7 @@ test('xin challenge trước khi dựng bằng chứng và gửi nonce kèm chec
 
   assert.deepEqual(
     posts.map((p) => p.path),
-    ['/v0/attendance/challenge', '/v0/attendance/check-in'],
+    ['/v2/attendance/challenge', '/v2/attendance/check-in'],
   );
   assert.deepEqual(posts[0].body, { sessionId: 7 });
   assert.deepEqual(seenNonces, ['n-123']);
@@ -133,7 +160,7 @@ test('lấy challenge song song với GPS, làm mới nonce gần hết hạn v�
     {
       get: async <T>() => [] as T,
       post: async <T>(path: string) => {
-        assert.equal(path, '/v0/attendance/challenge');
+        assert.equal(path, '/v2/attendance/challenge');
         return {
           nonce: 'n' + ++calls,
           userId: 1,
@@ -179,7 +206,7 @@ test('không gửi điểm danh khi thiếu challenge', async () => {
     {
       get: async <T>() => [] as T,
       post: async <T>(path: string, body?: unknown) => {
-        if (path === '/v0/attendance/challenge') {
+        if (path === '/v2/attendance/challenge') {
           return { nonce: '', expiresInSec: 0 } as T;
         }
         submitted = body as CheckInRequest;
@@ -212,7 +239,7 @@ test('không gửi điểm danh nếu adapter thiếu chữ ký', async () => {
     {
       get: async <T>() => [] as T,
       post: async <T>(path: string) => {
-        assert.equal(path, '/v0/attendance/challenge');
+        assert.equal(path, '/v2/attendance/challenge');
         return { userId: 1, nonce: 'nonce', expiresInSec: 120 } as T;
       },
     },

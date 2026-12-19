@@ -1,3 +1,4 @@
+import { Require } from '../permissions/policy';
 import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CommonErrorCode } from '@gps-attendance/shared';
@@ -12,6 +13,7 @@ export class HealthController {
     summary:
       'Kiểm tra kết nối PostgreSQL và Redis (dùng cho load balancer, Docker)',
   })
+  @Require('public')
   @Get()
   async check(): Promise<HealthReport> {
     const report = await this.healthService.check();

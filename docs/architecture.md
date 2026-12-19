@@ -1,7 +1,7 @@
 # Architecture — GPS Attendance
 
 > Tài liệu này tóm tắt bối cảnh (context) toàn dự án, tập trung vào
-> `demo/lms/mobile-client`, và ghi lại các "gap" cần xử lý để khép kín luồng
+> `client/mobile-client`, và ghi lại các "gap" cần xử lý để khép kín luồng
 > điểm danh. Đây là tài liệu kiến trúc, **không phải** quy ước code — các
 > quy ước nằm ở `docs/conventions/`.
 
@@ -11,14 +11,13 @@ Hệ thống điểm danh tự động bằng định vị GPS thời gian thự
 gian lận (giả mạo vị trí, trùng thiết bị) và thiết kế chịu tải khi nhiều sinh
 viên điểm danh cùng lúc.
 
-Attendance và LMS demo dùng hai pnpm workspace, mỗi workspace có lockfile riêng.
+Là **pnpm workspace monorepo** — dùng chung 1 `pnpm-lock.yaml` ở root.
 
 | Thành phần | Package                  | Công nghệ                              | Vai trò                                    |
 | ---------- | ------------------------ | -------------------------------------- | ------------------------------------------ |
-| Backend    | `server`                 | NestJS + Prisma 7 (PostgreSQL) + Redis | API, prefix `/v0`                          |
+| Backend    | `server`                 | NestJS + Prisma 7 (PostgreSQL) + Redis | API, prefix `/v2`                          |
 | Admin      | `client/admin-dashboard` | React + Vite + TS                      | Giảng viên/quản trị tạo phiên, xem kết quả |
-| Mobile standalone | `client/mobile-client` | Expo SDK 54 (React Native 0.81) | Người tham gia điểm danh trực tiếp |
-| Mobile LMS | `demo/lms/mobile-client` | Expo SDK 54 (React Native 0.81) | Người học điểm danh qua LMS |
+| Mobile     | `client/mobile-client`   | Expo SDK 54 (React Native 0.81)        | Sinh viên điểm danh                        |
 | Shared     | `packages/shared`        | TypeScript thuần                       | Type/DTO + HTTP client dùng chung          |
 | Attendance client | `packages/attendance-client` | TypeScript thuần              | Client tái sử dụng cho luồng điểm danh mobile |
 
@@ -34,7 +33,7 @@ admin đọc trực tiếp file `.ts` nguồn (bundler); server đọc bản bui
 
 - `src/types/` — `Location`, `Device`, `DeviceIntegrity`, `CheckInRequest`,
   `CheckInResponse`, `MyAttendanceSessionResponse`, `UserProfileResponse`,
-  `LoginResponse`, `Role`, `SessionStatus`, `AttendanceStatus`...
+  `LoginResponse`, `PermissionGrant`, `SessionStatus`, `AttendanceStatus`...
 - `src/api/` — `createHttpClient()` tạo `FetchHttpClient`:
   - `baseUrl` + `getToken()` (inject `Authorization: Bearer`).
   - Timeout 30s, parse response theo `ApiResponse<T>` (discriminated union).
@@ -49,7 +48,7 @@ admin đọc trực tiếp file `.ts` nguồn (bundler); server đọc bản bui
 
 Quy ước response/error code: xem `docs/conventions/api-response.md`.
 
-## 3. Kiến trúc `demo/lms/mobile-client`
+## 3. Kiến trúc `client/mobile-client`
 
 ### 3.1 Cấu trúc `src/`
 
@@ -76,14 +75,10 @@ src/
 │   ├── dev-mode.ts             # cờ "Chế độ dev" + ép mock location
 │   ├── device-id.ts            # deviceId ổn định (AndroidId / iOS vendorId / UUID)
 │   ├── device-info.ts          # buildDeviceInfo -> Device
+│   ├── integrity.ts            # getIntegrity → Play Integrity trên Android
 │   ├── location.ts             # getCurrentLocation -> Location (expo-location)
 │   ├── storage.ts              # SecureStore (web -> localStorage)
 │   └── token.ts                # lưu/khôi phục/xoá JWT
-├── modules/integrity/          # Contract + adapter integrity theo platform
-│   ├── integrity-provider.ts
-│   ├── android-integrity.provider.ts # Play Integrity Standard
-│   ├── unsupported-integrity.provider.ts # iOS/web fallback
-│   └── index.ts
 ├── hooks/
 │   ├── use-check-in-context.ts # state location/device/integrity + refresh/reset
 │   └── use-now.ts              # "now" tự cập nhật tại mốc openAt/closeAt + foreground
@@ -103,16 +98,15 @@ theme/                          # Design token DUY NHẤT (root): colors, spacin
 Screen (app/**)
   → Components (ui/, feature)
   → Context (useAuth) / Hooks (use-check-in-context)
-  → services/* (location, device) / modules/integrity
+  → services/* (location, device, integrity)
   → api/attendance.api.ts (platform adapter + httpClient)
   → @gps-attendance/attendance-client
   → @gps-attendance/shared (type + FetchHttpClient)
-  → LMS identity + integration adapter (/v0/...)
-  → Attendance Integration API (/v1/integration/mobile/...)
+  → Backend (/v2/...)
 ```
 
 - **Auth**: `AuthProvider` khôi phục token từ secure storage lúc khởi động,
-  gọi `GET /v0/users/me` để lấy profile; `isSignedIn = !!user`. Chỉ lỗi xác
+  gọi `GET /v2/users/me` để lấy profile; `isSignedIn = !!user`. Chỉ lỗi xác
   thực (401 sau khi refresh thất bại) mới xoá token. Lỗi tạm thời
   (`isRetryableApiError`: timeout, mất mạng, 429/502/503/504) được thử lại
   tối đa 3 lần với backoff luỹ thừa + jitter (500 ms × 2^n × 0.5–1.5); nếu
@@ -120,27 +114,24 @@ Screen (app/**)
   `app/index.tsx` hiện màn hình "Thử lại" (`retryProfile()`) thay vì đẩy về
   `/login`.
 - **Refresh token**: `api/http.ts` bọc mọi request đã đăng nhập bằng
-  `requestWithRefresh`. Gặp 401 thì gọi `/v0/user/auth/refresh` một lần (các
+  `requestWithRefresh`. Gặp 401 thì gọi `/v2/user/auth/refresh` một lần (các
   request đồng thời dùng chung một lần refresh) rồi thử lại; refresh thất bại
   thì xoá token, nhưng chỉ khi refresh bị từ chối bằng 401 (hoặc không còn
   refresh token); lỗi mạng/5xx/timeout khi refresh giữ nguyên token.
 - **Check-in**: package `attendance-client` điều phối location + device, gọi
-  adapter integrity → build `CheckInRequest` → `POST /v0/attendance/check-in`.
+  adapter integrity → build `CheckInRequest` → `POST /v2/attendance/check-in`.
   Package sở hữu API contract và attendance types; app chỉ cung cấp HTTP,
   location, device và integrity adapter theo nền tảng.
 
 ### 3.3 API contract mobile đang dùng
 
-Mobile gọi các path dưới đây trên LMS. LMS chỉ cho phép đúng các route này và
-chuyển tiếp nguyên JWT, body, status cùng `ApiResponse<T>` tới Attendance.
-
 | #   | Method | Path                             | Guard                             | Response type (shared)          |
 | --- | ------ | -------------------------------- | --------------------------------- | ------------------------------- |
-| 1   | POST   | `/v0/user/auth/login`            | LocalAuthGuard; chỉ `participant` | `LoginResponse`                 |
-| 2   | POST   | `/v0/user/auth/refresh`          | Public, kiểm tra refresh token    | `LoginResponse`                 |
-| 3   | GET    | `/v0/users/me`                   | JWT                               | `UserProfileResponse`           |
-| 4   | GET    | `/v0/attendance-sessions/me`     | JWT                               | `MyAttendanceSessionResponse[]` |
-| 5   | POST   | `/v0/attendance/check-in`        | JWT                               | `CheckInResponse`               |
+| 1   | POST   | `/v2/user/auth/login`            | LocalAuthGuard và `mobile.login` | `LoginResponse`                 |
+| 2   | POST   | `/v2/user/auth/refresh`          | Public, kiểm tra refresh token    | `LoginResponse`                 |
+| 3   | GET    | `/v2/users/me`                   | JWT                               | `UserProfileResponse`           |
+| 4   | GET    | `/v2/attendance-sessions/me`     | JWT                               | `MyAttendanceSessionResponse[]` |
+| 5   | POST   | `/v2/attendance/check-in`        | JWT                               | `CheckInResponse`               |
 
 `CheckInResponse` là discriminated union: `{ status: 'VALID' }` hoặc
 `{ status: 'REVIEW' | 'REJECTED', reasons: [...] }`. Khi nhận `REVIEW`, server
@@ -155,7 +146,7 @@ Danh sách đầy đủ endpoint, payload, quyền và error code nằm tại
 Đã có:
 
 - Login → lưu token → lấy profile → vào tab Home.
-- `GET /v0/attendance-sessions/me` → render danh sách phiên + trạng thái
+- `GET /v2/attendance-sessions/me` → render danh sách phiên + trạng thái
   (`getStudentSessionStatus`: pending/absent/present/late/excused/closed/cancelled
   — nhánh `cancelled` xét TRƯỚC để không bị tính đè thành `absent`).
 - Lỗi tạm thời (timeout, mất mạng, server quá tải) ở màn đăng nhập, tải danh
@@ -173,11 +164,15 @@ Danh sách đầy đủ endpoint, payload, quyền và error code nằm tại
   để trạng thái + nút khớp server. **Không** tự tính giờ ở client — server là
   nguồn chân lý, tránh lệch giờ máy và lặp lại logic đã gây bug `cancelled`.
 
+Chưa xong:
+
+- `integrity.ts` dùng nonce của server để xin token Play Integrity trên Android.
+
 ## 5. Gap / nợ kỹ thuật (cần xử lý để khép kín luồng)
 
 | #   | Mức | Mô tả                                                              | Vị trí                      |
 | --- | --- | ------------------------------------------------------------------ | --------------------------- |
-| 1   | 🟡  | Android đã có Play Integrity; iOS adapter hiện trả `null`          | `src/modules/integrity/`    |
+| 1   | 🟡  | Đã có Play Integrity trên Android, iOS chưa có App Attest | `src/services/integrity.ts` |
 | 3   | 🟢  | Chưa có tab Lịch sử điểm danh                                      | `src/app/(tabs)/`           |
 | 4   | 🟡  | Danh sách lý do validation lặp ở nhiều nơi, quên một chỗ thì review candidate bị lọc mất mà không báo lỗi (xem dưới) | nhiều file |
 
@@ -186,7 +181,7 @@ phải sửa khoảng 7 nơi: kiểu trong `packages/shared`
 (`attendance-check-in.types.ts`), `REVIEW_REASONS` ở
 `client/admin-dashboard/src/types/attendance-review.ts`, bảng nhãn
 `config/attendance-review.ts`, hai file i18n vi/en, `switch` trong
-`demo/lms/mobile-client/src/app/(tabs)/home.tsx`, `REVIEW_REASONS` (một `Set`) ở
+`client/mobile-client/src/app/(tabs)/home.tsx`, `REVIEW_REASONS` (một `Set`) ở
 `server/src/reviews/infra/audit-log/` và `docs/api.md`. Hai
 danh sách `REVIEW_REASONS` chỉ khai báo kiểu, không bắt buộc đủ, nên quên thêm
 thì candidate bị bỏ qua im lặng; `switch` ở mobile cũng có thể thiếu `case` mà
@@ -242,7 +237,7 @@ bằng dữ liệu thật → nhận kết quả → cập nhật trạng thái.
 
 ### Ngoài scope (giai đoạn 2)
 
-- App Attest thật cho iOS.
+- App Attest (iOS) trong `integrity.ts`.
 - Tab Lịch sử điểm danh.
 - GPS "follow" liên tục / cập nhật khoảng cách realtime.
 
@@ -250,22 +245,20 @@ bằng dữ liệu thật → nhận kết quả → cập nhật trạng thái.
 
 ```bash
 pnpm install
-pnpm -C demo/lms install
 pnpm build:shared
 pnpm dev:attendance # http://localhost:3000 (cần docker compose up -d cho Postgres/Redis)
-pnpm dev:lms        # http://localhost:38100, proxy mobile sang Attendance
-pnpm dev:mobile     # quét QR bằng Expo Go (dùng thiết bị thật cho GPS)
+pnpm dev:mobile     # dùng bản Android có module ký native để kiểm tra GPS và QR
 ```
 
-- Cấu hình `EXPO_PUBLIC_API_URL` trong `demo/lms/mobile-client/.env`
+- Cấu hình `EXPO_PUBLIC_API_URL` trong `client/mobile-client/.env`
   (mẫu: `.env.example`).
 - GPS/anti-spoofing cần thiết bị thật để kiểm thử chính xác.
-- Lint mobile: `pnpm -C demo/lms/mobile-client lint`.
+- Lint mobile: `pnpm --filter @gps-attendance/mobile-client lint`.
 
 ## 8. Server: đường nóng và chịu tải
 
-Dữ liệu điểm danh của phiên đang mở nằm trong Redis, chỉ xuống PostgreSQL khi
-phiên đóng. Các key chính:
+PostgreSQL giữ danh sách ID đã chốt. Kết quả đang xử lý nằm trong Redis
+đến hết hạn duyệt sau khi đóng 10 phút. Xem [quy trình phục hồi](standalone-recovery.md).
 
 | Key | Kiểu | Nội dung |
 | --- | --- | --- |
@@ -286,8 +279,12 @@ phiên đóng. Các key chính:
   của sinh viên ở mọi buffer bằng một script Lua, gộp với các phiên đã flush
   trong PostgreSQL. Khi khởi động, server quét buffer có sẵn để nạp lại tập
   chỉ mục (phòng buffer do phiên bản cũ tạo).
-- **Cache phiên**: phiên điểm danh được cache trong Redis (read-through,
-  write-through, TTL 1 giờ).
+- Giờ mở, đóng và trạng thái hủy được đọc trực tiếp từ PostgreSQL. Cờ
+  schedule_pending cho phép khôi phục lịch nếu Redis lỗi sau khi đã lưu phiên.
+- Với `GET /me?scope=current` và `scope=history`, PostgreSQL lọc phiên theo
+  người dùng trước khi đọc kết quả. Lịch dự kiến dùng tiêu chí đến khi chốt.
+- Cache thiết bị tắt mặc định. Khi thử với một tiến trình, Redis giữ thời điểm
+  sử dụng mới nhất để ghi gộp vào PostgreSQL mỗi 5 giây.
 - **Kết nối**: pool PostgreSQL mỗi instance giới hạn bởi `DB_POOL_MAX` (mặc
   định 15); HTTP backlog `HTTP_BACKLOG` (mặc định 4096).
 - **Health**: `GET /health` kiểm tra PostgreSQL và Redis (xem `docs/api.md`).

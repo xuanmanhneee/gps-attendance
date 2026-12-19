@@ -1,10 +1,12 @@
+import { Local } from '../local-access';
+import { has, Require } from '../../permissions/policy';
 import {
   Body,
+  Get,
   Controller,
   HttpCode,
   HttpStatus,
   Post,
-  UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -19,40 +21,49 @@ import { LoginDto } from '../dto/login.dto';
 import { RefreshTokenDto } from '../dto/refresh-token.dto';
 
 @ApiTags('admin-auth')
-@Controller('v0/admin/auth')
+@Controller('v2/admin/auth')
 export class AdminAuthController {
   constructor(private readonly authService: AuthService) {}
 
+  @Get('access')
+  @Local('dashboard.login')
+  access(@CurrentUser() user: AuthenticatedUser) {
+    return {
+      userId: user.userId,
+      createAccount: !!user.permissions?.includes('account.create'),
+      readPermissions: !!user.permissions?.includes('permission.read'),
+      managePermissions: !!user.permissions?.includes('permission.manage'),
+      assignPermissions: !!user.permissions?.includes('permission.assign'),
+      auditAll: has(user, 'audit.read', 'all'),
+      devicesAll: has(user, 'device.read', 'all'),
+      riskAll: has(user, 'risk.read', 'all'),
+      listOwn: has(user, 'session.list', 'own'),
+    };
+  }
+
   @ApiOperation({
-    summary: 'Admin hoặc organizer đăng nhập, trả về access và refresh token',
+    summary: 'Đăng nhập dashboard, trả về access và refresh token',
   })
+  @Require('public')
   @Post('login')
   @UseGuards(LocalAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiBody({ type: LoginDto })
   async login(@CurrentUser() user: AuthenticatedUser): Promise<LoginResponse> {
-    if (user.role !== 'admin' && user.role !== 'organizer') {
-      throw new UnauthorizedException({
-        code: 'AUTH_ROLE_NOT_ALLOWED',
-        message: 'Tài khoản không được phép đăng nhập bằng admin endpoint',
-      });
-    }
-
-    return this.authService.login(user);
+    return this.authService.login(user, 'dashboard.login');
   }
 
-  @ApiOperation({ summary: 'Làm mới phiên đăng nhập admin hoặc organizer' })
+  @ApiOperation({ summary: 'Làm mới phiên đăng nhập dashboard' })
+  @Require('public')
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
   @ApiBody({ type: RefreshTokenDto })
   refresh(@Body() request: RefreshTokenDto): Promise<LoginResponse> {
-    return this.authService.refresh(request.refreshToken, [
-      'admin',
-      'organizer',
-    ]);
+    return this.authService.refresh(request.refreshToken, 'dashboard.login');
   }
 
   @ApiOperation({ summary: 'Đăng xuất: thu hồi refresh token hiện tại' })
+  @Require('public')
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   @ApiBody({ type: RefreshTokenDto })

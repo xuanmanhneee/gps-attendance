@@ -4,7 +4,6 @@ import { ConfigService } from '@nestjs/config';
 import { AdminAuthController } from './controllers/admin-auth.controller';
 import { UserAuthController } from './controllers/user-auth.controller';
 import { AuthService } from './auth.service';
-import { UsersModule } from '../users/users.module';
 import { AccountModule } from '../account/account.module';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { RateLimitModule } from '../common/rate-limit/rate-limit.module';
@@ -15,7 +14,6 @@ import { PrismaRefreshSessionRepository } from './infra/prisma/prisma-refresh-se
 
 @Module({
   imports: [
-    UsersModule,
     AccountModule,
     RateLimitModule,
 

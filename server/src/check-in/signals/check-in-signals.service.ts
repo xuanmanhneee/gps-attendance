@@ -46,7 +46,7 @@ export class CheckInSignalsService {
   ) {}
 
   async collect(input: {
-    bindPayload: boolean;
+    bindPayload?: boolean;
     score: number;
     userId: number;
     sessionId: number;

@@ -1,3 +1,4 @@
+import { useAuth } from '../../hooks/useAuth';
 import {
   MdCheckCircle,
   MdFactCheck,
@@ -54,6 +55,7 @@ export const AttendanceReviewQueue = ({
   onResolve,
 }: AttendanceReviewQueueProps) => {
   const { t } = useTranslation();
+  const permissions = useAuth().user?.permissions;
   const canResolve = resolutionState === 'open';
 
   return (
@@ -201,7 +203,11 @@ export const AttendanceReviewQueue = ({
                 <div className="flex flex-wrap gap-2 lg:justify-end">
                   <button
                     type="button"
-                    disabled={!canResolve || resolvingUserId !== null}
+                    disabled={
+                      !permissions?.includes('review.decide') ||
+                      !canResolve ||
+                      resolvingUserId !== null
+                    }
                     onClick={() => onResolve(candidate, 'reject')}
                     className="inline-flex min-h-9 items-center justify-center rounded-lg border border-danger/25 bg-surface px-3 text-[11px] font-extrabold text-danger transition-colors hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-45"
                   >
@@ -209,7 +215,11 @@ export const AttendanceReviewQueue = ({
                   </button>
                   <button
                     type="button"
-                    disabled={!canResolve || resolvingUserId !== null}
+                    disabled={
+                      !permissions?.includes('review.decide') ||
+                      !canResolve ||
+                      resolvingUserId !== null
+                    }
                     onClick={() => onResolve(candidate, 'approve')}
                     className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-positive bg-positive px-3 text-[11px] font-extrabold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
                   >

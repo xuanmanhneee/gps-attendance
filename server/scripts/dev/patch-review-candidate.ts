@@ -30,8 +30,10 @@ const parsePositiveInt = (name: string): number => {
   return value;
 };
 
-const bufferKeyFor = (sessionId: number) => `attendance:buffer:${sessionId}`;
-const reviewKeyFor = (sessionId: number) => `attendance:review:${sessionId}`;
+const bufferKeyFor = (sessionId: number) =>
+  `source:1:attendance:buffer:${sessionId}`;
+const reviewKeyFor = (sessionId: number) =>
+  `source:1:attendance:review:${sessionId}`;
 
 async function scanBufferKeys(redis: Redis): Promise<string[]> {
   const keys: string[] = [];
@@ -41,7 +43,7 @@ async function scanBufferKeys(redis: Redis): Promise<string[]> {
     const [nextCursor, batch] = await redis.scan(
       cursor,
       'MATCH',
-      'attendance:buffer:*',
+      'source:1:attendance:buffer:*',
       'COUNT',
       100,
     );
@@ -49,7 +51,9 @@ async function scanBufferKeys(redis: Redis): Promise<string[]> {
     keys.push(...batch);
   } while (cursor !== '0');
 
-  return keys.filter((key) => /^attendance:buffer:\d+$/.test(key)).sort();
+  return keys
+    .filter((key) => /^source:1:attendance:buffer:\d+$/.test(key))
+    .sort();
 }
 
 async function listBuffers(redis: Redis): Promise<void> {
@@ -79,10 +83,11 @@ async function patchReviewCandidate(redis: Redis): Promise<void> {
     .map((reason) => reason.trim())
     .filter(Boolean);
 
-  if (reasons.length === 0 || reasons.some((reason) => !VALID_REASONS.has(reason))) {
-    throw new Error(
-      `--reasons chỉ nhận: ${[...VALID_REASONS].join(', ')}`,
-    );
+  if (
+    reasons.length === 0 ||
+    reasons.some((reason) => !VALID_REASONS.has(reason))
+  ) {
+    throw new Error(`--reasons chỉ nhận: ${[...VALID_REASONS].join(', ')}`);
   }
 
   const bufferKeys = await scanBufferKeys(redis);
@@ -120,7 +125,11 @@ async function patchReviewCandidate(redis: Redis): Promise<void> {
     return;
   }
 
-  await redis.hset(reviewKeyFor(sessionId), String(userId), JSON.stringify(candidate));
+  await redis.hset(
+    reviewKeyFor(sessionId),
+    String(userId),
+    JSON.stringify(candidate),
+  );
   console.log('Đã tạo review candidate.');
 }
 

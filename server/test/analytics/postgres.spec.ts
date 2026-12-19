@@ -1,3 +1,6 @@
+import { actor } from '../security/actor';
+import { PermissionsModule } from '../../src/permissions/permissions.module';
+import { PrismaModule } from '../../src/prisma/prisma.module';
 import { LiveRecordSource } from '../../src/analytics/infra/redis/live-record-source';
 import { Test } from '@nestjs/testing';
 import type { Server } from 'node:http';
@@ -15,7 +18,6 @@ import {
 import { PrismaAnalyticsRepository } from '../../src/analytics/infra/prisma/prisma-analytics.repository';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../../src/prisma/generated/client';
-import { PrismaModule } from '../../src/prisma/prisma.module';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { AnalyticsModule } from '../../src/analytics/analytics.module';
 import { JwtStrategy } from '../../src/auth/strategies/jwt.strategy';
@@ -34,19 +36,24 @@ const url = process.env.ANALYTICS_TEST_DATABASE_URL;
   let app: INestApplication;
   const secret = 'analytics-test';
   const jwt = new JwtService({ secret });
-  const roles = ['admin', 'organizer', 'participant'];
+  const sid = (id: number) => 'ea43f97d-9f30-4fe8-85a2-61aa52ccf44' + id;
+  const grants: ReturnType<typeof actor>['grants'][] = [
+    [{ permission: 'analytics.read', scope: 'all' }],
+    [{ permission: 'analytics.read', scope: 'own' }],
+    [],
+  ];
   const openAt = {
     gte: '2026-01-01T00:00:00+07:00',
     lt: '2026-03-01T00:00:00+07:00',
   };
   const post = (patch: object = {}, id = 1) => {
     const req = request(app.getHttpServer() as Server).post(
-      '/v0/attendance/analytics/query',
+      '/v2/attendance/analytics/query',
     );
     if (id)
       req.set(
         'Authorization',
-        'Bearer ' + jwt.sign({ sub: id, role: roles[id - 1] }),
+        'Bearer ' + jwt.sign({ sub: id, ver: 2, sid: sid(id) }),
       );
     return req.send({
       select: Object.fromEntries(attendanceMeasures.map((key) => [key, true])),
@@ -60,7 +67,7 @@ const url = process.env.ANALYTICS_TEST_DATABASE_URL;
   }
   beforeAll(async () => {
     const mod = await Test.createTestingModule({
-      imports: [AnalyticsModule, PrismaModule],
+      imports: [PermissionsModule, AnalyticsModule, PrismaModule],
       providers: [
         JwtStrategy,
         {
@@ -70,10 +77,13 @@ const url = process.env.ANALYTICS_TEST_DATABASE_URL;
         {
           provide: AccountService,
           useValue: {
-            findActiveUsers: (ids: number[]) =>
-              ids.map((userId) => ({
-                userId,
-                role: roles[userId - 1],
+            findActiveUsers: (ids: string[]) =>
+              ids.map((sid) => ({
+                ...actor(
+                  Number(sid.slice(-1)),
+                  grants[Number(sid.slice(-1)) - 1],
+                ),
+                sid,
                 username: 'tester',
               })),
           },
@@ -83,7 +93,7 @@ const url = process.env.ANALYTICS_TEST_DATABASE_URL;
       .overrideProvider(LiveRecordSource)
       .useValue({ read: () => new Map() })
       .overrideProvider(PrismaService)
-      .useValue(db)
+      .useValue(Object.assign(db, { sourceId: 1 }))
       .compile();
     app = mod.createNestApplication();
     app.useGlobalInterceptors(new ResponseInterceptor());
@@ -148,16 +158,7 @@ const url = process.env.ANALYTICS_TEST_DATABASE_URL;
     });
   });
   it('restricts sessions even with explicit filters', async () => {
-    const body = await reportBody(
-      {
-        where: { openAt, sessionId: { in: [2] } },
-      },
-      2,
-    );
-    expect(body.data.rows[0]).toMatchObject({
-      total: 0,
-      attendanceRate: null,
-    });
+    await post({ where: { openAt, sessionId: { in: [2] } } }, 2).expect(404);
   });
   it('filters aggregated values and binds user codes', async () => {
     const opts = {

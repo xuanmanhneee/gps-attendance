@@ -1,3 +1,4 @@
+import { authenticated } from '../security/actor';
 import { CheckInService } from '../../src/check-in/check-in.service';
 
 import {
@@ -48,26 +49,27 @@ describe('CheckInService review resolution history', () => {
       }),
       recordHistory: jest.fn().mockRejectedValue(new Error('db down')),
     };
-    const service = new CheckInService(
-      {
-        findById: jest.fn().mockResolvedValue({
-          id: 1,
-          createdBy: 99,
-          status: 'open',
-          openAt: new Date(now - 60_000),
-          closeAt: new Date(now + 60_000),
-        }),
-      } as never,
-      {} as never,
-      {} as never,
-      reviewService as never,
-      {} as never,
-      {} as never,
-      { create: () => logger } as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      { record: jest.fn() } as never,
+    const service = authenticated(
+      new CheckInService(
+        {
+          findById: jest.fn().mockResolvedValue({
+            id: 1,
+            createdBy: 99,
+            status: 'open',
+            openAt: new Date(now - 60_000),
+            closeAt: new Date(now + 60_000),
+          }),
+        } as never,
+        {} as never,
+        {} as never,
+        reviewService as never,
+        {} as never,
+        {} as never,
+        { create: () => logger } as never,
+        {} as never,
+        {} as never,
+        {} as never,
+      ),
     );
 
     await expect(

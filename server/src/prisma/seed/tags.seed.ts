@@ -1,8 +1,11 @@
-import { PrismaClient } from '#prisma/generated/client';
+import type { Prisma } from '#prisma/generated/client';
 
 type UserSeed = Awaited<ReturnType<typeof import('./users.seed').seedUsers>>;
 
-export async function seedTags(prisma: PrismaClient, users: UserSeed) {
+export async function seedTags(
+  prisma: Prisma.TransactionClient,
+  users: UserSeed,
+) {
   const jobFairCntt = await prisma.tag.create({
     data: {
       name: 'jobfair-2026-cntt',

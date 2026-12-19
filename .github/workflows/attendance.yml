@@ -1,0 +1,81 @@
+name: Attendance
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports: ['6379:6379']
+    env:
+      NODE_ENV: test
+      INTEGRITY_MODE: 'off'
+      DATABASE_URL: postgresql://postgres:ci@127.0.0.1:5432/postgres
+      POSTGRES_RECOVERY_TEST_URL: postgresql://postgres:ci@127.0.0.1:5432/postgres
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: 6379
+      REDIS_BUFFER_TEST_URL: redis://127.0.0.1:6379/11
+      REDIS_SCHEDULER_TEST_URL: redis://127.0.0.1:6379/12
+      JWT_SECRET: ci-only-attendance-authentication-secret
+      ATTENDANCE_QR_SECRET: ci-only-attendance-qr-signing-secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -C server exec prisma migrate deploy
+      - run: pnpm build
+      - run: pnpm -C server exec tsc -p tsconfig.test.json
+      - run: pnpm -C client/mobile-client exec tsc --noEmit
+      - run: pnpm -C client/mobile-client test
+      - run: pnpm -C packages/attendance-client typecheck
+      - run: pnpm -C packages/attendance-client test
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: pnpm test:sdk
+        env:
+          SDK_TEST_DENO: "1"
+      - run: pnpm -C client/admin-dashboard test
+      - run: pnpm -C server test --runInBand --json --outputFile=unit-results.json
+        env:
+          ANALYTICS_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+      - uses: actions/checkout@v4
+        with:
+          ref: dfaaeb79912f7be876608ddef3a6b56a4cbaaea2
+          path: .lms-fixture
+          sparse-checkout: demo/lms/src
+          persist-credentials: false
+      - run: pnpm -C server test:e2e --runInBand --json --outputFile=e2e-results.json
+        env:
+          SDK_TEST_DENO: "1"
+          SDK_LMS_DIR: ${{ github.workspace }}/.lms-fixture/demo/lms
+      - name: Kiểm tra ca bỏ qua và ghi mốc nghiệm thu
+        run: |
+          node <<'JS' >> "$GITHUB_STEP_SUMMARY"
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const {createHash} = require('node:crypto');
+          console.log('## PERM-06');
+          console.log('SHA', require('node:child_process').execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim());
+          for(const name of ['unit', 'e2e']){
+            const result = JSON.parse(fs.readFileSync('server/' + name + '-results.json','utf8'));
+            assert(result.success && result.numTotalTests > 0);
+            assert.equal(result.numPassedTests,result.numTotalTests,name+' còn ca chưa đạt');
+            console.log('-', name, result.numPassedTests);
+          }
+          const pkg = require('./packages/attendance-client/dist/package.json');
+          const archive = 'gps-attendance-sdk-'+pkg.version+'.tgz';
+          console.log('-',archive,createHash('sha256').update(fs.readFileSync('packages/attendance-client/dist/'+archive)).digest('hex'));
+          console.log('Cần đối chiếu biên bản PERM-06 trước khi mở ghi.');
+          JS

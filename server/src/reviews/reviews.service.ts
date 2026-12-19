@@ -1,3 +1,8 @@
+import {
+  authorize,
+  authorizeRecords,
+  requireReview,
+} from '../permissions/policy';
 import { Inject, Injectable } from '@nestjs/common';
 
 import { RecordsService } from '../records/records.service';
@@ -36,9 +41,8 @@ export class ReviewsService {
     );
   }
 
-  async requestReview(
-    input: RequestReviewInput,
-  ): Promise<RequestReviewResult> {
+  async requestReview(input: RequestReviewInput): Promise<RequestReviewResult> {
+    authorize('attendance.checkin', input.userId);
     const before = await this.recordsService.getBySessionAndUser(
       input.sessionId,
       input.userId,
@@ -65,10 +69,7 @@ export class ReviewsService {
     );
     const afterFailure = this.getRequestFailure(after);
     if (afterFailure) {
-      await this.reviewRepository.delete(
-        input.sessionId,
-        input.userId,
-      );
+      await this.reviewRepository.delete(input.sessionId, input.userId);
       return afterFailure;
     }
 
@@ -79,7 +80,13 @@ export class ReviewsService {
     return !!(await this.reviewRepository.find(sessionId, userId));
   }
 
-  findBySession(sessionId: number) {
+  async findBySession(sessionId: number) {
+    await authorizeRecords(sessionId, [
+      'review.read',
+      'session.read',
+      'session.live',
+      'record.read',
+    ]);
     return this.reviewRepository.findBySession(sessionId);
   }
 
@@ -88,10 +95,7 @@ export class ReviewsService {
   }
 
   async updateSessionExpiry(sessionId: number, expiresAt: Date): Promise<void> {
-    await this.reviewRepository.updateSessionExpiry(
-      sessionId,
-      expiresAt,
-    );
+    await this.reviewRepository.updateSessionExpiry(sessionId, expiresAt);
   }
 
   async clearSession(sessionId: number): Promise<void> {
@@ -103,6 +107,7 @@ export class ReviewsService {
   }
 
   findHistoryByResolver(resolverId: number) {
+    authorize('review.history', resolverId);
     return this.reviewHistoryRepository.findByResolver(resolverId);
   }
 
@@ -116,10 +121,8 @@ export class ReviewsService {
     reviewId?: string,
     confirmedInPerson?: boolean,
   ): Promise<ResolveReviewResult> {
-    const candidate = await this.reviewRepository.find(
-      sessionId,
-      userId,
-    );
+    requireReview(sessionId, userId, resolverId, !!trustDeviceReviewId);
+    const candidate = await this.reviewRepository.find(sessionId, userId);
     if (
       !candidate ||
       (reviewId !== undefined &&

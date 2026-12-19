@@ -2,6 +2,7 @@ import {
   ApiError,
   AttendanceSessionErrorCode,
   CommonErrorCode,
+  PermissionErrorCode,
 } from '@gps-attendance/shared';
 
 import type { TranslationKey } from '../../i18n/translation-keys';
@@ -16,6 +17,7 @@ import type { TranslationKey } from '../../i18n/translation-keys';
 export const sessionErrorKeyByCode: Record<string, TranslationKey> = {
   [CommonErrorCode.VALIDATION_ERROR]: 'sessions.error.validation',
   [CommonErrorCode.UNAUTHORIZED]: 'sessions.error.unauthorized',
+  [PermissionErrorCode.FORBIDDEN]: 'sessions.error.forbidden',
   [CommonErrorCode.FORBIDDEN]: 'sessions.error.forbidden',
   [CommonErrorCode.NOT_FOUND]: 'sessions.error.notFound',
   [CommonErrorCode.CONFLICT]: 'sessions.error.conflict',

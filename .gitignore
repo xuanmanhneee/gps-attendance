@@ -14,7 +14,7 @@ build/
 .github/*
 !.github/workflows/
 .github/workflows/*
-!.github/workflows/standalone.yml
+!.github/workflows/attendance.yml
 .clinerules
 .clinerules/*
 .agents/*

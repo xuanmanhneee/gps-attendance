@@ -1,10 +1,8 @@
-import { ROLES } from '@gps-attendance/shared';
 import type {
   AttendanceReviewCandidateResponse,
   AttendanceReviewDecision,
   AttendanceReviewHistoryResponse,
   AttendanceValidationReason,
-  Role,
 } from '@gps-attendance/shared';
 
 const REVIEW_REASONS: readonly AttendanceValidationReason[] = [
@@ -26,9 +24,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const isPositiveId = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
-
-const isRole = (value: unknown): value is Role =>
-  typeof value === 'string' && (ROLES as readonly string[]).includes(value);
 
 const isReviewReason = (value: unknown): value is AttendanceValidationReason =>
   typeof value === 'string' &&
@@ -62,7 +57,6 @@ export const isAttendanceReviewCandidate = (
     isPositiveId(value.userId) &&
     typeof value.student.code === 'string' &&
     typeof value.student.fullname === 'string' &&
-    isRole(value.student.role) &&
     Array.isArray(value.reasons) &&
     value.reasons.length > 0 &&
     value.reasons.every(isReviewReason)
@@ -103,7 +97,6 @@ export const isAttendanceReviewHistoryItem = (
     typeof value.session.title === 'string' &&
     typeof value.student.code === 'string' &&
     typeof value.student.fullname === 'string' &&
-    isRole(value.student.role) &&
     isReviewDecision(value.decision) &&
     Array.isArray(value.reasons) &&
     value.reasons.every(isReviewReason) &&

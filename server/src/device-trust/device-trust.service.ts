@@ -1,3 +1,4 @@
+import { authorize, requireReview } from '../permissions/policy';
 import {
   ConflictException,
   Inject,
@@ -95,6 +96,10 @@ export class DeviceTrustService {
     key: VerifiedKey,
     sessionId?: number,
   ) {
+    authorize(
+      sessionId === undefined ? 'device.register' : 'attendance.checkin',
+      userId,
+    );
     const row =
       sessionId && process.env.ATTENDANCE_DEVICE_CACHE === 'single-process'
         ? this.cache.get(sessionId)?.get(userId)
@@ -132,6 +137,11 @@ export class DeviceTrustService {
   }
 
   async requests(userId?: number): Promise<DeviceRequest[]> {
+    authorize(
+      'device.request.read',
+      userId,
+      userId === undefined ? 'all' : 'own',
+    );
     const rows = await this.repository.requests(userId);
     return Promise.all(
       rows.map(async (row) => ({
@@ -157,6 +167,7 @@ export class DeviceTrustService {
     reason: string,
     previousId?: number,
   ) {
+    authorize('device.request.create', userId);
     return this.checkRequest(
       await this.withInvalidation(() =>
         this.repository.submit(userId, key, device, reason.trim(), previousId),
@@ -170,6 +181,12 @@ export class DeviceTrustService {
     status: 'APPROVED' | 'REJECTED' | 'CANCELLED',
     note?: string,
   ) {
+    authorize(
+      status === 'CANCELLED'
+        ? 'device.request.cancel'
+        : 'device.request.decide',
+      actorId,
+    );
     const work = () =>
       this.repository.decide(id, actorId, status, note?.trim());
     return this.checkRequest(await this.withInvalidation(work));
@@ -180,6 +197,7 @@ export class DeviceTrustService {
   }
 
   async mine(userId: number) {
+    authorize('device.read', userId, 'own');
     const devices = await this.repository.mine(userId);
     return Promise.all(
       devices.map(async (row) => ({
@@ -190,6 +208,7 @@ export class DeviceTrustService {
   }
 
   trustFromReview(id: number, actorId: number, review: DeviceReview) {
+    requireReview(review.sessionId, review.userId, actorId, true);
     return this.change(id, actorId, {
       action: AuditAction.DEVICE_TRUST_UPDATED,
       data: { trustStatus: 'TRUSTED' },
@@ -198,10 +217,12 @@ export class DeviceTrustService {
   }
 
   listDevices(query: ListDevicesDto) {
+    authorize('device.read', undefined, 'all');
     return this.repository.list(query);
   }
 
   updateTrust(id: number, actorId: number, data: UpdateDeviceTrustDto) {
+    authorize('device.trust', actorId);
     return this.change(id, actorId, {
       action: AuditAction.DEVICE_TRUST_UPDATED,
       data,
@@ -209,6 +230,7 @@ export class DeviceTrustService {
   }
 
   replaceDevice(id: number, actorId: number, data: ReplaceDeviceDto) {
+    authorize('device.replace', actorId);
     return this.change(id, actorId, {
       action: AuditAction.DEVICE_REPLACED,
       data,
@@ -216,6 +238,7 @@ export class DeviceTrustService {
   }
 
   async resetDevice(id: number, actorId: number, note?: string) {
+    authorize('device.reset', actorId);
     const device = await this.change(id, actorId, {
       action: AuditAction.DEVICE_RESET,
       data: { note },

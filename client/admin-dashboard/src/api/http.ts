@@ -13,8 +13,8 @@ const anonymousClient = createHttpClient(baseUrl);
 let refreshPromise: Promise<void> | null = null;
 const getCache = createGetCache();
 const getTtlMs = (path: string) =>
-  path.startsWith('/v0/attendance-sessions') ||
-  path.startsWith('/v0/attendance/sessions/')
+  path.startsWith('/v2/attendance-sessions') ||
+  path.startsWith('/v2/attendance/sessions/')
     ? 10_000
     : 60_000;
 
@@ -51,7 +51,7 @@ const refreshAccessToken = (): Promise<void> => {
     if (!refreshToken) return Promise.reject(new Error('No refresh token'));
 
     refreshPromise = anonymousClient
-      .post<LoginResponse>('/v0/admin/auth/refresh', { refreshToken })
+      .post<LoginResponse>('/v2/admin/auth/refresh', { refreshToken })
       .then((tokens) => {
         if (tokenService.getRefresh() !== refreshToken) {
           throw new Error('Remembered login changed during refresh');
@@ -70,13 +70,30 @@ const withRefresh = async <T>(
   path: string,
   request: () => Promise<T>,
 ): Promise<T> => {
+  const send = async () => {
+    const token = tokenService.get();
+    try {
+      return await request();
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        error.status === 403 &&
+        tokenService.get() === token
+      ) {
+        clearGetCache();
+        if (path !== '/v2/users/me' && !path.endsWith('/v2/admin/auth/access'))
+          window.dispatchEvent(new Event('auth:forbidden'));
+      }
+      throw error;
+    }
+  };
   try {
-    return await request();
+    return await send();
   } catch (error) {
     if (
       !(error instanceof ApiError) ||
       error.status !== 401 ||
-      path.startsWith('/v0/admin/auth/') ||
+      path === '/v2/admin/auth/logout' ||
       !tokenService.getRefresh()
     ) {
       throw error;
@@ -86,15 +103,18 @@ const withRefresh = async <T>(
     try {
       await refreshAccessToken();
     } catch (refreshError) {
-      if (refreshError instanceof ApiError && refreshError.status === 401 &&
-          tokenService.getRefresh() === refreshToken) {
+      if (
+        refreshError instanceof ApiError &&
+        refreshError.status === 401 &&
+        tokenService.getRefresh() === refreshToken
+      ) {
         tokenService.remove();
         window.dispatchEvent(new Event('auth:expired'));
       }
       throw refreshError;
     }
 
-    return request();
+    return send();
   }
 };
 

@@ -1,3 +1,4 @@
+import { authenticated } from '../security/actor';
 import { ILoggerFactory } from '../../src/common/logging/logger.factory';
 import { IRecordBuffer } from '../../src/records/record.buffer';
 import { AttendanceRecord } from '../../src/records/record.model';
@@ -12,21 +13,23 @@ describe('RecordsService', () => {
       .fn()
       .mockRejectedValueOnce(new Error('DB lỗi'))
       .mockResolvedValue('persisted');
-    const service = new RecordsService(
-      {
-        bulkUpsert,
-        saveRoster: jest.fn(),
-      } as unknown as IRecordRepository,
-      buffer,
-      {
-        create: () => ({
-          log: jest.fn(),
-          warn: jest.fn(),
-          error: jest.fn(),
-          debug: jest.fn(),
-          verbose: jest.fn(),
-        }),
-      },
+    const service = authenticated(
+      new RecordsService(
+        {
+          bulkUpsert,
+          saveRoster: jest.fn(),
+        } as unknown as IRecordRepository,
+        buffer,
+        {
+          create: () => ({
+            log: jest.fn(),
+            warn: jest.fn(),
+            error: jest.fn(),
+            debug: jest.fn(),
+            verbose: jest.fn(),
+          }),
+        },
+      ),
     );
     const checkedInAt = new Date();
     await service.initializeForSession(1, [10, 11, 12]);
@@ -157,7 +160,9 @@ describe('RecordsService', () => {
         verbose: jest.fn(),
       })),
     };
-    const service = new RecordsService(repository, buffer, loggerFactory);
+    const service = authenticated(
+      new RecordsService(repository, buffer, loggerFactory),
+    );
 
     const flush = service.flushSessionToDb(1);
     await bulkUpsertStarted;
@@ -222,7 +227,9 @@ describe('RecordsService', () => {
         verbose: jest.fn(),
       })),
     };
-    const service = new RecordsService(repository, buffer, loggerFactory);
+    const service = authenticated(
+      new RecordsService(repository, buffer, loggerFactory),
+    );
 
     await expect(service.flushSessionToDb(1)).rejects.toThrow(
       'database unavailable',
@@ -251,15 +258,17 @@ describe('RecordsService', () => {
       beginSessionFlush: jest.fn().mockResolvedValue([record]),
       completeSessionFlush: jest.fn().mockResolvedValue(undefined),
     } as unknown as IRecordBuffer;
-    const service = new RecordsService(repository, buffer, {
-      create: () => ({
-        log: jest.fn(),
-        warn: jest.fn(),
-        error: jest.fn(),
-        debug: jest.fn(),
-        verbose: jest.fn(),
+    const service = authenticated(
+      new RecordsService(repository, buffer, {
+        create: () => ({
+          log: jest.fn(),
+          warn: jest.fn(),
+          error: jest.fn(),
+          debug: jest.fn(),
+          verbose: jest.fn(),
+        }),
       }),
-    });
+    );
 
     await service.flushSessionToDb(1);
 

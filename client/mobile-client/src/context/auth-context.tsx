@@ -1,3 +1,4 @@
+import { subscribeForbidden } from '../api/http';
 import {
   createContext,
   useCallback,
@@ -73,16 +74,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
   const [profileUnavailable, setProfileUnavailable] = useState(false);
 
+  const canRegister = user?.permissions.includes('device.register');
   useEffect(() => {
     setRegistration(null);
-    if (user?.role !== 'participant') return;
+    if (!canRegister || !user?.code) return;
     let active = true;
     const code = user.code;
     void registerDevice().then(
       (device) => {
         if (!active) return;
         setRegistration({ code, device });
-
       },
       (error: unknown) => {
         if (!active) return;
@@ -101,7 +102,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [user?.code, user?.role, registrationAttempt]);
+  }, [user?.code, canRegister, registrationAttempt]);
 
   // Chỉ lỗi xác thực (401 sau khi refresh thất bại, http.ts đã xoá token) mới
   // làm mất phiên. Lỗi tạm thời / lỗi khác giữ token và báo "chưa tải được
@@ -126,6 +127,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const canRetry =
           isRetryableApiError(error) && attempt < PROFILE_MAX_ATTEMPTS - 1;
         if (!canRetry) {
+          setUser(null);
           setProfileUnavailable(true);
           return;
         }
@@ -154,6 +156,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void restoreAuth();
     return unsubscribe;
   }, [loadProfile]);
+
+  useEffect(() => subscribeForbidden(loadProfile), [loadProfile]);
 
   const retryProfile = async () => {
     setIsLoading(true);
@@ -218,7 +222,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value: AuthContextType = {
     registration:
-      user?.role === 'participant' && registration?.code === user.code
+      user?.permissions.includes('device.register') &&
+      registration?.code === user.code
         ? registration
         : null,
     retryRegistration: () => setRegistrationAttempt((n) => n + 1),

@@ -22,7 +22,7 @@ const buildSession = (overrides: Record<string, unknown> = {}) => ({
 });
 
 const buildParticipant = (overrides: Record<string, unknown> = {}) => ({
-  user: { code: 'SV001', fullname: 'Nguyễn Văn A', role: 'participant' },
+  user: { code: 'SV001', fullname: 'Nguyễn Văn A' },
   status: 'present',
   checkedInAt: '2026-09-20T08:05',
   updatedAt: '2026-09-20T08:05',
@@ -95,20 +95,7 @@ describe('parseAttendanceSessionList', () => {
 });
 
 describe('isAttendanceParticipant', () => {
-  it('từ chối role cũ trong response', () => {
-    for (const role of ['lecturer', 'student']) {
-      assert.equal(
-        isAttendanceParticipant(
-          buildParticipant({
-            user: { code: 'SV001', fullname: 'Nguyễn Văn A', role },
-          }),
-        ),
-        false,
-      );
-    }
-  });
-
-  it('yêu cầu code, fullname, role và trạng thái điểm danh hợp lệ', () => {
+  it('yêu cầu code, fullname và trạng thái điểm danh hợp lệ', () => {
     assert.equal(isAttendanceParticipant(buildParticipant()), true);
     assert.equal(
       isAttendanceParticipant(
@@ -146,10 +133,25 @@ describe('isAttendanceParticipant', () => {
 });
 
 describe('isAttendanceSessionDetail', () => {
+  it('từ chối quyền phiên bị thiếu hoặc sai định dạng', () => {
+    for (const allowedActions of [undefined, 'session.read', [null]]) {
+      assert.equal(
+        isAttendanceSessionDetail({
+          ...buildSession(),
+          allowedActions,
+          participants: [],
+          plannedParticipants: null,
+        }),
+        false,
+      );
+    }
+  });
+
   it('chấp nhận detail có danh sách participant hợp lệ (kể cả rỗng)', () => {
     assert.equal(
       isAttendanceSessionDetail({
         ...buildSession(),
+        allowedActions: ['session.read'],
         participants: [buildParticipant()],
         plannedParticipants: null,
       }),
@@ -158,6 +160,7 @@ describe('isAttendanceSessionDetail', () => {
     assert.equal(
       isAttendanceSessionDetail({
         ...buildSession(),
+        allowedActions: ['session.read'],
         participants: [],
         plannedParticipants: [],
       }),
@@ -166,10 +169,9 @@ describe('isAttendanceSessionDetail', () => {
     assert.equal(
       isAttendanceSessionDetail({
         ...buildSession(),
+        allowedActions: ['session.read'],
         participants: [],
-        plannedParticipants: [
-          { code: 'P003', role: 'participant', fullname: 'Người tham gia' },
-        ],
+        plannedParticipants: [{ code: 'P003', fullname: 'Người tham gia' }],
       }),
       true,
     );
@@ -180,6 +182,7 @@ describe('isAttendanceSessionDetail', () => {
     assert.equal(
       isAttendanceSessionDetail({
         ...buildSession(),
+        allowedActions: ['session.read'],
         participants: [buildParticipant({ status: 'unknown' })],
         plannedParticipants: null,
       }),
@@ -188,6 +191,7 @@ describe('isAttendanceSessionDetail', () => {
     assert.equal(
       isAttendanceSessionDetail({
         ...buildSession(),
+        allowedActions: ['session.read'],
         participants: [],
         plannedParticipants: undefined,
       }),
@@ -196,8 +200,9 @@ describe('isAttendanceSessionDetail', () => {
     assert.equal(
       isAttendanceSessionDetail({
         ...buildSession(),
+        allowedActions: ['session.read'],
         participants: [],
-        plannedParticipants: [{ code: 'P003', role: 'student' }],
+        plannedParticipants: [{ code: 'P003' }],
       }),
       false,
     );

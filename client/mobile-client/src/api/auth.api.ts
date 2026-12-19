@@ -4,19 +4,22 @@ import { httpClient, unauthenticatedHttpClient } from './http';
 
 export const authApi = {
   login(username: string, password: string) {
-    return unauthenticatedHttpClient.post<LoginResponse>('/v0/user/auth/login', {
-      username,
-      password,
-    });
+    return unauthenticatedHttpClient.post<LoginResponse>(
+      '/v2/user/auth/login',
+      {
+        username,
+        password,
+      },
+    );
   },
 
   logout(refreshToken: string) {
-    return httpClient.post<null>('/v0/user/auth/logout', { refreshToken });
+    return httpClient.post<null>('/v2/user/auth/logout', { refreshToken });
   },
 
   refreshToken(refreshToken: string) {
     return unauthenticatedHttpClient.post<LoginResponse>(
-      '/v0/user/auth/refresh',
+      '/v2/user/auth/refresh',
       { refreshToken },
     );
   },

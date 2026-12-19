@@ -1,7 +1,11 @@
+import { IntegrationModule } from './integration/integration.module';
+import { runtimeSource } from './prisma/runtime-source';
+import { AccessModule } from './account/access.module';
+import { AuthModule } from './auth/auth.module';
+import { PermissionsModule } from './permissions/permissions.module';
 import { Module } from '@nestjs/common';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
-import { AuthModule } from './auth/auth.module';
 import { ConfigModule } from '@nestjs/config';
 import { UsersModule } from './users/users.module';
 import { GeoModule } from './geo/geo.module';
@@ -18,8 +22,6 @@ import { AllExceptionsFilter } from './common/filters/all-exception.filter';
 import { UnitOfWorkModule } from '#common/unit-of-work/unit-of-work.module';
 import { UnitModule } from '#units/units.module';
 import { AuditLogModule } from './audit-log/audit-log.module';
-import { IntegrationModule } from './integration/integration.module';
-import { JobSchedulerModule } from './job-scheduler/job-scheduler.module';
 import { HealthModule } from './health/health.module';
 
 @Module({
@@ -27,7 +29,9 @@ import { HealthModule } from './health/health.module';
     ConfigModule.forRoot({
       isGlobal: true,
     }),
-    AuthModule,
+    PermissionsModule,
+    ...(runtimeSource() === 1 ? [AuthModule, AccessModule] : []),
+    IntegrationModule,
     UsersModule,
     SessionsModule,
     AnalyticsModule,
@@ -41,8 +45,6 @@ import { HealthModule } from './health/health.module';
     UnitOfWorkModule,
     UnitModule,
     AuditLogModule,
-    IntegrationModule,
-    JobSchedulerModule,
     HealthModule,
   ],
   controllers: [AppController],

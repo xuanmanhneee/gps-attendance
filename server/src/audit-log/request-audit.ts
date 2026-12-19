@@ -24,7 +24,7 @@ export function requestEntries(
     code,
   } = ctx;
   const failed = status >= 400;
-  if (/^\/v0\/(admin|user)\/auth\/login$/i.test(route)) {
+  if (/^\/v2\/(admin|user)\/auth\/login$/i.test(route)) {
     return [
       {
         entityType: AuditEntityType.AUTH,
@@ -90,6 +90,20 @@ export function requestAudit(audit: AuditLogService) {
         actions: events.map((event) => event.action),
         ...ctx,
       };
+      if (ctx.operation)
+        events.push({
+          actorId: line.userId,
+          entityType: 'PERMISSION',
+          entityId: String(ctx.resource ?? route).slice(0, 100),
+          action: ctx.operation,
+          metadata: {
+            sourceId: ctx.sourceId,
+            subject: ctx.subject,
+            connectionId: ctx.connectionId,
+            route,
+            status,
+          },
+        });
       requests++;
       elapsed += line.ms;
       if (events[0]?.action.startsWith('CHECK_IN_')) {
@@ -105,11 +119,11 @@ export function requestAudit(audit: AuditLogService) {
       void writeRequest(line).catch(() =>
         console.error('Request log write failed'),
       );
-      for (const event of ctx.recorded ? events.slice(1) : events) {
+      const [first, ...related] = ctx.recorded ? events.slice(1) : events;
+      if (first)
         void audit
-          .record(event)
-          .catch(() => console.error('Audit write failed', event.action));
-      }
+          .record(first, ...related)
+          .catch(() => console.error('Audit write failed', first.action));
     });
     activity.run(ctx, next);
   };

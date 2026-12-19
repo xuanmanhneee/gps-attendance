@@ -1,3 +1,4 @@
+import { Require } from '../permissions/policy';
 import { PlaceDto } from './dto/place.dto';
 import { createHash } from 'node:crypto';
 import {
@@ -10,7 +11,6 @@ import {
   Patch,
   Post,
   Query,
-  UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
@@ -20,13 +20,9 @@ import {
 } from './dto/session-query.dto';
 import { SessionsService } from './sessions.service';
 import { CreateSessionDto } from './dto/create-session.dto';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { RolesGuard } from '../auth/guards/roles.guard';
-import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { toSessionResponse } from './session.mapper';
 import {
-  AttendanceSessionDetailResponse,
   AttendanceSessionResponse,
   MyAttendanceSessionResponse,
 } from '@gps-attendance/shared';
@@ -37,37 +33,33 @@ import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 
 @ApiTags('attendance-sessions')
 @ApiBearerAuth()
-@Controller('/v0/attendance-sessions')
+@Controller('/v2/attendance-sessions')
 export class SessionsController {
   constructor(
     private readonly sessionsService: SessionsService,
     private readonly sessionQueryService: SessionQueryService,
   ) {}
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('admin')
+  @Require('operations.read')
   @Get('operations')
   @Header('Cache-Control', 'no-store')
   operations() {
     return this.sessionsService.operations();
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('organizer')
+  @Require('place.read')
   @Get('places')
   places(@CurrentUser() user: AuthenticatedUser) {
     return this.sessionsService.places(user.userId);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('organizer')
+  @Require('place.create')
   @Post('places')
   addPlace(@CurrentUser() user: AuthenticatedUser, @Body() dto: PlaceDto) {
     return this.sessionsService.savePlace(user.userId, dto);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('organizer')
+  @Require('place.update')
   @Patch('places/:id')
   changePlace(
     @CurrentUser() user: AuthenticatedUser,
@@ -77,16 +69,14 @@ export class SessionsController {
     return this.sessionsService.savePlace(user.userId, dto, id);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('participant')
+  @Require('notice.read')
   @Get('notices')
   @Header('Cache-Control', 'no-store')
   notices(@CurrentUser() user: AuthenticatedUser) {
     return this.sessionQueryService.notices(user.userId);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('participant')
+  @Require('notice.ack')
   @Patch('notices/:id')
   readNotice(
     @CurrentUser() user: AuthenticatedUser,
@@ -97,8 +87,7 @@ export class SessionsController {
   }
 
   @ApiOperation({ summary: 'Tạo session điểm danh mới (organizer)' })
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('organizer')
+  @Require('session.create')
   @Post()
   async create(
     @Body() dto: CreateSessionDto,
@@ -111,8 +100,7 @@ export class SessionsController {
   @ApiOperation({
     summary: 'Huỷ session điểm danh (chỉ organizer tạo ra session đó)',
   })
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('organizer')
+  @Require('session.cancel')
   @Patch(':id/cancel')
   async cancel(
     @Query('pendingOnly') pendingOnly: string,
@@ -127,8 +115,7 @@ export class SessionsController {
     return toSessionResponse(cancelled);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('organizer')
+  @Require('session.live')
   @Get(':id/live')
   @Header('Cache-Control', 'no-store')
   async live(
@@ -136,15 +123,18 @@ export class SessionsController {
     @CurrentUser() viewer: AuthenticatedUser,
     @Query('version') version?: string,
   ) {
-    const detail = await this.sessionQueryService.getDetail(id, viewer);
+    const detail = await this.sessionQueryService.getDetail(
+      id,
+      viewer,
+      'session.live',
+    );
     const next = createHash('sha256')
       .update(JSON.stringify(detail))
       .digest('hex');
     return { version: next, detail: next === version ? null : detail };
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('organizer')
+  @Require('session.qr')
   @Get(':id/qr')
   @Header('Cache-Control', 'no-store')
   getQr(
@@ -154,8 +144,7 @@ export class SessionsController {
     return this.sessionsService.getQr(id, user.userId);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('organizer')
+  @Require('session.finalize')
   @Patch(':id/close')
   async close(
     @Param('id', ParseIntPipe) id: number,
@@ -167,8 +156,7 @@ export class SessionsController {
   }
 
   @ApiOperation({ summary: 'Sửa session (chỉ organizer tạo ra session đó)' })
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('organizer')
+  @Require('session.update')
   @Patch(':id')
   async update(
     @Query('pendingOnly') pendingOnly: string,
@@ -190,8 +178,7 @@ export class SessionsController {
   // nó sẽ "nuốt" mọi route tĩnh phía sau (vd: me -> id = "me").
 
   @ApiOperation({ summary: 'Danh sách toàn bộ session' })
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('admin', 'organizer')
+  @Require('session.list')
   @Get()
   async findAll(): Promise<AttendanceSessionResponse[]> {
     const sessions = await this.sessionsService.findAll();
@@ -199,21 +186,22 @@ export class SessionsController {
   }
 
   @ApiOperation({ summary: 'Danh sách session do chính tôi tạo (organizer)' })
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('organizer')
+  @Require('session.list', 'own')
   @Get('created-by-me')
   async findMyCreated(
     @CurrentUser() user: { userId: number },
   ): Promise<AttendanceSessionResponse[]> {
-    const sessions = await this.sessionsService.findByCreator(user.userId);
+    const sessions = await this.sessionsService.findByCreator(
+      user.userId,
+      true,
+    );
     return sessions.map(toSessionResponse);
   }
 
   @ApiOperation({
     summary: 'Danh sách session do 1 organizer bất kỳ tạo (chỉ admin)',
   })
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('admin')
+  @Require('session.listByCreator')
   @Get('created-by')
   async findByCreator(
     @Query('userId', ParseIntPipe) userId: number,
@@ -225,7 +213,7 @@ export class SessionsController {
   @ApiOperation({
     summary: 'Danh sách session sinh viên tham gia kèm trạng thái điểm danh',
   })
-  @UseGuards(JwtAuthGuard)
+  @Require('session.mine')
   @Get('me')
   async getMySessions(
     @CurrentUser() user: { userId: number },
@@ -234,8 +222,7 @@ export class SessionsController {
     return this.sessionQueryService.getMySessions(user.userId, query);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('organizer')
+  @Require('record.correct')
   @Patch(':id/records/:userId')
   correct(
     @Param('id', ParseIntPipe) id: number,
@@ -249,13 +236,12 @@ export class SessionsController {
   // ---- ':id' luôn đặt CUỐI CÙNG trong nhóm GET ----
 
   @ApiOperation({ summary: 'Chi tiết 1 session' })
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('admin', 'organizer')
+  @Require('session.read')
   @Get(':id')
   async getDetail(
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<AttendanceSessionDetailResponse> {
+  ) {
     return this.sessionQueryService.getDetail(id, user);
   }
 
@@ -263,8 +249,7 @@ export class SessionsController {
     summary:
       'Lấy criteria người tham gia (chỉ organizer tạo, khi roster chưa khởi tạo)',
   })
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('organizer')
+  @Require('roster.criteria')
   @Get(':id/criteria')
   async getCriteria(
     @Param('id', ParseIntPipe) id: number,

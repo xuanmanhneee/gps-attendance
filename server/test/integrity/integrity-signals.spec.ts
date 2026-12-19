@@ -1,12 +1,8 @@
 import { generateKeyPairSync, sign, createHash } from 'node:crypto';
-import {
-  deviceProofMessage,
-  serializeCheckInIntegrityInput,
-} from '@gps-attendance/shared';
+import { deviceProofMessage } from '@gps-attendance/shared';
 import { createIntegrityVerifier } from '../../src/integrity/integrity.module';
 import { MockIntegrityVerifier } from '../../src/integrity/mock-integrity.verifier';
 import { OffIntegrityVerifier } from '../../src/integrity/off-integrity.verifier';
-import { PlayIntegrityVerifier } from '../../src/integrity/play-integrity.verifier';
 import { ChallengeService } from '../../src/check-in/signals/challenge.service';
 import { CheckInSignalsService } from '../../src/check-in/signals/check-in-signals.service';
 import { DeviceHistoryService } from '../../src/check-in/signals/device-history.service';
@@ -70,39 +66,6 @@ describe('createIntegrityVerifier', () => {
   it('giá trị lạ không được lặng lẽ tắt xác minh', () => {
     process.env.INTEGRITY_MODE = 'unknown';
     expect(() => createIntegrityVerifier()).toThrow(/không hợp lệ/);
-  });
-
-  it('play cần package name', () => {
-    process.env.INTEGRITY_MODE = 'play';
-    delete process.env.PLAY_INTEGRITY_PACKAGE_NAME;
-    expect(() => createIntegrityVerifier()).toThrow(
-      /PLAY_INTEGRITY_PACKAGE_NAME/,
-    );
-  });
-
-  it('play dùng Play Integrity verifier', () => {
-    process.env.INTEGRITY_MODE = 'play';
-    process.env.PLAY_INTEGRITY_PACKAGE_NAME = 'com.gpsattendance.mobile';
-    process.env.GOOGLE_APPLICATION_CREDENTIALS = 'test.json';
-    expect(createIntegrityVerifier()).toBeInstanceOf(PlayIntegrityVerifier);
-  });
-});
-
-describe('PlayIntegrityVerifier', () => {
-  it('thiết bị không có token -> unavailable, không gọi Google', async () => {
-    const verifier = Object.create(
-      PlayIntegrityVerifier.prototype,
-    ) as PlayIntegrityVerifier;
-    await expect(
-      verifier.verify({
-        platform: 'android',
-        token: null,
-        nonce: 'n1',
-        requestHash: 'h',
-        userId: 1,
-        sessionId: 1,
-      }),
-    ).resolves.toBe('unavailable');
   });
 });
 
@@ -198,7 +161,6 @@ describe('CheckInSignalsService', () => {
       pair.privateKey,
     ).toString('base64');
     return service.collect({
-      bindPayload: true,
       score,
       userId,
       sessionId,
@@ -274,28 +236,6 @@ describe('CheckInSignalsService', () => {
       8,
       8,
     ]);
-  });
-
-  it('gửi verifier requestHash gắn với dữ liệu điểm danh và nonce', async () => {
-    const verify = jest.fn().mockResolvedValue('valid');
-    const { service } = build({ requiresChallenge: true, verify });
-    const nonce = await service.issueChallenge(1, 1);
-
-    await collect(service, 1, nonce, 'token');
-
-    const expected = createHash('sha256')
-      .update(
-        serializeCheckInIntegrityInput({
-          sessionId: 1,
-          location,
-          device,
-          nonce,
-        }),
-      )
-      .digest('hex');
-    expect(verify).toHaveBeenCalledWith(
-      expect.objectContaining({ token: 'token', nonce, requestHash: expected }),
-    );
   });
 
   it('từ chối thiết bị bị chặn ngay cả khi tắt integrity', async () => {

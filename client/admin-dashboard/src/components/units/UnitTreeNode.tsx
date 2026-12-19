@@ -1,3 +1,4 @@
+import { useAuth } from '../../hooks/useAuth';
 import { useState } from 'react';
 import {
   MdMoreHoriz,
@@ -28,6 +29,7 @@ type Props = {
 
 export function UnitTreeNode({ node, ...props }: Props) {
   const { t } = useTranslation();
+  const permissions = useAuth().user?.permissions;
   const { onAction, onDrag, onDrop, canDrop, expandedIds, onToggle } = props;
   const [showActions, setShowActions] = useState(false);
   const expanded = expandedIds.has(node.id);
@@ -80,7 +82,7 @@ export function UnitTreeNode({ node, ...props }: Props) {
         )}
         <div
           className="flex min-w-0 flex-1 cursor-grab items-center gap-1"
-          draggable
+          draggable={permissions?.includes('unit.update') ?? false}
           title={node.path}
           onDragStart={(event) => {
             event.dataTransfer.setData('text/plain', String(node.id));
@@ -107,40 +109,48 @@ export function UnitTreeNode({ node, ...props }: Props) {
         <div
           className={`w-full justify-end gap-1 sm:flex sm:w-auto ${showActions ? 'flex' : 'hidden'}`}
         >
-          <IconButton
-            className="border-transparent bg-transparent"
-            label={add}
-            title={add}
-            icon={MdAdd}
-            onClick={() =>
-              onAction({ mode: 'create', unit: null, parentId: node.id })
-            }
-          />
-          <IconButton
-            className="border-transparent bg-transparent"
-            label={move}
-            title={move}
-            icon={MdDriveFileMoveOutline}
-            onClick={() =>
-              onAction({ mode: 'move', unit: node, parentId: node.parentId })
-            }
-          />
-          <IconButton
-            className="border-transparent bg-transparent"
-            label={edit}
-            title={edit}
-            icon={MdEdit}
-            onClick={() =>
-              onAction({ mode: 'edit', unit: node, parentId: node.parentId })
-            }
-          />
-          <IconButton
-            className="border-transparent bg-transparent"
-            label={remove}
-            title={remove}
-            icon={MdDeleteOutline}
-            onClick={() => props.onDelete(node)}
-          />
+          {permissions?.includes('unit.create') && (
+            <IconButton
+              className="border-transparent bg-transparent"
+              label={add}
+              title={add}
+              icon={MdAdd}
+              onClick={() =>
+                onAction({ mode: 'create', unit: null, parentId: node.id })
+              }
+            />
+          )}
+          {permissions?.includes('unit.update') && (
+            <IconButton
+              className="border-transparent bg-transparent"
+              label={move}
+              title={move}
+              icon={MdDriveFileMoveOutline}
+              onClick={() =>
+                onAction({ mode: 'move', unit: node, parentId: node.parentId })
+              }
+            />
+          )}
+          {permissions?.includes('unit.update') && (
+            <IconButton
+              className="border-transparent bg-transparent"
+              label={edit}
+              title={edit}
+              icon={MdEdit}
+              onClick={() =>
+                onAction({ mode: 'edit', unit: node, parentId: node.parentId })
+              }
+            />
+          )}
+          {permissions?.includes('unit.delete') && (
+            <IconButton
+              className="border-transparent bg-transparent"
+              label={remove}
+              title={remove}
+              icon={MdDeleteOutline}
+              onClick={() => props.onDelete(node)}
+            />
+          )}
         </div>
       </div>
       {hasChildren && expanded && (

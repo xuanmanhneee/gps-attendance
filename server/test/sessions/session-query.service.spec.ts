@@ -1,3 +1,4 @@
+import { authenticated, actor } from '../security/actor';
 import { SessionQueryService } from '../../src/sessions/session-query.service';
 
 const session = {
@@ -17,7 +18,7 @@ const session = {
 const user = {
   id: 3,
   code: 'P003',
-  role: 'participant',
+
   fullname: 'Người tham gia',
   unitId: 1,
   createdAt: new Date('2026-10-01T00:00:00.000Z'),
@@ -25,11 +26,9 @@ const user = {
 };
 
 describe('SessionQueryService.getDetail', () => {
-  const organizer = {
-    userId: session.createdBy,
-    username: 'organizer',
-    role: 'organizer' as const,
-  };
+  const owner = actor(session.createdBy, [
+    { permission: 'session.read', scope: 'own' },
+  ]);
   const sessions = {
     findById: jest.fn(),
     getPendingCriteria: jest.fn(),
@@ -38,12 +37,14 @@ describe('SessionQueryService.getDetail', () => {
   const users = { findByIds: jest.fn() };
   const userFilter = { resolveUserIds: jest.fn() };
 
-  const service = new SessionQueryService(
-    sessions as never,
-    records as never,
-    users as never,
-    userFilter as never,
-    {} as never,
+  const service = authenticated(
+    new SessionQueryService(
+      sessions as never,
+      records as never,
+      users as never,
+      userFilter as never,
+      {} as never,
+    ),
   );
 
   beforeEach(() => {
@@ -57,14 +58,14 @@ describe('SessionQueryService.getDetail', () => {
     sessions.getPendingCriteria.mockResolvedValue(criteria);
     userFilter.resolveUserIds.mockResolvedValue([user.id]);
 
-    const detail = await service.getDetail(session.id, organizer);
+    const detail = await service.getDetail(session.id, owner);
 
     expect(userFilter.resolveUserIds).toHaveBeenCalledWith(criteria);
     expect(users.findByIds).toHaveBeenCalledWith([user.id]);
     expect(records.findBySessionId).not.toHaveBeenCalled();
     expect(detail.participants).toEqual([]);
     expect(detail.plannedParticipants).toEqual([
-      { code: user.code, role: user.role, fullname: user.fullname },
+      { code: user.code, fullname: user.fullname },
     ]);
   });
 
@@ -75,7 +76,7 @@ describe('SessionQueryService.getDetail', () => {
     userFilter.resolveUserIds.mockResolvedValue([]);
     users.findByIds.mockResolvedValue([]);
 
-    const detail = await service.getDetail(session.id, organizer);
+    const detail = await service.getDetail(session.id, owner);
 
     expect(detail.plannedParticipants).toEqual([]);
     expect(detail.participants).toEqual([]);
@@ -93,7 +94,7 @@ describe('SessionQueryService.getDetail', () => {
       },
     ]);
 
-    const detail = await service.getDetail(session.id, organizer);
+    const detail = await service.getDetail(session.id, owner);
 
     expect(userFilter.resolveUserIds).not.toHaveBeenCalled();
     expect(detail.plannedParticipants).toBeNull();
@@ -102,7 +103,7 @@ describe('SessionQueryService.getDetail', () => {
         user: {
           id: user.id,
           code: user.code,
-          role: user.role,
+
           fullname: user.fullname,
         },
         status: 'absent',
@@ -112,31 +113,29 @@ describe('SessionQueryService.getDetail', () => {
     ]);
   });
 
-  it('không cho organizer xem record của phiên do người khác tạo', async () => {
+  it('không cho owner xem record của phiên do người khác tạo', async () => {
     await expect(
-      service.getDetail(session.id, {
-        userId: 999,
-        username: 'other-organizer',
-        role: 'organizer',
-      }),
+      service.getDetail(
+        session.id,
+        actor(999, [{ permission: 'session.read', scope: 'own' }]),
+      ),
     ).rejects.toMatchObject({
-      response: { code: 'ATTENDANCE_SESSION_FORBIDDEN' },
+      response: { code: 'PERMISSION_NOT_FOUND' },
     });
 
     expect(records.findBySessionId).not.toHaveBeenCalled();
   });
 
-  it('cho phép admin xem record của mọi phiên', async () => {
+  it('cho phép người có quyền toàn nguồn xem record của mọi phiên', async () => {
     sessions.getPendingCriteria.mockResolvedValue(null);
     records.findBySessionId.mockResolvedValue([]);
     users.findByIds.mockResolvedValue([]);
 
     await expect(
-      service.getDetail(session.id, {
-        userId: 999,
-        username: 'admin',
-        role: 'admin',
-      }),
+      service.getDetail(
+        session.id,
+        actor(999, [{ permission: 'session.read', scope: 'all' }]),
+      ),
     ).resolves.toMatchObject({ id: session.id, participants: [] });
   });
 });

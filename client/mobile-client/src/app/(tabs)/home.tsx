@@ -242,7 +242,9 @@ function getStatusStyle(status: ParticipantSessionStatus) {
 
 export default function HomeScreen() {
   const { user } = useAuth();
-  return <SessionList key={user?.code} />;
+  if (!user?.permissions.includes('session.mine'))
+    return <Text>Bạn không có quyền xem danh sách phiên.</Text>;
+  return <SessionList key={JSON.stringify([user.code, user.permissions])} />;
 }
 
 function SessionList() {
@@ -277,7 +279,9 @@ function SessionList() {
   } | null>(null);
   const [locationGranted, setLocationGranted] = useState<boolean | null>(null);
 
-  const { registration, retryRegistration } = useAuth();
+  const { user, registration, retryRegistration } = useAuth();
+  const checkIn = user?.permissions.includes('attendance.checkin');
+  const readNotices = user?.permissions.includes('notice.read');
 
   const [scanId, setScanId] = useState<number | null>(null);
   const scanned = useRef(false);
@@ -334,6 +338,7 @@ function SessionList() {
   const syncedAtRef = useRef(now);
 
   useEffect(() => {
+    if (!readNotices) return;
     let active = true,
       busy = false;
     async function sync() {
@@ -341,7 +346,7 @@ function SessionList() {
       busy = true;
       try {
         const rows = await httpClient.get<AttendanceNotice[]>(
-          '/v0/attendance-sessions/notices',
+          '/v2/attendance-sessions/notices',
         );
         if (active) {
           setNotices(rows);
@@ -375,7 +380,7 @@ function SessionList() {
       clearInterval(timer);
       sub.remove();
     };
-  }, [syncVersion]);
+  }, [syncVersion, readNotices]);
   useEffect(() => {
     let active = true;
     async function check() {
@@ -555,7 +560,7 @@ function SessionList() {
 
   const openCamera = useCallback(
     async (id: number) => {
-      if (busy.current || !focused) return;
+      if (!checkIn || busy.current || !focused) return;
       try {
         const camera = await Camera.getCameraPermissionsAsync();
         if (
@@ -574,12 +579,17 @@ function SessionList() {
         );
       }
     },
-    [focused],
+    [focused, checkIn],
   );
 
   const handleCheckIn = useCallback(
     async (sessionId: number, qrToken?: string, requestReview = false) => {
-      if (busy.current || !focused || AppState.currentState !== 'active') {
+      if (
+        !checkIn ||
+        busy.current ||
+        !focused ||
+        AppState.currentState !== 'active'
+      ) {
         return;
       }
 
@@ -721,6 +731,7 @@ function SessionList() {
     },
     [
       focused,
+      checkIn,
       registration,
       retryRegistration,
       loadSessions,
@@ -741,8 +752,9 @@ function SessionList() {
       ? sessions.filter((item) => bucket(item) === filter)
       : sessions;
   const visible = selected ? [selected] : filtered;
-  const available = visible.filter((item) =>
-    canCheckIn(getParticipantSessionStatus(item), item.status),
+  const available = visible.filter(
+    (item) =>
+      checkIn && canCheckIn(getParticipantSessionStatus(item), item.status),
   );
   const warm = prefetchEnabled && focused && foreground && available.length > 0;
   // Chỉ chuẩn bị một phiên. Nếu có nhiều phiên, đợi người dùng chọn.
@@ -910,12 +922,14 @@ function SessionList() {
           <View style={styles.header}>
             <Text style={styles.headerTitle}>Điểm danh</Text>
 
-            <TouchableOpacity onPress={() => showInbox(!inbox)}>
-              <Text style={{ paddingVertical: 10, color: colors.primary }}>
-                Thông báo · {notices.filter((n) => !n.read).length} chưa đọc{' '}
-                {noticeError ? '· Chưa đồng bộ' : ''}
-              </Text>
-            </TouchableOpacity>
+            {readNotices && (
+              <TouchableOpacity onPress={() => showInbox(!inbox)}>
+                <Text style={{ paddingVertical: 10, color: colors.primary }}>
+                  Thông báo · {notices.filter((n) => !n.read).length} chưa đọc{' '}
+                  {noticeError ? '· Chưa đồng bộ' : ''}
+                </Text>
+              </TouchableOpacity>
+            )}
             {inbox &&
               notices.map((n) => (
                 <TouchableOpacity
@@ -925,9 +939,10 @@ function SessionList() {
                     setExpanded(n.session.id);
                     showInbox(false);
                     setGps('');
+                    if (!user?.permissions.includes('notice.ack')) return;
                     try {
                       await httpClient.patch(
-                        '/v0/attendance-sessions/notices/' + n.session.id,
+                        '/v2/attendance-sessions/notices/' + n.session.id,
                         { version: n.version },
                       );
                       setNotices((old) =>
@@ -1133,7 +1148,7 @@ function SessionList() {
         }
         renderItem={({ item }) => {
           const status = getParticipantSessionStatus(item);
-          const isCheckInAllowed = canCheckIn(status, item.status);
+          const isCheckInAllowed = !!checkIn && canCheckIn(status, item.status);
           const retryReview = status === 'review' && isCheckInAllowed;
           const step =
             followUp?.id === item.id && isCheckInAllowed ? followUp : null;

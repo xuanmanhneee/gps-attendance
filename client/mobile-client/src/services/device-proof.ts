@@ -51,7 +51,7 @@ async function registrationProof() {
   if (!key) throw new DeviceKeyUnavailable();
   const device = await buildDeviceInfo();
   const { userId, nonce } = await httpClient.post<DeviceChallenge>(
-    '/v0/devices/challenge',
+    '/v2/devices/challenge',
   );
   const proof = await signDevice(userId, nonce, device);
   return { device, integrity: { ...proof, integrityToken: null } };
@@ -60,7 +60,7 @@ async function registrationProof() {
 export async function registerDevice() {
   const { device, integrity } = await registrationProof();
   const registered = await httpClient.post<DeviceRegistrationResponse>(
-    '/v0/devices/register',
+    '/v2/devices/register',
     {
       device,
       integrity,
@@ -69,7 +69,7 @@ export async function registerDevice() {
   return { ...device, ...registered };
 }
 
-const requestPath = '/v0/devices/requests';
+const requestPath = '/v2/devices/requests';
 export function myRequests() {
   return httpClient.get<DeviceRequest[]>(requestPath);
 }
@@ -85,5 +85,5 @@ export function cancelRequest(id: number) {
 }
 
 export function getMyDevices() {
-  return httpClient.get<MyDevice[]>('/v0/devices/me');
+  return httpClient.get<MyDevice[]>('/v2/devices/me');
 }

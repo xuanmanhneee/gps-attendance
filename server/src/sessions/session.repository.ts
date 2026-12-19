@@ -1,3 +1,4 @@
+import type { SessionScope } from '../permissions/policy';
 import type { AttendancePlace } from '@gps-attendance/shared';
 import {
   AttendanceSession,
@@ -46,13 +47,14 @@ export interface ISessionRepository {
     data: UpdateSessionRecord,
     beforeCommit?: () => Promise<void>,
     expected?: AttendanceSession,
+    scope?: SessionScope,
   ): Promise<AttendanceSession>;
 
   overdueIds(cutoff: Date): Promise<number[]>;
   pendingSchedules(): Promise<AttendanceSession[]>;
   acknowledgeSchedule(session: AttendanceSession): Promise<void>;
   isFlushed(id: number): Promise<boolean>;
-  findAll(): Promise<AttendanceSession[]>;
+  findAll(scope: SessionScope): Promise<AttendanceSession[]>;
   findById(
     id: number,
     includeRoster?: boolean,

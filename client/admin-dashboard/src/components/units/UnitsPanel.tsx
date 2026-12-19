@@ -1,3 +1,4 @@
+import { useAuth } from '../../hooks/useAuth';
 import { useMemo, useState } from 'react';
 import { MdAdd } from 'react-icons/md';
 import { toast } from 'react-toastify';
@@ -42,6 +43,7 @@ const toLoadErrorMessage = (error: Error, fallback: string): string =>
 
 export const UnitsPanel = ({ unitsState }: UnitsPanelProps) => {
   const { t } = useTranslation();
+  const permissions = useAuth().user?.permissions;
 
   const { tree, isTreeLoading, treeError, reloadTree, createUnit, updateUnit } =
     unitsState;
@@ -158,13 +160,15 @@ export const UnitsPanel = ({ unitsState }: UnitsPanelProps) => {
         <PanelHeader
           title={t('units.treeTitle')}
           action={
-            <PrimaryButton
-              label={t('units.create')}
-              icon={MdAdd}
-              onClick={() =>
-                open({ mode: 'create', unit: null, parentId: null })
-              }
-            />
+            permissions?.includes('unit.create') && (
+              <PrimaryButton
+                label={t('units.create')}
+                icon={MdAdd}
+                onClick={() =>
+                  open({ mode: 'create', unit: null, parentId: null })
+                }
+              />
+            )
           }
         />
         <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">

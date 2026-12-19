@@ -1,35 +1,38 @@
+import { LoginPermissions, type LoginAccess } from '@gps-attendance/shared';
 // create-account-with-user.dto.ts
 import {
-  IsString,
-  IsNotEmpty,
   IsIn,
+  Matches,
+  IsString,
   IsInt,
+  IsNotEmpty,
   MinLength,
   MaxLength,
 } from 'class-validator';
-import { Role } from '@gps-attendance/shared';
 
 export class CreateAccountWithUserDto {
+  @IsIn(LoginPermissions)
+  login!: LoginAccess;
+  @Matches(/\S/)
   @IsString()
   @IsNotEmpty()
   code!: string;
 
+  @Matches(/\S/)
   @IsString()
   @IsNotEmpty()
   fullname!: string;
 
-  // Tài khoản admin chỉ được cấp qua seed hoặc thao tác trực tiếp trên server.
-  @IsIn(['organizer', 'participant'])
-  role!: Exclude<Role, 'admin'>;
-
   @IsInt()
   unitId!: number;
 
+  @Matches(/\S/)
   @IsString()
   @IsNotEmpty()
   @MaxLength(50)
   username!: string;
 
+  @Matches(/\S/)
   @IsString()
   @MinLength(6)
   @MaxLength(100)

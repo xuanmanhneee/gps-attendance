@@ -16,7 +16,6 @@ integration(
       db.user.create({
         data: {
           unitId: unit.id,
-          role: 'participant',
           code: code + unit.id,
           fullname: 'test',
         },

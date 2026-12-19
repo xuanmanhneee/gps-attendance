@@ -1,3 +1,4 @@
+import { Require } from '../permissions/policy';
 import {
   Body,
   Controller,
@@ -6,16 +7,12 @@ import {
   Param,
   ParseIntPipe,
   Post,
-  UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { TagService } from './tag.service';
 import { CreateTagDto } from './dto/create-tag.dto';
 
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { RolesGuard } from '../auth/guards/roles.guard';
-import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import { TagMapper } from './tag.mapper';
@@ -23,15 +20,14 @@ import { TagResponse } from '@gps-attendance/shared';
 
 @ApiTags('Tags')
 @ApiBearerAuth()
-@Controller('tags')
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Roles('organizer')
+@Controller('v2/tags')
 export class TagController {
   constructor(private readonly tagService: TagService) {}
 
   /**
    * Create a new tag owned by the current user.
    */
+  @Require('tag.create')
   @Post()
   @ApiOperation({ summary: 'Create a tag' })
   async create(
@@ -45,6 +41,7 @@ export class TagController {
   /**
    * Get all tags owned by the current user.
    */
+  @Require('tag.read')
   @Get()
   @ApiOperation({ summary: 'Get my tags' })
   async findMine(
@@ -57,6 +54,7 @@ export class TagController {
   /**
    * Get a tag by ID.
    */
+  @Require('tag.read')
   @Get(':id')
   @ApiOperation({ summary: 'Get tag by ID' })
   findOne(
@@ -69,6 +67,7 @@ export class TagController {
   /**
    * Get all user IDs assigned to a tag.
    */
+  @Require('tag.members')
   @Get(':tagId/users')
   @ApiOperation({ summary: 'Get users assigned to a tag' })
   async findUsersByTag(
@@ -81,6 +80,7 @@ export class TagController {
   /**
    * Get all tags assigned to a user.
    */
+  @Require('tag.read')
   @Get('users/:userId/tags')
   @ApiOperation({ summary: 'Get tags assigned to a user' })
   findTagsByUser(
@@ -93,6 +93,7 @@ export class TagController {
   /**
    * Assign a tag to a user.
    */
+  @Require('tag.assign')
   @Post(':tagId/users/:userId')
   @ApiOperation({ summary: 'Assign tag to user' })
   assignUser(
@@ -106,6 +107,7 @@ export class TagController {
   /**
    * Remove a tag from a user.
    */
+  @Require('tag.unassign')
   @Delete(':tagId/users/:userId')
   @ApiOperation({ summary: 'Unassign tag from user' })
   unassignUser(
@@ -119,6 +121,7 @@ export class TagController {
   /**
    * Delete a tag.
    */
+  @Require('tag.delete')
   @Delete(':id')
   @ApiOperation({ summary: 'Delete tag' })
   delete(

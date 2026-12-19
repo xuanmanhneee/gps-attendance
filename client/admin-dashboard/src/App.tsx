@@ -7,10 +7,6 @@ import { LocaleProvider } from './context/locale-context';
 import { ThemeProvider } from './context/theme-context';
 import AppRoutes from './routes/AppRoutes';
 
-/**
- * Locale/theme độc lập với auth; role hiển thị được suy ra từ auth context
- * (`useRole`) nên không cần provider riêng.
- */
 function App() {
   return (
     <BrowserRouter>

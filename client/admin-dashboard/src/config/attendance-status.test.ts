@@ -6,7 +6,6 @@ import { vi } from '../i18n/translations/vi.ts';
 import {
   ATTENDANCE_STATUS_LABEL_KEYS,
   ATTENDANCE_STATUS_TONE_CLASS,
-  PARTICIPANT_ROLE_LABEL_KEYS,
 } from './attendance-status.ts';
 
 describe('ATTENDANCE_STATUS_LABEL_KEYS', () => {
@@ -24,14 +23,5 @@ describe('ATTENDANCE_STATUS_LABEL_KEYS', () => {
       'late',
       'present',
     ]);
-  });
-});
-
-describe('PARTICIPANT_ROLE_LABEL_KEYS', () => {
-  it('mỗi Role của participant đều có nhãn i18n ở cả vi và en', () => {
-    for (const key of Object.values(PARTICIPANT_ROLE_LABEL_KEYS)) {
-      assert.ok(key in vi, `thiếu key ${key} trong vi`);
-      assert.ok(key in en, `thiếu key ${key} trong en`);
-    }
   });
 });

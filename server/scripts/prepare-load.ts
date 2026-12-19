@@ -7,7 +7,8 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-import { PrismaClient, UserRole } from '../src/prisma/generated/client';
+import { loadTokens } from './load-tokens';
+import { PrismaClient } from '../src/prisma/generated/client';
 
 const parsePositiveInt = (name: string, fallback: number): number => {
   const value = Number(process.env[name] ?? fallback);
@@ -36,7 +37,9 @@ const usernameFor = (index: number) =>
 
 async function main(): Promise<void> {
   // Dữ liệu có prefix riêng để chạy lại script mà không nhân đôi user/account.
-  let unit = await prisma.unit.findFirst({ where: { name: 'PERF_TEST_UNIT' } });
+  let unit = await prisma.unit.findFirst({
+    where: { sourceId: 1, name: 'PERF_TEST_UNIT' },
+  });
   if (!unit) {
     unit = await prisma.unit.create({
       data: { name: 'PERF_TEST_UNIT', level: 0 },
@@ -47,7 +50,7 @@ async function main(): Promise<void> {
     data: [
       {
         code: 'LOAD_LECTURER',
-        role: UserRole.organizer,
+
         fullname: 'Performance Test Lecturer',
         unitId: unit.id,
       },
@@ -55,7 +58,7 @@ async function main(): Promise<void> {
     skipDuplicates: true,
   });
   const lecturer = await prisma.user.findUniqueOrThrow({
-    where: { code: 'LOAD_LECTURER' },
+    where: { sourceId_code: { sourceId: 1, code: 'LOAD_LECTURER' } },
   });
 
   for (let start = 1; start <= count; start += 250) {
@@ -65,7 +68,7 @@ async function main(): Promise<void> {
         const index = start + offset;
         return {
           code: codeFor(index),
-          role: UserRole.participant,
+
           fullname: `Performance Test Student ${index}`,
           unitId: unit.id,
         };
@@ -76,7 +79,7 @@ async function main(): Promise<void> {
 
   const codes = Array.from({ length: count }, (_, index) => codeFor(index + 1));
   const students = await prisma.user.findMany({
-    where: { code: { in: codes } },
+    where: { sourceId: 1, code: { in: codes } },
     orderBy: { code: 'asc' },
   });
   if (students.length !== count) {
@@ -122,10 +125,11 @@ async function main(): Promise<void> {
 
   const groupName = `PERF_TEST_STUDENTS_${count}`;
   const group =
-    (await prisma.unit.findFirst({ where: { name: groupName } })) ??
-    (await prisma.unit.create({ data: { name: groupName, level: 0 } }));
+    (await prisma.unit.findFirst({
+      where: { sourceId: 1, name: groupName },
+    })) ?? (await prisma.unit.create({ data: { name: groupName, level: 0 } }));
   await prisma.user.updateMany({
-    where: { code: { in: codes } },
+    where: { sourceId: 1, code: { in: codes } },
     data: { unitId: group.id },
   });
 
@@ -162,13 +166,17 @@ async function main(): Promise<void> {
   ]);
 
   const jwt = new JwtService({ secret, signOptions: { expiresIn: '1h' } });
+  const tokens = await loadTokens(
+    prisma,
+    jwt,
+    students.map((s) => s.id),
+    'mobile.login',
+  );
   const organizer = {
     userId: lecturer.id,
-    token: jwt.sign({
-      sub: lecturer.id,
-      username: 'load-lecturer',
-      role: 'organizer',
-    }),
+    token: (
+      await loadTokens(prisma, jwt, [lecturer.id], 'dashboard.login')
+    ).get(lecturer.id)!,
   };
   // Dùng đúng luồng chốt danh sách, nạp thiết bị và đặt lịch như phiên thật.
   const now = Date.now();
@@ -184,11 +192,11 @@ async function main(): Promise<void> {
       const username = 'load-lecturer-' + start;
       const code = 'LOAD_LECTURER_' + start;
       const owner = await prisma.user.upsert({
-        where: { code },
+        where: { sourceId_code: { sourceId: 1, code } },
         update: {},
         create: {
           code,
-          role: UserRole.organizer,
+
           fullname: username,
           unitId: unit.id,
           account: {
@@ -201,11 +209,13 @@ async function main(): Promise<void> {
       });
       teacher = {
         userId: owner.id,
-        token: jwt.sign({ sub: owner.id, username, role: owner.role }),
+        token: (
+          await loadTokens(prisma, jwt, [owner.id], 'dashboard.login')
+        ).get(owner.id)!,
       };
     }
     const response = await fetch(
-      `${process.env.API_URL ?? 'http://localhost:3000'}/v0/attendance-sessions`,
+      `${process.env.API_URL ?? 'http://localhost:3000'}/v2/attendance-sessions`,
       {
         method: 'POST',
         headers: {
@@ -245,6 +255,7 @@ async function main(): Promise<void> {
   }
   const initializationMs = Date.now() - now;
   const fixture = {
+    apiVersion: 2,
     sessionId: classes[0].sessionId,
     classes,
     latitude: 10,
@@ -256,11 +267,7 @@ async function main(): Promise<void> {
       deviceId: devices[index].deviceId,
       publicKey: devices[index].publicKey,
       privateKey: devices[index].privateKey,
-      token: jwt.sign({
-        sub: student.id,
-        username: usernameFor(index + 1),
-        role: 'participant',
-      }),
+      token: tokens.get(student.id)!,
     })),
   };
   mkdirSync(dirname(dataPath), { recursive: true });

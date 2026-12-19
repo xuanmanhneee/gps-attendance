@@ -1,3 +1,6 @@
+import { actor, authenticated } from '../security/actor';
+import { PermissionsModule } from '../../src/permissions/permissions.module';
+import { PrismaModule } from '../../src/prisma/prisma.module';
 import {
   type ExecutionContext,
   type INestApplication,
@@ -17,7 +20,7 @@ jest.mock('../../src/prisma/prisma.service', () => ({
 }));
 
 describe('DeviceTrustModule', () => {
-  const url = '/v0/admin/devices';
+  const url = '/v2/admin/devices';
   const row = {
     id: 1,
     userId: 7,
@@ -49,25 +52,31 @@ describe('DeviceTrustModule', () => {
     deviceRequest: { updateMany: jest.fn() },
   };
   let app: INestApplication;
-  let role: string;
+  let grants: ReturnType<typeof actor>['grants'];
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({
-      imports: [DeviceTrustModule, LoggingModule],
+      imports: [
+        PermissionsModule,
+        PrismaModule,
+        DeviceTrustModule,
+        LoggingModule,
+      ],
     })
       .overrideProvider('REDIS')
       .useValue({ quit: async () => {}, scan: async () => ['0', []] })
       .overrideProvider(PrismaService)
       .useValue({
+        sourceId: 1,
         ...tx,
         $transaction: (
           work: ((db: typeof tx) => Promise<unknown>) | Promise<unknown>[],
         ) => (Array.isArray(work) ? Promise.all(work) : work(tx)),
       })
-      .overrideGuard(JwtAuthGuard)
+      .overrideProvider(JwtAuthGuard)
       .useValue({
         canActivate(ctx: ExecutionContext) {
-          ctx.switchToHttp().getRequest().user = { userId: 42, role };
+          ctx.switchToHttp().getRequest().user = actor(42, grants);
           return true;
         },
       })
@@ -81,7 +90,12 @@ describe('DeviceTrustModule', () => {
   });
   afterAll(() => app.close());
   beforeEach(() => {
-    role = 'admin';
+    grants = [
+      { permission: 'device.read', scope: 'all' },
+      { permission: 'device.reset', scope: 'all' },
+      { permission: 'device.replace', scope: 'all' },
+      { permission: 'device.trust', scope: 'all' },
+    ];
     jest.resetAllMocks();
     devices.updateManyAndReturn.mockResolvedValue([]);
     devices.findUnique.mockResolvedValue(row);
@@ -90,10 +104,10 @@ describe('DeviceTrustModule', () => {
     );
   });
 
-  it('chỉ đọc máy còn liên kết với chính participant, không trả khóa công khai', async () => {
-    role = 'participant';
+  it('chỉ đọc máy còn liên kết với chính người dùng, không trả khóa công khai', async () => {
+    grants = [{ permission: 'device.read', scope: 'own' }];
     devices.findMany.mockResolvedValue([]);
-    await request(app.getHttpServer()).get('/v0/devices/me').expect(200);
+    await request(app.getHttpServer()).get('/v2/devices/me').expect(200);
     expect(devices.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { userId: 42, resetAt: null, candidate: false },
@@ -111,8 +125,8 @@ describe('DeviceTrustModule', () => {
     );
   });
 
-  it('không cho participant xem hoặc sửa thiết bị của người khác', async () => {
-    role = 'participant';
+  it('không cho người dùng xem hoặc sửa thiết bị của người khác', async () => {
+    grants = [{ permission: 'device.read', scope: 'own' }];
     await request(app.getHttpServer()).get(url).expect(403);
     await request(app.getHttpServer())
       .delete(url + '/1')
@@ -120,8 +134,8 @@ describe('DeviceTrustModule', () => {
     expect(devices.delete).not.toHaveBeenCalled();
   });
 
-  it('organizer lọc danh sách, phân trang và nhận đúng một lớp ApiResponse', async () => {
-    role = 'organizer';
+  it('quyền đọc toàn nguồn cho phép lọc danh sách, phân trang và nhận đúng một lớp ApiResponse', async () => {
+    grants = [{ permission: 'device.read', scope: 'all' }];
     devices.count.mockResolvedValue(3);
     devices.findMany.mockResolvedValue([row]);
     const res = await request(app.getHttpServer())
@@ -145,13 +159,11 @@ describe('DeviceTrustModule', () => {
       { id: 1, trustStatus: 'BLOCKED' },
     ]);
     await expect(
-      app
-        .get(DeviceTrustService)
-        .register(
-          7,
-          { deviceId: 'old', platform: 'android', model: 'Pixel' },
-          { fingerprint: row.fingerprint, publicKey: 'pk' },
-        ),
+      authenticated(app.get(DeviceTrustService)).register(
+        7,
+        { deviceId: 'old', platform: 'android', model: 'Pixel' },
+        { fingerprint: row.fingerprint, publicKey: 'pk' },
+      ),
     ).resolves.toEqual(expect.objectContaining({ trustStatus: 'BLOCKED' }));
     expect(devices.updateManyAndReturn).toHaveBeenCalledWith({
       where: {
@@ -177,13 +189,11 @@ describe('DeviceTrustModule', () => {
   it('từ chối khi khóa đang liên kết có mã máy khác', async () => {
     devices.findFirst.mockResolvedValue(row);
     await expect(
-      app
-        .get(DeviceTrustService)
-        .register(
-          7,
-          { deviceId: 'other', platform: 'android', model: 'Pixel' },
-          { fingerprint: row.fingerprint, publicKey: 'pk' },
-        ),
+      authenticated(app.get(DeviceTrustService)).register(
+        7,
+        { deviceId: 'other', platform: 'android', model: 'Pixel' },
+        { fingerprint: row.fingerprint, publicKey: 'pk' },
+      ),
     ).resolves.toBeNull();
     expect(devices.update).not.toHaveBeenCalled();
     expect(devices.create).not.toHaveBeenCalled();
@@ -200,13 +210,11 @@ describe('DeviceTrustModule', () => {
     }));
     try {
       await expect(
-        app
-          .get(DeviceTrustService)
-          .register(
-            7,
-            { deviceId: 'second', platform: 'android', model: 'Test' },
-            { fingerprint: row.fingerprint, publicKey: 'pk' },
-          ),
+        authenticated(app.get(DeviceTrustService)).register(
+          7,
+          { deviceId: 'second', platform: 'android', model: 'Test' },
+          { fingerprint: row.fingerprint, publicKey: 'pk' },
+        ),
       ).resolves.toMatchObject({ trustStatus: 'UNVERIFIED' });
       expect(transaction).toHaveBeenCalledTimes(2);
     } finally {
@@ -225,7 +233,7 @@ describe('DeviceTrustModule', () => {
       id: 1,
       trustStatus: data.trustStatus,
     }));
-    const service = app.get(DeviceTrustService);
+    const service = authenticated(app.get(DeviceTrustService));
     await expect(service.register(7, device, key)).resolves.toMatchObject({
       trustStatus: 'UNVERIFIED',
     });
@@ -236,7 +244,7 @@ describe('DeviceTrustModule', () => {
   });
 
   it('review không mở chặn hoặc cấp quyền cho khóa đã bị thay thế', async () => {
-    const service = app.get(DeviceTrustService);
+    const service = authenticated(app.get(DeviceTrustService));
     const review = {
       userId: 7,
       sessionId: 2,
