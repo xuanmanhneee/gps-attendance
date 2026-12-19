@@ -158,8 +158,7 @@ Compose chạy Attendance ở chế độ production. Đặt `ENABLE_SWAGGER=tru
 cần xem `http://localhost:38000/api-docs` khi demo. Nếu không đặt `JWT_SECRET`,
 container demo tạo khóa ngẫu nhiên mỗi lần khởi động nên access token cũ
 hết hiệu lực. Để giữ khóa qua các lần khởi động, đặt `JWT_SECRET` ngẫu nhiên
-dài ít nhất 32 ký tự. Hai backend dùng chung `INTEGRATION_API_KEY`
-(mặc định `demo-integration-key` chỉ dành cho demo cục bộ).
+dài ít nhất 32 ký tự. Đăng ký khóa tích hợp trong database Attendance. Chỉ cấu hình khóa thô cho backend LMS. Xem [cách dùng chung Attendance và dashboard](demo/lms/README.md).
 Dữ liệu PostgreSQL, Redis và SQLite LMS nằm trong named volume nên vẫn
 còn sau `docker compose down`.
 
@@ -203,7 +202,7 @@ Quét mã QR hiện trên terminal bằng app **Expo Go** để chạy thử tr�
 
 ### 4. LMS demo (integration)
 
-Sau khi cấu hình cùng `INTEGRATION_API_KEY` cho attendance server và LMS:
+Sau khi đăng ký khóa trong Attendance và cấu hình INTEGRATION_API_KEY cùng ATTENDANCE_INTEGRATION_URL cho backend LMS theo [hướng dẫn](demo/lms/README.md):
 
 ```bash
 pnpm dev:lms

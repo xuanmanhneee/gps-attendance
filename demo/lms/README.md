@@ -22,36 +22,24 @@ src/
   main.ts        # composition root
 ```
 
-## Chạy demo riêng và giữ dữ liệu khi khởi động lại
+## Chạy LMS với Attendance dùng chung
 
-Từ thư mục gốc nhánh `integration/lms`, dùng Docker Compose hỗ trợ `!override` và PowerShell 7. Chạy cả hai dịch vụ cùng lúc để chúng nhận cùng khóa mới. Không cần lưu khóa vào Git.
+Một server Attendance phục vụ dashboard và API tích hợp. PostgreSQL của Attendance lưu User và quyền. SQLite của LMS giữ tài khoản, mã và ID Attendance đã xác nhận. Mỗi mã phải đại diện cho cùng một người ở cả hai bên.
 
-```powershell
-$env:LMS_DEMO_KEY = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
-docker compose -p gps-lms-v2 -f docker-compose.yml -f docker-compose.lms-demo.yml up -d --build --wait lms
-```
-
-Ba volume của `gps-lms-v2` giữ SQLite (`lms_data`), PostgreSQL (`postgres_data`) và Redis AOF (`redis_data`). Để dừng rồi chạy lại đúng bản đang có, dùng `stop` rồi `start --wait` thay cho `up -d --build --wait lms` trong lệnh trên. Không dùng `down -v` hoặc xóa volume. Đăng nhập lại sau khi API LMS khởi động lại. Chỉ cổng 38302 được công bố trên loopback. Email mô phỏng, Play Integrity tắt.
-
-Sau khi cài phụ thuộc như bên dưới, chạy web riêng trong một terminal từ gốc repo.
+Từ gốc repo, chạy Attendance với migration mới và đặt DATABASE_URL của tài khoản vận hành trong terminal cấp khóa. Dùng Node 24 và PowerShell 7. Ví dụ sau chỉ dành cho demo, cấp các quyền trong adapter cho một khóa mới. Lưu khóa trong kho bí mật của backend LMS và dùng lại khi khởi động lại.
 
 ```powershell
-$env:LMS_API_URL = 'http://127.0.0.1:38302'
-$env:ATTENDANCE_API_URL = 'http://127.0.0.1:38302'
-pnpm -C demo/lms/lms-web dev --host 127.0.0.1 --port 38303 --strictPort
+$env:INTEGRATION_API_KEY = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
+node demo/lms/demo-key.mjs
+$env:ATTENDANCE_INTEGRATION_URL = 'https://gps-api.imxuanmanh.io.vn/v2/integration'
+docker compose -f docker-compose.lms-demo.yml up -d --build --wait lms
+pnpm -C demo/lms/lms-web build
+pnpm -C demo/lms/lms-web exec vite preview --host 127.0.0.1 --port 38082 --strictPort
 ```
 
-Mở [web riêng](http://127.0.0.1:38303). Dùng bản Android native DLU LMS và một terminal khác để chạy Metro qua USB. Cổng 38100 ở đây nằm trên điện thoại.
+LMS Web tại https://lms.imxuanmanh.io.vn gọi https://lms-api.imxuanmanh.io.vn. Cổng LMS Web là 38082, API là 38100. Chạy Expo riêng ở 8081. Giới hạn truy cập vì tài khoản mẫu dùng mật khẩu công khai.
 
-```powershell
-adb reverse tcp:38100 tcp:38302
-adb reverse tcp:8081 tcp:8081
-adb reverse --list
-$env:EXPO_PUBLIC_API_URL = 'http://127.0.0.1:38100'
-pnpm -C demo/lms/mobile-client exec expo start --localhost --port 8081
-```
-
-Kiểm tra đích USB là 38302 trước khi điểm danh. Không trỏ tunnel vào 38302 hoặc 38303. Tài khoản mẫu dùng chung mật khẩu. Chỉ dùng tunnel có kiểm soát truy cập cho dữ liệu được phép chia sẻ.
+Khi chuyển từ database thử nghiệm, đối chiếu mã và quyền trước. Trong LMS chọn Tích hợp Attendance và đồng bộ lại để cập nhật ID. Không sao chép ID cũ sang database mới. Không dùng thao tác này để di chuyển lịch sử phiên.
 
 ## Cài đặt và chạy
 
@@ -69,7 +57,7 @@ pnpm dev:mobile
 ```
 
 Yêu cầu Deno >= 2.2 vì SQLite dùng `node:sqlite`. Copy `.env.example` thành
-biến môi trường tương ứng. Nguồn S2S cần cấp khóa và giới hạn theo [hướng dẫn v2](../../docs/integration/permissions-v2.md). Demo riêng tự cấu hình nguồn lms-demo và chứng chỉ HTTPS trong Docker.
+biến môi trường tương ứng. Cấp khóa và giới hạn theo [hướng dẫn v2](../../docs/integration/permissions-v2.md).
 Để ký điểm danh, cài bản native bằng `pnpm -C demo/lms/mobile-client exec expo run:android`
 hoặc `expo run:ios` trên macOS. Expo Go thiếu module AttendanceKey.
 Mỗi lần điểm danh dùng userId và nonce từ challenge do Attendance cấp.
@@ -80,7 +68,7 @@ mã sinh viên đã xác thực; token LMS không được gửi sang Attendance
 Với tệp .env mẫu, web chạy tại `http://localhost:38082`, API tại `http://localhost:38100`.
 Đặt `EXPO_PUBLIC_API_URL` trong `mobile-client/.env` theo địa chỉ máy chạy API mà điện thoại truy cập được.
 Trên web có thể tạo phiên trực tiếp từ lớp học; LMS tự đồng bộ Unit, User và
-roster trước khi gọi Attendance. Attendance lưu mã phiên theo từng nguồn.
+roster trước khi gọi Attendance. Mã phiên ngoài là duy nhất trong Attendance.
 
 Tài khoản demo:
 
