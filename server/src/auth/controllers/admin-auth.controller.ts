@@ -31,9 +31,9 @@ export class AdminAuthController {
     return {
       userId: user.userId,
       createAccount: !!user.permissions?.includes('account.create'),
-      readRoles: !!user.permissions?.includes('role.read'),
-      manageRoles: !!user.permissions?.includes('role.manage'),
-      assignRoles: !!user.permissions?.includes('role.assign'),
+      readPermissions: !!user.permissions?.includes('permission.read'),
+      managePermissions: !!user.permissions?.includes('permission.manage'),
+      assignPermissions: !!user.permissions?.includes('permission.assign'),
       auditAll: has(user, 'audit.read', 'all'),
       devicesAll: has(user, 'device.read', 'all'),
       riskAll: has(user, 'risk.read', 'all'),

@@ -7,9 +7,9 @@ export type LocalAction =
   | 'dashboard.login'
   | 'account.read'
   | 'account.create'
-  | 'role.read'
-  | 'role.manage'
-  | 'role.assign';
+  | 'permission.read'
+  | 'permission.manage'
+  | 'permission.assign';
 export const Local = (action: LocalAction) =>
   SetMetadata(POLICY, { action, local: true });
 export const localAccess = new AsyncLocalStorage<AuthenticatedUser>();
@@ -24,10 +24,5 @@ export function checkLocalRequest(
   body: unknown,
 ) {
   if (!user.permissions?.includes(action)) denied();
-  // RolesController kiểm tra chính xác từng trường và scope của bộ quy tắc.
-  if (action === 'role.manage') return;
-  if (action === 'account.create' && body && typeof body === 'object') {
-    const { groupId, ...rest } = body as Record<string, unknown>;
-    rejectGrants(rest);
-  } else rejectGrants(body);
+  if (action !== 'permission.manage') rejectGrants(body);
 }

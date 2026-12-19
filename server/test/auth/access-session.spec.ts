@@ -29,10 +29,9 @@ integration('cùng sid thấy ngay thay đổi grant và khóa tài khoản', as
         fullname: code,
       },
     });
-    await owner.role.create({
+    await owner.userPermission.create({
       data: {
-        id: code,
-        name: code,
+        userId: user.id,
         permissions: ['dashboard.login'],
         grants: [grant],
       },
@@ -42,7 +41,6 @@ integration('cùng sid thấy ngay thay đổi grant và khóa tài khoản', as
         username: code,
         passwordHash: 'unused',
         userId: user.id,
-        memberships: { create: { roleId: code } },
         refreshSessions: {
           create: {
             tokenHash: code,
@@ -58,8 +56,8 @@ integration('cùng sid thấy ngay thay đổi grant và khóa tài khoản', as
     expect(await current()).toMatchObject([
       { userId: user.id, sourceId: 1, subject: code, grants: [grant] },
     ]);
-    await owner.role.update({
-      where: { id: code },
+    await owner.userPermission.update({
+      where: { userId: user.id },
       data: { grants: [] },
     });
     expect(await current()).toMatchObject([{ userId: user.id, grants: [] }]);
@@ -70,7 +68,6 @@ integration('cùng sid thấy ngay thay đổi grant và khóa tài khoản', as
     expect(await current()).toEqual([]);
   } finally {
     await db.account.deleteMany({ where: { username: code } });
-    await owner.role.deleteMany({ where: { id: code } });
     await db.user.deleteMany({ where: { unitId: unit.id } });
     await db.unit.delete({ where: { id: unit.id } });
     await Promise.all([db.$disconnect(), owner.$disconnect()]);

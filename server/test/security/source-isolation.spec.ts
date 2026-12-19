@@ -79,8 +79,16 @@ integration(
           where: { id: { in: [x.user.id, y.user.id] } },
         }),
       ).toBe(0);
-      await expect(x.db.role.findMany()).rejects.toThrow();
-      await expect(x.db.accountRole.findMany()).rejects.toThrow();
+      await x.db.userPermission.create({
+        data: { sourceId: x.sourceId, userId: x.user.id, grants: [grant] },
+      });
+      expect(await y.db.userPermission.findMany()).toEqual([]);
+      await expect(
+        x.db.userPermission.update({
+          where: { userId: x.user.id },
+          data: { permissions: ['dashboard.login'] },
+        }),
+      ).rejects.toThrow();
       await expect(x.db.account.findMany()).rejects.toThrow();
       const data = {
         sourceId: x.sourceId,

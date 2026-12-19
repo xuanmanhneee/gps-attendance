@@ -1,3 +1,4 @@
+import { LoginPermissions, type LoginAccess } from '@gps-attendance/shared';
 // create-account-with-user.dto.ts
 import {
   IsIn,
@@ -10,8 +11,8 @@ import {
 } from 'class-validator';
 
 export class CreateAccountWithUserDto {
-  @IsIn(['participant', 'organizer'])
-  groupId!: 'participant' | 'organizer';
+  @IsIn(LoginPermissions)
+  login!: LoginAccess;
   @Matches(/\S/)
   @IsString()
   @IsNotEmpty()

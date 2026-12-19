@@ -1,4 +1,12 @@
 import {
+  grantKey,
+  validGrants,
+  isPermissionGrant,
+  type PermissionGrant,
+  type GrantChange,
+} from '@gps-attendance/shared';
+import { denied } from '../permissions/policy';
+import {
   Injectable,
   BadRequestException,
   ConflictException,
@@ -30,6 +38,97 @@ function result(keys: string[]): SyncResult {
 @Injectable()
 export class PrismaIntegrationRepository implements IntegrationRepository {
   constructor(private readonly db: PrismaService) {}
+  async permissions(
+    code: string,
+    change?: { mode: GrantChange; grants: PermissionGrant[] },
+  ) {
+    const sourceId = this.db.sourceId;
+    machine(
+      change ? 'integration.permissions.write' : 'integration.permissions.read',
+      sourceId,
+    );
+    return this.db.$transaction(
+      async (tx) => {
+        const person = await tx.user.findUnique({
+          where: { sourceId_code: { sourceId, code } },
+          select: { id: true, access: true },
+        });
+        if (!person) hidden();
+        const userId = person.id;
+        const current = person.access?.grants ?? [];
+        if (!validGrants(current)) denied();
+        if (!change) return { code, userId, grants: current };
+        const source = await tx.attendanceSource.findUnique({
+          where: { id: sourceId, active: true },
+        });
+        const limits = source?.delegationLimits;
+        if (!Array.isArray(limits) || !limits.every(isPermissionGrant))
+          denied();
+        const permitted = new Set(limits.map(grantKey));
+        const next = new Map(
+          (change.mode === 'replace' ? [] : current).map((g) => [
+            grantKey(g),
+            g,
+          ]),
+        );
+        for (const g of change.grants) {
+          const key = grantKey(g);
+          if (change.mode === 'revoke') next.delete(key);
+          else {
+            if (!permitted.has(key)) denied();
+            next.set(key, g);
+          }
+        }
+        const grants = [...next.values()];
+        if (!validGrants(grants)) throw new BadRequestException();
+        const units = [
+          ...new Set(
+            grants.flatMap((g) => (g.scope === 'unit' ? [g.unitId] : [])),
+          ),
+        ];
+        const sessions = [
+          ...new Set(
+            grants.flatMap((g) =>
+              g.scope === 'assigned' ? [g.sessionId] : [],
+            ),
+          ),
+        ];
+        if (
+          units.length &&
+          (await tx.unit.count({
+            where: { sourceId, externalId: { in: units } },
+          })) !== units.length
+        )
+          hidden();
+        if (
+          sessions.length &&
+          (await tx.attendanceSession.count({
+            where: { sourceId, externalId: { in: sessions } },
+          })) !== sessions.length
+        )
+          hidden();
+        if (JSON.stringify(current) !== JSON.stringify(grants)) {
+          await tx.userPermission.upsert({
+            where: { userId },
+            create: { sourceId, userId, grants },
+            update: { grants },
+          });
+          await tx.auditLog.create({
+            data: {
+              sourceId,
+              entityType: 'UserPermission',
+              entityId: String(userId),
+              action: 'integration.permissions.write',
+              oldValue: current,
+              newValue: grants,
+            },
+          });
+        }
+        return { code, userId, grants };
+      },
+      { isolationLevel: 'Serializable' },
+    );
+  }
   syncUnits(items: IntegrationUnitDto[]) {
     const sourceId = this.db.sourceId;
     machine('integration.units.sync', sourceId);

@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 
 import { useAuth } from '../../hooks/useAuth';
 import { ROUTE_PATHS } from '../../routes/paths';
 import { preferenceService } from '../../services/preference.service';
 import DashboardSidebar from '../DashboardSidebar';
+import { LoadingState } from '../ui/DataState';
 import { PageActionBarProvider } from './page-action-bar';
 import { Topbar } from './Topbar';
 
@@ -46,7 +47,9 @@ export const DashboardLayout = () => {
 
         <PageActionBarProvider isVisible={hasPageActionBar}>
           <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
-            <Outlet />
+            <Suspense fallback={<LoadingState />}>
+              <Outlet />
+            </Suspense>
           </main>
         </PageActionBarProvider>
       </div>

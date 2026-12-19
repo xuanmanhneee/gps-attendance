@@ -1,7 +1,13 @@
+import {
+  validGrants,
+  type PermissionGrant,
+  type GrantChange,
+} from '@gps-attendance/shared';
 import { ApiOperation, ApiTags, ApiOkResponse } from '@nestjs/swagger';
 import { track } from '../audit-log/request-activity';
 import {
   Body,
+  BadRequestException,
   Controller,
   UsePipes,
   ValidationPipe,
@@ -59,6 +65,26 @@ export class IntegrationController {
     @Body() dto: SyncIntegrationUsersDto,
   ) {
     return this.repo.syncUsers(dto.users);
+  }
+  @Get('users/:code/permissions')
+  @Integration('integration.permissions.read')
+  permissions(@Param('code') code: string) {
+    return this.repo.permissions(code);
+  }
+  @Put('users/:code/permissions')
+  @Integration('integration.permissions.write')
+  updatePermissions(
+    @Param('code') code: string,
+    @Body() body: { mode: GrantChange; grants: PermissionGrant[] },
+  ) {
+    if (
+      !body ||
+      Object.keys(body).length !== 2 ||
+      !['replace', 'grant', 'revoke'].includes(body.mode) ||
+      !validGrants(body.grants)
+    )
+      throw new BadRequestException();
+    return this.repo.permissions(code, body);
   }
   @Put('tags') @Integration('integration.tags.sync') syncTags(
     @Body() dto: SyncIntegrationTagsDto,

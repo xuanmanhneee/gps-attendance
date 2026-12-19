@@ -8,7 +8,7 @@ export type AdminUser = {
 export type CreateAccountWithUserRequest = {
   code: string;
   fullname: string;
-  groupId: 'organizer' | 'participant';
+  login: 'dashboard.login' | 'mobile.login';
   unitId: number;
   username: string;
   password: string;

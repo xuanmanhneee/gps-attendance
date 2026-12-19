@@ -1,4 +1,4 @@
-import { defaultRoles } from '../src/roles/permissions';
+import { demoAccess } from '../src/prisma/seed/demo-access';
 import { createHash, randomUUID } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 import type { PrismaClient } from '../src/prisma/generated/client';
@@ -22,10 +22,10 @@ export async function loadTokens(
     expiresAt: new Date(Date.now() + 3600000),
     audience,
   }));
-  await db.role.createMany({ data: defaultRoles, skipDuplicates: true });
-  const roleId = audience === 'mobile.login' ? 'participant' : 'organizer';
-  await db.accountRole.createMany({
-    data: accounts.map((a) => ({ accountId: a.id, roleId })),
+  const access =
+    audience === 'mobile.login' ? demoAccess.participant : demoAccess.organizer;
+  await db.userPermission.createMany({
+    data: ids.map((userId) => ({ userId, ...access })),
     skipDuplicates: true,
   });
   await db.refreshSession.createMany({

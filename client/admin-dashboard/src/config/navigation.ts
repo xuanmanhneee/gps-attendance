@@ -47,7 +47,7 @@ export const NAVIGATION_ITEMS: readonly NavigationItem[] = [
     descriptionKey: 'pages.adminManagement.description',
     path: ROUTE_PATHS.adminManagement,
     allowed: (user) =>
-      user.readRoles ||
+      user.readPermissions ||
       user.createAccount ||
       user.permissions.includes('user.assignUnit') ||
       user.permissions.includes('unit.update'),

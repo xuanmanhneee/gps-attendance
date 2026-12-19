@@ -97,7 +97,9 @@ Kiểm tra container đã chạy: `docker ps`.
 pnpm --filter @gps-attendance/attendance prisma migrate dev
 ```
 
-Trên DB sạch chạy `pnpm -C server exec prisma generate`, `pnpm -C server exec prisma migrate deploy` và `pnpm -C server exec prisma db seed`. Seed khởi tạo tài khoản demo cùng các role nội bộ. Dashboard quản lý nhóm ngay trên Attendance Server. Chỉ backend đối tác qua [S2S](docs/integration/permissions-v2.md) được bỏ qua Account và Role nội bộ.
+Trên DB sạch chạy `pnpm -C server exec prisma generate`, `pnpm -C server exec prisma migrate deploy` và `pnpm -C server exec prisma db seed`. Seed gán quyền trực tiếp cho từng người dùng. Xem [API quản lý quyền và S2S](docs/integration/permissions-v2.md).
+
+Migration `20261221000000_direct_permissions` chuyển quyền của tài khoản hiện có sang User trước khi bỏ bảng nhóm. Nguồn S2S cần cấp quyền cho từng mã người dùng trước khi gọi nghiệp vụ.
 
 Migration `20261220000000_internal_roles` xóa dữ liệu quyền và schema của adapter cũ. Dùng DB Attendance mới cùng seed, không chạy nâng cấp tại chỗ nếu cần giữ dữ liệu.
 

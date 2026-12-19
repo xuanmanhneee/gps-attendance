@@ -20,9 +20,9 @@ export interface AuthContextValue {
 export const AuthContext = createContext<AuthContextValue | null>(null);
 
 export interface DashboardUser extends UserProfileResponse {
-  readRoles: boolean;
-  manageRoles: boolean;
-  assignRoles: boolean;
+  readPermissions: boolean;
+  managePermissions: boolean;
+  assignPermissions: boolean;
   createAccount: boolean;
   auditAll: boolean;
   devicesAll: boolean;

@@ -1,3 +1,4 @@
+import { type LoginAccess } from '@gps-attendance/shared';
 export type AccountStatus = 'active' | 'locked' | 'disabled';
 
 export interface Account {
@@ -11,14 +12,14 @@ export interface Account {
 }
 
 export interface CreateAccountInput {
-  groupId: 'participant' | 'organizer';
+  login: LoginAccess;
   userId: number;
   username: string;
   passwordHash: string;
 }
 
 export interface CreateAccountWithUserInput {
-  groupId: 'participant' | 'organizer';
+  login: LoginAccess;
   code: string;
   fullname: string;
   unitId: number;

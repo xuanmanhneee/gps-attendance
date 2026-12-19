@@ -25,8 +25,8 @@ export const UserFormModal = ({
   const codeRef = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState('');
   const [fullname, setFullname] = useState('');
-  const [groupId, setGroupId] = useState<'organizer' | 'participant'>(
-    'participant',
+  const [login, setLogin] = useState<'dashboard.login' | 'mobile.login'>(
+    'mobile.login',
   );
   const [unitId, setUnitId] = useState<number | null>(units[0]?.id ?? null);
   const [username, setUsername] = useState('');
@@ -60,7 +60,7 @@ export const UserFormModal = ({
     onSubmit({
       code: trimmedCode,
       fullname: trimmedFullname,
-      groupId,
+      login,
       unitId,
       username: trimmedUsername,
       password,
@@ -119,17 +119,17 @@ export const UserFormModal = ({
           />
         </label>
         <label className="flex flex-col gap-1.5 text-[12px] font-bold text-ink">
-          {t('users.groupId')}
+          {t('users.login')}
           <select
-            value={groupId}
+            value={login}
             onChange={(event) =>
-              setGroupId(event.target.value as 'organizer' | 'participant')
+              setLogin(event.target.value as 'dashboard.login' | 'mobile.login')
             }
             disabled={isSubmitting}
             className={inputClass}
           >
-            <option value="participant">{t('roles.participant')}</option>
-            <option value="organizer">{t('roles.organizer')}</option>
+            <option value="mobile.login">Mobile</option>
+            <option value="dashboard.login">Dashboard</option>
           </select>
         </label>
         <label className="flex flex-col gap-1.5 text-[12px] font-bold text-ink">

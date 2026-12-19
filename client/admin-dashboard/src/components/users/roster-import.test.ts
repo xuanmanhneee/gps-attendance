@@ -19,9 +19,9 @@ test('tách mã trùng, chưa tồn tại và ngoài quyền', () => {
   );
 });
 
-test('tạo theo nhóm của adapter và từ chối quản trị gốc', () => {
+test('tạo theo ứng dụng và từ chối quản trị gốc', () => {
   const rows = previewRoster(
-    ['organizer', 'participant', 'admin'].map((group) => [
+    ['dashboard.login', 'mobile.login', 'admin'].map((group) => [
       group,
       '1',
       'Name',
@@ -33,8 +33,8 @@ test('tạo theo nhóm của adapter và từ chối quản trị gốc', () => 
     [{ id: 1, name: 'Unit' }],
   );
   assert.deepEqual(
-    rows.map((row) => row.account?.groupId),
-    ['organizer', 'participant', undefined],
+    rows.map((row) => row.account?.login),
+    ['dashboard.login', 'mobile.login', undefined],
   );
   assert.ok(rows[2].error);
 });

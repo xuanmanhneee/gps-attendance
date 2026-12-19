@@ -33,9 +33,9 @@ export class AccountService {
     input: CreateAccountWithUserInput,
   ): Promise<{ user: User; account: Account }> {
     authorizeLocal('account.create');
-    const { groupId, ...fields } = input;
-    rejectGrants(fields);
-    if (groupId !== 'participant' && groupId !== 'organizer') denied();
+    rejectGrants(input);
+    if (input.login !== 'dashboard.login' && input.login !== 'mobile.login')
+      denied();
     const passwordHash = await bcrypt.hash(input.password, 10);
 
     return this.unitOfWork.runInTransaction(async (ctx) => {
@@ -53,7 +53,7 @@ export class AccountService {
         {
           userId: user.id,
           username: input.username,
-          groupId,
+          login: input.login,
           passwordHash,
         },
         ctx,

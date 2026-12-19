@@ -6,6 +6,9 @@ import {
   type ActivityPage as Results,
 } from '@gps-attendance/shared';
 import { activityApi, type ActivityFilters } from '../api/activity.api';
+import { activityReason, integrityLabel } from '../config/activity';
+import { dictionaries } from '../i18n';
+import type { TranslationKey } from '../i18n/translation-keys';
 import {
   EmptyState,
   ErrorState,
@@ -186,6 +189,10 @@ export default function ActivityPage() {
                 {result.items.map((row) => {
                   const [id, user] = row.entityId.split(':');
                   const play = row.play;
+                  const permission = row.entityType === 'PERMISSION';
+                  const label = permission
+                    ? `activity.permission.${row.action}`
+                    : `activity.${row.action}`;
                   return (
                     <tr key={row.id} className="hover:bg-surface-subtle">
                       <td className="whitespace-nowrap px-5 py-3 tabular-nums">
@@ -201,21 +208,27 @@ export default function ActivityPage() {
                             tone(row.action)
                           }
                         >
-                          {actions.includes(row.action)
-                            ? t(`activity.${row.action}`)
-                            : row.action}
+                          {Object.hasOwn(dictionaries[locale], label)
+                            ? t(label as TranslationKey)
+                            : permission
+                              ? t('activity.access')
+                              : row.action}
                         </span>
                       </td>
                       <td className="px-5 py-3">
-                        {row.entityType === AuditEntityType.AUTH
-                          ? '—'
-                          : row.entityType === AuditEntityType.RISK_FLAG
-                            ? t('risk.flag', { id })
-                            : row.entityType ===
-                                AuditEntityType.REGISTERED_DEVICE
-                              ? t('activity.deviceLabel', { id })
-                              : t('activity.sessionLabel', { id })}
-                        {user && (
+                        {permission
+                          ? /^\d+$/.test(row.entityId)
+                            ? t('activity.resource', { id })
+                            : t('activity.access')
+                          : row.entityType === AuditEntityType.AUTH
+                            ? '—'
+                            : row.entityType === AuditEntityType.RISK_FLAG
+                              ? t('risk.flag', { id })
+                              : row.entityType ===
+                                  AuditEntityType.REGISTERED_DEVICE
+                                ? t('activity.deviceLabel', { id })
+                                : t('activity.sessionLabel', { id })}
+                        {!permission && user && (
                           <div className="text-xs text-muted">
                             {t('activity.user', { id: user })}
                           </div>
@@ -227,10 +240,22 @@ export default function ActivityPage() {
                         )}
                       </td>
                       <td className="max-w-md break-words px-5 py-3">
-                        {row.reason || (!row.integrity ? '—' : '')}
+                        {permission ? (
+                          <details className="text-xs">
+                            <summary className="cursor-pointer text-accent-strong">
+                              {t('activity.technical')}
+                            </summary>
+                            <code className="break-all">
+                              {row.action} · {row.entityId}
+                            </code>
+                          </details>
+                        ) : (
+                          activityReason(row, t) || (!row.integrity ? '—' : '')
+                        )}
                         {row.integrity && (
                           <div className="text-xs text-muted">
-                            Integrity · {row.integrity}
+                            {t('activity.integrity')} ·{' '}
+                            {integrityLabel(row.integrity, t)}
                           </div>
                         )}
                         {auditAll && play && (

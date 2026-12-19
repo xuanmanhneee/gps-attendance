@@ -1,4 +1,4 @@
-import { defaultRoles } from '../src/roles/permissions';
+import { demoAccess } from '../src/prisma/seed/demo-access';
 import { PrismaClient } from '../src/prisma/generated/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
@@ -50,12 +50,11 @@ integration(
       expect(await db.attendanceSession.count()).toBe(0);
       await app.init();
       const unit = await db.unit.create({ data: { level: 0, name: prefix } });
-      await setup.role.createMany({ data: defaultRoles, skipDuplicates: true });
       const people = await Promise.all(
         ['owner', 'other', 'admin', 'a', 'b', 'c'].map(async (name) => {
           const mobile = name.length === 1;
           const audience = mobile ? 'mobile.login' : 'dashboard.login';
-          const roleId = mobile
+          const preset = mobile
             ? 'participant'
             : name === 'admin'
               ? 'admin'
@@ -66,11 +65,11 @@ integration(
               fullname: name,
               code: username,
               unitId: unit.id,
+              access: { create: demoAccess[preset] },
               account: {
                 create: {
                   username,
                   passwordHash: 'unused',
-                  memberships: { create: { roleId } },
                 },
               },
             },
@@ -148,25 +147,25 @@ integration(
           unitId: unit.id,
           code: prefix + 'new',
           fullname: 'Test',
-          groupId: 'participant',
+          login: 'mobile.login',
         };
-        const createAccount = (groupId: string) =>
+        const createAccount = (login: string) =>
           http
             .post('/v2/accounts')
             .set(adminHeaders)
-            .send({ ...accountInput, groupId });
+            .send({ ...accountInput, login });
         await createAccount('admin').expect(400);
-        const newAccount = (await createAccount('participant').expect(201)).body
-          .data;
+        const newAccount = (await createAccount('mobile.login').expect(201))
+          .body.data;
         expect(newAccount.account).not.toHaveProperty('passwordHash');
         expect(
-          await db.accountRole.findMany({
-            where: { accountId: newAccount.account.id },
+          await db.userPermission.findUnique({
+            where: { userId: newAccount.user.id },
           }),
-        ).toMatchObject([{ roleId: 'participant' }]);
+        ).toMatchObject({ permissions: ['mobile.login'] });
         await db.account.delete({ where: { id: newAccount.account.id } });
         await db.user.delete({ where: { id: newAccount.user.id } });
-        const path = '/v2/admin/roles';
+        const path = '/v2/admin/permissions';
         await http.get('/v2/users').set(adminHeaders).expect(200);
         await http.get(path).set(adminHeaders).expect(200);
         await http.get(path).set(otherAuth).expect(403);
@@ -180,37 +179,32 @@ integration(
           .set(otherAuth)
           .set('x-attendance-delegation', '{}')
           .expect(403);
-        const assign = (id: string, add: number[], remove: number[]) =>
+        const replace = (body: object, id = other.id) =>
           http
-            .put(path + '/' + id + '/members')
+            .put(path + '/' + id)
             .set(adminHeaders)
-            .send({ add, remove });
-        await assign('admin', [other.id], []).expect(403);
-        await assign('organizer', [], [other.id]).expect(200);
+            .send(body);
+        const empty = { permissions: [], grants: [] };
+        await replace(empty, administrator.id).expect(403);
+        await replace({ ...empty, permissions: ['permission.manage'] }).expect(
+          400,
+        );
+        await replace({
+          ...empty,
+          grants: [{ permission: 'attendance.checkin', scope: 'all' }],
+        }).expect(400);
+        await replace(empty).expect(200);
         await http.get(base).set(otherAuth).expect(401);
-        const body = {
-          name: prefix,
-          clients: ['dashboard.login'],
-          rules: [{ permission: 'session.list', scope: 'all' }],
-        };
-        const role = (
-          await http.post(path).set(adminHeaders).send(body).expect(201)
-        ).body.data;
-        await assign(role.id, [other.id], []).expect(200);
+        const loginOnly = { permissions: ['dashboard.login'], grants: [] };
+        await replace({
+          ...loginOnly,
+          grants: [{ permission: 'session.list', scope: 'all' }],
+        }).expect(200);
         await http.get(base).set(otherAuth).expect(200);
         await http.post(base).set(otherAuth).send({}).expect(403);
-        await http
-          .put(path + '/' + role.id)
-          .set(adminHeaders)
-          .send({ ...body, rules: [] })
-          .expect(200);
+        await replace(loginOnly).expect(200);
         await http.get(base).set(otherAuth).expect(403);
-        await assign('organizer', [other.id], []).expect(200);
-        await assign(role.id, [], [other.id]).expect(200);
-        await http
-          .delete(path + '/' + role.id)
-          .set(adminHeaders)
-          .expect(200);
+        await replace(demoAccess.organizer).expect(200);
         await http.get(base).set(otherAuth).expect(200);
         const devices = await Promise.all(
           students.map(async (user) => {
@@ -361,11 +355,11 @@ integration(
         expect(
           await db.user.findUniqueOrThrow({
             where: { id: students[0].id },
-            include: { account: { include: { memberships: true } } },
+            include: { access: true },
           }),
         ).toMatchObject({
           fullname: 'An',
-          account: { memberships: [{ roleId: 'participant' }] },
+          access: { permissions: ['mobile.login'] },
         });
         for (const invalid of [
           { title: '  ' },

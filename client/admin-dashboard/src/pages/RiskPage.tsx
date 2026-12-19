@@ -30,7 +30,10 @@ const tone = {
   critical: 'bg-danger-soft text-danger',
 };
 function choices(row: RiskItem, riskAll: boolean): Action[] {
-  if (!riskAll) return row.active && !row.referral ? ['REFER'] : [];
+  if (!riskAll)
+    return row.active && row.status === 'OPEN' && !row.referral
+      ? ['REFER']
+      : [];
   const actions: Action[] = [];
   if (row.active) {
     if (row.status === 'OPEN') actions.push('CONFIRM', 'DISMISS');

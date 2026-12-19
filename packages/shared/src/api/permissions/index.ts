@@ -73,6 +73,8 @@ export const MachinePermissions = [
   'integration.units.sync',
   'integration.users.sync',
   'integration.tags.sync',
+  'integration.permissions.read',
+  'integration.permissions.write',
 ] as const;
 export type MachinePermission = (typeof MachinePermissions)[number];
 
@@ -161,3 +163,35 @@ export function isDelegation(value: unknown): value is Delegation {
     Array.from(grants).every(isPermissionGrant)
   );
 }
+
+export const LoginPermissions = ['dashboard.login', 'mobile.login'] as const;
+export type LoginAccess = (typeof LoginPermissions)[number];
+export type UserPermissions = {
+  userId: number;
+  code: string;
+  grants: PermissionGrant[];
+};
+export function grantKey(g: PermissionGrant) {
+  return JSON.stringify([g.permission, g.scope, g.sessionId, g.unitId]);
+}
+export function validGrants(value: unknown): value is PermissionGrant[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= 100 &&
+    Array.from(value).every(isPermissionGrant) &&
+    new Set(value.map(grantKey)).size === value.length
+  );
+}
+
+export type ActingUser = Delegation | { subject: string; grants?: never };
+export function isActingUser(value: unknown): value is ActingUser {
+  return (
+    isDelegation(value) ||
+    (!!value &&
+      typeof value === 'object' &&
+      Object.keys(value).length === 1 &&
+      Object.prototype.hasOwnProperty.call(value, 'subject') &&
+      validId((value as { subject: unknown }).subject, 50))
+  );
+}
+export type GrantChange = 'replace' | 'grant' | 'revoke';

@@ -169,6 +169,20 @@ it('phân biệt quyền xem thiết bị, giải trình và khóa', async () =>
   expect(change).toHaveBeenCalledTimes(1);
   expect(list).not.toHaveBeenCalled();
 });
+it('chỉ đề nghị xử lý cờ đang mở, chưa gửi và thuộc phiên của mình', async () => {
+  const updateMany = jest.fn().mockResolvedValue({ count: 0 });
+  const risk = new PrismaRiskRepository({
+    $transaction: (run: (tx: unknown) => unknown) =>
+      run({ riskFlag: { findFirst: async () => ({ userId: 8 }), updateMany } }),
+  } as never);
+  expect(await risk.change(principal, 3, 'REFER', 'demo')).toBe(false);
+  expect(updateMany.mock.calls[0][0].where).toMatchObject({
+    id: 3,
+    session: { createdBy: principal.userId },
+    status: 'OPEN',
+    referral: null,
+  });
+});
 it('ẩn trường từng cờ khi đồng thời quản lý phiên và có cờ cá nhân', async () => {
   const base = {
     session: { title: 's', createdBy: 7 },

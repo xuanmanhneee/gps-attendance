@@ -94,7 +94,7 @@ export class PermissionGuard {
       if (!this.integration) denied();
       const sourceId = await this.integration.authenticate(req, action);
       track({ sourceId, subject: req.user?.subject });
-      rejectGrants(req.body);
+      if (action !== 'integration.permissions.write') rejectGrants(req.body);
       rejectGrants(req.query);
       return true;
     }

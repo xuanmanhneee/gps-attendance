@@ -1,25 +1,29 @@
+import { lazy } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 
 import { DashboardLayout } from '../components/layout/DashboardLayout';
 import { LoadingState } from '../components/ui/DataState';
-import AdminManagementPage from '../pages/AdminManagementPage';
-import AttendanceReviewsPage from '../pages/AttendanceReviewsPage';
-import DevicesPage from '../pages/DevicesPage';
-import ActivityPage from '../pages/ActivityPage';
-import RiskPage from '../pages/RiskPage';
-import DashboardPage from '../pages/DashboardPage';
 import LoginPage from '../pages/LoginPage';
 import NotFoundPage from '../pages/NotFoundPage';
-import SessionCreatePage from '../pages/SessionCreatePage';
-import SessionDetailPage from '../pages/SessionDetailPage';
-import SessionEditPage from '../pages/SessionEditPage';
-import SessionsPage from '../pages/SessionsPage';
-import StatisticsPage from '../pages/StatisticsPage';
-import TagsPage from '../pages/TagsPage';
 import { getDefaultRoute } from '../config/navigation';
 import { useAuth } from '../hooks/useAuth';
 import ProtectedRoute from './ProtectedRoute';
 import { ROUTE_PATHS } from './paths';
+
+const AdminManagementPage = lazy(() => import('../pages/AdminManagementPage'));
+const AttendanceReviewsPage = lazy(
+  () => import('../pages/AttendanceReviewsPage'),
+);
+const DevicesPage = lazy(() => import('../pages/DevicesPage'));
+const ActivityPage = lazy(() => import('../pages/ActivityPage'));
+const RiskPage = lazy(() => import('../pages/RiskPage'));
+const DashboardPage = lazy(() => import('../pages/DashboardPage'));
+const SessionCreatePage = lazy(() => import('../pages/SessionCreatePage'));
+const SessionDetailPage = lazy(() => import('../pages/SessionDetailPage'));
+const SessionEditPage = lazy(() => import('../pages/SessionEditPage'));
+const SessionsPage = lazy(() => import('../pages/SessionsPage'));
+const StatisticsPage = lazy(() => import('../pages/StatisticsPage'));
+const TagsPage = lazy(() => import('../pages/TagsPage'));
 
 /** `/` đưa người dùng tới trang chủ được phép nếu đã đăng nhập, ngược lại về login. */
 const LandingRedirect = () => {

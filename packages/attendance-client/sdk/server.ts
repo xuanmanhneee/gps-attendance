@@ -2,9 +2,13 @@ export * from './http';
 import {
   ApiError,
   CommonErrorCode,
-  isDelegation,
+  isActingUser,
   type ApiResponse,
-  type Delegation,
+  type ActingUser,
+  type GrantChange,
+  type PermissionGrant,
+  type UserPermissions,
+  validGrants,
 } from './http';
 export type SyncResult = {
   created: number;
@@ -51,14 +55,17 @@ export function createIntegrationClient(options: Options) {
     method: string,
     path: string,
     body?: unknown,
-    actor?: Delegation,
+    actor?: ActingUser,
   ): Promise<T> {
     const headers: Record<string, string> = {
       'x-api-key': options.apiKey,
       'content-type': 'application/json',
     };
-    if (method !== 'PUT') {
-      if (!isDelegation(actor)) throw new TypeError('Invalid delegation');
+    if (
+      actor !== undefined ||
+      (method !== 'PUT' && !path.startsWith('/users/'))
+    ) {
+      if (!isActingUser(actor)) throw new TypeError('Invalid delegation');
       headers['X-Attendance-Delegation'] = JSON.stringify(actor).replace(
         /[^\x20-\x7e]/g,
         (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'),
@@ -116,7 +123,25 @@ export function createIntegrationClient(options: Options) {
       }
     }
   }
+  function permissionsPath(code: string) {
+    if (!isActingUser({ subject: code }) || code === '.' || code === '..')
+      throw new TypeError('Invalid user code');
+    return '/users/' + encodeURIComponent(code) + '/permissions';
+  }
   return {
+    getPermissions: (code: string) =>
+      request<UserPermissions>('GET', permissionsPath(code)),
+    updatePermissions: (
+      code: string,
+      grants: PermissionGrant[],
+      mode: GrantChange = 'replace',
+    ) => {
+      if (!validGrants(grants)) throw new TypeError('Invalid grants');
+      return request<UserPermissions>('PUT', permissionsPath(code), {
+        mode,
+        grants,
+      });
+    },
     syncUnits: (
       units: {
         externalCode: string;
@@ -135,9 +160,9 @@ export function createIntegrationClient(options: Options) {
         participantCodes: string[];
       }[],
     ) => request<SyncResult>('PUT', '/tags', { tags }),
-    createSession: (actor: Delegation, input: SessionInput) =>
+    createSession: (actor: ActingUser, input: SessionInput) =>
       request<Summary>('POST', '/sessions', input, actor),
-    session: (actor: Delegation, id: string) =>
+    session: (actor: ActingUser, id: string) =>
       request<
         Summary & {
           finalized: boolean;
@@ -146,7 +171,7 @@ export function createIntegrationClient(options: Options) {
           closeAt: string;
         }
       >('GET', external(id), undefined, actor),
-    records: (actor: Delegation, id: string) =>
+    records: (actor: ActingUser, id: string) =>
       request<{
         externalId: string;
         finalized: boolean;
@@ -157,7 +182,7 @@ export function createIntegrationClient(options: Options) {
           checkedInAt: string | null;
         }[];
       }>('GET', external(id) + '/records', undefined, actor),
-    cancel: (actor: Delegation, id: string) =>
+    cancel: (actor: ActingUser, id: string) =>
       request<{ externalId: string; status: string }>(
         'POST',
         external(id) + '/cancel',
@@ -165,7 +190,7 @@ export function createIntegrationClient(options: Options) {
         actor,
       ),
     analytics: (
-      actor: Delegation,
+      actor: ActingUser,
       query: {
         externalIds: string[];
         scope: 'all' | 'finalized';
@@ -177,7 +202,7 @@ export function createIntegrationClient(options: Options) {
         sessions: Record<string, unknown>[];
       }>('POST', '/analytics/query', query, actor),
     mobile(
-      actor: Delegation,
+      actor: ActingUser,
       method: 'GET' | 'POST',
       path: string,
       body?: unknown,

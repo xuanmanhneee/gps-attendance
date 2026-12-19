@@ -55,6 +55,23 @@ if (mappers && typeof Deno !== 'undefined') {
       course.lecturerCode,
       roster,
     );
+    const student = roster[0];
+    const grants = ['session.mine', 'user.read', 'attendance.checkin'].map(
+      (permission) => ({ permission, scope: 'own' }),
+    );
+    const saved = await api.updatePermissions(student, grants);
+    assert.ok(saved.userId > 0);
+    assert.deepEqual(await api.getPermissions(student), {
+      code: student,
+      userId: saved.userId,
+      grants,
+    });
+    await api.updatePermissions(
+      organizerCode,
+      ['session.create', 'session.read', 'record.read', 'session.cancel'].map(
+        (permission) => ({ permission, scope: 'own' }),
+      ),
+    );
     const lecturer = classroom(config, {
       code: organizerCode,
       teacher: true,

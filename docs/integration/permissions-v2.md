@@ -1,28 +1,22 @@
-# Vận hành quyền v2
+# Quyền trực tiếp trong Attendance v2
 
-## Nguồn nội bộ
+## Standalone
 
-Attendance Server xác thực phiên JWT và tính lại quyền theo Role của Account mỗi lần gọi. Dashboard gọi trực tiếp `GET /v2/admin/auth/access` và các API quản trị trên cùng server. `POST /v2/accounts` nhận `groupId` là `organizer` hoặc `participant`, tạo User, Account và gán Role trong cùng giao dịch. Mọi route nội bộ từ chối header xác thực S2S.
+JWT xác định User. Server đọc lại quyền lưu trong user_permissions ở mỗi request. POST /v2/accounts nhận login là dashboard.login hoặc mobile.login và cấp thêm user.read/own. Trong Quản lý → Quyền người dùng, chọn người, quyền đăng nhập và từng thao tác theo phạm vi. Quyền assigned cần cả phân công còn hiệu lực. Thay đổi có audit trong cùng giao dịch. Không sửa chính mình hay tài khoản quản trị gốc.
 
-Trong Quản lý → Nhóm quyền, tạo nhóm đọc với dashboard.login, user.read/own, session.list/all và session.read/all. Có thể thay hai quyền all bằng assigned cho một phiên hoặc unit cho một đơn vị chính xác. Với assigned, chọn phiên ở mục phân công rồi đánh dấu người dùng. Phải có cả grant và phân công còn hiệu lực. Chọn đơn vị để lọc hoặc chọn nhiều thành viên rồi lưu. Thay đổi phân công có hiệu lực ngay. Một tài khoản có thể nhận nhiều nhóm.
-
-Chỉ quản trị gốc đang hoạt động được quản lý nhóm, với quyền cục bộ role.manage hoặc role.assign. Nhóm seed cố định. Gỡ hết thành viên trước khi xóa nhóm tùy chỉnh. API không cấp quyền quản trị gốc, không thay đổi thành viên admin hay tài khoản của chính người thao tác. Các thay đổi và audit trước/sau nằm trong cùng transaction. Tránh cấp quá nhiều nhóm có phạm vi chồng lấp. Gỡ một nhóm vẫn giữ quyền nhận từ nhóm khác.
-
-### API nhóm quyền
-
-Các đường dẫn dưới đây chỉ có trên server nội bộ, bắt đầu bằng `/v2/admin/roles` và dùng JWT của dashboard. Đích của scope trong `rules` là mã ngoài. ID người và phiên ở API quản trị nhóm là số nội bộ.
-
-| Phương thức và đường dẫn | Quyền | Dữ liệu |
+| API nội bộ dùng JWT | Quyền | Dữ liệu |
 |---|---|---|
-| GET | role.read | Trả nhóm, thành viên, đơn vị, phiên và phân công còn hiệu lực |
-| POST hoặc PUT /:id | role.manage | `{"name":"Đọc lịch","clients":["dashboard.login"],"rules":[{"permission":"user.read","scope":"own"},{"permission":"session.list","scope":"all"}]}` |
-| PUT /:id/members | role.assign | `{"add":[12,13],"remove":[14]}` giữ nguyên các thành viên khác |
-| PUT /assignments/:sessionId/:userId | role.assign | `{"assigned":true}` để giao phiên, đổi thành false để gỡ |
-| DELETE /:id | role.manage | Chỉ xóa nhóm tùy chỉnh trống |
+| GET /v2/admin/permissions | permission.read | Người dùng, quyền, đơn vị, phiên và phân công |
+| PUT /v2/admin/permissions/:userId | permission.manage | `{"permissions":["mobile.login"],"grants":[{"permission":"user.read","scope":"own"}]}` thay toàn bộ |
+| PUT /v2/admin/permissions/assignments/:sessionId/:userId | permission.assign | `{"assigned":true}` hoặc false |
 
-## Đăng ký đối tác qua S2S
+## Đăng ký học sinh qua S2S
 
-Chỉ backend đối tác đã xác thực qua HTTPS được bỏ qua Account và Role nội bộ. Web và mobile gọi backend của chính mình. Backend xác thực phiên, xác định chủ thể và tính quyền cho từng yêu cầu, rồi gửi qua SDK server. Không chuyển tiếp quyền hoặc nguồn do client tự khai. Attendance tra User theo nguồn và mã người dùng. Thiếu ủy quyền không được chuyển sang quyền máy. Không trộn JWT nội bộ với khóa S2S.
+Backend gọi qua HTTPS với x-api-key, không kèm JWT hay header ủy quyền cho thao tác máy. Đồng bộ đơn vị trước, sau đó PUT /v2/integration/users với `{"users":[{"code":"P01","fullname":"Minh","unitCode":"D01"}]}`. Đồng bộ lại hồ sơ giữ nguyên quyền.
+
+- PUT /v2/integration/users/P01/permissions cần integration.permissions.write. Gửi `{"mode":"replace","grants":[{"permission":"session.mine","scope":"own"}]}`. Dùng grant để thêm, revoke để gỡ, replace với mảng rỗng để xóa hết. Tối đa 100 mục duy nhất.
+- GET cùng URL cần integration.permissions.read. Đối chiếu data.code, data.userId và data.grants. Các quyền phải thuộc danh mục shared và giới hạn nguồn.
+- Khi gọi nghiệp vụ, backend lấy mã từ phiên đăng nhập và gửi X-Attendance-Delegation với `{"subject":"P01"}`. Attendance tra (sourceId, code), kiểm tra trạng thái và quyền trong DB theo giới hạn hiện tại. Header có thêm grants chỉ được thu hẹp quyền.
 
 Mỗi nguồn dùng một instance API và worker với cùng ATTENDANCE_SOURCE_ID, pool PostgreSQL và tiền tố Redis riêng. Có thể dùng chung cụm PostgreSQL và Redis. Khóa của nguồn khác không hợp lệ trên instance này. Không cho client chọn nguồn. Dùng HTTPS và đặt TRUST_PROXY đúng địa chỉ proxy tin cậy. Chặn truy cập trực tiếp cổng ứng dụng từ Internet. Không ghi x-api-key, Authorization, X-Attendance-Delegation hoặc request body vào access log.
 
@@ -30,7 +24,7 @@ Dùng tài khoản vận hành database sau migration để đăng ký nguồn. 
 
 ```sql
 INSERT INTO attendance_sources(code,machine_permissions,delegation_limits)
-VALUES ('school-a', ARRAY['integration.units.sync','integration.users.sync'],
+VALUES ('school-a', ARRAY['integration.units.sync','integration.users.sync','integration.permissions.read','integration.permissions.write'],
  '[{"permission":"session.create","scope":"own"},
    {"permission":"session.read","scope":"own"},
    {"permission":"record.read","scope":"own"},
@@ -53,15 +47,22 @@ Lệnh chỉ in UUID của khóa và ID nguồn. Chuyển bí mật vào kho bí
 Xem [kết quả nghiệm thu](../../plans/perm-06.md). Chạy `pnpm test:sdk` ở gốc repo. Đặt SDK_TEST_DENO=1 để thử luôn Deno. Cài cùng tệp .tgz bằng npm install trong backend Node hoặc dự án dùng node_modules cho Deno. Xem [LMS](../../packages/attendance-client/sdk/examples/lms.ts) và [HRM](../../packages/attendance-client/sdk/examples/hrm.mjs). Backend xác thực người dùng, kiểm tra lớp hoặc ca làm và tính lại quyền trên từng yêu cầu. Không sao chép header từ app. Không lưu khóa trong ứng dụng.
 
 ```ts
-import { createIntegrationClient, type Delegation } from '@gps-attendance/sdk/server';
+import { createIntegrationClient } from '@gps-attendance/sdk/server';
 const api = createIntegrationClient({ baseUrl, apiKey, fetch });
 await api.syncUnits([{externalCode:'D01',name:'Lớp A'}]);
 await api.syncUsers([{code:'O01',fullname:'An',unitCode:'D01'},{code:'P01',fullname:'Minh',unitCode:'D01'}]);
-const actor: Delegation = {subject:'O01',grants:[
+await api.updatePermissions('P01', [
+ {permission:'user.read',scope:'own'},
+ {permission:'session.mine',scope:'own'},
+ {permission:'attendance.checkin',scope:'own'}
+]);
+const student = await api.getPermissions('P01');
+const actor = {subject:'O01'};
+await api.updatePermissions('O01', [
  {permission:'session.create',scope:'own'},
  {permission:'session.read',scope:'own'},
  {permission:'record.read',scope:'own'}
-]};
+]);
 await api.createSession(actor,{externalId:'S01',title:'Buổi 1',openAt,closeAt,latitude,longitude,radius:50,participantCodes:['P01']});
 const session = await api.session(actor,'S01');
 const result = await api.records(actor,'S01');

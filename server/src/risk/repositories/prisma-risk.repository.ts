@@ -240,7 +240,7 @@ export class PrismaRiskRepository implements RiskRepository {
                 ? { status: 'OPEN' }
                 : {}),
               ...(action === 'EXPLAIN' ? { explanation: null } : {}),
-              ...(action === 'REFER' ? { referral: null } : {}),
+              ...(action === 'REFER' ? { status: 'OPEN', referral: null } : {}),
             },
             data,
           });

@@ -47,13 +47,18 @@ it('Core không nhập RBAC, hợp đồng không nhận role', () => {
   expect(schema).not.toContain('UserAccess');
   expect(contract).not.toMatch(/\broles?\s*:/i);
 });
-it('khớp method, URL và permission của cả 12 thao tác OpenAPI', () => {
-  const expected = [
-    ...contract.matchAll(
-      /^  (\/v2\/integration\/[^:\n]+):\s+(\w+):[^]*?x-permission: ([\w.]+)/gm,
-    ),
-  ].map(([, path, method, action]) => [method, path, action]);
-  expect(expected).toHaveLength(12);
+it('khớp method, URL và permission của cả 14 thao tác OpenAPI', () => {
+  const expected = contract.split(/(?=^  \/)/m).flatMap((block) => {
+    const path = block.match(/^  (\/v2\/integration\/[^:\n]+):/)?.[1];
+    return path
+      ? [
+          ...block.matchAll(
+            /^    (get|post|put):[^]*?x-permission: ([\w.]+)/gm,
+          ),
+        ].map(([, method, action]) => [method, path, action])
+      : [];
+  });
+  expect(expected).toHaveLength(14);
   const prototype = IntegrationController.prototype;
   const actual = Object.getOwnPropertyNames(prototype).flatMap((name) => {
     const fn = prototype[name as keyof typeof prototype];
@@ -67,7 +72,7 @@ it('khớp method, URL và permission của cả 12 thao tác OpenAPI', () => {
     return [
       [
         RequestMethod[Reflect.getMetadata(METHOD_METADATA, fn)].toLowerCase(),
-        path.replace(':externalId', '{externalId}'),
+        path.replace(':externalId', '{externalId}').replace(':code', '{code}'),
         policy.action,
       ],
     ];

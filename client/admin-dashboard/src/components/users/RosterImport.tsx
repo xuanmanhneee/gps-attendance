@@ -26,7 +26,7 @@ export function RosterImport({
   if (!canAssign && (tags || !user?.createAccount)) return null;
   const header = tags
     ? ['code', 'tagId']
-    : ['code', 'unitId', 'fullname', 'username', 'password', 'groupId'];
+    : ['code', 'unitId', 'fullname', 'username', 'password', 'login'];
   async function preview(file: File) {
     setRows([]);
     setBusy(true);

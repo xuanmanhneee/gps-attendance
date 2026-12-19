@@ -13,7 +13,7 @@ không chỉ file này — file này chỉ là mục lục.
 | `docs/conventions/auth-guards.md` | Cách `JwtAuthGuard` hoạt động, `User` vs `Account` id |
 | `docs/conventions/naming.md` | Quy ước đặt tên file/class/const, quy ước branch |
 | `docs/conventions/module-naming.md` | Tên nội bộ của module NestJS và cách giữ hợp đồng công khai khi đổi tên |
-| `docs/conventions/roles.md` | Role trung tính và ranh giới ánh xạ với hệ thống bên ngoài |
+| `docs/conventions/roles.md` | Quyền trực tiếp và ranh giới với hệ thống bên ngoài |
 
 ## Nguyên tắc chung
 

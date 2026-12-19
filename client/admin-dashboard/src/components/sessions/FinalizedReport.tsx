@@ -9,6 +9,8 @@ import {
   type AttendanceDimension,
 } from '@gps-attendance/shared';
 import { attendanceSessionsApi } from '../../api/attendance-sessions.api';
+import { unitsApi } from '../../api/units.api';
+import { useAuth } from '../../hooks/useAuth';
 import { Panel, PanelHeader, PanelBody } from '../ui/Panel';
 import { LoadingState, EmptyState, ErrorState } from '../ui/DataState';
 
@@ -29,6 +31,8 @@ export function FinalizedReport({
   vi: boolean;
 }) {
   const [group, setGroup] = useState<Group>('month');
+  const canReadUnits = useAuth().user?.permissions.includes('unit.read');
+  const [unitNames, setUnitNames] = useState(new Map<number, string>());
   const [offset, setOffset] = useState(0);
   const [data, setData] = useState<AttendanceAnalyticsResult<typeof select>>();
   const [error, setError] = useState<ApiError | null | undefined>();
@@ -37,10 +41,25 @@ export function FinalizedReport({
     day: vi ? 'Ngày' : 'Day',
     userCode: vi ? 'Mã người dùng' : 'User code',
     sessionId: vi ? 'Mã phiên' : 'Session ID',
-    currentUnitId: vi ? 'ID đơn vị hiện tại' : 'Current unit ID',
+    currentUnitId: vi ? 'Đơn vị hiện tại' : 'Current unit',
   };
   const byTime = group === 'month' || group === 'day';
   const key = byTime ? 'openAt' : group;
+  useEffect(() => {
+    if (group !== 'currentUnitId' || !canReadUnits) return;
+    let active = true;
+    unitsApi.getAll().then(
+      (units) => {
+        if (active) setUnitNames(new Map(units.map((u) => [u.id, u.name])));
+      },
+      () => {
+        if (active) setUnitNames(new Map());
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [group, canReadUnits]);
   useEffect(() => {
     let active = true;
     setData(undefined);
@@ -83,6 +102,7 @@ export function FinalizedReport({
             className="rounded-lg border border-line bg-surface px-3 py-2 text-sm"
             value={group}
             onChange={(e) => {
+              setData(undefined);
               setGroup(e.target.value as Group);
               setOffset(0);
             }}
@@ -147,7 +167,10 @@ export function FinalizedReport({
                     className="border-t border-line tabular-nums"
                   >
                     <th scope="row" className="px-4 py-3 text-left font-medium">
-                      {row[key]}
+                      {key === 'currentUnitId'
+                        ? (canReadUnits && unitNames.get(row.currentUnitId!)) ||
+                          (vi ? 'Đơn vị #' : 'Unit #') + row.currentUnitId
+                        : row[key]}
                     </th>
                     <td className="px-4">{row.total}</td>
                     <td className="px-4">{row.attended}</td>

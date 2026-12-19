@@ -80,12 +80,23 @@ function RequestQueue({
       refresh();
     }
   }
-  const label = (d: DeviceRequest['target']) =>
-    (d.model || d.platform) +
-    ' #' +
-    d.id +
-    ' · ' +
-    (d.fingerprint?.slice(0, 16) ?? t('devices.noKey'));
+  const deviceInfo = (device: DeviceRequest['target'], label: string) => (
+    <div className="min-w-0 rounded-lg bg-surface-subtle px-3 py-2">
+      <div className="text-xs text-muted">{label}</div>
+      <div className="break-words font-semibold">
+        {device.model || device.platform}{' '}
+        <span className="text-muted">#{device.id}</span>
+      </div>
+      <details className="mt-1 text-xs text-muted">
+        <summary className="cursor-pointer text-accent-strong">
+          {t('devices.keyDetails')}
+        </summary>
+        <code className="block break-all py-1">
+          {device.fingerprint ?? t('devices.noKey')}
+        </code>
+      </details>
+    </div>
+  );
   return (
     <Panel>
       <PanelBody className="max-h-96 overflow-auto p-4">
@@ -96,6 +107,8 @@ function RequestQueue({
           <ErrorState onRetry={refresh} />
         ) : rows === undefined ? (
           <LoadingState />
+        ) : !rows.length ? (
+          <p className="mt-2 text-sm text-muted">{t('devices.noRequests')}</p>
         ) : (
           rows.map((row) => (
             <form
@@ -115,25 +128,32 @@ function RequestQueue({
                 );
               }}
             >
-              <div>
+              <div className="flex flex-wrap items-center justify-between gap-1">
                 <strong>
                   {row.userFullname} · {row.userCode}
-                </strong>{' '}
-                · {new Date(row.createdAt).toLocaleString(locale)}
+                </strong>
+                <time className="text-xs text-muted" dateTime={row.createdAt}>
+                  {new Date(row.createdAt).toLocaleString(locale)}
+                </time>
               </div>
-              <div>
-                {row.previous
-                  ? t('devices.swap') + ' · ' + label(row.previous) + ' → '
-                  : t('devices.add') + ' · '}
-                {label(row.target)}
+              <p className="break-words text-muted">
+                <span className="font-medium text-ink">
+                  {row.previous ? t('devices.swap') : t('devices.add')}
+                </span>
+                {' · '}
+                {row.reason}
+              </p>
+              <div className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))]">
+                {row.previous &&
+                  deviceInfo(row.previous, t('devices.previousDevice'))}
+                {deviceInfo(row.target, t('devices.requestedDevice'))}
               </div>
               {row.fastCheckInSuspended && (
                 <strong className="text-warning">{t('devices.shared')}</strong>
               )}
-              <p className="break-words text-muted">{row.reason}</p>
               <div className="flex flex-wrap gap-2">
                 <input
-                  className={field + ' flex-1'}
+                  className={field + ' min-w-0 flex-[1_1_12rem]'}
                   aria-label={t('devices.decision')}
                   placeholder={t('devices.decision')}
                   name="note"
@@ -143,7 +163,7 @@ function RequestQueue({
                 />
                 <button
                   type="submit"
-                  className={button}
+                  className="rounded-lg bg-accent-strong px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
                   disabled={busy}
                   value="approve"
                 >

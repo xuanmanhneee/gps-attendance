@@ -8,7 +8,8 @@ import {
   SetMetadata,
 } from '@nestjs/common';
 import {
-  isDelegation,
+  isActingUser,
+  grantKey,
   isPermissionGrant,
   PermissionErrorCode,
   MachinePermissions,
@@ -54,20 +55,10 @@ export function delegation(raw: string | undefined, limits: unknown) {
   } catch {
     invalid();
   }
-  if (!isDelegation(value)) invalid();
+  if (!isActingUser(value)) invalid();
   if (!Array.isArray(limits) || !limits.every(isPermissionGrant)) denied();
-  for (const g of value.grants) {
-    if (
-      !limits.some(
-        (l: PermissionGrant) =>
-          l.permission === g.permission &&
-          l.scope === g.scope &&
-          l.unitId === g.unitId &&
-          l.sessionId === g.sessionId,
-      )
-    )
-      denied();
-  }
+  const allowed = new Set(limits.map(grantKey));
+  if (value.grants?.some((g) => !allowed.has(grantKey(g)))) denied();
   return value;
 }
 @Injectable()
@@ -108,12 +99,29 @@ export class IntegrationAccess {
       if (!link.source.machinePermissions.includes(action)) denied();
       return sourceId;
     }
-    const { subject, grants } = delegation(raw, link.source.delegationLimits);
+    const { subject, grants: requested } = delegation(
+      raw,
+      link.source.delegationLimits,
+    );
     const person = await this.db.user.findFirst({
       where: { sourceId, code: subject, active: true },
-      select: { id: true },
+      select: { id: true, access: { select: { grants: true } } },
     });
     if (!person) hidden();
+    const stored = person.access?.grants;
+    const limits = link.source.delegationLimits;
+    if (
+      !Array.isArray(stored) ||
+      !stored.every(isPermissionGrant) ||
+      !Array.isArray(limits) ||
+      !limits.every(isPermissionGrant)
+    )
+      denied();
+    const allowed = new Set(limits.map(grantKey));
+    const effective = stored.filter((g) => allowed.has(grantKey(g)));
+    const keys = new Set(effective.map(grantKey));
+    if (requested?.some((g) => !keys.has(grantKey(g)))) denied();
+    const grants = requested ?? effective;
     track({ subject });
     req.user = {
       userId: person.id,

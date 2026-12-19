@@ -1,4 +1,4 @@
-import { RolePanel } from '../components/users/RolePanel';
+import { PermissionPanel } from '../components/users/PermissionPanel';
 import { useAuth } from '../hooks/useAuth';
 import { RosterImport } from '../components/users/RosterImport';
 import { useSearchParams } from 'react-router-dom';
@@ -15,7 +15,8 @@ const AdminManagementPage = () => {
   const { user } = useAuth();
   const { t, locale } = useTranslation();
   const [params, setParams] = useSearchParams();
-  const roles = user?.readRoles && params.get('tab') === 'roles';
+  const permissions =
+    user?.readPermissions && params.get('tab') === 'permissions';
   const showUnits = params.get('tab') === 'units';
   const usersState = useUsers();
   const unitsState = useUnits();
@@ -27,10 +28,10 @@ const AdminManagementPage = () => {
       <div className="mb-6 inline-flex w-full shrink-0 gap-1 rounded-xl border border-line bg-surface-subtle/75 p-1 sm:w-auto">
         <button
           type="button"
-          aria-pressed={!showUnits && !roles}
+          aria-pressed={!showUnits && !permissions}
           onClick={() => setParams({})}
           className={`flex-1 rounded-lg px-3.5 py-1.5 text-[13.5px] font-medium transition-all sm:flex-none ${
-            !showUnits
+            !showUnits && !permissions
               ? 'bg-surface text-ink shadow-xs ring-1 ring-line'
               : 'text-muted hover:text-ink'
           }`}
@@ -49,20 +50,20 @@ const AdminManagementPage = () => {
         >
           {t('adminManagement.unitsTab')}
         </button>
-        {user?.readRoles && (
+        {user?.readPermissions && (
           <button
             type="button"
             className="px-4 py-2 text-sm font-semibold aria-pressed:bg-surface"
-            aria-pressed={roles}
-            onClick={() => setParams({ tab: 'roles' })}
+            aria-pressed={permissions}
+            onClick={() => setParams({ tab: 'permissions' })}
           >
-            {locale === 'vi' ? 'Nhóm quyền' : 'Permission groups'}
+            {locale === 'vi' ? 'Quyền người dùng' : 'User permissions'}
           </button>
         )}
       </div>
 
-      {roles ? (
-        <RolePanel users={usersState.users} units={unitsState.units} />
+      {permissions ? (
+        <PermissionPanel />
       ) : showUnits ? (
         <UnitsPanel unitsState={unitsState} />
       ) : (

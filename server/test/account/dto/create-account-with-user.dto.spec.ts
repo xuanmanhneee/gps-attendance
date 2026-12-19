@@ -5,7 +5,7 @@ it.each(['groupId', 'role', 'permissions', 'grants'])(
   (key) => {
     const dto = Object.assign(new CreateAccountWithUserDto(), {
       code: 'A',
-      groupId: 'participant',
+      login: 'mobile.login',
       fullname: 'A',
       unitId: 1,
       username: 'demo',

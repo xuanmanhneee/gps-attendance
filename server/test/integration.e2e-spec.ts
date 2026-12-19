@@ -138,7 +138,7 @@ integration(
         .set(user)
         .unset('x-forwarded-proto')
         .expect(401);
-      await http.get('/v2/admin/roles').set(headers).expect(404);
+      await http.get('/v2/admin/permissions').set(headers).expect(404);
       await http.post('/v2/admin/auth/login').send({}).expect(404);
       const units = { units: [{ name: 'Class', externalCode: 'D' }] };
       await http
@@ -166,6 +166,50 @@ integration(
         .set(headers)
         .send({ users })
         .expect(200);
+      const rights = base + '/users/P/permissions';
+      const subjectOnly = {
+        ...headers,
+        'X-Attendance-Delegation': JSON.stringify({ subject: 'P' }),
+      };
+      await http.get(profilePath).set(user).expect(403);
+      await http
+        .put(rights)
+        .set(headers)
+        .send({
+          mode: 'grant',
+          grants: [{ permission: 'session.read', scope: 'all' }],
+        })
+        .expect(403);
+      await http
+        .put(base + '/users/O/permissions')
+        .set(headers)
+        .send({ mode: 'replace', grants: limits })
+        .expect(200);
+      const student = limits.filter((g) =>
+        [
+          'session.mine',
+          'user.read',
+          'attendance.checkin',
+          'session.read',
+        ].includes(g.permission),
+      );
+      await http
+        .put(rights)
+        .set(headers)
+        .send({ mode: 'grant', grants: student })
+        .expect(200);
+      await http.get(profilePath).set(subjectOnly).expect(200);
+      await http
+        .put(rights)
+        .set(headers)
+        .send({ mode: 'revoke', grants: student })
+        .expect(200);
+      await http.get(profilePath).set(subjectOnly).expect(403);
+      await http
+        .put(rights)
+        .set(headers)
+        .send({ mode: 'replace', grants: student })
+        .expect(200);
       await http
         .put(base + '/tags')
         .set(headers)
@@ -191,6 +235,9 @@ integration(
       const person = await db.user.findFirstOrThrow({
         where: { ...where, code: 'P' },
       });
+      expect(
+        (await http.get(rights).set(headers).expect(200)).body.data,
+      ).toEqual({ code: 'P', userId: person.id, grants: student });
       await db.registeredDevice.create({
         data: {
           ...where,
@@ -293,6 +340,11 @@ integration(
         where: { id: source.id },
         data: { delegationLimits: [...limits, assigned, byUnit] },
       });
+      await http
+        .put(rights)
+        .set(headers)
+        .send({ mode: 'grant', grants: [assigned, byUnit] })
+        .expect(200);
       const assistant = {
         ...headers,
         'X-Attendance-Delegation': JSON.stringify({

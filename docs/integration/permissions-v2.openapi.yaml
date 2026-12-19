@@ -40,7 +40,7 @@ components:
     Delegation:
       type: object
       additionalProperties: false
-      required: [subject, grants]
+      required: [subject]
       properties:
         subject: { $ref: '#/components/schemas/Subject' }
         grants:
@@ -387,6 +387,34 @@ components:
               - properties: { code: { const: PERMISSION_NOT_FOUND } }
           example: { success: false, code: PERMISSION_NOT_FOUND, message: 'Không tìm thấy tài nguyên' }
 paths:
+  /v2/integration/users/{code}/permissions:
+    parameters:
+      - { in: path, name: code, required: true, schema: { $ref: '#/components/schemas/Subject' } }
+    get:
+      security: [{ Connection: [] }]
+      x-permission: integration.permissions.read
+      responses:
+        '200': { description: User ID, code and stored grants }
+    put:
+      security: [{ Connection: [] }]
+      x-permission: integration.permissions.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mode, grants]
+              properties:
+                mode: { enum: [replace, grant, revoke] }
+                grants:
+                  type: array
+                  maxItems: 100
+                  uniqueItems: true
+                  items: { $ref: '#/components/schemas/Grant' }
+      responses:
+        '200': { description: User ID, code and stored grants }
   /v2/admin/auth/access:
     get:
       security: [{ Standalone: [] }]
@@ -403,11 +431,11 @@ paths:
                       data:
                         type: object
                         additionalProperties: false
-                        required: [readRoles, manageRoles, assignRoles, createAccount, auditAll, devicesAll, riskAll, listOwn]
+                        required: [readPermissions, managePermissions, assignPermissions, createAccount, auditAll, devicesAll, riskAll, listOwn]
                         properties:
-                          readRoles: { type: boolean }
-                          manageRoles: { type: boolean }
-                          assignRoles: { type: boolean }
+                          readPermissions: { type: boolean }
+                          managePermissions: { type: boolean }
+                          assignPermissions: { type: boolean }
                           createAccount: { type: boolean }
                           auditAll: { type: boolean }
                           devicesAll: { type: boolean }

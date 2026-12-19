@@ -1,4 +1,9 @@
 import type {
+  UserPermissions,
+  PermissionGrant,
+  GrantChange,
+} from '@gps-attendance/shared';
+import type {
   IntegrationUnitDto,
   IntegrationTagDto,
   IntegrationUserDto,
@@ -11,6 +16,10 @@ export type SyncResult = {
   failed: { key: string; code: string; message: string }[];
 };
 export interface IntegrationRepository {
+  permissions(
+    code: string,
+    change?: { mode: GrantChange; grants: PermissionGrant[] },
+  ): Promise<UserPermissions>;
   syncUnits(items: IntegrationUnitDto[]): Promise<SyncResult>;
   syncUsers(items: IntegrationUserDto[]): Promise<SyncResult>;
   syncTags(items: IntegrationTagDto[]): Promise<SyncResult>;
@@ -28,9 +37,7 @@ export interface IntegrationRepository {
     createdBy: number;
     status: string;
   } | null>;
-  report(
-    ids: string[],
-  ): Promise<
+  report(ids: string[]): Promise<
     {
       id: number;
       externalId: string;

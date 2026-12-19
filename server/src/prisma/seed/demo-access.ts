@@ -1,19 +1,12 @@
-import {
-  isPermissionGrant,
-  type PermissionGrant,
-} from '@gps-attendance/shared';
-
-export const defaultRoles = [
-  {
-    id: 'admin',
-    name: 'admin',
+export const demoAccess = {
+  admin: {
     permissions: [
       'dashboard.login',
       'account.create',
       'account.read',
-      'role.read',
-      'role.manage',
-      'role.assign',
+      'permission.read',
+      'permission.manage',
+      'permission.assign',
     ],
     grants: [
       ...['session.mine', 'user.update', 'user.read'].map((permission) => ({
@@ -52,9 +45,7 @@ export const defaultRoles = [
       ].map((permission) => ({ permission, scope: 'all' })),
     ],
   },
-  {
-    id: 'organizer',
-    name: 'organizer',
+  organizer: {
     permissions: ['dashboard.login'],
     grants: [
       ...[
@@ -102,9 +93,7 @@ export const defaultRoles = [
       ].map((permission) => ({ permission, scope: 'all' })),
     ],
   },
-  {
-    id: 'participant',
-    name: 'participant',
+  participant: {
     permissions: ['mobile.login'],
     grants: [
       ...[
@@ -124,34 +113,4 @@ export const defaultRoles = [
       ].map((permission) => ({ permission, scope: 'own' })),
     ],
   },
-];
-
-export function combineAccess(
-  memberships: {
-    permissions: string[];
-    grants: unknown;
-  }[],
-) {
-  const permissions = new Set<string>();
-  const grants = new Map<string, PermissionGrant>();
-  for (const group of memberships) {
-    if (
-      !Array.isArray(group.grants) ||
-      !group.grants.every(isPermissionGrant)
-    ) {
-      throw new Error('Invalid grants');
-    }
-    for (const grant of group.grants) {
-      const key = JSON.stringify([
-        grant.permission,
-        grant.scope,
-        grant.sessionId,
-        grant.unitId,
-      ]);
-      grants.set(key, grant);
-    }
-    for (const code of group.permissions) permissions.add(code);
-  }
-
-  return { permissions: [...permissions], grants: [...grants.values()] };
-}
+};
