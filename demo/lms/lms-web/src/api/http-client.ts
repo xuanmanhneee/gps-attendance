@@ -1,3 +1,7 @@
+const apiOrigin = window.location.hostname === 'lms.imxuanmanh.io.vn'
+  ? 'https://lms-api.imxuanmanh.io.vn'
+  : '';
+
 const TOKEN_KEY = 'lms-token';
 
 type ApiErrorBody = { success?: false; code?: string; message?: string };
@@ -17,7 +21,7 @@ export function setToken(token: string | null) {
 
 export async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const token = getToken();
-  const response = await fetch(path, {
+  const response = await fetch(apiOrigin + path, {
     ...options,
     headers: {
       'content-type': 'application/json',

@@ -1,8 +1,8 @@
 import { parseEnvelope, type ApiFailure } from './attendance-envelope.ts';
 
-// Gọi server Attendance qua proxy của Vite (vite.config.ts: /attendance-api -> :3000)
-// để tránh gọi chéo origin. Token chỉ nằm trong header Authorization, không lên URL, không log.
-const BASE = '/attendance-api';
+const BASE = window.location.hostname === 'lms.imxuanmanh.io.vn'
+  ? 'https://gps-api.imxuanmanh.io.vn'
+  : '/attendance-api';
 const TOKEN_KEY = 'attendance-jwt';
 
 export const tokenStore = {
