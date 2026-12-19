@@ -27,11 +27,11 @@ jobs:
       JWT_SECRET: ci-only-attendance-authentication-secret
       ATTENDANCE_QR_SECRET: ci-only-attendance-qr-signing-secret
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v5
       - run: pnpm install --frozen-lockfile
       - run: pnpm -C server exec prisma migrate deploy
       - run: pnpm build
@@ -50,7 +50,7 @@ jobs:
       - run: pnpm -C server test --runInBand --json --outputFile=unit-results.json
         env:
           ANALYTICS_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: dfaaeb79912f7be876608ddef3a6b56a4cbaaea2
           path: .lms-fixture
