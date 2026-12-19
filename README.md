@@ -46,15 +46,13 @@ Attendance và LMS dùng hai workspace pnpm độc lập, mỗi workspace có lo
 
 ## Yêu cầu môi trường
 
-- **Node.js** >= 20.x (khuyến nghị dùng qua [nvm](https://github.com/nvm-sh/nvm))
+- **Node.js 24** để chạy Vite với cấu hình TypeScript và script tạo khóa demo.
 - **pnpm** — bật qua corepack (đã có sẵn từ Node 16.13+):
   ```bash
   corepack enable
   ```
   Repo đã pin sẵn version pnpm trong `package.json` (`packageManager`), corepack sẽ tự dùng đúng version, không cần cài thủ công.
-- App **Expo Go** trên điện thoại (Android/iOS) để chạy thử `mobile-client` mà không cần build native
-  > Dự án đang dùng **Expo SDK 54** để đảm bảo tương thích với bản Expo Go hiện có trên CH Play/App Store. Nếu bản Expo Go trên máy bạn không khớp SDK, vào store cập nhật Expo Go lên bản mới nhất hoặc kiểm tra lại version SDK của project trong `demo/lms/mobile-client/package.json`.
-  > Play Integrity thật cần bản Android build bằng package/signing của dự án và đã liên kết Play Console; Expo Go chỉ phù hợp để chạy các phần còn lại của app.
+- Điện thoại cài ứng dụng native có module `AttendanceKey`. Expo Go chỉ dùng để xem giao diện. Xem [cách chạy qua ADB](demo/lms/README.md#5-kiểm-thử-android-qua-usb).
 - **Docker** — bắt buộc để chạy PostgreSQL cho `server`.
 
 ## Cài đặt
@@ -62,11 +60,11 @@ Attendance và LMS dùng hai workspace pnpm độc lập, mỗi workspace có lo
 Chạy các lệnh sau tại thư mục gốc. Chỉ cần cài workspace thứ hai khi chạy web hoặc mobile của LMS.
 
 ```bash
-git clone https://github.com/xuanmanhneee/gps-attendance.git
+git clone --branch integration/lms https://github.com/xuanmanhneee/gps-attendance.git
 cd gps-attendance
 pnpm install
 pnpm build:shared
-pnpm -C demo/lms install  # tùy chọn
+pnpm -C demo/lms install --frozen-lockfile  # khi chạy LMS
 ```
 
 `pnpm install` sẽ tự động chạy `prisma generate` cho `server` (qua script `postinstall`) — không cần chạy thủ công.
@@ -77,23 +75,23 @@ pnpm -C demo/lms install  # tùy chọn
 
 ### 1. Cấu hình biến môi trường
 
-Copy file mẫu và điền giá trị thật:
+Trên máy mới, tạo file cấu hình và đặt JWT_SECRET ngẫu nhiên dài ít nhất 32 ký tự. Nếu đã có file cấu hình, giữ nguyên giá trị đang dùng.
 
 ```bash
-cd server
-cp .env.example .env
+cp server/.env.example server/.env
+cp client/admin-dashboard/.env.example client/admin-dashboard/.env
 ```
 
-Đảm bảo `.env` có dòng `DATABASE_URL`, ví dụ:
+Đặt `VITE_API_BASE_URL=http://127.0.0.1:38000` trong `client/admin-dashboard/.env` khi chạy cục bộ. Đảm bảo `server/.env` có dòng `DATABASE_URL`, ví dụ:
 
 ```
-DATABASE_URL="postgresql://user:password@localhost:5432/gps_attendance"
+DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5430/gps_attendance"
 ```
 
 ### 2. Khởi động Postgres qua Docker
 
 ```bash
-docker compose -p gps-attendance-standalone -f docker-compose.yml up -d postgres redis
+docker compose up -d --wait postgres redis
 ```
 
 Kiểm tra container đã chạy: `docker ps`.
@@ -101,10 +99,11 @@ Kiểm tra container đã chạy: `docker ps`.
 ### 3. Chạy migration
 
 ```bash
-pnpm --filter @gps-attendance/attendance prisma migrate dev
+pnpm -C server exec prisma generate
+pnpm -C server exec prisma migrate deploy
 ```
 
-Trên DB sạch chạy `pnpm -C server exec prisma generate`, `pnpm -C server exec prisma migrate deploy` và `pnpm -C server exec prisma db seed`. Seed gán quyền trực tiếp cho từng người dùng. Xem [API quản lý quyền và S2S](docs/integration/permissions-v2.md).
+Trên DB demo mới chạy `pnpm -C server exec prisma db seed` để tạo tài khoản Dashboard `admin01` với mật khẩu ban đầu `admin01`. Chỉ dùng trong môi trường demo giới hạn truy cập. Seed gán quyền trực tiếp cho từng người dùng. Xem [API quản lý quyền và S2S](docs/integration/permissions-v2.md).
 
 Migration `20261221000000_direct_permissions` chuyển quyền của tài khoản hiện có sang User trước khi bỏ bảng nhóm. Nguồn S2S cần cấp quyền cho từng mã người dùng trước khi gọi nghiệp vụ.
 
@@ -134,43 +133,17 @@ API và dashboard chạy riêng. Dùng `PORT=38000` và
 `CORS_ORIGINS` như trong `server/.env.example`. Đặt `EXPO_PUBLIC_API_URL` của
 mobile và `VITE_API_BASE_URL` của Dashboard thành `https://gps-api.imxuanmanh.io.vn`.
 Khi đổi URL, build lại APK. Nếu chạy trực tiếp trên máy có tunnel, khởi động
-PostgreSQL và Redis theo mục 2 ở trên. Nếu đã có container cũ, dùng
-`docker start gps-attendance-standalone-postgres-1 gps-attendance-standalone-redis-1`
-để giữ nguyên volume và cấu hình cổng loopback.
+PostgreSQL và Redis theo mục 2 ở trên. Không khởi động thêm Compose ở nhánh standalone.
 
 ## Chạy project
 
-### Chạy hai backend bằng Docker
+### Docker Compose dùng chung
 
-Lệnh sau build và chạy PostgreSQL, Redis, Attendance và LMS; migration
-Attendance được áp dụng tự động khi container khởi động:
+Chạy từ gốc nhánh integration/lms. PostgreSQL (5430) và Redis (6370) phục vụ một Attendance API. Backend LMS (38100) giữ SQLite riêng và gọi Attendance qua HTTPS. API Attendance và hai giao diện chạy trên máy chủ.
 
-```bash
-docker compose up --build -d
-docker compose ps
-```
+Nếu tái sử dụng hai volume của standalone, đặt `ATTENDANCE_EXTERNAL_VOLUMES=true` trong `.env` ở gốc repo **trước bước khởi động PostgreSQL** và dừng container cũ. Trên máy mới, Compose tự tạo volume. Không dùng `docker compose down -v` khi cần giữ dữ liệu.
 
-- Attendance API tại `http://localhost:38000`, kiểm tra kết nối tại `/health`.
-- Dashboard tại `http://localhost:38081`.
-- LMS API tại `http://localhost:38100`.
-
-Compose chạy Attendance ở chế độ production. Đặt `ENABLE_SWAGGER=true` nếu
-cần xem `http://localhost:38000/api-docs` khi demo. Nếu không đặt `JWT_SECRET`,
-container demo tạo khóa ngẫu nhiên mỗi lần khởi động nên access token cũ
-hết hiệu lực. Để giữ khóa qua các lần khởi động, đặt `JWT_SECRET` ngẫu nhiên
-dài ít nhất 32 ký tự. Đăng ký khóa tích hợp trong database Attendance. Chỉ cấu hình khóa thô cho backend LMS. Xem [cách dùng chung Attendance và dashboard](demo/lms/README.md).
-Dữ liệu PostgreSQL, Redis và SQLite LMS nằm trong named volume nên vẫn
-còn sau `docker compose down`.
-
-```bash
-docker compose logs -f attendance lms
-docker compose down
-```
-
-Attendance seed không chạy tự động vì seed hiện không idempotent. LMS tự seed
-SQLite khi khởi động và có thể sync sang Attendance qua hostname `attendance`.
-
-Sau khi cài xong (và đã setup Database ở trên với `server`), chạy từng project bằng script ở root:
+Với Standalone, chỉ chạy PostgreSQL và Redis như mục 2. Với LMS, hoàn thành hai bước dưới đây trước khi [cấu hình tích hợp](demo/lms/README.md#chạy-lms-với-attendance-dùng-chung). Mỗi tiến trình dùng một terminal riêng.
 
 ### 1. Server (NestJS)
 
@@ -188,29 +161,13 @@ pnpm dev:admin
 
 Dashboard chạy tại `http://127.0.0.1:38081`. Vite báo lỗi nếu cổng này đã được dùng.
 
-### 3. Mobile Client (Expo)
+### 3. LMS và ứng dụng di động
 
-Khởi động Attendance và LMS trước; mobile gọi API qua LMS tại cổng `38100` theo `demo/lms/.env.example`.
+Làm theo [hướng dẫn LMS](demo/lms/README.md) để cấp khóa API, cấu hình HTTPS và chạy backend LMS bằng Compose. Không chạy thêm `pnpm dev:lms` trên cùng cổng.
 
-```bash
-pnpm dev:mobile
-```
+Trên dữ liệu demo mới, sau khi backend LMS hoạt động, chạy `docker compose exec -T lms deno task seed:permissions` **trước** khi đồng bộ danh mục lần đầu. Bước này cấp quyền cho 24 tài khoản demo mới. Người đã có trong Attendance giữ nguyên quyền.
 
-Quét mã QR hiện trên terminal bằng app **Expo Go** để chạy thử trên điện thoại thật (khuyến nghị dùng thiết bị thật thay vì emulator, vì tính năng GPS/anti-spoofing cần thiết bị thật để hoạt động và kiểm thử chính xác).
-
-> Nếu điện thoại và máy tính không cùng mạng WiFi, dùng `expo start --tunnel` (chạy trong `demo/lms/mobile-client`), hoặc kết nối qua USB bằng `adb reverse tcp:8081 tcp:8081`.
-
-### 4. LMS demo (integration)
-
-Sau khi đăng ký khóa trong Attendance và cấu hình INTEGRATION_API_KEY cùng ATTENDANCE_INTEGRATION_URL cho backend LMS theo [hướng dẫn](demo/lms/README.md):
-
-```bash
-pnpm dev:lms
-pnpm dev:lms-web
-```
-
-Với cấu hình mẫu, API chạy tại `http://localhost:38100`, web tại `http://localhost:38082`.
-Chi tiết luồng demo nằm trong `demo/lms/README.md`.
+Chạy `pnpm dev:lms-web` (38082) và [kiểm thử Android qua ADB](demo/lms/README.md#5-kiểm-thử-android-qua-usb). API LMS dùng cổng 38100. Đăng nhập web bằng `admin` hoặc `gv001`, mobile bằng `sv001`, mật khẩu demo `demo123`.
 
 ## Build & dọn cache
 

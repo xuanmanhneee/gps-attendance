@@ -24,51 +24,75 @@ src/
 
 ## Chạy LMS với Attendance dùng chung
 
-Một server Attendance phục vụ dashboard và API tích hợp. PostgreSQL của Attendance lưu User và quyền. SQLite của LMS giữ tài khoản, mã và ID Attendance đã xác nhận. Mỗi mã phải đại diện cho cùng một người ở cả hai bên.
+Attendance lưu hồ sơ và quyền điểm danh trong PostgreSQL. LMS lưu tài khoản học vụ, lớp và mẫu quyền trong SQLite. Hai hệ thống nhận diện cùng một người qua mã. Chỉ đồng bộ khi đã đối chiếu mã với dữ liệu sẵn có.
 
-Từ gốc repo, chạy Attendance với migration mới và đặt DATABASE_URL của tài khoản vận hành trong terminal cấp khóa. Dùng Node 24 và PowerShell 7. Ví dụ sau chỉ dành cho demo, cấp các quyền trong adapter cho một khóa mới. Lưu khóa trong kho bí mật của backend LMS và dùng lại khi khởi động lại.
+### 1. Chuẩn bị Attendance
+
+Chạy từ gốc nhánh `integration/lms`. Dùng Node 24, pnpm 11.12, Docker Compose và PowerShell 7. Hoàn thành [cài đặt và migration Attendance](../../README.md#cài-đặt), khởi động `pnpm dev:attendance` ở terminal riêng và kiểm tra `http://127.0.0.1:38000/health`. Cả database và Redis phải báo `up`.
+
+LMS trong Docker cần truy cập được `https://<máy-chủ-Attendance>/v2/integration` với chứng chỉ hợp lệ. Dùng địa chỉ HTTPS của máy chủ demo hoặc tunnel trỏ về cổng 38000. Đặt `TRUST_PROXY` của Attendance đúng với proxy đang dùng. Trong container, `127.0.0.1` trỏ về chính container.
+
+### 2. Cấu hình khóa cho backend LMS
+
+Nếu đã có khóa và URL trong `.env` ở gốc repo, chuyển tới bước 3. Với database demo mới, đặt `DATABASE_URL` giống `server/.env`. Ví dụ dưới đây dùng cổng mặc định của Compose. Chỉ cấp khóa trên database demo của bạn.
 
 ```powershell
+$env:DATABASE_URL = 'postgresql://postgres:postgres@127.0.0.1:5430/gps_attendance'
 $env:INTEGRATION_API_KEY = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
 node demo/lms/demo-key.mjs
-$env:ATTENDANCE_INTEGRATION_URL = 'https://gps-api.imxuanmanh.io.vn/v2/integration'
-docker compose -f docker-compose.lms-demo.yml up -d --build --wait lms
+if ($LASTEXITCODE -ne 0) { throw 'Không tạo được khóa LMS' }
+$env:ATTENDANCE_INTEGRATION_URL = Read-Host 'URL HTTPS kết thúc bằng /v2/integration'
+Add-Content .env -Value @("", "INTEGRATION_API_KEY=$env:INTEGRATION_API_KEY", "ATTENDANCE_INTEGRATION_URL=$env:ATTENDANCE_INTEGRATION_URL")
+```
+
+Giữ khóa ở backend, không commit `.env` hoặc đưa vào Expo/Vite. Đọc thêm [hướng dẫn API v2](../../docs/integration/permissions-v2.md).
+
+### 3. Khởi động LMS và cấp quyền demo
+
+```powershell
+docker compose up -d --build --wait
+docker compose ps
+```
+
+**Trên database demo mới, chạy lệnh sau trước lần đồng bộ danh mục đầu tiên.**
+
+```powershell
+docker compose exec -T lms deno task seed:permissions
+```
+
+Lệnh lấy ba mẫu từ SQLite, tạo hồ sơ còn thiếu qua Attendance API và chỉ cấp quyền cho mã vừa tạo. Trên database sạch có 24 mã mới. Lần chạy lại sẽ báo 0 nếu đủ mã. Lệnh bỏ qua cả người dùng đã bị thu hồi hết quyền. Nếu đã đồng bộ trước hoặc quá trình bị gián đoạn sau khi tạo hồ sơ, vào **Nhân sự → Quyền điểm danh** để kiểm tra và cấp thủ công cho mã bị thiếu.
+
+| Mã demo | Mẫu | Số quyền mặc định |
+| --- | --- | ---: |
+| ADMIN | Xem báo cáo | 4 |
+| GV001 đến GV003 | Giảng viên | 6 |
+| SV001 đến SV020 | Sinh viên | 3 |
+
+### 4. Chạy LMS Web
+
+```powershell
 pnpm -C demo/lms/lms-web build
-pnpm -C demo/lms/lms-web exec vite preview --host 127.0.0.1 --port 38082 --strictPort
-```
-
-LMS Web tại https://lms.imxuanmanh.io.vn gọi https://lms-api.imxuanmanh.io.vn. Cổng LMS Web là 38082, API là 38100. Chạy Expo riêng ở 8081. Giới hạn truy cập vì tài khoản mẫu dùng mật khẩu công khai.
-
-Khi chuyển từ database thử nghiệm, đối chiếu mã và quyền trước. Trong LMS chọn Tích hợp Attendance và đồng bộ lại để cập nhật ID. Không sao chép ID cũ sang database mới. Không dùng thao tác này để di chuyển lịch sử phiên.
-
-## Cài đặt và chạy
-
-Chạy `pnpm -C demo/lms install --frozen-lockfile` từ gốc repository để cài web và mobile.
-Lệnh này dùng lockfile riêng của LMS. Backend Deno có thể chạy độc lập.
-Expo đọc trực tiếp mã TypeScript trong `packages/shared/src` và `packages/attendance-client/src`
-qua alias trong `mobile-client/tsconfig.json`. Giữ hai thư mục đó trong checkout, không cần build SDK trước.
-
-Chạy từng lệnh dưới đây ở terminal riêng từ gốc repository.
-
-```bash
-pnpm dev:lms
 pnpm dev:lms-web
-pnpm dev:mobile
 ```
 
-Yêu cầu Deno >= 2.2 vì SQLite dùng `node:sqlite`. Copy `.env.example` thành
-biến môi trường tương ứng. Cấp khóa và giới hạn theo [hướng dẫn v2](../../docs/integration/permissions-v2.md).
-Để ký điểm danh, cài bản native bằng `pnpm -C demo/lms/mobile-client exec expo run:android`
-hoặc `expo run:ios` trên macOS. Expo Go thiếu module AttendanceKey.
-Mỗi lần điểm danh dùng userId và nonce từ challenge do Attendance cấp.
-Mobile xác thực hoàn toàn tại LMS. Module `integration` chỉ chuyển tiếp bốn thao
-tác nghiệp vụ sang `ATTENDANCE_INTEGRATION_URL` bằng `INTEGRATION_API_KEY` và
-mã sinh viên đã xác thực; token LMS không được gửi sang Attendance.
+Mở http://localhost:38082. Đăng nhập admin, chọn **Tích hợp Attendance** để đồng bộ danh mục và lớp. Kiểm tra quyền GV001, SV001 trước khi tạo phiên. Web cục bộ chuyển tiếp `/api` tới cổng 38100. Khi dùng tên miền `lms.imxuanmanh.io.vn`, web gọi `https://lms-api.imxuanmanh.io.vn`.
 
-Với tệp .env mẫu, web chạy tại `http://localhost:38082`, API tại `http://localhost:38100`.
-Đặt `EXPO_PUBLIC_API_URL` trong `mobile-client/.env` theo địa chỉ máy chạy API mà điện thoại truy cập được.
-Trên web có thể tạo phiên trực tiếp từ lớp học; LMS tự đồng bộ Unit, User và
-roster trước khi gọi Attendance. Mã phiên ngoài là duy nhất trong Attendance.
+Backend LMS đã chạy trong Compose. Chỉ dùng `pnpm dev:lms` khi phát triển bằng Deno trực tiếp sau khi dừng container LMS. Cách chạy trực tiếp dùng `demo/lms/.env` và SQLite cục bộ riêng. Không chạy cả hai cùng cổng.
+
+### 5. Kiểm thử Android qua USB
+
+Cần Android SDK, ADB và bản native có module `AttendanceKey`. Expo Go không ký được yêu cầu điểm danh. Kết nối điện thoại và kiểm tra `adb devices` hiển thị trạng thái `device`.
+
+```powershell
+$env:EXPO_PUBLIC_API_URL = 'http://127.0.0.1:38100'
+adb reverse tcp:38100 tcp:38100
+adb reverse tcp:8081 tcp:8081
+# Lần đầu nếu chưa cài ứng dụng debug
+pnpm -C demo/lms/mobile-client exec expo run:android --device --no-bundler
+pnpm -C demo/lms/mobile-client exec expo start --localhost --port 8081
+```
+
+Nếu 8081 trên máy đang phục vụ ứng dụng khác, đổi cổng Metro thành 8083 và dùng `adb reverse tcp:8081 tcp:8083`. Mở **DLU LMS** trên điện thoại. Đăng nhập giảng viên trên web, tạo phiên cho lớp có SV001 và chọn địa điểm thực tế. Đăng nhập SV001 trên điện thoại, tải lại danh sách, điểm danh và đối chiếu kết quả trên web. Khi ngắt USB, dùng địa chỉ HTTPS mà điện thoại truy cập được cho `EXPO_PUBLIC_API_URL` và khởi động lại Metro.
 
 Tài khoản demo:
 
@@ -81,9 +105,9 @@ Seed hiện có 8 Unit, 3 giảng viên (`gv001`–`gv003`), 20 sinh viên
 khẩu `demo123`.
 
 LMS phân loại tài khoản đăng nhập thành `admin`, `lecturer`, `student`. Web cho phép
-`admin`/`lecturer`; mobile chỉ cho phép `student`. Vai trò đăng nhập chỉ dùng cho các chức năng LMS. Tài khoản mới có danh sách quyền điểm danh rỗng trừ khi admin chọn cấp quyền. Các [tài khoản demo](src/database/demo-grants.ts) có quyền được gán sẵn khi tạo dữ liệu mẫu.
+`admin`/`lecturer`; mobile chỉ cho phép `student`. Vai trò đăng nhập chỉ dùng cho các chức năng LMS. Tài khoản mới có danh sách quyền điểm danh rỗng trừ khi admin chọn cấp quyền. SQLite lưu ba mẫu quyền dùng lại (Sinh viên, Giảng viên, Xem báo cáo). Khi tạo tài khoản hoặc sửa quyền, chọn mẫu rồi điều chỉnh từng mục trước khi lưu. Mẫu chỉ sao chép lựa chọn một lần. Thay đổi mẫu không đổi quyền của người đã tạo.
 
-Trong Quản trị đào tạo → Nhân sự → Quyền điểm danh, chọn người dùng rồi đánh dấu các quyền cần cấp. Tên và mô tả nằm trong [adapter](src/integration/attendance-labels.ts). Mã và phạm vi hợp lệ được kiểm tra theo [shared](../../packages/shared/src/api/permissions/catalog.ts). Khi đồng bộ, Attendance chỉ nhận hồ sơ và quyền trực tiếp.
+Trong Quản trị đào tạo → Nhân sự → Quyền điểm danh, chọn người dùng rồi đánh dấu các quyền cần cấp. Tên và mô tả nằm trong [adapter](src/integration/attendance-labels.ts). Mã và phạm vi hợp lệ được kiểm tra theo [shared](../../packages/shared/src/api/permissions/catalog.ts). Khi lưu, LMS so sánh quyền lúc mở form với quyền hiện tại. Nếu có thay đổi, form tải lại và yêu cầu kiểm tra. Dashboard cũng kiểm tra trước khi lưu. Hai lần ghi đồng thời vẫn có thể xung đột nếu diễn ra giữa bước kiểm tra và bước ghi.
 
 Giao diện gồm đăng nhập, bảng điều khiển, danh sách khóa học, tạo/hủy phiên điểm
 danh theo tòa nhà và báo cáo từng lời gọi. LMS gọi Attendance API thật theo
@@ -127,19 +151,21 @@ Content-Type: application/json
 {"code":"SV100","fullname":"Sinh viên mới","role":"student","unitCode":"KTPM","username":"sv100","password":"demo1234"}
 ```
 
-Chỉ admin LMS có quyền dùng GET /api/admin/attendance-permissions để xem danh sách quyền đã lưu và PUT cùng đường dẫn để thay thế quyền cho từng mã. Ví dụ cấp quyền xem hồ sơ và lịch cá nhân.
+Chỉ admin LMS được dùng GET /api/admin/attendance-templates để đọc mẫu, GET /api/admin/attendance-permissions để đọc quyền hiện tại từ Attendance và PUT cùng đường dẫn để chỉnh quyền thuộc danh mục LMS. Gửi kèm trường expected chứa toàn bộ grants từ lần đọc trước để nhận HTTP 409 nếu quyền đã thay đổi. Client cũ bỏ qua trường này sẽ không được kiểm tra xung đột. Ví dụ cấp quyền xem hồ sơ và lịch cá nhân.
 
 ```json
 {"code":"SV100","grants":[{"permission":"user.read","scope":"own"},{"permission":"session.mine","scope":"own"}]}
 ```
 
-Gửi grants rỗng để thu hồi toàn bộ quyền điểm danh. Để cấp quyền ngay khi tạo người dùng, thêm trường sau vào body đăng ký.
+Gửi grants rỗng để thu hồi các quyền nằm trong danh mục LMS. Để cấp quyền ngay khi tạo người dùng, thêm trường sau vào body đăng ký.
 
 ```json
 {"grants":[{"permission":"user.read","scope":"own"},{"permission":"session.mine","scope":"own"},{"permission":"attendance.checkin","scope":"own"},{"permission":"session.read","scope":"own"}]}
 ```
 
-LMS gọi PUT /v2/integration/users rồi PUT và GET /v2/integration/users/SV100/permissions. Chỉ coi là thành công khi data.sync là SYNCED và data.attendance có code, userId cùng grants đã đối chiếu. POST /api/integration/sync bằng token quản trị đồng bộ toàn bộ danh mục, bao gồm tài khoản ADMIN. Thao tác toàn bộ thay thế quyền bằng danh sách đã lưu tại LMS. Đồng bộ hồ sơ thông thường giữ quyền đã xác nhận. Nguồn phải cho phép mọi quyền được chọn. Chạy demo v2 với volume mới, giữ nguyên volume v1.
+Khi tạo tài khoản, LMS đồng bộ hồ sơ và cấp thêm các quyền đã chọn qua Attendance. Gửi lại yêu cầu tạo tài khoản đã tồn tại chỉ đọc lại quyền. Nếu data.attendance là null, hãy kiểm tra kết nối và cấp lại quyền trong mục Quyền điểm danh sau khi đồng bộ hồ sơ thành công.
+
+Attendance là nơi duy nhất lưu quyền của từng người. LMS đọc GET /v2/integration/users/{code}/permissions, gửi chênh lệch qua PUT với grant hoặc revoke và đọc lại để xác nhận. Nếu gián đoạn giữa hai thao tác, mở lại mục Quyền điểm danh để kiểm tra trước khi lưu tiếp. POST /api/integration/sync chỉ đồng bộ danh mục, không cấp hoặc thu hồi quyền. Dữ liệu quyền cũ trong SQLite không còn được đọc hay cập nhật.
 
 Tạo lớp bắt buộc gửi toàn bộ roster:
 
