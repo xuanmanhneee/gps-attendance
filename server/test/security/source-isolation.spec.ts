@@ -79,7 +79,9 @@ integration(
           where: { id: { in: [x.user.id, y.user.id] } },
         }),
       ).toBe(0);
-      await expect(x.db.userAccess.findMany()).rejects.toThrow();
+      await expect(x.db.role.findMany()).rejects.toThrow();
+      await expect(x.db.accountRole.findMany()).rejects.toThrow();
+      await expect(x.db.account.findMany()).rejects.toThrow();
       const data = {
         sourceId: x.sourceId,
         sessionId: x.session.id,

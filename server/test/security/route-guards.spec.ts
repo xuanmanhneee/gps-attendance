@@ -44,7 +44,17 @@ it('rà toàn bộ controller đã đăng ký và chặn route chưa khai báo',
     );
     expect(previous).toHaveLength(84);
     expect(routes.sort()).toEqual(
-      [...previous, 'GET /v2/permissions', 'GET /v2/admin/auth/access'].sort(),
+      [
+        ...previous,
+        'GET /v2/permissions',
+        'GET /v2/admin/auth/access',
+        'GET /v2/admin/roles',
+        'POST /v2/admin/roles',
+        'PUT /v2/admin/roles/:id',
+        'DELETE /v2/admin/roles/:id',
+        'PUT /v2/admin/roles/:id/members',
+        'PUT /v2/admin/roles/assignments/:session/:user',
+      ].sort(),
     );
     const open: string[] = [];
     const login: string[] = [];

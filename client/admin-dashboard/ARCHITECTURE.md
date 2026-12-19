@@ -34,7 +34,7 @@ package — nơi ghi các quyết định gần nhất như wizard `/sessions/ne
 | HTTP | `createHttpClient` từ `@gps-attendance/shared`; Vite alias `@gps-attendance/shared` → `packages/shared/src` (dùng source trực tiếp, không build package) |
 | i18n | Tự viết trong `src/i18n`: 2 locale `vi`/`en`, mỗi dictionary 276 key; `TranslationKey` suy ra từ dictionary `vi` nên sai key bị bắt lúc compile |
 | Test | `node --test --experimental-strip-types "src/**/*.test.ts"`: 16 file, 115 test case, 42 suite, không cần thư viện test nào thêm |
-| Biến môi trường | `VITE_API_BASE_URL` (ví dụ: `http://localhost:3000`) và proxy /access/v2/ tới adapter quản lý quyền trên 127.0.0.1:38083 |
+| Biến môi trường | `VITE_API_BASE_URL` (ví dụ: `http://localhost:3000`) |
 | Script | `dev`, `build` (`tsc -b && vite build`), `test`, `clean` |
 | HTML shell | `index.html` — `lang="vi"`, title "GPS Attendance — Dashboard", favicon `/favicon.svg` |
 
@@ -364,7 +364,7 @@ UnitsPage: useUnits() → UnitsPanel
 
 ## 5. Phân quyền
 
-GET /v2/users/me trả mã, họ tên và quyền Core. GET /access/v2/admin/auth/access qua adapter trả các cờ quản lý nhóm và tài khoản. Khi adapter không hoạt động, dashboard lấy phạm vi dữ liệu từ GET /v2/admin/auth/access trên Attendance Server và ẩn quản trị nhóm. ProtectedRoute kiểm tra URL theo cùng cấu hình với menu. Chi tiết phiên dùng allowedActions để hiện từng thao tác. Server xác minh lại quyền trên mỗi request.
+GET /v2/users/me trả mã, họ tên và quyền Core. GET /v2/admin/auth/access trên Attendance Server trả các cờ quản lý nhóm, tài khoản và phạm vi hiển thị. ProtectedRoute kiểm tra URL theo cùng cấu hình với menu. Chi tiết phiên dùng allowedActions để hiện từng thao tác. Server xác minh lại quyền trên mỗi request.
 
 Khi nhận 403, client xóa cache GET và nạp lại quyền. Đăng xuất hoặc đổi tài khoản cũng xóa cache. Tạo tài khoản và nhập CSV dùng groupId của Standalone Adapter.
 

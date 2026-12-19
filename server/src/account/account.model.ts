@@ -11,12 +11,14 @@ export interface Account {
 }
 
 export interface CreateAccountInput {
+  groupId: 'participant' | 'organizer';
   userId: number;
   username: string;
   passwordHash: string;
 }
 
 export interface CreateAccountWithUserInput {
+  groupId: 'participant' | 'organizer';
   code: string;
   fullname: string;
   unitId: number;

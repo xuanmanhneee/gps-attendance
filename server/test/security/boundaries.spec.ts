@@ -21,21 +21,30 @@ it('Core không nhập RBAC, hợp đồng không nhận role', () => {
     })) {
       if (
         !file.endsWith('.ts') ||
+        (folder === 'server/src' &&
+          /^(roles\/|account\/|auth\/|prisma\/seed\/|prisma\/prisma\.seed\.ts$|app\.module\.ts$)/.test(
+            file.replaceAll('\\', '/'),
+          )) ||
         file.replaceAll('\\', '/').startsWith('prisma/generated/')
       )
         continue;
       const source = readFileSync(resolve(base, file), 'utf8');
       if (
-        /['"][^'"\n]*(?:\/adapters\/|@gps-attendance\/access-adapter|\/standalone\/)|\b(?:StandaloneModule|standaloneRole|standaloneMembership|roleId|groupId|RolesGuard|UserRole|AccountRole)\b|access_adapter\.|@Roles\s*\(|\brole\??\s*:/i.test(
+        /['"][^'"\n]*(?:\/adapters\/|@gps-attendance\/access-adapter|\/standalone\/)|\b(?:StandaloneModule|standaloneRole|standaloneMembership|roleId|groupId|RolesGuard|UserRole|AccountRole)\b|access_adapter\.|\/roles\/|\/account\/|\.account(?:Role)?\.|JOIN accounts\b|@Roles\s*\(|\brole\??\s*:/i.test(
           source,
         )
       )
         throw Error(file);
     }
   }
-  expect(
-    readFileSync(resolve(root, 'server/prisma/schema.prisma'), 'utf8'),
-  ).not.toMatch(/role|membership/i);
+  const schema = readFileSync(
+    resolve(root, 'server/prisma/schema.prisma'),
+    'utf8',
+  );
+  expect(schema.split('model User {')[1].split('}')[0]).not.toMatch(
+    /role|membership/i,
+  );
+  expect(schema).not.toContain('UserAccess');
   expect(contract).not.toMatch(/\broles?\s*:/i);
 });
 it('khớp method, URL và permission của cả 12 thao tác OpenAPI', () => {

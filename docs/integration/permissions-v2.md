@@ -2,7 +2,7 @@
 
 ## Nguồn nội bộ
 
-Attendance Server xác thực JWT và chỉ đọc quyền hiện hành trong user_access. Chạy [adapter quản lý quyền](../../adapters/access/README.md) riêng nếu dùng nhóm. API POST /v2/accounts trên server tạo tài khoản chưa có quyền. API cùng đường dẫn trên adapter nhận thêm groupId để tạo tài khoản và gán nhóm trong một giao dịch. Dashboard gọi adapter qua /access/v2 và gọi nghiệp vụ trực tiếp trên server. Mã nguồn nội bộ là 1. Không nhận quyền hoặc thông tin nhóm từ client khi thực thi nghiệp vụ.
+Attendance Server xác thực phiên JWT và tính lại quyền theo Role của Account mỗi lần gọi. Dashboard gọi trực tiếp `GET /v2/admin/auth/access` và các API quản trị trên cùng server. `POST /v2/accounts` nhận `groupId` là `organizer` hoặc `participant`, tạo User, Account và gán Role trong cùng giao dịch. Mọi route nội bộ từ chối header xác thực S2S.
 
 Trong Quản lý → Nhóm quyền, tạo nhóm đọc với dashboard.login, user.read/own, session.list/all và session.read/all. Có thể thay hai quyền all bằng assigned cho một phiên hoặc unit cho một đơn vị chính xác. Với assigned, chọn phiên ở mục phân công rồi đánh dấu người dùng. Phải có cả grant và phân công còn hiệu lực. Chọn đơn vị để lọc hoặc chọn nhiều thành viên rồi lưu. Thay đổi phân công có hiệu lực ngay. Một tài khoản có thể nhận nhiều nhóm.
 
@@ -10,7 +10,7 @@ Chỉ quản trị gốc đang hoạt động được quản lý nhóm, với q
 
 ### API nhóm quyền
 
-Các đường dẫn dưới đây chỉ có trên adapter, bắt đầu bằng `/v2/admin/roles` và dùng JWT của dashboard. Đích của scope trong `rules` là mã ngoài. ID người và phiên ở API quản trị nhóm là số nội bộ.
+Các đường dẫn dưới đây chỉ có trên server nội bộ, bắt đầu bằng `/v2/admin/roles` và dùng JWT của dashboard. Đích của scope trong `rules` là mã ngoài. ID người và phiên ở API quản trị nhóm là số nội bộ.
 
 | Phương thức và đường dẫn | Quyền | Dữ liệu |
 |---|---|---|
@@ -20,7 +20,9 @@ Các đường dẫn dưới đây chỉ có trên adapter, bắt đầu bằng 
 | PUT /assignments/:sessionId/:userId | role.assign | `{"assigned":true}` để giao phiên, đổi thành false để gỡ |
 | DELETE /:id | role.manage | Chỉ xóa nhóm tùy chỉnh trống |
 
-## Đăng ký đối tác
+## Đăng ký đối tác qua S2S
+
+Chỉ backend đối tác đã xác thực qua HTTPS được bỏ qua Account và Role nội bộ. Web và mobile gọi backend của chính mình. Backend xác thực phiên, xác định chủ thể và tính quyền cho từng yêu cầu, rồi gửi qua SDK server. Không chuyển tiếp quyền hoặc nguồn do client tự khai. Attendance tra User theo nguồn và mã người dùng. Thiếu ủy quyền không được chuyển sang quyền máy. Không trộn JWT nội bộ với khóa S2S.
 
 Mỗi nguồn dùng một instance API và worker với cùng ATTENDANCE_SOURCE_ID, pool PostgreSQL và tiền tố Redis riêng. Có thể dùng chung cụm PostgreSQL và Redis. Khóa của nguồn khác không hợp lệ trên instance này. Không cho client chọn nguồn. Dùng HTTPS và đặt TRUST_PROXY đúng địa chỉ proxy tin cậy. Chặn truy cập trực tiếp cổng ứng dụng từ Internet. Không ghi x-api-key, Authorization, X-Attendance-Delegation hoặc request body vào access log.
 

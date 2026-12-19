@@ -3,6 +3,11 @@ import {
   isMachine,
   machineContext,
 } from '../integration/access';
+import {
+  localAccess,
+  checkLocalRequest,
+  type LocalAction,
+} from '../auth/local-access';
 import { runtimeSource } from '../prisma/runtime-source';
 import type { MachinePermission, Permission } from '@gps-attendance/shared';
 import {
@@ -42,14 +47,29 @@ export class PermissionGuard {
   async canActivate(ctx: ExecutionContext) {
     const policy = Reflect.getMetadata(POLICY, ctx.getHandler()) as
       | {
-          action: Policy | MachinePermission;
+          action: Policy;
           scope?: PermissionScope;
-          integration?: boolean;
+          integration?: false;
+          local?: false;
+        }
+      | { local: true; action: LocalAction; integration?: false; scope?: never }
+      | {
+          integration: true;
+          action: Permission | MachinePermission;
+          local?: false;
+          scope?: never;
         }
       | undefined;
     if (!policy) denied();
-    const { action, scope } = policy;
+    const { action, scope, integration, local } = policy;
     const req = ctx.switchToHttp().getRequest<AuthenticatedRequest>();
+    if (
+      !integration &&
+      ['x-api-key', 'x-attendance-delegation', 'x-user-code'].some(
+        (h) => req.headers?.[h] !== undefined,
+      )
+    )
+      denied();
     if (action === 'public') {
       rejectGrants(req.body);
       return true;
@@ -70,12 +90,9 @@ export class PermissionGuard {
     });
     if (action === 'attendance.checkin' && !(await this.load.canActivate(ctx)))
       return false;
-    if (policy.integration) {
+    if (integration) {
       if (!this.integration) denied();
-      const sourceId = await this.integration.authenticate(
-        req,
-        action as Permission | MachinePermission,
-      );
+      const sourceId = await this.integration.authenticate(req, action);
       track({ sourceId, subject: req.user?.subject });
       rejectGrants(req.body);
       rejectGrants(req.query);
@@ -85,6 +102,11 @@ export class PermissionGuard {
     if (!(await this.jwt.canActivate(ctx))) denied();
     const actor = req.user;
     track({ sourceId: actor.sourceId, subject: actor.subject });
+    if (local) {
+      checkLocalRequest(actor, action, req.body);
+      rejectGrants(req.query);
+      return true;
+    }
     rejectGrants(req.body);
     rejectGrants(req.query);
     if (action === 'authenticated') return true;
@@ -119,6 +141,10 @@ export class PermissionContext implements NestInterceptor {
         ),
       );
     const { user } = ctx.switchToHttp().getRequest<AuthenticatedRequest>();
+    if (policy.local)
+      return new Observable((subscriber) =>
+        localAccess.run(user, () => next.handle().subscribe(subscriber)),
+      );
     return new Observable((subscriber) =>
       runAs(user, this.repository, () => next.handle().subscribe(subscriber)),
     );

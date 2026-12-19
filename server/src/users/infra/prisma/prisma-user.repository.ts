@@ -61,18 +61,6 @@ export class PrismaUserRepository implements IUserRepository {
     return user ? profile(user) : undefined;
   }
 
-  async findByAccountId(
-    accountId: number,
-    ctx?: ITransactionContext,
-  ): Promise<User | undefined> {
-    const account = await this.client(ctx).account.findUnique({
-      where: { id: accountId },
-      include: { user: true },
-    });
-
-    return account ? profile(account.user) : undefined;
-  }
-
   async findByUnitIds(unitIds: number[]): Promise<User[]> {
     return this.prisma.user
       .findMany({

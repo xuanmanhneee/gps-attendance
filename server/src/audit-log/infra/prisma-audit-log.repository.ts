@@ -32,7 +32,7 @@ export class PrismaAuditLogRepository implements IAuditLogRepository {
         Prisma.sql`((l.entity_type='AttendanceSession' AND l.actor_id=${query.participantId}) OR (l.entity_type='AttendanceRecord' AND split_part(l.entity_id,':',2)=${String(query.participantId)}))`,
       );
     if (account)
-      where.push(Prisma.sql`strpos(lower(a.username),lower(${account})) > 0`);
+      where.push(Prisma.sql`strpos(lower(a.code),lower(${account})) > 0`);
     if (action) where.push(Prisma.sql`l.action=${action}`);
     if (sessionId) where.push(Prisma.sql`s.id=${sessionId}`);
     if (from) where.push(Prisma.sql`l.created_at>=${new Date(from)}`);
@@ -46,14 +46,14 @@ export class PrismaAuditLogRepository implements IAuditLogRepository {
     const rows = await this.prisma.$queryRaw<
       (Omit<ActivityItem, 'createdAt'> & { createdAt: Date })[]
     >(Prisma.sql`
-      SELECT l.id::text AS id,l.created_at AS "createdAt",l.action,a.username AS actor,
+      SELECT l.id::text AS id,l.created_at AS "createdAt",l.action,a.code AS actor,
         l.entity_type AS "entityType",l.entity_id AS "entityId",
         nullif(concat_ws(' · ',coalesce(l.new_value->>'trustStatus',l.new_value->>'status'),l.reason),'') AS reason,
         ${all ? deviceKey : Prisma.sql`NULL`} AS device,
         l.metadata->>'integrity' AS integrity,
         ${all ? Prisma.sql`l.metadata->'play'` : Prisma.sql`NULL`} AS play
       FROM audit_logs l
-      LEFT JOIN accounts a ON a.user_id=l.actor_id
+      LEFT JOIN users a ON a.id=l.actor_id
       LEFT JOIN attendance_sessions s ON l.entity_type IN ('AttendanceSession','AttendanceRecord')
         AND s.id::text=split_part(l.entity_id,':',1)
       LEFT JOIN registered_devices d ON l.entity_type='RegisteredDevice' AND d.id::text=l.entity_id

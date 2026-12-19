@@ -6,7 +6,7 @@
 
 - [Migration](../server/prisma/migrations/20261218010000_permission_sources/migration.sql) giữ lịch sử cũ, bỏ `User.role`, tạo nguồn Standalone có ID 1 và giới hạn mã người dùng theo nguồn. Mỗi loại tài nguyên có bảng riêng. Khóa ngoại ghép và trigger kiểm tra cả danh sách người tham gia lưu trong JSON.
 - Pool PostgreSQL cố định theo nguồn. RLS lọc cả SQL thống kê. Core không có quyền đọc tài khoản, phiên đăng nhập hoặc bảng RBAC Standalone. Redis dùng tiền tố `source:<id>:` cho cả cache và hàng đợi. Không dùng lại hàng đợi cũ.
-- [Adapter quản lý quyền](../adapters/access/permissions.ts) hợp quyền từ các nhóm. JWT v2 chỉ mang định danh người, mã phiên, phiên bản và mốc thời gian. Mỗi lô request kiểm tra lại tài khoản, phiên và quyền trực tiếp. Refresh thay phiên và làm mất hiệu lực access token cũ.
+- Adapter quản lý quyền (`f1a2b98`) hợp quyền từ các nhóm. JWT v2 chỉ mang định danh người, mã phiên, phiên bản và mốc thời gian. Mỗi lô request kiểm tra lại tài khoản, phiên và quyền trực tiếp. Refresh thay phiên và làm mất hiệu lực access token cũ.
 - Trong lúc chờ PERM-03, guard v0 chỉ nhận nhóm mặc định còn đủ quyền. DTO v0 hiển thị `participant` khi không còn nhóm mặc định vì client cũ bắt buộc có nhãn. Nhãn này không cấp quyền. Các truy vấn hồ sơ, đếm thành viên và xử lý rủi ro v0 vẫn phụ thuộc Standalone. Luồng xác thực kết nối ngoài sẽ triển khai ở PERM-05.
 
 ## Điều kiện vận hành

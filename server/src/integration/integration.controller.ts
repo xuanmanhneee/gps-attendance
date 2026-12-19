@@ -129,7 +129,7 @@ export class IntegrationController {
   async check(@Body() dto: CheckInRequestDto) {
     const { userId } = authorize('attendance.checkin');
     track({ userId, sessionId: dto.sessionId });
-    const result = await this.checks.checkIn(dto, userId);
+    const result = await this.checks.checkIn(dto, userId, true);
     track({
       result: result.status,
       reasons: 'reasons' in result ? result.reasons : undefined,

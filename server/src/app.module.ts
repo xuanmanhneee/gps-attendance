@@ -1,5 +1,6 @@
 import { IntegrationModule } from './integration/integration.module';
 import { runtimeSource } from './prisma/runtime-source';
+import { RolesModule } from './roles/roles.module';
 import { AuthModule } from './auth/auth.module';
 import { PermissionsModule } from './permissions/permissions.module';
 import { Module } from '@nestjs/common';
@@ -29,7 +30,7 @@ import { HealthModule } from './health/health.module';
       isGlobal: true,
     }),
     PermissionsModule,
-    ...(runtimeSource() === 1 ? [AuthModule] : []),
+    ...(runtimeSource() === 1 ? [AuthModule, RolesModule] : []),
     IntegrationModule,
     UsersModule,
     SessionsModule,

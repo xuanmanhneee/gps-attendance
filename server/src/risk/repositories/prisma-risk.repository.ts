@@ -1,4 +1,4 @@
-import { has, hidden } from '../../permissions/policy';
+import { has, hidden, denied } from '../../permissions/policy';
 import { Injectable } from '@nestjs/common';
 import {
   AuditAction,
@@ -8,7 +8,7 @@ import {
   type RiskPage,
   type RiskStatus,
 } from '@gps-attendance/shared';
-import type { AuthenticatedUser } from '../../auth/types/authenticated-user.type';
+import type { Actor } from '../../permissions/actor';
 import { PrismaService } from '#prisma/prisma.service';
 import { Prisma } from '#prisma/generated/client';
 import type { RiskRepository } from '../risk.repository';
@@ -22,10 +22,7 @@ function sharedPair(metadata: Prisma.JsonValue) {
   if (typeof linkedUserId === 'number' && typeof loginUserId === 'number')
     return { linkedUserId, loginUserId };
 }
-function target(
-  actor: AuthenticatedUser,
-  action: RiskAction,
-): Prisma.RiskFlagWhereInput {
+function target(actor: Actor, action: RiskAction): Prisma.RiskFlagWhereInput {
   if (action === 'EXPLAIN') return { userId: actor.userId };
   if (action === 'REFER') return { session: { createdBy: actor.userId } };
   return {};
@@ -33,7 +30,7 @@ function target(
 @Injectable()
 export class PrismaRiskRepository implements RiskRepository {
   constructor(private readonly db: PrismaService) {}
-  async alerts(actor: AuthenticatedUser) {
+  async alerts(actor: Actor) {
     const all = has(actor, 'risk.alerts', 'all');
     const alerts = all ? {} : { session: { createdBy: actor.userId } };
     const active = activeRisk();
@@ -57,6 +54,11 @@ export class PrismaRiskRepository implements RiskRepository {
     });
   }
   async score(userId: number) {
+    const user = await this.db.user.findUnique({
+      where: { id: userId },
+      select: { checkInLocked: true },
+    });
+    if (!user || user.checkInLocked) denied();
     const row = await this.db.riskFlag.aggregate({
       where: { userId, ...activeRisk() },
       _sum: { points: true },
@@ -64,7 +66,7 @@ export class PrismaRiskRepository implements RiskRepository {
     return row._sum.points ?? 0;
   }
   async list(
-    actor: AuthenticatedUser,
+    actor: Actor,
     { page, userId, view }: ListRiskDto,
   ): Promise<RiskPage> {
     const all = has(actor, 'risk.read', 'all');
@@ -106,10 +108,7 @@ export class PrismaRiskRepository implements RiskRepository {
         user: {
           select: {
             code: true,
-            account:
-              this.db.sourceId === 1
-                ? { select: { username: true, status: true } }
-                : false,
+            checkInLocked: true,
           },
         },
       },
@@ -151,7 +150,7 @@ export class PrismaRiskRepository implements RiskRepository {
         sessionId: r.sessionId,
         title: r.session.title,
         userId: r.userId,
-        username: r.user.account?.username ?? r.user.code,
+        username: r.user.code,
         createdAt: r.createdAt.toISOString(),
         status: r.status as RiskStatus,
         kind: r.kind as RiskKind,
@@ -189,17 +188,12 @@ export class PrismaRiskRepository implements RiskRepository {
             ? null
             : r.referral,
         decision: all ? r.decision : null,
-        locked: all && r.user.account?.status === 'locked',
+        locked: all && r.user.checkInLocked,
       })),
     };
   }
 
-  async change(
-    actor: AuthenticatedUser,
-    id: number,
-    action: RiskAction,
-    note: string,
-  ) {
+  async change(actor: Actor, id: number, action: RiskAction, note: string) {
     if (id < 1 || id > 2147483647) return false;
     return this.db.$transaction(
       async (tx) => {
@@ -217,21 +211,11 @@ export class PrismaRiskRepository implements RiskRepository {
             });
             if ((sum._sum.points ?? 0) < 100) return false;
           }
-          if (this.db.sourceId !== 1) return false;
-          const changed = await tx.account.updateMany({
-            where: {
-              userId,
-              user: { access: { riskLockable: true } },
-              status: lock ? 'active' : 'locked',
-            },
-            data: { status: lock ? 'locked' : 'active' },
+          const changed = await tx.user.updateMany({
+            where: { id: userId, checkInLocked: !lock },
+            data: { checkInLocked: lock },
           });
           if (!changed.count) return false;
-          if (lock)
-            await tx.refreshSession.updateMany({
-              where: { account: { userId }, revokedAt: null },
-              data: { revokedAt: new Date() },
-            });
         } else {
           const data: Prisma.RiskFlagUpdateManyMutationInput =
             action === 'EXPLAIN'

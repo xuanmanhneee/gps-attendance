@@ -128,7 +128,6 @@ export const defaultRoles = [
 
 export function combineAccess(
   memberships: {
-    id: string;
     permissions: string[];
     grants: unknown;
   }[],

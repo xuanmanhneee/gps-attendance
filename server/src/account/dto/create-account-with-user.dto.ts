@@ -1,5 +1,7 @@
 // create-account-with-user.dto.ts
 import {
+  IsIn,
+  Matches,
   IsString,
   IsInt,
   IsNotEmpty,
@@ -8,10 +10,14 @@ import {
 } from 'class-validator';
 
 export class CreateAccountWithUserDto {
+  @IsIn(['participant', 'organizer'])
+  groupId!: 'participant' | 'organizer';
+  @Matches(/\S/)
   @IsString()
   @IsNotEmpty()
   code!: string;
 
+  @Matches(/\S/)
   @IsString()
   @IsNotEmpty()
   fullname!: string;
@@ -19,11 +25,13 @@ export class CreateAccountWithUserDto {
   @IsInt()
   unitId!: number;
 
+  @Matches(/\S/)
   @IsString()
   @IsNotEmpty()
   @MaxLength(50)
   username!: string;
 
+  @Matches(/\S/)
   @IsString()
   @MinLength(6)
   @MaxLength(100)

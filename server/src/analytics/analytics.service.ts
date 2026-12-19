@@ -1,6 +1,6 @@
 import { sessionScope, rejectGrants, authorize } from '../permissions/policy';
 import { Inject, Injectable } from '@nestjs/common';
-import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
+import type { Actor } from '../permissions/actor';
 import type { IAnalyticsRepository } from './analytics.repository';
 import { ANALYTICS_REPOSITORY } from './analytics.repository.token';
 import { validateAnalyticsQuery } from './dto/analytics-query.dto';
@@ -11,7 +11,7 @@ export class AnalyticsService {
     @Inject(ANALYTICS_REPOSITORY)
     private readonly repository: IAnalyticsRepository,
   ) {}
-  query(viewer: AuthenticatedUser, body: unknown) {
+  query(viewer: Actor, body: unknown) {
     const actor = authorize('analytics.read', viewer.userId);
     const scope = sessionScope(actor, 'analytics.read');
     rejectGrants(body);

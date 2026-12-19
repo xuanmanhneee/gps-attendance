@@ -8,7 +8,7 @@ import {
 } from '../permissions/policy';
 import { ConflictException, Inject, Injectable } from '@nestjs/common';
 import { RiskErrorCode } from '@gps-attendance/shared';
-import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
+import type { Actor } from '../permissions/actor';
 import type { ListRiskDto, ChangeRiskDto } from './dto/risk.dto';
 import type { RiskRepository } from './risk.repository';
 import { RISK_REPOSITORY } from './risk.repository.token';
@@ -20,10 +20,10 @@ export class RiskService {
     authorize('attendance.checkin', userId);
     return this.repo.score(userId);
   }
-  alerts(actor: AuthenticatedUser) {
+  alerts(actor: Actor) {
     return this.repo.alerts(authorize('risk.alerts', actor.userId));
   }
-  list(actor: AuthenticatedUser, query: ListRiskDto) {
+  list(actor: Actor, query: ListRiskDto) {
     const real = current().actor;
     if (
       actor.userId !== real.userId ||
@@ -32,7 +32,7 @@ export class RiskService {
       denied();
     return this.repo.list(real, query);
   }
-  async change(actor: AuthenticatedUser, id: number, input: ChangeRiskDto) {
+  async change(actor: Actor, id: number, input: ChangeRiskDto) {
     rejectGrants(input);
     const { action, note } = input;
     const real = authorize(riskPermission(action), actor.userId);

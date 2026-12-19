@@ -31,7 +31,7 @@ import {
   AttendanceSessionErrorCode,
   MyAttendanceSessionResponse,
 } from '@gps-attendance/shared';
-import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
+import type { Actor } from '../permissions/actor';
 
 function validateReportRange({ from, until }: SessionRangeDto) {
   if (from && until && Date.parse(from) >= Date.parse(until))
@@ -67,7 +67,7 @@ export class SessionQueryService {
   @SessionProjection('detail')
   async getDetail(
     sessionId: number,
-    viewer: AuthenticatedUser,
+    viewer: Actor,
     action: 'session.read' | 'record.read' | 'session.live' = 'session.read',
   ) {
     authorize(action, viewer.userId);

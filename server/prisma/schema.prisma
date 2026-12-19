@@ -32,16 +32,33 @@ model AttendanceSource {
   @@map("attendance_sources")
 }
 
-model UserAccess {
-  userId Int @id @map("user_id")
-  sourceId Int @default(1) @map("source_id")
-  permissions String[] @default([])
-  grants Json @default("[]")
-  riskLockable Boolean @default(false) @map("risk_lockable")
-  user User @relation(fields: [sourceId,userId], references: [sourceId,id], onDelete: Cascade)
+model Role {
+  id String @id
+  name String @unique
+  permissions String[]
+  grants Json
+  memberships AccountRole[]
+  @@map("roles")
+}
 
-  @@unique([sourceId,userId])
-  @@map("user_access")
+model AccountRole {
+  accountId Int @map("account_id")
+  roleId String @map("role_id")
+  account Account @relation(fields:[accountId], references:[id], onDelete:Cascade)
+  role Role @relation(fields:[roleId], references:[id], onDelete:Restrict)
+  @@id([accountId,roleId])
+  @@index([roleId])
+  @@map("account_roles")
+}
+
+model RoleAudit {
+  id Int @id @default(autoincrement())
+  actorId Int @map("actor_id")
+  action String
+  entity String
+  changes Json
+  createdAt DateTime @default(now()) @map("created_at")
+  @@map("role_audit")
 }
 
 model SessionAssignment {
@@ -83,6 +100,7 @@ model Account {
   userId Int  @unique @map("user_id")
   user   User @relation(fields: [sourceId, userId], references: [sourceId, id])
 
+  memberships AccountRole[]
   refreshSessions RefreshSession[]
 
   @@unique([sourceId, userId])
@@ -159,7 +177,7 @@ model Unit {
 model User {
   sourceId    Int                    @default(dbgenerated("COALESCE(NULLIF(current_setting('gps.source_id', true), '')::integer, 1)")) @map("source_id")
   active      Boolean                @default(true)
-  access UserAccess?
+  checkInLocked Boolean @default(false) @map("check_in_locked")
   assignments SessionAssignment[]
   ownedTags   Tag[]
   notices     AttendanceNotice[]

@@ -35,7 +35,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm -C server exec prisma migrate deploy
       - run: pnpm build
-      - run: pnpm test:access
       - run: pnpm -C server exec tsc -p tsconfig.test.json
       - run: pnpm -C client/mobile-client exec tsc --noEmit
       - run: pnpm -C client/mobile-client test

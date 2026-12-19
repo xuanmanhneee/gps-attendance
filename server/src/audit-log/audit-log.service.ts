@@ -17,10 +17,7 @@ export class AuditLogService {
     private readonly auditLogRepository: IAuditLogRepository,
   ) {}
 
-  list(
-    query: ListActivityDto,
-    user: import('../auth/types/authenticated-user.type').AuthenticatedUser,
-  ) {
+  list(query: ListActivityDto, user: import('../permissions/actor').Actor) {
     const actor = authorize('audit.read', user.userId);
     const ownerId = has(actor, 'audit.read', 'all') ? null : actor.userId;
     return this.auditLogRepository.list(query, ownerId);

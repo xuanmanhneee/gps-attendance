@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PermissionGrant } from '@gps-attendance/shared';
 import {
+  current,
   runAs,
   sessionScope,
   withAssignment,
@@ -24,6 +25,10 @@ const permissions = { sourceId: 1 } as PrismaPermissionRepository;
 const principal = { ...actor(7), grants: [] as PermissionGrant[] };
 const as = <T>(grants: PermissionGrant[], work: () => T) =>
   runAs({ ...principal, grants }, permissions, work);
+it('Core chỉ nhận định danh User, nguồn và quyền nghiệp vụ', () => {
+  const data = as([], () => current().actor);
+  expect(data).toEqual({ sourceId: 1, userId: 7, grants: [] });
+});
 it.each([
   'role',
   'roles',

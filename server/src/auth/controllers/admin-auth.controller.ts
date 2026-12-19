@@ -1,3 +1,4 @@
+import { Local } from '../local-access';
 import { has, Require } from '../../permissions/policy';
 import {
   Body,
@@ -25,11 +26,14 @@ export class AdminAuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Get('access')
-  @Require('dashboard.login')
+  @Local('dashboard.login')
   access(@CurrentUser() user: AuthenticatedUser) {
     return {
       userId: user.userId,
-      createAccount: has(user, 'account.create'),
+      createAccount: !!user.permissions?.includes('account.create'),
+      readRoles: !!user.permissions?.includes('role.read'),
+      manageRoles: !!user.permissions?.includes('role.manage'),
+      assignRoles: !!user.permissions?.includes('role.assign'),
       auditAll: has(user, 'audit.read', 'all'),
       devicesAll: has(user, 'device.read', 'all'),
       riskAll: has(user, 'risk.read', 'all'),

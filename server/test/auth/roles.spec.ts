@@ -1,6 +1,4 @@
-import { it } from 'node:test';
-import { expect } from 'expect';
-import { combineAccess, defaultRoles } from './permissions';
+import { combineAccess, defaultRoles } from '../../src/roles/permissions';
 
 it('hợp quyền không mở rộng phạm vi, bỏ trùng và giữ nguyên từng đích', () => {
   const [admin, organizer, participant] = defaultRoles;

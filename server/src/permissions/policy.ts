@@ -11,7 +11,7 @@ import {
   type Permission,
   type PermissionScope,
 } from '@gps-attendance/shared';
-import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
+import type { Actor } from './actor';
 import type { PermissionRepository } from './permission.repository';
 
 const changes = {
@@ -34,8 +34,7 @@ export function riskPermission(action: unknown) {
     });
   return changes[action as keyof typeof changes];
 }
-export type Action =
-  Permission | 'dashboard.login' | 'account.create' | 'account.read';
+export type Action = Permission;
 export type Policy =
   Action | 'public' | 'authenticated' | 'risk.change' | 'risk.list';
 export const POLICY = Symbol('permission');
@@ -44,12 +43,12 @@ export const Require = (action: Policy, scope?: PermissionScope) =>
 
 type Context = {
   locked?: { id: number; actions: SessionAction[] };
-  actor: AuthenticatedUser;
+  actor: Actor;
   repository: PermissionRepository;
 };
 const context = new AsyncLocalStorage<Context>();
 export function runAs<T>(
-  actor: AuthenticatedUser,
+  actor: Actor,
   repository: PermissionRepository,
   work: () => T,
 ) {
@@ -62,7 +61,17 @@ export function runAs<T>(
     !actor.grants.every(isPermissionGrant)
   )
     denied();
-  return context.run({ actor, repository }, work);
+  return context.run(
+    {
+      actor: {
+        userId: actor.userId,
+        sourceId: actor.sourceId,
+        grants: actor.grants,
+      },
+      repository,
+    },
+    work,
+  );
 }
 export function denied(): never {
   throw new ForbiddenException({
@@ -79,17 +88,7 @@ export function hidden(): never {
 export function current() {
   return context.getStore() ?? denied();
 }
-export function has(
-  actor: AuthenticatedUser,
-  action: Action,
-  scope?: PermissionScope,
-) {
-  if (
-    action === 'dashboard.login' ||
-    action === 'account.create' ||
-    action === 'account.read'
-  )
-    return actor.sourceId === 1 && !!actor.permissions?.includes(action);
+export function has(actor: Actor, action: Action, scope?: PermissionScope) {
   return !!actor.grants?.some(
     (g) =>
       isPermissionGrant(g) &&
@@ -183,7 +182,7 @@ type SessionAction =
   | 'session.list'
   | 'analytics.read'
   | 'record.read';
-export function sessionScope(actor: AuthenticatedUser, action: SessionAction) {
+export function sessionScope(actor: Actor, action: SessionAction) {
   if (!has(actor, action)) denied();
   const grants = actor.grants!.filter((g) => g.permission === action);
   return {

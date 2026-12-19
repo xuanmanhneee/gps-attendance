@@ -1,4 +1,4 @@
-import { Require } from '../permissions/policy';
+import { Local } from '../auth/local-access';
 // src/account/account.controller.ts
 import {
   Controller,
@@ -30,7 +30,7 @@ function toSafeAccount(account: Account): SafeAccount {
 export class AccountController {
   constructor(private readonly accountService: AccountService) {}
 
-  @Require('account.create')
+  @Local('account.create')
   @Post()
   @ApiBearerAuth()
   @HttpCode(HttpStatus.CREATED)
@@ -49,7 +49,7 @@ export class AccountController {
     };
   }
 
-  @Require('account.read')
+  @Local('account.read')
   @Get(':id')
   @ApiBearerAuth()
   async findById(@Param('id', ParseIntPipe) id: number) {

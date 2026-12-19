@@ -14,11 +14,6 @@ export interface IUserRepository {
     ctx?: ITransactionContext,
   ): Promise<User | undefined>;
 
-  findByAccountId(
-    accountId: number,
-    ctx?: ITransactionContext,
-  ): Promise<User | undefined>;
-
   findByUnitIds(unitIds: number[]): Promise<User[]>;
 
   findAll(ctx?: ITransactionContext): Promise<User[]>;

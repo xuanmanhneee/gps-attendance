@@ -70,21 +70,9 @@ export class PrismaUnitRepository implements IUnitRepository {
     if (!unit) return null;
     return {
       ...unit._count,
-      participants:
-        this.prisma.sourceId === 1
-          ? await db.user.count({
-              where: {
-                unitId: id,
-                access: {
-                  grants: {
-                    array_contains: [
-                      { permission: 'attendance.checkin', scope: 'own' },
-                    ],
-                  },
-                },
-              },
-            })
-          : 0,
+      participants: await db.user.count({
+        where: { unitId: id, attendanceRecords: { some: {} } },
+      }),
     };
   }
 

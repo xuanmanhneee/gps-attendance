@@ -1,6 +1,6 @@
 # Permission thuần trong Attendance Core và phân quyền qua SDK
 
-> Cập nhật ngày 19/12/2026. [Adapter quản lý quyền](../adapters/access/README.md) chạy ngoài Attendance Server. Quyết định này thay thế phương án đặt RBAC trong NestJS ở các mốc cũ.
+> Tài liệu lịch sử. Adapter quản lý quyền (`f1a2b98`) chạy ngoài Attendance Server tại mốc `f1a2b98`. [Kế hoạch refactor phân quyền](refactor-phan-quyen.md) thay thế các quyết định kiến trúc cũ về Account, Role và adapter.
 
 18/12/2026 · Đề xuất triển khai · [Lộ trình](README.md) · [SDK](sdk-diem-danh.md) · [Mốc kiểm thử ban đầu](sdk-00.md)
 

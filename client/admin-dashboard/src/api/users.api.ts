@@ -10,25 +10,9 @@ export const usersApi = {
   async getMe(): Promise<DashboardUser> {
     const [profile, access] = await Promise.all([
       httpClient.getFresh<UserProfileResponse>('/v2/users/me'),
-      httpClient
-        .getFresh<Omit<DashboardUser, keyof UserProfileResponse>>(
-          '/access/v2/admin/auth/access',
-        )
-        .catch(async () => {
-          const local = await httpClient.getFresh<
-            Pick<
-              DashboardUser,
-              'auditAll' | 'devicesAll' | 'riskAll' | 'listOwn'
-            >
-          >('/v2/admin/auth/access');
-          return {
-            ...local,
-            readRoles: false,
-            manageRoles: false,
-            assignRoles: false,
-            createAccount: false,
-          };
-        }),
+      httpClient.getFresh<Omit<DashboardUser, keyof UserProfileResponse>>(
+        '/v2/admin/auth/access',
+      ),
     ]);
     return { ...profile, ...access };
   },
@@ -47,6 +31,6 @@ export const usersApi = {
   },
 
   createAccountWithUser(request: CreateAccountWithUserRequest) {
-    return httpClient.post<{ user: AdminUser }>('/access/v2/accounts', request);
+    return httpClient.post<{ user: AdminUser }>('/v2/accounts', request);
   },
 };

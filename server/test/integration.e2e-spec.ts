@@ -123,6 +123,23 @@ integration(
         'analytics.read',
       );
       const user = as('P', 'session.mine', 'user.read', 'attendance.checkin');
+      const profilePath = base + '/mobile/users/me';
+      await http
+        .get(profilePath)
+        .set('Authorization', 'Bearer local')
+        .expect(401);
+      await http
+        .get(profilePath)
+        .set(user)
+        .set('Authorization', 'Bearer local')
+        .expect(400);
+      await http
+        .get(profilePath)
+        .set(user)
+        .unset('x-forwarded-proto')
+        .expect(401);
+      await http.get('/v2/admin/roles').set(headers).expect(404);
+      await http.post('/v2/admin/auth/login').send({}).expect(404);
       const units = { units: [{ name: 'Class', externalCode: 'D' }] };
       await http
         .put(base + '/units')
@@ -348,6 +365,25 @@ integration(
         ),
         pair.privateKey,
       ).toString('base64');
+      expect(await db.account.count({ where: { userId: person.id } })).toBe(0);
+      await db.user.update({
+        where: { id: person.id },
+        data: { checkInLocked: true },
+      });
+      await http
+        .post(base + '/mobile/attendance/check-in')
+        .set(user)
+        .send({
+          sessionId,
+          location,
+          device,
+          integrity: { nonce, publicKey, signature, integrityToken: null },
+        })
+        .expect(403);
+      await db.user.update({
+        where: { id: person.id },
+        data: { checkInLocked: false },
+      });
       const accepted = await http
         .post(base + '/mobile/attendance/check-in')
         .set(user)

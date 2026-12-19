@@ -14,11 +14,11 @@
 
 ## Cập nhật sau khi tách adapter · 19/12/2026
 
-Kết quả Android và tải ở dưới thuộc bản trước khi tách. [Adapter quản lý quyền](../adapters/access/README.md) hiện chạy ngoài NestJS. Server còn 86 route, không có API nhóm. Đã kiểm tra DB mới và nâng cấp 14 tài khoản. Gỡ nhóm cuối trả 401 với cùng JWT, gán lại cho phép đọc hồ sơ và quyền điểm danh. Đã kiểm tra proxy Vite, dashboard vẫn tải được hồ sơ và ẩn quản lý nhóm khi adapter ngừng chạy. Đã chạy lại build, 331 test server, 4 E2E, 3 test adapter và 131 test dashboard trên localhost.
+Kết quả Android và tải ở dưới thuộc bản trước khi tách. Adapter quản lý quyền (`f1a2b98`) hiện chạy ngoài NestJS. Server còn 86 route, không có API nhóm. Đã kiểm tra DB mới và nâng cấp 14 tài khoản. Gỡ nhóm cuối trả 401 với cùng JWT, gán lại cho phép đọc hồ sơ và quyền điểm danh. Đã kiểm tra proxy Vite, dashboard vẫn tải được hồ sơ và ẩn quản lý nhóm khi adapter ngừng chạy. Đã chạy lại build, 331 test server, 4 E2E, 3 test adapter và 131 test dashboard trên localhost.
 
 ## Bằng chứng
 
-- [Kiểm thử quyền trực tiếp](../server/test/attendance.e2e-spec.ts) và [kiểm thử adapter](../adapters/access/app.test.ts) kiểm tra nhóm mặc định, nhóm chỉ đọc, đổi tên, gỡ nhóm, tài khoản khóa, JWT cũ và hai lần thêm thành viên đồng thời.
+- [Kiểm thử quyền trực tiếp](../server/test/attendance.e2e-spec.ts) và kiểm thử adapter (`f1a2b98`) kiểm tra nhóm mặc định, nhóm chỉ đọc, đổi tên, gỡ nhóm, tài khoản khóa, JWT cũ và hai lần thêm thành viên đồng thời.
 - [Kiểm thử tích hợp](../server/test/integration.e2e-spec.ts) tạo hai nguồn trùng mã D, O và S. Khóa B bị từ chối tại A. ID phiên B không lấy được challenge. A ký P-256, ghi present, dịch thời gian đóng của fixture qua cửa sổ duyệt rồi flush vào PostgreSQL và đọc finalized. Gỡ phân công trả 404. Trợ giảng hủy phiên trả 403. Thu hồi khóa A trả 401. Phiên B vẫn nguyên trạng.
 - Deno khởi tạo SQLite trong bộ nhớ bằng seed LMS, đồng bộ đơn vị, người và lớp, tạo phiên theo roster thật của lớp mẫu, đọc lại, chặn người tạo lớp khác bằng 404 và hủy phiên. Branch LMS gốc giữ nguyên. Luồng router, outbox và ứng dụng mobile LMS đang chạy chưa được thay thế.
 - [Kiểm tra gói](../packages/attendance-client/sdk/check-package.mjs) cài offline ngoài workspace, kiểm tra kiểu mobile với đường dẫn trỏ vào gói đã cài. [E2E SDK](../server/test/integration-consumers.ts) dùng cùng archive trên Node và Deno, chuyển HTTP tới NestJS trên loopback. Đây là proxy kiểm thử, chưa xác minh TLS ngoài môi trường thật.

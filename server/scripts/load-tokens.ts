@@ -1,3 +1,4 @@
+import { defaultRoles } from '../src/roles/permissions';
 import { createHash, randomUUID } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 import type { PrismaClient } from '../src/prisma/generated/client';
@@ -21,32 +22,10 @@ export async function loadTokens(
     expiresAt: new Date(Date.now() + 3600000),
     audience,
   }));
-  await db.userAccess.createMany({
-    data: ids.map((userId) => ({
-      userId,
-      permissions: [audience],
-      grants: (audience === 'mobile.login'
-        ? [
-            'session.mine',
-            'attendance.checkin',
-            'device.register',
-            'device.read',
-          ]
-        : [
-            'session.mine',
-            'session.create',
-            'session.list',
-            'session.read',
-            'session.live',
-            'session.finalize',
-            'session.cancel',
-            'session.update',
-            'session.qr',
-            'roster.criteria',
-            'analytics.read',
-          ]
-      ).map((permission) => ({ permission, scope: 'own' })),
-    })),
+  await db.role.createMany({ data: defaultRoles, skipDuplicates: true });
+  const roleId = audience === 'mobile.login' ? 'participant' : 'organizer';
+  await db.accountRole.createMany({
+    data: accounts.map((a) => ({ accountId: a.id, roleId })),
     skipDuplicates: true,
   });
   await db.refreshSession.createMany({

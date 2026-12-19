@@ -7,9 +7,6 @@
     "node": ">=20"
   },
   "scripts": {
-    "dev:access": "pnpm -C adapters/access start",
-    "setup:access": "pnpm -C adapters/access run setup",
-    "test:access": "pnpm -C adapters/access test",
     "predev:attendance": "pnpm build:shared",
     "dev:attendance": "pnpm --filter @gps-attendance/attendance dev",
     "predev:admin": "pnpm build:shared",

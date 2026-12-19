@@ -1,8 +1,8 @@
 # Lộ trình hoàn thiện GPS Attendance
 
-Kế hoạch riêng cho [SDK điểm danh dùng chung giữa Standalone và LMS](sdk-diem-danh.md) gồm phạm vi tích hợp, kiểm thử tương thích và cách quay lui.
+[Kế hoạch refactor phân quyền](refactor-phan-quyen.md) · **Đã migrate DB 5430 và kiểm thử trên trình duyệt cùng Android thật.** Ứng dụng nội bộ quản lý Account và Role. Hệ thống ngoài bỏ qua cả hai. Attendance Core chỉ dùng User và Permission để phân quyền.
 
-[Permission thuần trong Attendance Core](phan-quyen-sdk.md) quy định cách kiểm tra quyền và phạm vi dữ liệu. Standalone Adapter hoặc hệ thống ngoài tự quản lý role và chuyển thành quyền cho từng yêu cầu. Chốt PERM-01 trước khi cố định hợp đồng SDK.
+Tham khảo [kế hoạch SDK điểm danh](sdk-diem-danh.md) và [các mốc PERM-00 đến PERM-06](phan-quyen-sdk.md) để đối chiếu với thiết kế trước refactor. Khi có khác biệt về phân quyền, áp dụng kế hoạch refactor ở trên.
 
 > Ảnh chụp hiện trạng: 2026-10-28. Đây là kế hoạch triển khai, chưa phải cam kết lịch phát hành. Mỗi file `phase-*.md` là một nhóm công việc có thể chia tiếp thành issue/PR. Khi bắt đầu một phase, xác nhận lại hiện trạng vì code có thể đã thay đổi.
 

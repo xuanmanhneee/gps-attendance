@@ -9,9 +9,6 @@ import { createGetCache } from './get-cache';
 
 const baseUrl = import.meta.env.VITE_API_BASE_URL;
 const authenticatedClient = createHttpClient(baseUrl, () => tokenService.get());
-const accessClient = createHttpClient('', () => tokenService.get());
-const clientFor = (path: string) =>
-  path.startsWith('/access/v2/') ? accessClient : authenticatedClient;
 const anonymousClient = createHttpClient(baseUrl);
 let refreshPromise: Promise<void> | null = null;
 const getCache = createGetCache();
@@ -29,11 +26,11 @@ const get = <T>(path: string, fresh = false): Promise<T> => {
     path.includes('/live?') ||
     path.endsWith('/operations')
   )
-    return withRefresh(path, () => clientFor(path).get<T>(path));
+    return withRefresh(path, () => authenticatedClient.get<T>(path));
   getCache.setScope(tokenService.get());
   return getCache.get(
     path,
-    () => withRefresh(path, () => clientFor(path).get<T>(path)),
+    () => withRefresh(path, () => authenticatedClient.get<T>(path)),
     getTtlMs(path),
     fresh,
   );
@@ -125,15 +122,15 @@ export const httpClient = {
   get: <T>(path: string) => get<T>(path),
   getFresh: <T>(path: string) => get<T>(path, true),
   postQuery: <T>(path: string, body: unknown) =>
-    withRefresh(path, () => clientFor(path).post<T>(path, body)),
+    withRefresh(path, () => authenticatedClient.post<T>(path, body)),
   post: <T>(path: string, body?: unknown) =>
-    mutate(path, () => clientFor(path).post<T>(path, body)),
+    mutate(path, () => authenticatedClient.post<T>(path, body)),
   put: <T>(path: string, body?: unknown) =>
-    mutate(path, () => clientFor(path).put<T>(path, body)),
+    mutate(path, () => authenticatedClient.put<T>(path, body)),
   patch: <T>(path: string, body?: unknown) =>
-    mutate(path, () => clientFor(path).patch<T>(path, body)),
+    mutate(path, () => authenticatedClient.patch<T>(path, body)),
   delete: <T>(path: string, body?: unknown) =>
-    mutate(path, () => clientFor(path).delete<T>(path, body)),
+    mutate(path, () => authenticatedClient.delete<T>(path, body)),
 } satisfies HttpClient & {
   getFresh: HttpClient['get'];
   postQuery: HttpClient['post'];

@@ -3,7 +3,6 @@ import type { IUserRepository } from '../../user.repository';
 import type { User } from '../../user.model';
 import type { ITransactionContext } from '#common/unit-of-work/unit-of-work.interface';
 import { mockUsers } from '#common/mock-data/users.mock';
-import { mockAccounts } from '#common/mock-data/accounts.mock';
 import { CreateUserDto } from '#user/dto/create-user.dto';
 
 export class InMemoryUserRepository implements IUserRepository {
@@ -44,19 +43,6 @@ export class InMemoryUserRepository implements IUserRepository {
     _ctx?: ITransactionContext,
   ): Promise<User | undefined> {
     return this.users.find((user) => user.code === code);
-  }
-
-  async findByAccountId(
-    accountId: number,
-    _ctx?: ITransactionContext,
-  ): Promise<User | undefined> {
-    const account = mockAccounts.find((account) => account.id === accountId);
-
-    if (!account) {
-      return undefined;
-    }
-
-    return this.users.find((user) => user.id === account.userId);
   }
 
   async findByUnitIds(

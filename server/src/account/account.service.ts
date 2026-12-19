@@ -1,4 +1,5 @@
-import { authorize, rejectGrants } from '../permissions/policy';
+import { authorizeLocal } from '../auth/local-access';
+import { denied, rejectGrants } from '../permissions/policy';
 // src/account/account.service.ts
 import { Injectable, Inject } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
@@ -31,8 +32,10 @@ export class AccountService {
   async createAccountWithUser(
     input: CreateAccountWithUserInput,
   ): Promise<{ user: User; account: Account }> {
-    authorize('account.create');
-    rejectGrants(input);
+    authorizeLocal('account.create');
+    const { groupId, ...fields } = input;
+    rejectGrants(fields);
+    if (groupId !== 'participant' && groupId !== 'organizer') denied();
     const passwordHash = await bcrypt.hash(input.password, 10);
 
     return this.unitOfWork.runInTransaction(async (ctx) => {
@@ -50,6 +53,7 @@ export class AccountService {
         {
           userId: user.id,
           username: input.username,
+          groupId,
           passwordHash,
         },
         ctx,
@@ -75,7 +79,7 @@ export class AccountService {
     id: number,
     ctx?: ITransactionContext,
   ): Promise<Account | undefined> {
-    if (!ctx) authorize('account.read');
+    if (!ctx) authorizeLocal('account.read');
     return this.accountRepository.findById(id, ctx);
   }
 

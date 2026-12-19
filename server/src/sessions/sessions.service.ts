@@ -184,11 +184,10 @@ export class SessionsService {
     createdBy: number,
     link?: { externalId: string; integrationDigest: string },
   ): Promise<AttendanceSession> {
-    const actor = authorize('session.create', createdBy);
+    authorize('session.create', createdBy);
     if (
       link &&
-      (actor.sourceId === 1 ||
-        !dto.participantCriteria?.codeFilter?.include?.length ||
+      (!dto.participantCriteria?.codeFilter?.include?.length ||
         dto.participantCriteria.tagFilter ||
         dto.participantCriteria.unitFilter)
     )
