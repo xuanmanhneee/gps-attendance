@@ -97,7 +97,6 @@ export function requestAudit(audit: AuditLogService) {
           entityId: String(ctx.resource ?? route).slice(0, 100),
           action: ctx.operation,
           metadata: {
-            sourceId: ctx.sourceId,
             subject: ctx.subject,
             connectionId: ctx.connectionId,
             route,

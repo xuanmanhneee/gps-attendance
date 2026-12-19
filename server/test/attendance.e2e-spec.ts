@@ -771,10 +771,7 @@ integration(
         await app.get(RecordsService).flushSessionToDb(id);
         const reviewLog = await db.auditLog.findUniqueOrThrow({
           where: {
-            sourceId_reviewKey: {
-              sourceId: 1,
-              reviewKey: id + ':' + students[2].id,
-            },
+            reviewKey: id + ':' + students[2].id,
           },
         });
         expect(reviewLog.metadata).toMatchObject({

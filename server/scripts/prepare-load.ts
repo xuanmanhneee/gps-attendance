@@ -38,7 +38,7 @@ const usernameFor = (index: number) =>
 async function main(): Promise<void> {
   // Dữ liệu có prefix riêng để chạy lại script mà không nhân đôi user/account.
   let unit = await prisma.unit.findFirst({
-    where: { sourceId: 1, name: 'PERF_TEST_UNIT' },
+    where: { name: 'PERF_TEST_UNIT' },
   });
   if (!unit) {
     unit = await prisma.unit.create({
@@ -58,7 +58,7 @@ async function main(): Promise<void> {
     skipDuplicates: true,
   });
   const lecturer = await prisma.user.findUniqueOrThrow({
-    where: { sourceId_code: { sourceId: 1, code: 'LOAD_LECTURER' } },
+    where: { code: 'LOAD_LECTURER' },
   });
 
   for (let start = 1; start <= count; start += 250) {
@@ -79,7 +79,7 @@ async function main(): Promise<void> {
 
   const codes = Array.from({ length: count }, (_, index) => codeFor(index + 1));
   const students = await prisma.user.findMany({
-    where: { sourceId: 1, code: { in: codes } },
+    where: { code: { in: codes } },
     orderBy: { code: 'asc' },
   });
   if (students.length !== count) {
@@ -126,10 +126,10 @@ async function main(): Promise<void> {
   const groupName = `PERF_TEST_STUDENTS_${count}`;
   const group =
     (await prisma.unit.findFirst({
-      where: { sourceId: 1, name: groupName },
+      where: { name: groupName },
     })) ?? (await prisma.unit.create({ data: { name: groupName, level: 0 } }));
   await prisma.user.updateMany({
-    where: { sourceId: 1, code: { in: codes } },
+    where: { code: { in: codes } },
     data: { unitId: group.id },
   });
 
@@ -192,7 +192,7 @@ async function main(): Promise<void> {
       const username = 'load-lecturer-' + start;
       const code = 'LOAD_LECTURER_' + start;
       const owner = await prisma.user.upsert({
-        where: { sourceId_code: { sourceId: 1, code } },
+        where: { code },
         update: {},
         create: {
           code,

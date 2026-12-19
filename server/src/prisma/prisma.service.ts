@@ -2,17 +2,9 @@ import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { PrismaClient } from './generated/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 
-import { runtimeSource } from './runtime-source';
-export function sourceAdapter(sourceId: number) {
-  if (!Number.isSafeInteger(sourceId) || sourceId < 1)
-    throw new Error('Invalid source');
+function databaseAdapter() {
   const url = new URL(process.env.DATABASE_URL!);
-  const principal =
-    sourceId === 1 ? 'gps_attendance_local' : 'gps_attendance_core';
-  url.searchParams.set(
-    'options',
-    `-c role=${principal} -c gps.source_id=${sourceId}`,
-  );
+  url.searchParams.set('options', '-c role=gps_attendance_local');
   return new PrismaPg({
     connectionString: url.toString(),
     max: readPoolMax(),
@@ -42,9 +34,8 @@ export class PrismaService
   extends PrismaClient
   implements OnModuleInit, OnModuleDestroy
 {
-  readonly sourceId: number = runtimeSource();
   constructor() {
-    super({ adapter: sourceAdapter(runtimeSource()) });
+    super({ adapter: databaseAdapter() });
   }
 
   async onModuleInit() {

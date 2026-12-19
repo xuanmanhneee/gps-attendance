@@ -54,7 +54,7 @@ integration('cùng sid thấy ngay thay đổi grant và khóa tài khoản', as
     const sid = account.refreshSessions[0].id;
     const current = () => repo.findActiveUsers([sid]);
     expect(await current()).toMatchObject([
-      { userId: user.id, sourceId: 1, subject: code, grants: [grant] },
+      { userId: user.id, subject: code, grants: [grant] },
     ]);
     await owner.userPermission.update({
       where: { userId: user.id },

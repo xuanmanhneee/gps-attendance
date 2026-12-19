@@ -27,13 +27,13 @@ export function isMachine(action: string): action is MachinePermission {
   return MachinePermissions.some((p) => p === action);
 }
 export const machineContext = new AsyncLocalStorage<{
-  sourceId: number;
+  keyId: string;
   action: MachinePermission;
 }>();
-export function machine(action: MachinePermission, sourceId: number) {
+export function machine(action: MachinePermission) {
   const ctx = machineContext.getStore();
-  if (ctx?.action !== action || ctx.sourceId !== sourceId || sourceId === 1)
-    denied();
+  if (ctx?.action !== action) denied();
+  return ctx.keyId;
 }
 function invalid(): never {
   throw new BadRequestException({
@@ -69,13 +69,7 @@ export class IntegrationAccess {
     action: Permission | MachinePermission,
   ) {
     const key = req.get('x-api-key');
-    if (
-      !req.secure ||
-      this.db.sourceId === 1 ||
-      !key ||
-      !/^[a-f0-9]{64}$/.test(key)
-    )
-      unauthorized();
+    if (!req.secure || !key || !/^[a-f0-9]{64}$/.test(key)) unauthorized();
     if (
       req.get('x-user-code') !== undefined ||
       req.get('authorization') !== undefined
@@ -85,31 +79,28 @@ export class IntegrationAccess {
       where: {
         digest: createHash('sha256').update(key).digest('hex'),
         revokedAt: null,
-        sourceId: this.db.sourceId,
-        source: { active: true },
       },
-      select: { id: true, source: true },
+      select: { id: true, machinePermissions: true, delegationLimits: true },
     });
     if (!link) unauthorized();
-    const sourceId = link.source.id;
-    track({ sourceId, connectionId: link.id });
+    track({ connectionId: link.id });
     const raw = req.get('x-attendance-delegation');
     if (isMachine(action)) {
       if (raw !== undefined) invalid();
-      if (!link.source.machinePermissions.includes(action)) denied();
-      return sourceId;
+      if (!link.machinePermissions.includes(action)) denied();
+      return link.id;
     }
     const { subject, grants: requested } = delegation(
       raw,
-      link.source.delegationLimits,
+      link.delegationLimits,
     );
     const person = await this.db.user.findFirst({
-      where: { sourceId, code: subject, active: true },
+      where: { code: subject, active: true },
       select: { id: true, access: { select: { grants: true } } },
     });
     if (!person) hidden();
     const stored = person.access?.grants;
-    const limits = link.source.delegationLimits;
+    const limits = link.delegationLimits;
     if (
       !Array.isArray(stored) ||
       !stored.every(isPermissionGrant) ||
@@ -127,10 +118,9 @@ export class IntegrationAccess {
       userId: person.id,
       username: subject,
       subject,
-      sourceId,
       grants,
     };
     if (!has(req.user, action)) denied();
-    return sourceId;
+    return link.id;
   }
 }

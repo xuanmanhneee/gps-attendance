@@ -1,5 +1,4 @@
 import { IntegrationModule } from './integration/integration.module';
-import { runtimeSource } from './prisma/runtime-source';
 import { AccessModule } from './account/access.module';
 import { AuthModule } from './auth/auth.module';
 import { PermissionsModule } from './permissions/permissions.module';
@@ -30,7 +29,8 @@ import { HealthModule } from './health/health.module';
       isGlobal: true,
     }),
     PermissionsModule,
-    ...(runtimeSource() === 1 ? [AuthModule, AccessModule] : []),
+    AuthModule,
+    AccessModule,
     IntegrationModule,
     UsersModule,
     SessionsModule,

@@ -57,7 +57,7 @@ export class PrismaTagRepository implements ITagRepository {
       >`SELECT unit_id FROM users WHERE id=${userId} AND active FOR SHARE`;
       if (!user || (units && !units.includes(user.unit_id))) hidden();
       await tx.userTag.createMany({
-        data: [{ sourceId: this.prisma.sourceId, tagId, userId }],
+        data: [{ tagId, userId }],
         skipDuplicates: true,
       });
     });

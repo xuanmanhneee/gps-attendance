@@ -31,9 +31,9 @@ const parsePositiveInt = (name: string): number => {
 };
 
 const bufferKeyFor = (sessionId: number) =>
-  `source:1:attendance:buffer:${sessionId}`;
+  `gps:attendance:buffer:${sessionId}`;
 const reviewKeyFor = (sessionId: number) =>
-  `source:1:attendance:review:${sessionId}`;
+  `gps:attendance:review:${sessionId}`;
 
 async function scanBufferKeys(redis: Redis): Promise<string[]> {
   const keys: string[] = [];
@@ -43,7 +43,7 @@ async function scanBufferKeys(redis: Redis): Promise<string[]> {
     const [nextCursor, batch] = await redis.scan(
       cursor,
       'MATCH',
-      'source:1:attendance:buffer:*',
+      'gps:attendance:buffer:*',
       'COUNT',
       100,
     );
@@ -52,7 +52,7 @@ async function scanBufferKeys(redis: Redis): Promise<string[]> {
   } while (cursor !== '0');
 
   return keys
-    .filter((key) => /^source:1:attendance:buffer:\d+$/.test(key))
+    .filter((key) => /^gps:attendance:buffer:\d+$/.test(key))
     .sort();
 }
 

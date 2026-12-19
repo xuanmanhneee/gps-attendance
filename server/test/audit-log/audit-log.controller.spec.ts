@@ -26,7 +26,7 @@ describe('Phân quyền nhật ký', () => {
       ],
     })
       .overrideProvider(PrismaService)
-      .useValue({ sourceId: 1 })
+      .useValue({})
       .overrideProvider(JwtAuthGuard)
       .useValue({
         canActivate(ctx: ExecutionContext) {

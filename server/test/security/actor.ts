@@ -10,7 +10,6 @@ export function actor(userId: number, grants: PermissionGrant[] = []) {
   return {
     userId,
     username: 'fixture',
-    sourceId: 1,
     permissions: [] as string[],
     grants,
   };
@@ -26,7 +25,6 @@ const fixture = Object.entries(PermissionScopes)
 // Các test nghiệp vụ cũ truyền ID người gọi ở các vị trí khác nhau.
 export function authenticated<T extends object>(service: T, userId = 1): T {
   const repository = {
-    sourceId: 1,
     visible: async () => true,
   } as unknown as PermissionRepository;
   return new Proxy(service, {

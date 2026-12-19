@@ -42,15 +42,13 @@ export class PrismaIntegrationRepository implements IntegrationRepository {
     code: string,
     change?: { mode: GrantChange; grants: PermissionGrant[] },
   ) {
-    const sourceId = this.db.sourceId;
-    machine(
+    const keyId = machine(
       change ? 'integration.permissions.write' : 'integration.permissions.read',
-      sourceId,
     );
     return this.db.$transaction(
       async (tx) => {
         const person = await tx.user.findUnique({
-          where: { sourceId_code: { sourceId, code } },
+          where: { code },
           select: { id: true, access: true },
         });
         if (!person) hidden();
@@ -58,10 +56,11 @@ export class PrismaIntegrationRepository implements IntegrationRepository {
         const current = person.access?.grants ?? [];
         if (!validGrants(current)) denied();
         if (!change) return { code, userId, grants: current };
-        const source = await tx.attendanceSource.findUnique({
-          where: { id: sourceId, active: true },
+        const key = await tx.integrationKey.findUnique({
+          where: { id: keyId, revokedAt: null },
+          select: { delegationLimits: true },
         });
-        const limits = source?.delegationLimits;
+        const limits = key?.delegationLimits;
         if (!Array.isArray(limits) || !limits.every(isPermissionGrant))
           denied();
         const permitted = new Set(limits.map(grantKey));
@@ -96,26 +95,25 @@ export class PrismaIntegrationRepository implements IntegrationRepository {
         if (
           units.length &&
           (await tx.unit.count({
-            where: { sourceId, externalId: { in: units } },
+            where: { externalId: { in: units } },
           })) !== units.length
         )
           hidden();
         if (
           sessions.length &&
           (await tx.attendanceSession.count({
-            where: { sourceId, externalId: { in: sessions } },
+            where: { externalId: { in: sessions } },
           })) !== sessions.length
         )
           hidden();
         if (JSON.stringify(current) !== JSON.stringify(grants)) {
           await tx.userPermission.upsert({
             where: { userId },
-            create: { sourceId, userId, grants },
+            create: { userId, grants },
             update: { grants },
           });
           await tx.auditLog.create({
             data: {
-              sourceId,
               entityType: 'UserPermission',
               entityId: String(userId),
               action: 'integration.permissions.write',
@@ -130,8 +128,7 @@ export class PrismaIntegrationRepository implements IntegrationRepository {
     );
   }
   syncUnits(items: IntegrationUnitDto[]) {
-    const sourceId = this.db.sourceId;
-    machine('integration.units.sync', sourceId);
+    machine('integration.units.sync');
     return this.db.$transaction(
       async (tx) => {
         const out = result(items.map((x) => x.externalCode));
@@ -177,7 +174,7 @@ export class PrismaIntegrationRepository implements IntegrationRepository {
             if (!old) {
               node.id = (
                 await tx.unit.create({
-                  data: { ...data, sourceId, externalId },
+                  data: { ...data, externalId },
                 })
               ).id;
               out.created++;
@@ -202,8 +199,7 @@ export class PrismaIntegrationRepository implements IntegrationRepository {
     );
   }
   syncUsers(items: IntegrationUserDto[]) {
-    const sourceId = this.db.sourceId;
-    machine('integration.users.sync', sourceId);
+    machine('integration.users.sync');
     return this.db.$transaction(
       async (tx) => {
         const out = result(items.map((x) => x.code));
@@ -217,7 +213,7 @@ export class PrismaIntegrationRepository implements IntegrationRepository {
         for (const { code, fullname, unitCode } of items) {
           const unitId = units.get(unitCode);
           if (!unitId) hidden();
-          const where = { sourceId_code: { sourceId, code } };
+          const where = { code };
           const old = await tx.user.findUnique({ where });
           if (old?.fullname === fullname && old.unitId === unitId) {
             out.unchanged++;
@@ -225,7 +221,7 @@ export class PrismaIntegrationRepository implements IntegrationRepository {
           }
           await tx.user.upsert({
             where,
-            create: { sourceId, code, fullname, unitId },
+            create: { code, fullname, unitId },
             update: { fullname, unitId },
           });
           out[old ? 'updated' : 'created']++;
@@ -236,8 +232,7 @@ export class PrismaIntegrationRepository implements IntegrationRepository {
     );
   }
   syncTags(items: IntegrationTagDto[]) {
-    const sourceId = this.db.sourceId;
-    machine('integration.tags.sync', sourceId);
+    machine('integration.tags.sync');
     return this.db.$transaction(
       async (tx) => {
         const out = result(items.map((x) => x.externalCode));
@@ -255,7 +250,7 @@ export class PrismaIntegrationRepository implements IntegrationRepository {
             select: { id: true },
           });
           if (!owner || people.length !== participantCodes.length) hidden();
-          const where = { sourceId_externalId: { sourceId, externalId } };
+          const where = { externalId };
           const old = await tx.tag.findUnique({
             where,
             include: { users: true },
@@ -273,13 +268,12 @@ export class PrismaIntegrationRepository implements IntegrationRepository {
           }
           const tag = await tx.tag.upsert({
             where,
-            create: { sourceId, externalId, name, ownerId: owner.id },
+            create: { externalId, name, ownerId: owner.id },
             update: { name },
           });
           await tx.userTag.deleteMany({ where: { tagId: tag.id } });
           await tx.userTag.createMany({
             data: people.map((u) => ({
-              sourceId,
               tagId: tag.id,
               userId: u.id,
             })),
@@ -322,7 +316,7 @@ export class PrismaIntegrationRepository implements IntegrationRepository {
   ) {
     const actor = authorize(action);
     const row = await this.db.attendanceSession.findFirst({
-      where: { sourceId: this.db.sourceId, externalId },
+      where: { externalId },
       select: {
         id: true,
         createdBy: true,

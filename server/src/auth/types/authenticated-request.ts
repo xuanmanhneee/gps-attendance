@@ -4,4 +4,5 @@ import { AuthenticatedUser } from '../types/authenticated-user.type'; // cùng t
 
 export interface AuthenticatedRequest extends Request {
   user: AuthenticatedUser;
+  integrationKeyId?: string;
 }

@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs';
-import { runtimeSource } from './prisma/runtime-source';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
@@ -69,7 +68,7 @@ function corsOptions() {
 }
 
 async function bootstrap() {
-  if (runtimeSource() === 1) assertJwtSecret();
+  assertJwtSecret();
 
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger: new AppBootstrapLogger(),
@@ -105,7 +104,7 @@ async function bootstrap() {
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
-      forbidNonWhitelisted: runtimeSource() !== 1,
+      forbidNonWhitelisted: true,
       transform: true,
     }),
   );

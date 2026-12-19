@@ -93,7 +93,7 @@ const url = process.env.ANALYTICS_TEST_DATABASE_URL;
       .overrideProvider(LiveRecordSource)
       .useValue({ read: () => new Map() })
       .overrideProvider(PrismaService)
-      .useValue(Object.assign(db, { sourceId: 1 }))
+      .useValue(db)
       .compile();
     app = mod.createNestApplication();
     app.useGlobalInterceptors(new ResponseInterceptor());

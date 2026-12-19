@@ -5,7 +5,7 @@ info:
   description: |
     Phạm vi PERM-01. Đặc tả xác thực, ủy quyền, hồ sơ và lỗi quyền của API đích.
     Chỉ mô tả phần dữ liệu liên quan tới quyền. DTO nghiệp vụ theo từng domain.
-    Máy chủ suy ra nguồn từ khóa kết nối. Không chấp nhận x-user-code.
+    Máy chủ kiểm tra quyền của khóa kết nối và ánh xạ mã người dùng duy nhất sang ID nội bộ. Không chấp nhận x-user-code.
     Không ghi credential hoặc dữ liệu ủy quyền vào log.
 components:
   securitySchemes:

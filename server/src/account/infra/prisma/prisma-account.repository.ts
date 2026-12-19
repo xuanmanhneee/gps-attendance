@@ -19,7 +19,7 @@ export class PrismaAccountRepository implements IAccountRepository {
       where: {
         userId,
         status: 'active',
-        user: { active: true, sourceId: 1, unit: { source: { active: true } } },
+        user: { active: true },
       },
       select: {
         username: true,
@@ -34,7 +34,6 @@ export class PrismaAccountRepository implements IAccountRepository {
       userId,
       username: account.username,
       subject: account.user.code,
-      sourceId: 1,
       permissions,
       grants,
     };
@@ -46,21 +45,19 @@ export class PrismaAccountRepository implements IAccountRepository {
         userId: number;
         username: string;
         subject: string;
-        sourceId: number;
         sid: string;
         audience: string;
         permissions: string[];
         grants: PermissionGrant[];
       }[]
     >`
-      SELECT a.user_id AS "userId", a.username, u.code AS subject, u.source_id AS "sourceId", s.id::text AS sid, s.audience,
+      SELECT a.user_id AS "userId", a.username, u.code AS subject, s.id::text AS sid, s.audience,
         p.permissions,p.grants
       FROM refresh_sessions s
       JOIN accounts a ON a.id = s.account_id
       JOIN users u ON u.id = a.user_id
-      JOIN attendance_sources src ON src.id = u.source_id AND src.active
-      JOIN user_permissions p ON p.user_id=u.id AND p.source_id=u.source_id
-      WHERE a.status = 'active' AND u.active AND u.source_id = 1
+      JOIN user_permissions p ON p.user_id=u.id
+      WHERE a.status = 'active' AND u.active
         AND s.revoked_at IS NULL AND s.expires_at > NOW()
         AND s.id = ANY(${sessionIds}::uuid[])
     `;

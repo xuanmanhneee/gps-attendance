@@ -21,13 +21,13 @@ import { PrismaRiskRepository } from '../../src/risk/repositories/prisma-risk.re
 import { PrismaAnalyticsRepository } from '../../src/analytics/infra/prisma/prisma-analytics.repository';
 import { actor } from './actor';
 
-const permissions = { sourceId: 1 } as PrismaPermissionRepository;
+const permissions = {} as PrismaPermissionRepository;
 const principal = { ...actor(7), grants: [] as PermissionGrant[] };
 const as = <T>(grants: PermissionGrant[], work: () => T) =>
   runAs({ ...principal, grants }, permissions, work);
-it('Core chỉ nhận định danh User, nguồn và quyền nghiệp vụ', () => {
+it('Core chỉ nhận định danh User và quyền nghiệp vụ', () => {
   const data = as([], () => current().actor);
-  expect(data).toEqual({ sourceId: 1, userId: 7, grants: [] });
+  expect(data).toEqual({ userId: 7, grants: [] });
 });
 it.each([
   'role',
@@ -44,9 +44,9 @@ it.each([
     expect.objectContaining({ status: 400 }),
   );
 });
-it('không nhận nguồn của pool khác hoặc grant sai scope', () => {
+it('không nhận userId sai hoặc grant sai scope', () => {
   for (const user of [
-    { ...principal, sourceId: 2 },
+    { ...principal, userId: 0 },
     {
       ...principal,
       grants: [{ permission: 'session.cancel', scope: 'all' }] as never,
@@ -98,7 +98,6 @@ it('kiểm tra lại lúc gửi và cấm tự duyệt trước mọi tác dụn
 });
 it('chặn ghi tag ngoài đơn vị và kiểm tra cả tag loại trừ', async () => {
   const repo = {
-    sourceId: 1,
     units: async () => [10],
     checkUser: jest.fn(async (id: number, scope: number[]) => {
       if (id !== 1 || !scope.includes(10)) throw new Error('outside');
@@ -254,7 +253,6 @@ integration(
       const assignment = {
         sessionId: first.id,
         userId: viewer.id,
-        sourceId: 1,
       };
       await db.sessionAssignment.create({ data: assignment });
       const target = {

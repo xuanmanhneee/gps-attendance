@@ -55,7 +55,7 @@ export class PrismaUserRepository implements IUserRepository {
     ctx?: ITransactionContext,
   ): Promise<User | undefined> {
     const user = await this.client(ctx).user.findUnique({
-      where: { sourceId_code: { sourceId: this.prisma.sourceId, code } },
+      where: { code },
     });
 
     return user ? profile(user) : undefined;
@@ -83,7 +83,7 @@ export class PrismaUserRepository implements IUserRepository {
     const { code, fullname, unitId } = data;
     return this.client(ctx)
       .user.create({
-        data: { code, fullname, unitId, sourceId: this.prisma.sourceId },
+        data: { code, fullname, unitId },
       })
       .then(profile);
   }
