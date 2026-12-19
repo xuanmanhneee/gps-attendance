@@ -175,7 +175,15 @@ export class SqliteLmsRepository implements ILmsRepository {
       "unit_type",
       "TEXT NOT NULL DEFAULT 'cohort_class'",
     );
-    this.ensureColumn("users", "attendance_grants", "TEXT");
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS attendance_templates(name TEXT PRIMARY KEY, grants TEXT NOT NULL)",
+    );
+    const seedTemplate = this.db.prepare(
+      "INSERT OR IGNORE INTO attendance_templates(name, grants) VALUES (?, ?)",
+    );
+    seedTemplate.run("Sinh viên", JSON.stringify(demoGrants.checkIn));
+    seedTemplate.run("Giảng viên", JSON.stringify(demoGrants.manageSessions));
+    seedTemplate.run("Xem báo cáo", JSON.stringify(demoGrants.reports));
     this.ensureColumn("users", "email", "TEXT");
     this.ensureColumn("users", "phone", "TEXT");
     this.ensureColumn("users", "date_of_birth", "TEXT");
@@ -407,20 +415,16 @@ export class SqliteLmsRepository implements ILmsRepository {
         (5, 9, 2, NULL, 780, 930, 3, 4),
         (6, 11, 5, NULL, 450, 600, 2, 2);
     `);
-    // Dữ liệu minh họa chỉ gán một lần cho các mã được seed.
-    const assign = this.db.prepare(
-      "UPDATE users SET attendance_grants=? WHERE code=?",
-    );
-    assign.run(JSON.stringify(demoGrants.reports), "ADMIN");
-    for (let n = 1; n <= 3; n++) {
-      assign.run(JSON.stringify(demoGrants.manageSessions), "GV00" + n);
-    }
-    for (let n = 1; n <= 20; n++) {
-      assign.run(
-        JSON.stringify(demoGrants.checkIn),
-        "SV" + String(n).padStart(3, "0"),
-      );
-    }
+  }
+
+  attendanceTemplates() {
+    const rows = this.db.prepare(
+      "SELECT name, grants FROM attendance_templates ORDER BY rowid",
+    ).all() as { name: string; grants: string }[];
+    return rows.map(({ name, grants }) => ({
+      name,
+      grants: JSON.parse(grants),
+    }));
   }
 
   // --- Units ---
@@ -502,15 +506,14 @@ export class SqliteLmsRepository implements ILmsRepository {
   createUserWithAccount(
     user: LmsUser,
     account: LmsAccount,
-    grants?: unknown[],
   ): void {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.prepare(
         `INSERT INTO users (
           code, fullname, role, unit_code, email, phone, date_of_birth,
-          gender, address, program_name, cohort, study_mode, attendance_grants
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          gender, address, program_name, cohort, study_mode
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         user.code,
         user.fullname,
@@ -524,7 +527,6 @@ export class SqliteLmsRepository implements ILmsRepository {
         user.programName ?? null,
         user.cohort ?? null,
         user.studyMode ?? null,
-        grants ? JSON.stringify(grants) : null,
       );
       this.db.prepare(
         "INSERT INTO accounts (username, password_hash, user_code) VALUES (?, ?, ?)",

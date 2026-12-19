@@ -233,13 +233,13 @@ export interface ILmsRepository {
   createUnit(unit: LmsUnit): void;
 
   // Users & Accounts (sinh viên, giảng viên)
+  attendanceTemplates(): {name: string; grants: unknown[]}[];
   listUsers(): LmsUser[];
   findUser(code: string): LmsUser | null;
   findAccount(username: string): LmsAccount | null;
   createUserWithAccount(
     user: LmsUser,
     account: LmsAccount,
-    grants?: unknown[],
   ): void;
   updateUser(code: string, input: UpdateLmsUserInput): LmsUser | null;
 

@@ -1,4 +1,7 @@
-import { validSelection } from "../integration/attendance-grants.ts";
+import {
+  validGrants,
+  validSelection,
+} from "../integration/attendance-grants.ts";
 import type { StudentService } from "../students/student.service.ts";
 import {
   type CourseService,
@@ -409,15 +412,25 @@ export function createLmsRouter(
         }, 403);
       }
 
+      if (
+        request.method === "GET" &&
+        url.pathname === "/api/admin/attendance-templates"
+      ) {
+        return json({ success: true, data: repo.attendanceTemplates() });
+      }
       if (url.pathname === "/api/admin/attendance-permissions") {
         if (request.method === "GET") {
-          return json({ success: true, data: integration.permissions() });
+          return json({ success: true, data: await integration.permissions() });
         }
         if (request.method === "PUT") {
           const input = await request.json();
           if (
             typeof input?.code !== "string" ||
-            Object.keys(input).length !== 2 || !validSelection(input.grants)
+            Object.keys(input).some((key) =>
+              !["code", "grants", "expected"].includes(key)
+            ) ||
+            !validSelection(input.grants) ||
+            (input.expected !== undefined && !validGrants(input.expected))
           ) {
             throw new AdminDirectoryError(
               400,
@@ -433,10 +446,20 @@ export function createLmsRouter(
               "Không tìm thấy người dùng",
             );
           }
-          return json({
-            success: true,
-            data: await integration.setPermissions(target, input.grants),
-          });
+          const saved = await integration.setPermissions(
+            target,
+            input.grants,
+            false,
+            input.expected,
+          );
+          if (!saved) {
+            throw new AdminDirectoryError(
+              409,
+              AdminDirectoryErrorCode.CONFLICT,
+              "Quyền đã thay đổi. Hãy tải lại trước khi lưu.",
+            );
+          }
+          return json({ success: true, data: saved });
         }
       }
 
@@ -611,17 +634,22 @@ export function createLmsRouter(
         );
         await integration.drain();
         const sync = repo.sync.get("user", result.user.code)?.state;
+        let attendance = null;
+        if (sync === "SYNCED") {
+          try {
+            attendance = result.created
+              ? await integration.setPermissions(
+                result.user,
+                result.grants,
+                true,
+              )
+              : await integration.attendance.permissions(result.user.code);
+          } catch {
+            // Tài khoản đã tạo. Quản trị viên có thể cấp lại quyền từ màn hình phân quyền.
+          }
+        }
         return json(
-          {
-            success: true,
-            data: {
-              user: result.user,
-              sync,
-              attendance: sync === "SYNCED"
-                ? repo.sync.confirmed(result.user.code)
-                : null,
-            },
-          },
+          { success: true, data: { user: result.user, sync, attendance } },
           result.created ? 201 : 200,
         );
       }

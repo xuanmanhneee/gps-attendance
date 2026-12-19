@@ -744,6 +744,15 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
       })).status === 404,
       "LMS roles do not define attendance grants",
     );
+    const templates = await router(
+      new Request("http://lms.test/api/admin/attendance-templates", {
+        headers: { authorization: "Bearer " + admin.token },
+      }),
+    );
+    expect(
+      (await templates.json()).data[0].grants.length === 3,
+      "database templates",
+    );
     const access = (token: string, method: string, grants: unknown = []) =>
       router(
         new Request("http://lms.test/api/admin/attendance-permissions", {
@@ -781,6 +790,50 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
         u: { code: string },
       ) => u.code === "GV001").grants.length === 0,
       "empty grants survive",
+    );
+    await gateway.changePermissions("GV001", "grant", [
+      { permission: "audit.read", scope: "all" },
+      { permission: "session.read", scope: "own" },
+    ]);
+    const stale = await router(
+      new Request("http://lms.test/api/admin/attendance-permissions", {
+        method: "PUT",
+        headers: { authorization: "Bearer " + admin.token },
+        body: JSON.stringify({
+          code: "GV001",
+          expected: [],
+          grants: demoGrants.checkIn,
+        }),
+      }),
+    );
+    expect(
+      stale.status === 409,
+      "reject a stale LMS form after a Dashboard change",
+    );
+    const syncResponse = await router(
+      new Request("http://lms.test/api/integration/sync", {
+        method: "POST",
+        headers: { authorization: "Bearer " + admin.token },
+      }),
+    );
+    const rows = (await (await access(admin.token, "GET")).json()).data;
+    expect(
+      syncResponse.ok &&
+        rows.find((u: { code: string }) => u.code === "GV001").grants.length ===
+          2,
+      "full sync preserves Dashboard changes and admin reads live permissions",
+    );
+    expect(
+      (await access(admin.token, "PUT", demoGrants.checkIn)).ok,
+      "edit grants",
+    );
+    const actual = (await gateway.permissions("GV001")).grants;
+    expect(
+      actual.length === 4 && actual.some((g) =>
+        g.permission === "audit.read"
+      ) &&
+        !actual.some((g) => g.permission === "session.read"),
+      "preserve grants outside the LMS catalog",
     );
     const path = "/api/admin/buildings";
     const location = {
@@ -892,6 +945,7 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
         demoGrants.checkIn.length === 3,
       "registration customizes only one student",
     );
+    await gateway.changePermissions("SV100", "revoke", demoGrants.checkIn);
     const retriedUser = await adminRequest("/api/admin/users", {
       code: "SV100",
       grants: [...demoGrants.checkIn, {
@@ -904,6 +958,10 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
       username: "sv100",
       password: "demo1234",
     });
+    expect(
+      (await gateway.permissions("SV100")).grants.length === 1,
+      "retry preserves Dashboard revocation",
+    );
     expect(
       createdUser.status === 201 && retriedUser.status === 200,
       "user creation must be idempotent for sync retries",
@@ -2390,25 +2448,41 @@ Deno.test("legacy grades require explicit confirmation and legacy warnings stay 
 Deno.test("registration rejects mismatched Attendance user or grants", async () => {
   for (const mismatch of [{ code: "OTHER" }, { userId: 22 }, { grants: [] }]) {
     const data = { code: "SV001", userId: 10, grants: demoGrants.checkIn };
+    const db = createDatabase(":memory:");
+    let written = false;
     const gateway = new RealAttendanceGateway(
       new AttendanceHttpClient({
         baseUrl: "https://attendance.test/v2/integration",
         apiKey: "test",
-        fetcher: (_url, options) =>
-          Promise.resolve(
-            Response.json({
-              success: true,
-              data: options?.method === "PUT" ? data : { ...data, ...mismatch },
-            }),
-          ),
+        fetcher: (_url, options) => {
+          const isWrite = options?.method === "PUT";
+          if (isWrite) written = true;
+          const result = !written
+            ? { ...data, grants: [] }
+            : isWrite
+            ? data
+            : { ...data, ...mismatch };
+          return Promise.resolve(
+            Response.json({ success: true, data: result }),
+          );
+        },
       }),
     );
     let rejected = false;
     try {
-      await gateway.register("SV001", demoGrants.checkIn);
+      const integration = new AttendanceIntegration(
+        new StudentService(db.repository),
+        new CourseService(db.repository),
+        gateway,
+      );
+      await integration.setPermissions(
+        db.repository.findUser("SV001")!,
+        demoGrants.checkIn,
+      );
     } catch {
       rejected = true;
     }
-    expect(rejected, "invalid confirmation must fail");
+    db.close();
+    expect(written && rejected, "invalid confirmation must fail");
   }
 });

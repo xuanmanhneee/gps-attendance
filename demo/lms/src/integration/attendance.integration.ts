@@ -15,8 +15,11 @@ import type {
   IntegrationCallReport,
 } from "./attendance.gateway.ts";
 import {
+  editable,
+  grantKey,
   mapLmsUserToAttendance,
   type PermissionGrant,
+  sameGrants,
   validSelection,
 } from "./attendance-grants.ts";
 import { mapLmsUnitToAttendance } from "./lms-unit.mapper.ts";
@@ -43,10 +46,7 @@ export class AttendanceIntegration {
         this.students.units().map(mapLmsUnitToAttendance),
       ),
     );
-    const users = await this.register(
-      this.courses.repository.listUsers(),
-      true,
-    );
+    const users = await this.syncUsers(this.courses.repository.listUsers());
     const tags = this.ensureSynced(
       await this.attendance.syncTags(
         this.courses.list().map((course) =>
@@ -66,46 +66,70 @@ export class AttendanceIntegration {
       ),
     );
   }
-  async syncUser(user: LmsUser): Promise<AttendanceSyncResult> {
-    return await this.register([user]);
-  }
-  permissions() {
-    const { repository } = this.courses;
-    return repository.listUsers().map(({ code, fullname }) => {
-      const verified = repository.sync.confirmed(code);
-      return {
-        code,
-        fullname,
-        userId: verified?.userId ?? null,
-        grants: verified?.grants ?? repository.sync.grants(code) ?? [],
-      };
-    });
-  }
-  async setPermissions(user: LmsUser, grants: PermissionGrant[]) {
-    const store = this.courses.repository.sync;
-    if (!store.confirmed(user.code)) {
-      await this.syncUnits();
-      this.ensureSynced(
-        await this.attendance.syncUsers([mapLmsUserToAttendance(user)]),
-      );
-    }
-    const saved = await this.attendance.register(user.code, grants);
-    store.confirm(saved);
-    return saved;
-  }
-  private async register(users: LmsUser[], full = false) {
-    const result = this.ensureSynced(
+  private async syncUsers(users: LmsUser[]) {
+    return this.ensureSynced(
       await this.attendance.syncUsers(users.map(mapLmsUserToAttendance)),
     );
-    const store = this.courses.repository.sync;
-    for (const user of users) {
-      const verified = store.confirmed(user.code);
-      if (!full && verified) continue;
-      const grants = verified?.grants ?? store.grants(user.code) ?? [];
-      if (!validSelection(grants)) throw new Error("Invalid LMS permissions");
-      store.confirm(await this.attendance.register(user.code, grants));
+  }
+  async permissions() {
+    const users = this.courses.repository.listUsers();
+    const rows = [];
+    const batchSize = 8;
+    for (let i = 0; i < users.length; i += batchSize) {
+      rows.push(
+        ...await Promise.all(
+          users.slice(i, i + batchSize).map(async ({ code, fullname }) => {
+            const current = await this.attendance.permissions(code);
+            return {
+              code,
+              fullname,
+              userId: current?.userId ?? null,
+              grants: current?.grants ?? [],
+            };
+          }),
+        ),
+      );
     }
-    return result;
+    return rows;
+  }
+  async setPermissions(
+    user: LmsUser,
+    grants: PermissionGrant[],
+    creating = false,
+    original?: PermissionGrant[],
+  ) {
+    if (!validSelection(grants)) throw new Error("Invalid LMS permissions");
+    const code = user.code;
+    let current = await this.attendance.permissions(code);
+    if (!current && original?.length) return null;
+    if (!current) {
+      await this.syncUnits();
+      await this.syncUsers([user]);
+      current = await this.attendance.permissions(code);
+    }
+    if (!current) throw new Error("Chưa đồng bộ người dùng");
+    if (original && !sameGrants(original, current.grants)) return null;
+    const existing = current.grants.filter(editable);
+    const wanted = new Set(grants.map(grantKey));
+    const remove = creating
+      ? []
+      : existing.filter((g) => !wanted.has(grantKey(g)));
+    const previous = new Set(existing.map(grantKey));
+    const add = grants.filter((g) => !previous.has(grantKey(g)));
+    if (!remove.length && !add.length) return current;
+    if (remove.length) {
+      await this.attendance.changePermissions(code, "revoke", remove);
+    }
+    if (add.length) await this.attendance.changePermissions(code, "grant", add);
+    const saved = await this.attendance.permissions(code);
+    const expected = creating ? [...existing, ...add] : grants;
+    if (
+      saved?.userId !== current.userId ||
+      !sameGrants(expected, saved.grants.filter(editable))
+    ) {
+      throw new Error("Attendance chưa xác nhận đúng mã và quyền");
+    }
+    return saved;
   }
   private organizer(key: string) {
     const session = this.courses.repository.sync.get("session", key);
@@ -185,7 +209,7 @@ export class AttendanceIntegration {
     await this.syncUnits();
     if (job.kind === "units") return;
     if (job.kind === "user") {
-      await this.syncUser(payload);
+      await this.syncUsers([payload]);
       this.syncedUsers.set(
         payload.code,
         JSON.stringify(mapLmsUserToAttendance(payload)),
@@ -202,7 +226,7 @@ export class AttendanceIntegration {
       this.syncedUsers.get(u.code) !== JSON.stringify(mapLmsUserToAttendance(u))
     );
     if (changed.length) {
-      await this.register(changed);
+      await this.syncUsers(changed);
       for (const u of changed) {
         this.syncedUsers.set(u.code, JSON.stringify(mapLmsUserToAttendance(u)));
       }

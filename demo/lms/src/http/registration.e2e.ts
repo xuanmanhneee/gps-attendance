@@ -1,3 +1,4 @@
+import { seedDemoPermissions } from "../integration/seed-demo-permissions.ts";
 import { demoGrants } from "../database/demo-grants.ts";
 import { AuthService } from "../auth/auth.service.ts";
 import { CourseService } from "../courses/course.service.ts";
@@ -69,8 +70,8 @@ try {
     await (await post("auth/login", { username: "admin", password: "demo123" }))
       .json();
   const grants = [...demoGrants.checkIn, {
-    permission: "session.read",
-    scope: "own",
+    permission: "session.read" as const,
+    scope: "own" as const,
   }];
   const code = "SV-REGISTER";
   const result = await post("admin/users", {
@@ -95,10 +96,16 @@ try {
   );
   assert.equal(saved.status, 200);
   assert.deepEqual((await saved.json()).data.grants, grants);
+  assert.equal(await seedDemoPermissions(integration, repo), 24);
+  await integration.setPermissions(repo.findUser("SV020")!, []);
+  assert.equal(await seedDemoPermissions(integration, repo), 0);
+  assert.deepEqual(
+    (await integration.attendance.permissions("SV020"))?.grants,
+    [],
+  );
   await integration.sync();
   const identities = [];
   for (const id of [code, "SV001", "GV001", "ADMIN"]) {
-    const confirmed = repo.sync.confirmed(id)!;
     const expected = id === code
       ? grants
       : id === "SV001"
@@ -106,6 +113,8 @@ try {
       : id === "GV001"
       ? demoGrants.manageSessions
       : demoGrants.reports;
+    const confirmed = await integration.attendance.permissions(id);
+    assert.ok(confirmed);
     assert.deepEqual(confirmed.grants, expected);
     assert.deepEqual(
       confirmed,

@@ -2,7 +2,8 @@
   "tasks": {
     "dev": "deno run --watch --env-file=.env --allow-env --allow-net --allow-read --allow-write src/main.ts",
     "start": "deno run --allow-env --allow-net --allow-read --allow-write src/main.ts",
-    "check": "deno check src/main.ts",
+    "check": "deno check src/main.ts src/integration/seed-demo-permissions.ts",
+    "seed:permissions": "deno run --allow-env --allow-net --allow-read --allow-write src/integration/seed-demo-permissions.ts",
     "test": "deno test --allow-read=.test-data --allow-write=.test-data --allow-env --allow-net=127.0.0.1 src/http/lms-router.test.ts"
   },
   "compilerOptions": {

@@ -1,4 +1,7 @@
-import type { PermissionGrant } from "../integration/attendance-grants.ts";
+import {
+  grantKey,
+  type PermissionGrant,
+} from "../integration/attendance-grants.ts";
 import type {
   AttendanceGateway,
   AttendanceSessionView,
@@ -11,8 +14,28 @@ import type { AttendanceUnit } from "../integration/lms-unit.mapper.ts";
 import type { AttendanceTag } from "../integration/lms-course.mapper.ts";
 import type { AttendanceSessionInput } from "../integration/lms-session.mapper.ts";
 export class MockAttendanceGateway implements AttendanceGateway {
-  register(code: string, grants: PermissionGrant[]) {
-    return Promise.resolve({ userId: 1, code, grants });
+  private access = new Map<string, PermissionGrant[]>();
+  permissions(code: string) {
+    return Promise.resolve({
+      userId: 1,
+      code,
+      grants: this.access.get(code) ?? [],
+    });
+  }
+  changePermissions(
+    code: string,
+    mode: "grant" | "revoke",
+    grants: PermissionGrant[],
+  ) {
+    const next = new Map(
+      (this.access.get(code) ?? []).map((g) => [grantKey(g), g]),
+    );
+    for (const g of grants) {
+      if (mode === "grant") next.set(grantKey(g), g);
+      else next.delete(grantKey(g));
+    }
+    this.access.set(code, [...next.values()]);
+    return this.permissions(code);
   }
   analytics(input: ReportInput): Promise<ReportPage> {
     return Promise.resolve({

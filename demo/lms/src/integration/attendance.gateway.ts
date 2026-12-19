@@ -1,7 +1,7 @@
 import {
   type PermissionGrant,
-  sameGrants,
   type UserPermissions,
+  validGrants,
 } from "./attendance-grants.ts";
 import { delegation } from "./attendance-client.ts";
 import {
@@ -80,7 +80,12 @@ export interface ReportInput {
   skip: number;
 }
 export interface AttendanceGateway {
-  register(code: string, grants: PermissionGrant[]): Promise<UserPermissions>;
+  permissions(code: string): Promise<UserPermissions | null>;
+  changePermissions(
+    code: string,
+    mode: "grant" | "revoke",
+    grants: PermissionGrant[],
+  ): Promise<UserPermissions>;
   analytics(input: ReportInput): Promise<ReportPage>;
   syncUnits(units: AttendanceUnit[]): Promise<AttendanceSyncResult>;
   syncUsers(users: AttendanceUser[]): Promise<AttendanceSyncResult>;
@@ -132,22 +137,39 @@ export class RealAttendanceGateway implements AttendanceGateway {
       throw error;
     }
   }
-  async register(code: string, grants: PermissionGrant[]) {
-    const path = "/users/" + encodeURIComponent(code) + "/permissions";
-    const saved = await this.call<UserPermissions>(
-      "PUT /users/{code}/permissions",
-      path,
-      { method: "PUT", body: JSON.stringify({ mode: "replace", grants }) },
-    );
+  async permissions(code: string) {
+    try {
+      return await this.permissionRequest(code);
+    } catch (error) {
+      if (error instanceof AttendanceApiError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+  changePermissions(
+    code: string,
+    mode: "grant" | "revoke",
+    grants: PermissionGrant[],
+  ) {
+    return this.permissionRequest(code, {
+      method: "PUT",
+      body: JSON.stringify({ mode, grants }),
+    });
+  }
+  private async permissionRequest(code: string, options?: RequestInit) {
+    if (!code || code === "." || code === "..") {
+      throw new Error("Mã người dùng không hợp lệ");
+    }
     const user = await this.call<UserPermissions>(
-      "GET /users/{code}/permissions",
-      path,
+      (options?.method ?? "GET") + " /users/{code}/permissions",
+      "/users/" + encodeURIComponent(code) + "/permissions",
+      options,
     );
     if (
       !Number.isSafeInteger(user.userId) || user.userId <= 0 ||
-      saved.userId !== user.userId || saved.code !== code ||
-      user.code !== code || !sameGrants(grants, user.grants)
-    ) throw new Error("Attendance chưa xác nhận đúng mã và quyền");
+      user.code !== code || !validGrants(user.grants)
+    ) throw new Error("Phản hồi quyền Attendance không hợp lệ");
     return user;
   }
   analytics({ organizerCode, ...input }: ReportInput) {

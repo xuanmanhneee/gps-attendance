@@ -23,9 +23,13 @@ export const choices: PermissionGrant[] = [
   { permission: "record.read", scope: "all" },
   { permission: "analytics.read", scope: "all" },
 ];
+export { grantKey, validGrants };
+export function editable(g: PermissionGrant) {
+  return choices.some((c) => grantKey(c) === grantKey(g));
+}
 export function validSelection(value: unknown): value is PermissionGrant[] {
   return validGrants(value) &&
-    value.every((g) => choices.some((c) => grantKey(c) === grantKey(g)));
+    value.every(editable);
 }
 export function sameGrants(left: PermissionGrant[], right: unknown) {
   return validGrants(right) && left.length === right.length &&

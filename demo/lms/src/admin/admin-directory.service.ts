@@ -1,5 +1,5 @@
 import {
-  sameGrants,
+  type PermissionGrant,
   validSelection,
 } from "../integration/attendance-grants.ts";
 import type {
@@ -459,7 +459,7 @@ export class AdminDirectoryService {
 
   async createUser(
     input: CreateLmsUserInput,
-  ): Promise<{ created: boolean; user: LmsUser }> {
+  ): Promise<{ created: boolean; user: LmsUser; grants: PermissionGrant[] }> {
     const role = input.role;
     const user: LmsUser = {
       code: typeof input.code === "string" ? input.code.trim() : "",
@@ -504,14 +504,10 @@ export class AdminDirectoryService {
     if (existingUser || existingAccount) {
       const unchanged = existingUser?.fullname === user.fullname &&
         existingUser.role === user.role &&
-        sameGrants(
-          grants,
-          this.repository.sync.grants(user.code) ?? [],
-        ) &&
         existingUser.unitCode === user.unitCode &&
         existingAccount?.userCode === user.code &&
         await verifyPassword(password, existingAccount.passwordHash);
-      if (unchanged) return { created: false, user: existingUser };
+      if (unchanged) return { created: false, user: existingUser, grants: [] };
       throw this.conflict("User code hoặc username đã tồn tại");
     }
 
@@ -519,8 +515,8 @@ export class AdminDirectoryService {
       username,
       passwordHash: await hashPassword(password),
       userCode: user.code,
-    }, grants);
-    return { created: true, user };
+    });
+    return { created: true, user, grants };
   }
 
   updateUser(code: string, input: UpdateLmsUserInput): LmsUser {
