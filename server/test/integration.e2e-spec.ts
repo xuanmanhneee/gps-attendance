@@ -3,7 +3,11 @@ import { localAccess } from '../src/auth/local-access';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { RecordsService } from '../src/records/records.service';
 import { REVIEW_RESOLUTION_WINDOW_MS } from '@gps-attendance/shared';
-import { verifyConsumers } from './integration-consumers';
+import {
+  clearDemoFixture,
+  expectEmptyDemoFixture,
+  verifyConsumers,
+} from './integration-consumers';
 import { deviceProofMessage } from '@gps-attendance/shared';
 import { Test } from '@nestjs/testing';
 import { ValidationPipe } from '@nestjs/common';
@@ -479,6 +483,7 @@ integration(
         records: [{ status: 'present', code: 'P' }],
       });
       if (process.env.SDK_TEST_DENO === '1') {
+        await expectEmptyDemoFixture(db);
         await db.sessionAssignment.create({
           data: { sessionId, userId: person.id },
         });
@@ -494,7 +499,12 @@ integration(
               delegationLimits: [...limits, assigned, byUnit, ...adminGrants],
             },
           });
-          const mapped = await verifyConsumers(await app.getUrl(), key, input);
+          const mapped = await verifyConsumers(
+            db,
+            await app.getUrl(),
+            key,
+            input,
+          );
           for (const entry of mapped) {
             const row = await db.user.findUniqueOrThrow({
               where: { code: entry.code },
@@ -504,6 +514,8 @@ integration(
             expect(row.access?.grants).toEqual(entry.grants);
           }
         } finally {
+          await clearDemoFixture(db);
+          await expectEmptyDemoFixture(db);
           await db.sessionAssignment.deleteMany({
             where: { sessionId, userId: person.id },
           });

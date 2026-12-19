@@ -10,8 +10,55 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
+import type { PrismaClient } from '../src/prisma/generated/client';
 const run = promisify(execFile);
+
+// Hai fixture dùng cùng mã demo nhưng kiểm tra quyền khởi tạo độc lập.
+const demoUsers = {
+  code: {
+    in: [
+      'ADMIN',
+      'SV-REGISTER',
+      ...Array.from({ length: 3 }, (_, i) => `GV00${i + 1}`),
+      ...Array.from(
+        { length: 20 },
+        (_, i) => `SV${String(i + 1).padStart(3, '0')}`,
+      ),
+    ],
+  },
+};
+
+const demoUnits = {
+  externalId: {
+    in: [
+      'DLU',
+      'CNTT',
+      'QTKD',
+      'NN',
+      'CNTT-K47',
+      'CNTT-K48',
+      'QTKD-K47',
+      'NN-K47',
+    ],
+  },
+};
+
+export async function clearDemoFixture(db: PrismaClient) {
+  await db.$transaction([
+    db.attendanceSession.deleteMany({ where: { creator: demoUsers } }),
+    db.tag.deleteMany({ where: { owner: demoUsers } }),
+    db.user.deleteMany({ where: demoUsers }),
+    db.unit.deleteMany({ where: demoUnits }),
+  ]);
+}
+
+export async function expectEmptyDemoFixture(db: PrismaClient) {
+  expect(await db.user.count({ where: demoUsers })).toBe(0);
+  expect(await db.unit.count({ where: demoUnits })).toBe(0);
+}
+
 export async function verifyConsumers(
+  db: PrismaClient,
   url: string,
   key: string,
   input: unknown,
@@ -66,6 +113,7 @@ export async function verifyConsumers(
       ],
       { cwd, env },
     );
+    if (lms) await clearDemoFixture(db);
     const registration = resolve(
       __dirname,
       '../../demo/lms/src/http/registration.e2e.ts',
