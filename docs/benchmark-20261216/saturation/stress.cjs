@@ -111,6 +111,7 @@ async function main() {
       'deadline',
       'control',
       'retry',
+      'analytics',
     ].includes(profile)
   ) {
     await wait(750);

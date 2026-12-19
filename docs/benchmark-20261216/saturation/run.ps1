@@ -1,4 +1,4 @@
-param([string[]]$Cases=@('aramp','bramp','cramp'))
+param([string[]]$Cases=@('aramp','bramp','cramp'), [ValidateSet(2,4)][int]$AnalyticsCpu=2)
 $ErrorActionPreference="Stop"
 Set-Location $PSScriptRoot
 $env:MODE='production'
@@ -6,7 +6,7 @@ $env:PERF='false'
 foreach($case in $Cases){
   $env:SIDE=$case.Substring(0,1)
   $env:PROFILE=$case.Substring(1)
-  $integrity=$case -in @('bnat','bintegrity','bcapacity','bdeadline','bcontrol','bretry')
+  $integrity=$case -in @('bnat','bintegrity','bcapacity','bdeadline','bcontrol','bretry','banalytics')
   $classes=$integrity -or $case -in @('bclasses','bbusy','bpeak')
   $env:USERS_COUNT=if($classes){'3000'}else{'10000'}
   $a=$env:SIDE -eq 'a'
@@ -19,6 +19,7 @@ foreach($case in $Cases){
   $files=@('-f','../compose.yaml','-f','budget.yaml')
   if($classes){$files+=@('-f','classes.yaml')}
   if($integrity){
+    if($case -eq 'banalytics'){$env:API_CPU="$AnalyticsCpu"}
     if($case -in @('bcapacity','bdeadline')){$env:API_CPU='4'}
     $files+=@('-f','integrity.yaml')
   }

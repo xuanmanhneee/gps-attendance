@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { setTimeout: wait } = require('node:timers/promises');
-const { apiPrefix, users, request, run, readRecords } = require('/load.cjs');
+const { apiPrefix, users, request, run, readRecords, db } = require('/load.cjs');
 const { classes } = require('/perf-data/load-data.json');
 
 module.exports = async function classesLoad(profile) {
@@ -11,6 +11,7 @@ module.exports = async function classesLoad(profile) {
     'deadline',
     'control',
     'retry',
+    'analytics',
   ].includes(profile);
   const loginPercent = integrity ? 100 : profile === 'classes' ? 10 : 30;
   assert.equal(users.length, 3000);
@@ -31,7 +32,8 @@ module.exports = async function classesLoad(profile) {
   const accepted = new Set();
   const attempts = new Map();
   let client;
-  if (profile === 'retry' || profile === 'control') {
+  if (profile === 'analytics') samples.analytics = [];
+  if (['retry', 'control', 'analytics'].includes(profile)) {
     client = require('/app/packages/shared/dist').createHttpClient(
       'http://api:3000',
     );
@@ -142,6 +144,25 @@ module.exports = async function classesLoad(profile) {
     for (let tick = 0; tick < 12; tick++) {
       await at(tick * 5000 + i * 80);
       await timed('roster', () => roster(group));
+      if (profile === 'analytics') {
+        await timed('analytics', async () => {
+          const code = 'LOAD' + String(i * 50 + tick + 1).padStart(6, '0');
+          const report = await getData(
+            group.organizer,
+            'attendance/analytics/query',
+            {
+              scope: 'all',
+              where: {
+                sessionId: { equals: group.sessionId },
+                userCode: { equals: code },
+              },
+              select: { total: true, present: true, unmarked: true },
+            },
+          );
+          assert.equal(report.rows[0].total, 1);
+          assert.equal(report.rows[0].present + report.rows[0].unmarked, 1);
+        });
+      }
     }
   }
   await Promise.all([...users.map(student), ...classes.map(teacher)]);
@@ -207,6 +228,16 @@ module.exports = async function classesLoad(profile) {
       3000,
     );
     assert.equal(samples.roster.length, 720);
+    if (profile === 'analytics') {
+      assert.equal(samples.analytics.length, 720);
+      const keys = [...attempts.keys()].map(
+        (name) => 'auth:login-attempts:' + name,
+      );
+      const counters = await db.mget(...keys);
+      const remaining = counters.filter((value) => value !== null).length;
+      console.log(JSON.stringify({ checked: counters.length, remaining }));
+      assert.equal(remaining, 0);
+    }
     require('node:fs').writeFileSync(
       '/meter/accepted.json',
       JSON.stringify([...accepted]),
