@@ -38,7 +38,7 @@ Từ thư mục gốc, khi Docker Desktop đã chạy và `DATABASE_URL` trỏ �
 
 ```powershell
 # Nếu đã có hai container standalone, dùng docker start để giữ cấu hình cổng.
-docker compose -p gps-attendance-standalone -f docker-compose.yml up -d postgres redis
+docker compose up -d --wait postgres redis
 pnpm.cmd -C server exec prisma migrate status
 # Kiểm tra các migration đang chờ trước khi áp dụng.
 pnpm.cmd -C server exec prisma migrate deploy

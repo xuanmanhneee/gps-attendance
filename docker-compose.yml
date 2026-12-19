@@ -1,10 +1,11 @@
-name: gps-attendance
+name: gps-lms-domain
 
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     ports:
-      - "5430:5432"
+      - "127.0.0.1:5430:5432"
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -19,7 +20,7 @@ services:
   redis:
     image: redis:7.4-alpine
     ports:
-      - "6370:6379"
+      - "127.0.0.1:6370:6379"
     command:
       - redis-server
       - --appendonly
@@ -44,69 +45,25 @@ services:
       retries: 5
       start_period: 5s
 
-  attendance:
-    build:
-      context: .
-      dockerfile: server/Dockerfile
-    image: gps-attendance-api:local
-    # Khóa tạm cho demo khi chưa cấu hình JWT_SECRET.
-    command:
-      - sh
-      - -ec
-      - |
-        export JWT_SECRET="$${JWT_SECRET:-$$(openssl rand -hex 32)}"
-        pnpm exec prisma migrate deploy
-        exec node dist/main.js
-    ports:
-      - "${ATTENDANCE_PORT:-38000}:3000"
-    environment:
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/gps_attendance
-      REDIS_HOST: redis
-      REDIS_PORT: "6379"
-      JWT_SECRET: "${JWT_SECRET:-}"
-      CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:38081,http://localhost:5173}"
-      ENABLE_SWAGGER: "${ENABLE_SWAGGER:-false}"
-      PORT: "3000"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
-  mailhog:
-    image: mailhog/mailhog:latest
-    ports:
-      - "${MAILHOG_SMTP_PORT:-1025}:1025"
-      - "${MAILHOG_UI_PORT:-8025}:8025"
-    restart: unless-stopped
-
   lms:
     build:
       context: .
       dockerfile: demo/lms/Dockerfile
-    image: gps-attendance-lms:local
+    image: gps-lms-v2-lms:local
     ports:
-      - "${LMS_PORT:-38100}:3100"
+      - "127.0.0.1:${LMS_PORT:-38100}:3100"
     environment:
-      ATTENDANCE_INTEGRATION_URL: ${ATTENDANCE_INTEGRATION_URL:-https://attendance:3000/v2/integration}
+      ATTENDANCE_INTEGRATION_URL: "${ATTENDANCE_INTEGRATION_URL:-}"
       INTEGRATION_API_KEY: "${INTEGRATION_API_KEY:-}"
       LMS_DATABASE_PATH: /data/lms.sqlite
-      SMTP_HOST: "${SMTP_HOST:-mailhog}"
-      SMTP_PORT: "${SMTP_PORT:-1025}"
-      SMTP_FROM: "${SMTP_FROM:-no-reply@dlu.edu.vn}"
-      SMTP_USER: "${SMTP_USER:-}"
-      SMTP_PASS: "${SMTP_PASS:-}"
+      TZ: Asia/Ho_Chi_Minh
       PORT: "3100"
     volumes:
       - lms_data:/data
     depends_on:
-      attendance:
+      postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
@@ -115,19 +72,11 @@ services:
       timeout: 3s
       retries: 20
 
-  admin-dashboard:
-    build:
-      context: .
-      dockerfile: client/admin-dashboard/Dockerfile
-    image: gps-attendance-dashboard:local
-    ports:
-      - "${ADMIN_PORT:-38081}:80"
-    depends_on:
-      attendance:
-        condition: service_healthy
-    restart: unless-stopped
-
 volumes:
   postgres_data:
+    name: gps-attendance-standalone_postgres_data
+    external: ${ATTENDANCE_EXTERNAL_VOLUMES:-false}
   redis_data:
+    name: gps-attendance-standalone_redis_data
+    external: ${ATTENDANCE_EXTERNAL_VOLUMES:-false}
   lms_data:

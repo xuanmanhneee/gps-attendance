@@ -246,7 +246,7 @@ bằng dữ liệu thật → nhận kết quả → cập nhật trạng thái.
 ```bash
 pnpm install
 pnpm build:shared
-pnpm dev:attendance # http://localhost:3000 (cần docker compose up -d cho Postgres/Redis)
+pnpm dev:attendance # http://localhost:3000 (cần docker compose up -d postgres redis)
 pnpm dev:mobile     # dùng bản Android có module ký native để kiểm tra GPS và QR
 ```
 
@@ -289,7 +289,7 @@ PostgreSQL giữ danh sách ID đã chốt. Kết quả đang xử lý nằm tro
   định 15); HTTP backlog `HTTP_BACKLOG` (mặc định 4096).
 - **Health**: `GET /health` kiểm tra PostgreSQL và Redis (xem `docs/api.md`).
 
-Stack đo tải tách riêng (`docker-compose.perf.yml`, hướng dẫn tại
+Stack đo tải tại commit 359dffce0ced (`docker-compose.perf.yml`, hướng dẫn tại
 `server/perf/README.md`): nginx cân bằng tải trước
 `PERF_API_REPLICAS` instance API, k6 cho check-in (`check-in.js`), tranh chấp
 (`check-in-race.js`) và API đọc (`read-api.js`), script đo khởi tạo roster
