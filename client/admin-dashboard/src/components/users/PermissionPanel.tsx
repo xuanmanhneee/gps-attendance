@@ -26,6 +26,12 @@ type Catalog = {
     assignments: { userId: number }[];
   }[];
 };
+function accessKey(person?: Person) {
+  return JSON.stringify([
+    [...(person?.access?.permissions ?? [])].sort(),
+    person?.access?.grants.map(grantKey).sort() ?? [],
+  ]);
+}
 const path = '/v2/admin/permissions';
 const field = 'rounded-lg border border-line bg-surface p-2 text-sm';
 const target = (g: PermissionGrant) => g.sessionId ?? g.unitId ?? '';
@@ -88,6 +94,18 @@ export function PermissionPanel() {
   async function save(url: string, body: object) {
     setBusy(true);
     try {
+      if (url === path + '/' + id) {
+        const latest = await httpClient.getFresh<Catalog>(path);
+        const current = latest.users.find((u) => String(u.id) === id);
+        if (!current || accessKey(current) !== accessKey(person)) {
+          setData(latest);
+          open(current);
+          toast.error(vi
+            ? 'Quyền đã thay đổi ở nơi khác. Đã tải lại, vui lòng kiểm tra trước khi sửa tiếp.'
+            : 'Permissions changed elsewhere. Review the refreshed permissions before editing.');
+          return;
+        }
+      }
       await httpClient.put(url, body);
       const next = await httpClient.getFresh<Catalog>(path);
       setData(next);
