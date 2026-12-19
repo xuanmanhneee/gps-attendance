@@ -26,6 +26,8 @@ src/
 
 Attendance lưu hồ sơ và quyền điểm danh trong PostgreSQL. LMS lưu tài khoản học vụ, lớp và mẫu quyền trong SQLite. Hai hệ thống nhận diện cùng một người qua mã. Chỉ đồng bộ khi đã đối chiếu mã với dữ liệu sẵn có.
 
+Trên máy báo cáo đã cấu hình, dùng [start-demo.cmd](../../start-demo.cmd) để chạy cả hệ thống. Các bước dưới đây dành cho phát triển với Attendance và hai giao diện chạy ngoài Docker.
+
 ### 1. Chuẩn bị Attendance
 
 Chạy từ gốc nhánh `integration/lms`. Dùng Node 24, pnpm 11.12, Docker Compose và PowerShell 7. Hoàn thành [cài đặt và migration Attendance](../../README.md#cài-đặt), khởi động `pnpm dev:attendance` ở terminal riêng và kiểm tra `http://127.0.0.1:38000/health`. Cả database và Redis phải báo `up`.
@@ -50,7 +52,7 @@ Giữ khóa ở backend, không commit `.env` hoặc đưa vào Expo/Vite. Đọ
 ### 3. Khởi động LMS và cấp quyền demo
 
 ```powershell
-docker compose up -d --build --wait
+docker compose up -d --no-deps --build --wait lms
 docker compose ps
 ```
 

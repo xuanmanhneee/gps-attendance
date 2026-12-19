@@ -137,7 +137,15 @@ PostgreSQL và Redis theo mục 2 ở trên. Không khởi động thêm Compose
 
 ## Chạy project
 
-### Docker Compose dùng chung
+### Bật bản báo cáo trên Windows
+
+Trên máy đã chuẩn bị, nhấp đúp [start-demo.cmd](start-demo.cmd). File này bật Docker Desktop nếu cần, chờ 6 dịch vụ sẵn sàng rồi mở [Dashboard](http://127.0.0.1:38081/) và [LMS](http://127.0.0.1:38082/). Dừng bằng nút Stop của nhóm `gps-lms-domain` trong Docker Desktop.
+
+Lần đầu trên máy mới, chuẩn bị PostgreSQL, Redis, migration, dữ liệu demo và `server/.env` như phần cài đặt. Cấp `INTEGRATION_API_KEY` trong `.env` theo [hướng dẫn LMS](demo/lms/README.md#2-cấu-hình-khóa-cho-backend-lms). Chạy `docker compose build` trước khi bấm file. Cần build lại sau khi sửa code. Trình khởi động dùng image tại máy, không tải image, chạy migration hay seed.
+
+Giữ trống các cổng 38000, 38081, 38082 và 38100 trước khi chuyển từ Node/Vite sang Docker. LMS gọi Attendance qua HTTPS nội bộ. Docker lưu chứng chỉ trong volume riêng. Truy cập hai trang trên máy không cần tunnel. Điện thoại dùng tên miền vẫn cần tunnel và Internet.
+
+### Docker Compose dùng chung khi phát triển
 
 Chạy từ gốc nhánh integration/lms. PostgreSQL (5430) và Redis (6370) phục vụ một Attendance API. Backend LMS (38100) giữ SQLite riêng và gọi Attendance qua HTTPS. API Attendance và hai giao diện chạy trên máy chủ.
 
