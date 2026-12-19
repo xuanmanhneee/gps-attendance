@@ -22,8 +22,13 @@ import { useAuth } from './auth-provider';
 
 const mainNavigation = [
   { to: '/', label: 'Tổng quan', icon: FiGrid, end: true, role: 'admin' },
-  { to: '/courses', label: 'Lớp học phần', icon: FiBookOpen },
-  { to: '/timetable', label: 'Thời khóa biểu', icon: FiCalendar },
+  { to: '/courses', label: 'Lớp học phần', icon: FiBookOpen, role: 'lecturer' },
+  {
+    to: '/timetable',
+    label: 'Thời khóa biểu',
+    icon: FiCalendar,
+    role: 'lecturer',
+  },
   {
     to: '/general-session',
     label: 'Điểm danh chung',
@@ -87,18 +92,18 @@ export function AppShell() {
     event.preventDefault();
     const q = quickSearch.trim().toLowerCase();
     if (!q) return;
-    if (q.includes('lịch') || q.includes('tkb') || q.includes('thời khóa')) {
+    if (user?.role === 'admin') {
+      if (/tích hợp|sync|đồng bộ/.test(q)) navigate('/integration');
+      else if (/quyền|permission/.test(q))
+        navigate('/admin?section=permissions');
+      else if (/đơn vị|unit/.test(q)) navigate('/admin?section=units');
+      else if (/tạo tài khoản|tạo user/.test(q))
+        navigate('/admin?section=register');
+      else navigate('/admin');
+    } else if (/lịch|tkb|thời khóa/.test(q)) {
       navigate('/timetable');
-    } else if (
-      user?.role === 'admin' &&
-      (q.includes('tích hợp') || q.includes('sync'))
-    ) {
-      navigate('/integration');
-    } else if (
-      user?.role === 'admin' &&
-      (q.includes('admin') || q.includes('quản trị'))
-    ) {
-      navigate('/admin');
+    } else if (q.includes('điểm danh chung')) {
+      navigate('/general-session');
     } else {
       navigate('/courses');
     }
@@ -182,7 +187,7 @@ export function AppShell() {
               </h2>
               <ul className="space-y-1.5">
                 {mainNavigation
-                  .filter((item) => !item.role || item.role === user.role)
+                  .filter((item) => item.role === user.role)
                   .map(({ to, label, icon: Icon, end }) => (
                     <li key={to}>
                       <NavLink
@@ -309,7 +314,11 @@ export function AppShell() {
                     type="text"
                     value={quickSearch}
                     onChange={(event) => setQuickSearch(event.target.value)}
-                    placeholder="Đi tới lớp học, thời khóa biểu, tích hợp…"
+                    placeholder={
+                      user.role === 'admin'
+                        ? 'Đi tới người dùng, đơn vị, quyền, tích hợp…'
+                        : 'Đi tới lớp học, thời khóa biểu, điểm danh chung…'
+                    }
                     className="h-10 w-[300px] xl:w-[380px] rounded-lg border border-gray-200 bg-transparent py-2 pr-4 pl-10 text-sm text-gray-800 shadow-theme-xs placeholder:text-gray-400 focus:border-brand-300 focus:outline-none focus:ring-3 focus:ring-brand-500/10 dark:border-gray-800 dark:bg-white/[0.03] dark:text-white/90 dark:placeholder:text-white/30"
                   />
                 </div>

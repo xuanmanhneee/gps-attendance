@@ -135,12 +135,7 @@ const menus = [
   {
     title: 'Đào tạo',
     icon: FiBookOpen,
-    items: [
-      ['terms', 'Học kỳ'],
-      ['subjects', 'Môn học'],
-      ['classes', 'Lớp học phần'],
-      ['assign', 'Phân công'],
-    ],
+    items: [['terms', 'Học kỳ']],
   },
   {
     title: 'Cơ sở vật chất',
@@ -187,12 +182,12 @@ export function AdminPage() {
     Promise.all([
       lmsApi.units(),
       lmsApi.userProfiles(),
-      lmsApi.courses(),
+      tab === 'classes' || tab === 'assign' ? lmsApi.courses() : [],
       lmsApi.campuses(),
       lmsApi.adminBuildings(),
       lmsApi.adminRooms(),
       lmsApi.adminTerms(),
-      lmsApi.adminSubjects(),
+      tab === 'subjects' || tab === 'classes' ? lmsApi.adminSubjects() : [],
     ])
       .then(
         ([
@@ -230,7 +225,7 @@ export function AdminPage() {
     return () => {
       active = false;
     };
-  }, [loading]);
+  }, [loading, tab]);
 
   if (loading)
     return <AsyncState kind="loading" message="Đang tải dữ liệu quản trị…" />;
@@ -435,10 +430,8 @@ export function AdminPage() {
         <div className="stat-card">
           <FiBookOpen />
           <div>
-            <b>{courses.length}</b>
-            <span>
-              Lớp học phần · {subjects.length} môn · {terms.length} học kỳ
-            </span>
+            <b>{units.length}</b>
+            <span>Đơn vị · {terms.length} học kỳ</span>
           </div>
         </div>
         <div className="stat-card">

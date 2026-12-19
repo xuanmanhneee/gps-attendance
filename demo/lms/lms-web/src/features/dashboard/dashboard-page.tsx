@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   FiArrowRight,
   FiBookOpen,
-  FiCalendar,
+  FiLayers,
   FiMapPin,
   FiRefreshCw,
   FiUsers,
@@ -13,10 +13,11 @@ import { AsyncState } from '../../components/async-state';
 import { Badge } from '../../components/ui/badge';
 import { ComponentCard } from '../../components/ui/component-card';
 import { PageBreadcrumb } from '../../components/ui/page-breadcrumb';
-import type { Building, Course } from '../../types';
+import type { Building, LmsUser } from '../../types';
 
 export function DashboardPage() {
-  const [courses, setCourses] = useState<Course[]>([]);
+  const [users, setUsers] = useState<LmsUser[]>([]);
+  const [unitCount, setUnitCount] = useState(0);
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -24,9 +25,14 @@ export function DashboardPage() {
   function load() {
     setLoading(true);
     setError('');
-    Promise.all([lmsApi.courses(), lmsApi.buildings()])
-      .then(([nextCourses, nextBuildings]) => {
-        setCourses(nextCourses);
+    Promise.all([
+      lmsApi.userProfiles(),
+      lmsApi.units(),
+      lmsApi.adminBuildings(),
+    ])
+      .then(([nextUsers, nextUnits, nextBuildings]) => {
+        setUsers(nextUsers);
+        setUnitCount(nextUnits.length);
         setBuildings(nextBuildings);
       })
       .catch((reason) =>
@@ -39,20 +45,16 @@ export function DashboardPage() {
 
   useEffect(load, []);
   if (loading)
-    return <AsyncState kind="loading" message="Đang tải tổng quan học kỳ…" />;
+    return <AsyncState kind="loading" message="Đang tải tổng quan hệ thống…" />;
   if (error) return <AsyncState kind="error" message={error} onRetry={load} />;
 
-  const lecturerCount = new Set(courses.map((course) => course.lecturerCode))
-    .size;
-  const totalStudents = courses.reduce(
-    (sum, course) => sum + (course.studentCount ?? 0),
-    0,
-  );
+  const lecturerCount = users.filter((user) => user.role === 'lecturer').length;
+  const totalStudents = users.filter((user) => user.role === 'student').length;
 
   return (
     <div className="space-y-6">
       <PageBreadcrumb
-        pageTitle="Tổng quan học kỳ"
+        pageTitle="Tổng quan hệ thống"
         crumbs={[{ label: 'DLU LMS' }, { label: 'Tổng quan' }]}
       />
 
@@ -63,35 +65,35 @@ export function DashboardPage() {
       >
         <div className="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/[0.03]">
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-50 text-brand-500 dark:bg-brand-500/15 dark:text-brand-400">
-            <FiBookOpen className="h-6 w-6" />
-          </div>
-          <div className="mt-4 flex items-end justify-between">
-            <div>
-              <span className="text-sm text-gray-500 dark:text-gray-400">
-                Lớp học phần
-              </span>
-              <h3 className="mt-1 text-2xl font-bold text-gray-800 dark:text-white/90">
-                {courses.length}
-              </h3>
-            </div>
-            <Badge color="primary">Đang mở</Badge>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/[0.03]">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-success-50 text-success-600 dark:bg-success-500/15 dark:text-success-500">
             <FiUsers className="h-6 w-6" />
           </div>
           <div className="mt-4 flex items-end justify-between">
             <div>
               <span className="text-sm text-gray-500 dark:text-gray-400">
-                Giảng viên phụ trách
+                Người dùng
+              </span>
+              <h3 className="mt-1 text-2xl font-bold text-gray-800 dark:text-white/90">
+                {users.length}
+              </h3>
+            </div>
+            <Badge color="primary">LMS</Badge>
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/[0.03]">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-success-50 text-success-600 dark:bg-success-500/15 dark:text-success-500">
+            <FiBookOpen className="h-6 w-6" />
+          </div>
+          <div className="mt-4 flex items-end justify-between">
+            <div>
+              <span className="text-sm text-gray-500 dark:text-gray-400">
+                Giảng viên
               </span>
               <h3 className="mt-1 text-2xl font-bold text-gray-800 dark:text-white/90">
                 {lecturerCount}
               </h3>
             </div>
-            <Badge color="success">Hoạt động</Badge>
+            <Badge color="success">{totalStudents} sinh viên</Badge>
           </div>
         </div>
 
@@ -114,22 +116,22 @@ export function DashboardPage() {
 
         <div className="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/[0.03]">
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-warning-50 text-warning-600 dark:bg-warning-500/15 dark:text-warning-500">
-            <FiCalendar className="h-6 w-6" />
+            <FiLayers className="h-6 w-6" />
           </div>
           <div className="mt-4 flex items-end justify-between">
             <div>
               <span className="text-sm text-gray-500 dark:text-gray-400">
-                Lượt ghi danh lớp
+                Đơn vị
               </span>
               <h3 className="mt-1 text-2xl font-bold text-gray-800 dark:text-white/90">
-                {totalStudents}
+                {unitCount}
               </h3>
             </div>
             <Link
-              to="/timetable"
+              to="/admin?section=units"
               className="text-xs font-medium text-brand-500 hover:text-brand-600 dark:text-brand-400"
             >
-              Xem TKB →
+              Quản lý →
             </Link>
           </div>
         </div>
@@ -138,7 +140,7 @@ export function DashboardPage() {
       {/* Main Action Section */}
       <ComponentCard
         title="Quản lý kết nối Attendance"
-        desc="Kiểm tra trạng thái đồng bộ Unit, người dùng và lớp học phần sang hệ thống điểm danh."
+        desc="Kiểm tra trạng thái đồng bộ đơn vị và người dùng sang hệ thống điểm danh."
         action={
           <Link className="button button--primary" to="/integration">
             <FiRefreshCw className="h-4 w-4" /> Mở trang tích hợp
@@ -169,8 +171,8 @@ export function DashboardPage() {
                 Quản trị danh mục đào tạo
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
-                Quản lý cơ cấu đơn vị, học kỳ, học phần, lớp học phần và cơ sở
-                vật chất (tòa nhà, phòng học).
+                Quản lý người dùng, tài khoản, quyền điểm danh, đơn vị, học kỳ
+                và cơ sở vật chất.
               </p>
               <Link
                 to="/admin"

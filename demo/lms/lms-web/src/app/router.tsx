@@ -22,71 +22,45 @@ export function AppRouter() {
         <AsyncState kind="loading" message="Đang khôi phục phiên đăng nhập…" />
       </div>
     );
+  const webUser = user?.role === 'admin' || user?.role === 'lecturer';
   return (
     <Routes>
       <Route
         path="/login"
-        element={user ? <Navigate to="/" replace /> : <LoginPage />}
+        element={webUser ? <Navigate to="/" replace /> : <LoginPage />}
       />
-      <Route element={user ? <AppShell /> : <Navigate to="/login" replace />}>
-        <Route
-          index
-          element={
-            user?.role === 'admin' ? (
-              <DashboardPage />
-            ) : (
-              <Navigate to="/courses" replace />
-            )
-          }
-        />
-        <Route
-          path="general-session"
-          element={
-            user?.role === 'lecturer' ? (
-              <GeneralSessionPage />
-            ) : (
-              <Navigate to="/" replace />
-            )
-          }
-        />
-        <Route path="courses" element={<CoursesPage />} />
-        <Route path="courses/:classId" element={<CourseDetailPage />} />
-        <Route
-          path="courses/:classId/report"
-          element={<AttendanceSummaryPage />}
-        />
-        <Route
-          path="courses/:classId/create-session"
-          element={
-            user?.role === 'lecturer' ? (
-              <CreateSessionPage />
-            ) : (
-              <Navigate to="/courses" replace />
-            )
-          }
-        />
-        <Route path="timetable" element={<TimetablePage />} />
-        <Route path="attendance/:externalId" element={<SessionPage />} />
-        <Route
-          path="admin"
-          element={
-            user?.role === 'admin' ? <AdminPage /> : <Navigate to="/" replace />
-          }
-        />
-        <Route
-          path="integration"
-          element={
-            user?.role === 'admin' ? (
-              <IntegrationPage />
-            ) : (
-              <Navigate to="/" replace />
-            )
-          }
-        />
+      <Route
+        element={webUser ? <AppShell /> : <Navigate to="/login" replace />}
+      >
+        {user?.role === 'admin' && (
+          <>
+            <Route index element={<DashboardPage />} />
+            <Route path="admin" element={<AdminPage />} />
+            <Route path="integration" element={<IntegrationPage />} />
+          </>
+        )}
+        {user?.role === 'lecturer' && (
+          <>
+            <Route index element={<Navigate to="/courses" replace />} />
+            <Route path="general-session" element={<GeneralSessionPage />} />
+            <Route path="courses" element={<CoursesPage />} />
+            <Route path="courses/:classId" element={<CourseDetailPage />} />
+            <Route
+              path="courses/:classId/report"
+              element={<AttendanceSummaryPage />}
+            />
+            <Route
+              path="courses/:classId/create-session"
+              element={<CreateSessionPage />}
+            />
+            <Route path="timetable" element={<TimetablePage />} />
+            <Route path="attendance/:externalId" element={<SessionPage />} />
+          </>
+        )}
       </Route>
       <Route
         path="*"
-        element={<Navigate to={user ? '/' : '/login'} replace />}
+        element={<Navigate to={webUser ? '/' : '/login'} replace />}
       />
     </Routes>
   );
