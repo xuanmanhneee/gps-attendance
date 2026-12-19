@@ -1,5 +1,8 @@
 param([string[]]$Cases=@('aramp','bramp','cramp'))
 $ErrorActionPreference="Stop"
+if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot '../compose.yaml'))) {
+  throw 'Benchmark archived. Run from a separate checkout of 359dffce0ced.'
+}
 Set-Location $PSScriptRoot
 $env:MODE='production'
 $env:PERF='false'

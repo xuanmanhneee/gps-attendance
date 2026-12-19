@@ -1,3 +1,5 @@
+> Tài liệu lưu trữ. Cấu hình Compose đo tải nằm tại commit `359dffce0ced`. Chỉ chạy trong checkout riêng của phiên bản đó. Không chạy đo tải trên dữ liệu dùng chung.
+
 # Giao thức so sánh ngày 16/12/2026
 
 ## Phiên bản

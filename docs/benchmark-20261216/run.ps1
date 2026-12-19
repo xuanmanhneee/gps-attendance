@@ -1,5 +1,8 @@
 param([string[]]$Cases=@('a300','b300','acap','b','b','acap','acap','b'),[switch]$Flush)
 $ErrorActionPreference='Stop'
+if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'compose.yaml'))) {
+  throw 'Benchmark archived. Run from a separate checkout of 359dffce0ced.'
+}
 Set-Location $PSScriptRoot
 foreach($case in $Cases){
   $env:SIDE=$case.Substring(0,1)

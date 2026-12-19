@@ -1,7 +1,0 @@
-services:
-  driver:
-    image: ${CLASSES_IMAGE:-gpsbench:classes}
-  api:
-    environment:
-      NODE_ENV: test
-      INTEGRITY_MODE: mock
