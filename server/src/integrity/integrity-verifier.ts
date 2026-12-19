@@ -12,6 +12,8 @@ import type { Device } from '@gps-attendance/shared';
 export type IntegrityVerdict = 'valid' | 'invalid' | 'unavailable' | 'skipped';
 
 export interface IntegrityVerifyInput {
+  /** Do controller xác định, không nhận từ thiết bị. */
+  integration?: boolean;
   platform: Device['platform'];
   token: string | null;
   /** Challenge server đã cấp cho lần điểm danh này. */

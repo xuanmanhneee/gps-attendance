@@ -105,7 +105,7 @@ export class CheckInService {
   async checkIn(
     dto: CheckInRequestDto,
     userId: number,
-    bindPayload = false,
+    integration = false,
   ): Promise<CheckInResponse> {
     authorize('attendance.checkin', userId);
     rejectGrants(dto);
@@ -160,7 +160,7 @@ export class CheckInService {
 
     const score = await this.risk.score(userId);
     const collected = await this.signals.collect({
-      bindPayload,
+      integration,
       score,
       userId,
       sessionId: dto.sessionId,

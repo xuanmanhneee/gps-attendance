@@ -90,17 +90,22 @@ export class PlayIntegrityVerifier implements IntegrityVerifier {
     process.env.GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME?.trim() ||
     process.env.PLAY_INTEGRITY_PACKAGE_NAME?.trim() ||
     '';
+  private readonly integrationPackageName =
+    process.env.GOOGLE_PLAY_INTEGRITY_INTEGRATION_PACKAGE_NAME?.trim() ||
+    this.packageName;
   private readonly client: ReturnType<typeof playintegrity>;
   private readonly sideloadDigest?: string;
 
   constructor() {
-    if (
-      !/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(
-        this.packageName,
-      )
-    ) {
+    const validPackage = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
+    if (!validPackage.test(this.packageName)) {
       throw new Error(
         'GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME thiếu hoặc không hợp lệ',
+      );
+    }
+    if (!validPackage.test(this.integrationPackageName)) {
+      throw new Error(
+        'GOOGLE_PLAY_INTEGRITY_INTEGRATION_PACKAGE_NAME không hợp lệ',
       );
     }
     const policy = process.env.PLAY_INTEGRITY_POLICY ?? 'strict';
@@ -123,12 +128,16 @@ export class PlayIntegrityVerifier implements IntegrityVerifier {
   }
 
   async verify({
+    integration,
     sessionId,
     platform,
     token,
     nonce,
     requestHash,
   }: IntegrityVerifyInput): Promise<IntegrityVerdict> {
+    const packageName = integration
+      ? this.integrationPackageName
+      : this.packageName;
     const trace = (result: NonNullable<ActivityItem['play']>) => {
       track({ play: result });
       if (this.sideloadDigest && process.env.NODE_ENV === 'development') {
@@ -144,7 +153,7 @@ export class PlayIntegrityVerifier implements IntegrityVerifier {
     try {
       const { data } = await this.client.v1.decodeIntegrityToken(
         {
-          packageName: this.packageName,
+          packageName,
           requestBody: { integrityToken: token },
         },
         { timeout: 5000, retry: false },
@@ -165,11 +174,11 @@ export class PlayIntegrityVerifier implements IntegrityVerifier {
         license: payload?.accountDetails?.appLicensingVerdict ?? undefined,
         challengeMatch:
           (details?.requestHash ?? details?.nonce) === (requestHash ?? nonce),
-        packageMatch: app?.packageName === this.packageName,
+        packageMatch: app?.packageName === packageName,
         certMatch: this.sideloadDigest ? certMatch : undefined,
       });
       if (
-        details?.requestPackageName !== this.packageName ||
+        details?.requestPackageName !== packageName ||
         !/^\d+$/.test(details.timestampMillis ?? '') ||
         (details.requestHash ?? details.nonce) !== (requestHash ?? nonce)
       ) {
@@ -187,7 +196,7 @@ export class PlayIntegrityVerifier implements IntegrityVerifier {
           app?.appRecognitionVerdict !== 'UNEVALUATED',
         badCertificate:
           !!this.sideloadDigest &&
-          app?.packageName === this.packageName &&
+          app?.packageName === packageName &&
           !!certs?.length &&
           !certMatch,
       });
@@ -197,7 +206,7 @@ export class PlayIntegrityVerifier implements IntegrityVerifier {
         if (
           (app?.appRecognitionVerdict !== 'UNRECOGNIZED_VERSION' &&
             app?.appRecognitionVerdict !== 'PLAY_RECOGNIZED') ||
-          app.packageName !== this.packageName ||
+          app.packageName !== packageName ||
           !certMatch
         ) {
           return 'invalid';
@@ -206,7 +215,7 @@ export class PlayIntegrityVerifier implements IntegrityVerifier {
       }
       if (
         requestHash &&
-        !isTrustedPlayIntegrityVerdict(data, this.packageName, requestHash)
+        !isTrustedPlayIntegrityVerdict(data, packageName, requestHash)
       )
         return 'invalid';
       return app?.appRecognitionVerdict === 'PLAY_RECOGNIZED' &&

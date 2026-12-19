@@ -46,7 +46,7 @@ export class CheckInSignalsService {
   ) {}
 
   async collect(input: {
-    bindPayload?: boolean;
+    integration?: boolean;
     score: number;
     userId: number;
     sessionId: number;
@@ -85,7 +85,8 @@ export class CheckInSignalsService {
         platform: device.platform,
         token: integrity.integrityToken,
         nonce: integrity.nonce,
-        requestHash: input.bindPayload
+        integration: input.integration,
+        requestHash: input.integration
           ? createHash('sha256')
               .update(
                 serializeCheckInIntegrityInput({

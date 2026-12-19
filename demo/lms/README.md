@@ -81,6 +81,10 @@ Backend LMS đã chạy trong Compose. Chỉ dùng `pnpm dev:lms` khi phát tri�
 
 ### 5. Kiểm thử Android qua USB
 
+Khi Attendance dùng `INTEGRITY_MODE=play`, lấy `EXPO_PUBLIC_GOOGLE_CLOUD_PROJECT_NUMBER` từ `client/mobile-client/.env` của standalone cho `demo/lms/mobile-client/.env`. Đặt `EXPO_PUBLIC_MOCK_INTEGRITY=false` và giữ URL API của LMS. Build lại APK sau khi thay đổi.
+
+Trong `server/.env`, giữ `GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME=com.nhom09.gpsattendance` cho standalone và đặt `GOOGLE_PLAY_INTEGRITY_INTEGRATION_PACKAGE_NAME=com.nhom09.dlulms` cho API tích hợp. Hai bản demo dùng chung dự án Google Cloud và chứng chỉ ký khi chạy chế độ sideload. Nếu để trống biến thứ hai, server dùng tên gói standalone cho cả hai.
+
 Cần Android SDK, ADB và bản native có module `AttendanceKey`. Expo Go không ký được yêu cầu điểm danh. Kết nối điện thoại và kiểm tra `adb devices` hiển thị trạng thái `device`.
 
 ```powershell

@@ -34,6 +34,7 @@ describe('Play Integrity', () => {
       }),
     };
     delete process.env.PLAY_INTEGRITY_POLICY;
+    delete process.env.GOOGLE_PLAY_INTEGRITY_INTEGRATION_PACKAGE_NAME;
     delete process.env.PLAY_INTEGRITY_CERT_SHA256;
     jest
       .spyOn(playintegrity_v1.Resource$V1.prototype, 'decodeIntegrityToken')
@@ -95,6 +96,40 @@ describe('Play Integrity', () => {
       await expect(verify({ ...valid, [field]: {} })).resolves.toBe('invalid');
     }
     await expect(verify(null)).resolves.toBe('invalid');
+  });
+
+  it('kiểm tra đúng package của từng đường điểm danh', async () => {
+    const partner = 'com.example.partner';
+    process.env.GOOGLE_PLAY_INTEGRITY_INTEGRATION_PACKAGE_NAME = partner;
+    verifier = createIntegrityVerifier();
+    for (const integration of [true, false]) {
+      const expected = integration ? partner : packageName;
+      for (const requestPackageName of [partner, packageName]) {
+        decode.mockResolvedValueOnce({
+          data: {
+            tokenPayloadExternal: {
+              requestDetails: {
+                requestPackageName,
+                requestHash: input.nonce,
+                timestampMillis: String(Date.now()),
+              },
+              appIntegrity: { appRecognitionVerdict: 'PLAY_RECOGNIZED' },
+              deviceIntegrity: {
+                deviceRecognitionVerdict: ['MEETS_DEVICE_INTEGRITY'],
+              },
+              accountDetails: { appLicensingVerdict: 'LICENSED' },
+            },
+          },
+        });
+        await expect(verifier.verify({ ...input, integration })).resolves.toBe(
+          requestPackageName === expected ? 'valid' : 'invalid',
+        );
+        expect(decode).toHaveBeenLastCalledWith(
+          expect.objectContaining({ packageName: expected }),
+          expect.anything(),
+        );
+      }
+    }
   });
 
   it('chặn sideload ngoài dev/test, thiếu hoặc sai cấu hình', () => {
