@@ -8,7 +8,7 @@
 **/.env.*
 !**/.env.example
 demo/lms/mobile-client
-demo/lms/lms-web
+!demo/lms/mobile-client/assets/images/logo-dlu.png
 presentation
 docs
 *.log
