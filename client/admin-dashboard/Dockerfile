@@ -1,5 +1,5 @@
 # Stage 1: Build dashboard
-FROM node:22-alpine AS builder
+FROM node:24-bookworm-slim AS builder
 
 WORKDIR /app
 
@@ -11,7 +11,7 @@ COPY packages/shared/package.json ./packages/shared/
 COPY client/admin-dashboard/package.json ./client/admin-dashboard/
 
 # Install dependencies
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile --filter @gps-attendance/admin-dashboard...
 
 # Copy source code
 COPY packages/shared ./packages/shared

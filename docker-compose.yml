@@ -45,6 +45,79 @@ services:
       retries: 5
       start_period: 5s
 
+  attendance:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: gps-lms-domain-attendance:local
+    env_file:
+      - path: ./server/.env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/gps_attendance
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      PORT: "3000"
+      HTTPS_CERT: /tls/attendance.pem
+      HTTPS_KEY: /tls/attendance.key
+      NODE_EXTRA_CA_CERTS: /trust/ca.pem
+      TRUST_PROXY: "1"
+    volumes:
+      - tls:/tls
+      - trust:/trust
+      - ./server/start-demo.sh:/start-demo.sh:ro
+    command: ["sh", "/start-demo.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('https://attendance:3000/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: client/admin-dashboard/Dockerfile
+    image: gps-lms-domain-dashboard:local
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-38081}:80"
+      - "127.0.0.1:${ATTENDANCE_PORT:-38000}:8080"
+    volumes:
+      - trust:/trust:ro
+    depends_on:
+      attendance:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+
+  lms-web:
+    build:
+      context: .
+      dockerfile: demo/lms/lms-web/Dockerfile
+    image: gps-lms-domain-web:local
+    ports:
+      - "127.0.0.1:${LMS_WEB_PORT:-38082}:80"
+    depends_on:
+      dashboard:
+        condition: service_healthy
+      lms:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/attendance-api/health"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+
   lms:
     build:
       context: .
@@ -53,17 +126,17 @@ services:
     ports:
       - "127.0.0.1:${LMS_PORT:-38100}:3100"
     environment:
-      ATTENDANCE_INTEGRATION_URL: "${ATTENDANCE_INTEGRATION_URL:-}"
+      ATTENDANCE_INTEGRATION_URL: "${ATTENDANCE_INTEGRATION_URL:-https://attendance:3000/v2/integration}"
       INTEGRATION_API_KEY: "${INTEGRATION_API_KEY:-}"
       LMS_DATABASE_PATH: /data/lms.sqlite
       TZ: Asia/Ho_Chi_Minh
       PORT: "3100"
+    command: ["sh", "-c", "if [ -s /trust/ca.pem ]; then export DENO_CERT=/trust/ca.pem; fi; exec deno task start"]
     volumes:
       - lms_data:/data
+      - trust:/trust:ro
     depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
+      attendance:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
@@ -73,6 +146,8 @@ services:
       retries: 20
 
 volumes:
+  tls:
+  trust:
   postgres_data:
     name: gps-attendance-standalone_postgres_data
     external: ${ATTENDANCE_EXTERNAL_VOLUMES:-false}
