@@ -1,14 +1,7 @@
-import { runtimeSource } from '../prisma/runtime-source';
 // src/redis/redis.module.ts
 import { Global, Logger, Module } from '@nestjs/common';
 import Redis from 'ioredis';
 import { RedisService } from './redis.service';
-
-export function sourceKeyPrefix(sourceId: number) {
-  if (!Number.isSafeInteger(sourceId) || sourceId < 1)
-    throw new Error('Invalid source');
-  return `source:${sourceId}:`;
-}
 
 @Global()
 @Module({
@@ -19,9 +12,9 @@ export function sourceKeyPrefix(sourceId: number) {
         const host = process.env.REDIS_HOST ?? 'localhost';
         const port = Number(process.env.REDIS_PORT ?? 6370);
         const redis = new Redis({
+          keyPrefix: 'gps:',
           host,
           port,
-          keyPrefix: sourceKeyPrefix(runtimeSource()),
         });
         const logger = new Logger('Redis');
 

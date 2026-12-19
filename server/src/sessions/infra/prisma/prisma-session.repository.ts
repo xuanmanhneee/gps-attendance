@@ -115,7 +115,6 @@ export class PrismaSessionRepository implements ISessionRepository {
       externalId: input.externalId,
       integrationDigest: input.integrationDigest,
       unitId: owner.unitId,
-      sourceId: this.prisma.sourceId,
       seriesId: input.seriesId,
       occurrence: input.seriesId ? input.openAt : null,
       schedulePending: true,

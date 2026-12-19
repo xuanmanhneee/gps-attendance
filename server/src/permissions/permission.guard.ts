@@ -8,7 +8,6 @@ import {
   checkLocalRequest,
   type LocalAction,
 } from '../auth/local-access';
-import { runtimeSource } from '../prisma/runtime-source';
 import type { MachinePermission, Permission } from '@gps-attendance/shared';
 import {
   ExecutionContext,
@@ -92,16 +91,15 @@ export class PermissionGuard {
       return false;
     if (integration) {
       if (!this.integration) denied();
-      const sourceId = await this.integration.authenticate(req, action);
-      track({ sourceId, subject: req.user?.subject });
+      req.integrationKeyId = await this.integration.authenticate(req, action);
       if (action !== 'integration.permissions.write') rejectGrants(req.body);
       rejectGrants(req.query);
       return true;
     }
-    if (runtimeSource() !== 1 || isMachine(action)) denied();
+    if (isMachine(action)) denied();
     if (!(await this.jwt.canActivate(ctx))) denied();
     const actor = req.user;
-    track({ sourceId: actor.sourceId, subject: actor.subject });
+    track({ subject: actor.subject });
     if (local) {
       checkLocalRequest(actor, action, req.body);
       rejectGrants(req.query);
@@ -133,14 +131,18 @@ export class PermissionContext implements NestInterceptor {
     if (Reflect.getMetadata(POLICY, ctx.getHandler())?.action === 'public')
       return next.handle();
     const policy = Reflect.getMetadata(POLICY, ctx.getHandler());
-    if (policy.integration && isMachine(policy.action))
+    const { user, integrationKeyId } = ctx
+      .switchToHttp()
+      .getRequest<AuthenticatedRequest>();
+    if (policy.integration && isMachine(policy.action)) {
+      if (!integrationKeyId) denied();
       return new Observable((subscriber) =>
         machineContext.run(
-          { sourceId: this.repository.sourceId, action: policy.action },
+          { keyId: integrationKeyId, action: policy.action },
           () => next.handle().subscribe(subscriber),
         ),
       );
-    const { user } = ctx.switchToHttp().getRequest<AuthenticatedRequest>();
+    }
     if (policy.local)
       return new Observable((subscriber) =>
         localAccess.run(user, () => next.handle().subscribe(subscriber)),

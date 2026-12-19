@@ -84,15 +84,14 @@ it('cùng grant cho cùng kết quả khi cấp trực tiếp hoặc ủy quyề
     { permission: 'session.read', scope: 'assigned', sessionId: 'S' },
   ] as const;
   const local = { grants: [...grants] };
-  for (const [i, ctx] of [
+  for (const ctx of [
     local,
     ...['LMS', 'HRM'].map((subject) =>
       delegation(JSON.stringify({ subject, grants }), grants),
     ),
-  ].entries()) {
+  ]) {
     const principal = {
       ...actor(1),
-      sourceId: i + 1,
       grants: ctx.grants,
       permissions: [],
     };

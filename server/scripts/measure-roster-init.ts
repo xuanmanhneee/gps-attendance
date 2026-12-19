@@ -25,17 +25,17 @@ const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
 });
 const redis = new Redis({
-  keyPrefix: 'source:1:',
+  keyPrefix: 'gps:',
   host: process.env.REDIS_HOST ?? 'localhost',
   port: Number(process.env.REDIS_PORT ?? 6370),
 });
 
 async function main(): Promise<void> {
   const student = await prisma.user.findUniqueOrThrow({
-    where: { sourceId_code: { sourceId: 1, code: 'LOAD000001' } },
+    where: { code: 'LOAD000001' },
   });
   const lecturer = await prisma.user.findUniqueOrThrow({
-    where: { sourceId_code: { sourceId: 1, code: 'LOAD_LECTURER' } },
+    where: { code: 'LOAD_LECTURER' },
   });
   const jwt = new JwtService({ secret, signOptions: { expiresIn: '10m' } });
   const token = (

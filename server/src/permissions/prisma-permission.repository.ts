@@ -30,9 +30,6 @@ export function visibleSessions(
 @Injectable()
 export class PrismaPermissionRepository implements PermissionRepository {
   constructor(private readonly db: PrismaService) {}
-  get sourceId() {
-    return this.db.sourceId;
-  }
   async checkUser(id: number, units?: number[] | null) {
     if (
       !(await this.db.user.findFirst({

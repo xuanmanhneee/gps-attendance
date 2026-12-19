@@ -1,3 +1,6 @@
+import { PrismaAccessRepository } from '../src/account/prisma-access.repository';
+import { localAccess } from '../src/auth/local-access';
+import { PrismaService } from '../src/prisma/prisma.service';
 import { RecordsService } from '../src/records/records.service';
 import { REVIEW_RESOLUTION_WINDOW_MS } from '@gps-attendance/shared';
 import { verifyConsumers } from './integration-consumers';
@@ -24,7 +27,7 @@ const integration =
     ? it
     : it.skip;
 integration(
-  'khóa máy chủ, ủy quyền theo nguồn, thu hồi quyền và đối soát',
+  'khóa máy chủ, ủy quyền theo mã, thu hồi quyền và đối soát',
   async () => {
     const db = new PrismaClient({
       adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
@@ -41,38 +44,24 @@ integration(
       'attendance.checkin',
       'analytics.read',
     ].map((permission) => ({ permission, scope: 'own' }));
-    const source = await db.attendanceSource.create({
+    await db.integrationKey.create({
       data: {
-        code: randomUUID(),
+        digest,
         machinePermissions: [...MachinePermissions],
         delegationLimits: limits,
-        keys: { create: { digest } },
       },
     });
-    const where = { sourceId: source.id };
     const keyB = randomBytes(32).toString('hex');
-    const second = await db.attendanceSource.create({
-      data: {
-        code: randomUUID(),
-        machinePermissions: [...MachinePermissions],
-        delegationLimits: limits,
-        keys: {
-          create: { digest: createHash('sha256').update(keyB).digest('hex') },
-        },
-      },
-    });
-    const other = { sourceId: second.id };
     const unitB = await db.unit.create({
-      data: { ...other, name: 'Other', externalId: 'D', level: 0 },
+      data: { name: 'Other', externalId: 'D-other', level: 0 },
     });
     const ownerB = await db.user.create({
-      data: { ...other, code: 'O', fullname: 'Different', unitId: unitB.id },
+      data: { code: 'O-other', fullname: 'Different', unitId: unitB.id },
     });
     const otherSession = await db.attendanceSession.create({
       data: {
-        ...other,
         unitId: unitB.id,
-        externalId: 'S',
+        externalId: 'S-other',
         title: 'Other',
         createdBy: ownerB.id,
         latitude: 21,
@@ -82,7 +71,6 @@ integration(
         closeAt: new Date(Date.now() + 50000),
       },
     });
-    process.env.ATTENDANCE_SOURCE_ID = String(source.id);
     const { AppModule } =
       require('../src/app.module') as typeof import('../src/app.module');
     const prefix = randomUUID() + ':';
@@ -138,8 +126,8 @@ integration(
         .set(user)
         .unset('x-forwarded-proto')
         .expect(401);
-      await http.get('/v2/admin/permissions').set(headers).expect(404);
-      await http.post('/v2/admin/auth/login').send({}).expect(404);
+      await http.get('/v2/admin/permissions').set(headers).expect(403);
+      await http.post('/v2/admin/auth/login').send({}).expect(400);
       const units = { units: [{ name: 'Class', externalCode: 'D' }] };
       await http
         .put(base + '/units')
@@ -233,14 +221,25 @@ integration(
         platform: 'android' as const,
       };
       const person = await db.user.findFirstOrThrow({
-        where: { ...where, code: 'P' },
+        where: { code: 'P' },
       });
       expect(
         (await http.get(rights).set(headers).expect(200)).body.data,
       ).toEqual({ code: 'P', userId: person.id, grants: student });
+      const catalog = await localAccess.run(
+        {
+          userId: ownerB.id,
+          username: 'operator',
+          permissions: ['permission.read'],
+        },
+        () => new PrismaAccessRepository(app.get(PrismaService)).catalog(),
+      );
+      expect(catalog.users.find((u) => u.code === 'P')).toMatchObject({
+        id: person.id,
+        access: { grants: student, permissions: [] },
+      });
       await db.registeredDevice.create({
         data: {
-          ...where,
           ...device,
           userId: person.id,
           publicKey,
@@ -336,8 +335,8 @@ integration(
         scope: 'unit',
         unitId: 'D',
       };
-      await db.attendanceSource.update({
-        where: { id: source.id },
+      await db.integrationKey.update({
+        where: { digest },
         data: { delegationLimits: [...limits, assigned, byUnit] },
       });
       await http
@@ -357,7 +356,7 @@ integration(
         .set(assistant)
         .expect(404);
       await db.sessionAssignment.create({
-        data: { ...where, sessionId, userId: person.id },
+        data: { sessionId, userId: person.id },
       });
       await http
         .get(sessions + '/S')
@@ -367,7 +366,9 @@ integration(
         .post(sessions + '/S/cancel')
         .set(assistant)
         .expect(403);
-      await db.sessionAssignment.deleteMany({ where });
+      await db.sessionAssignment.deleteMany({
+        where: { sessionId, userId: person.id },
+      });
       await http
         .get(sessions + '/S')
         .set(assistant)
@@ -393,6 +394,11 @@ integration(
         .post(base + '/mobile/attendance/challenge')
         .set(user)
         .send({ sessionId: otherSession.id })
+        .expect(400);
+      await http
+        .post(base + '/mobile/attendance/challenge')
+        .set(user)
+        .send({ sessionId: 2147483647 })
         .expect(404);
       const challenge = await http
         .post(base + '/mobile/attendance/challenge')
@@ -474,12 +480,14 @@ integration(
       });
       if (process.env.SDK_TEST_DENO === '1') {
         await db.sessionAssignment.create({
-          data: { ...where, sessionId, userId: person.id },
+          data: { sessionId, userId: person.id },
         });
         try {
           await verifyConsumers(await app.getUrl(), key, input);
         } finally {
-          await db.sessionAssignment.deleteMany({ where });
+          await db.sessionAssignment.deleteMany({
+            where: { sessionId, userId: person.id },
+          });
         }
       }
       await http
@@ -509,7 +517,6 @@ integration(
         .set(user)
         .expect(401);
     } finally {
-      delete process.env.ATTENDANCE_SOURCE_ID;
       const keys = await redis.keys(prefix + '*');
       if (keys.length)
         await redis.del(...keys.map((k) => k.slice(prefix.length)));
@@ -521,20 +528,20 @@ integration(
           })
         ).status,
       ).not.toBe('cancelled');
-      await db.attendanceSession.deleteMany({ where: other });
-      await db.user.deleteMany({ where: other });
-      await db.unit.deleteMany({ where: other });
-      await db.integrationKey.deleteMany({ where: other });
-      await db.attendanceSource.delete({ where: { id: second.id } });
-      await db.registeredDevice.deleteMany({ where });
-      await db.riskFlag.deleteMany({ where });
-      await db.auditLog.deleteMany({ where });
-      await db.attendanceSession.deleteMany({ where });
-      await db.tag.deleteMany({ where });
-      await db.user.deleteMany({ where });
-      await db.unit.deleteMany({ where });
-      await db.integrationKey.deleteMany({ where });
-      await db.attendanceSource.delete({ where: { id: source.id } });
+      const owned = { code: { in: ['O', 'P', 'O-other'] } };
+      const ids = (await db.user.findMany({ where: owned })).map((u) => u.id);
+      await db.registeredDevice.deleteMany({ where: { userId: { in: ids } } });
+      await db.riskFlag.deleteMany({ where: { userId: { in: ids } } });
+      await db.auditLog.deleteMany({ where: { actorId: { in: ids } } });
+      await db.attendanceSession.deleteMany({
+        where: { createdBy: { in: ids } },
+      });
+      await db.tag.deleteMany({ where: { ownerId: { in: ids } } });
+      await db.user.deleteMany({ where: owned });
+      await db.unit.deleteMany({
+        where: { externalId: { in: ['D', 'D-other'] } },
+      });
+      await db.integrationKey.deleteMany({ where: { digest } });
       await db.$disconnect();
     }
   },

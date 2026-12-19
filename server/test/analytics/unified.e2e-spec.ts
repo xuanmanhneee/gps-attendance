@@ -50,7 +50,6 @@ integration(
         const [owner, other, a, b, c] = people;
         const users = [a, b, c];
         const viewer = {
-          sourceId: 1,
           grants: [{ permission: 'analytics.read', scope: 'own' } as const],
           userId: owner.id,
           username: owner.code,

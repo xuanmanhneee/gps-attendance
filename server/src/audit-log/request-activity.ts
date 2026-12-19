@@ -4,7 +4,6 @@ import type { IntegrityVerdict } from '../integrity/integrity-verifier';
 
 export interface RequestActivity {
   operation?: string;
-  sourceId?: number;
   subject?: string;
   connectionId?: string;
   resource?: string;

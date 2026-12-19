@@ -67,7 +67,6 @@ describe('DeviceTrustModule', () => {
       .useValue({ quit: async () => {}, scan: async () => ['0', []] })
       .overrideProvider(PrismaService)
       .useValue({
-        sourceId: 1,
         ...tx,
         $transaction: (
           work: ((db: typeof tx) => Promise<unknown>) | Promise<unknown>[],

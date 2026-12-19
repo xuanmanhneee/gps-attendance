@@ -6,7 +6,6 @@ const service = authenticated(new AnalyticsService(repository));
 const viewer = {
   userId: 11,
   username: 'test',
-  sourceId: 1,
   grants: [{ permission: 'analytics.read', scope: 'own' } as const],
 };
 const openAt = { gte: '2026-01-01T00:00:00Z', lt: '2027-01-01T00:00:00Z' };

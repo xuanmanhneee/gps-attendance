@@ -17,7 +17,6 @@ async function main() {
   assert.equal(url.hostname, '127.0.0.1');
   assert.equal(url.pathname, '/verified');
   assert.equal(env.INTEGRITY_MODE, 'off');
-  assert.equal(env.ATTENDANCE_SOURCE_ID, '1');
   const { NestFactory } = local('@nestjs/core');
   const { ValidationPipe } = local('@nestjs/common');
   const { SwaggerModule, DocumentBuilder } = local('@nestjs/swagger');

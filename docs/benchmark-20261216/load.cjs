@@ -212,7 +212,7 @@ async function main() {
   }
 }
 const Redis = require(process.env.LOOPBACK_PORT ? 'ioredis' : '/app/node_modules/ioredis');
-const db = new Redis({ host:process.env.LOOPBACK_PORT ? '127.0.0.1' : 'redis', port:Number(process.env.REDIS_PORT)||6379, keyPrefix:apiVersion===2?'source:1:':'' });
+const db = new Redis({ host:process.env.LOOPBACK_PORT ? '127.0.0.1' : 'redis', port:Number(process.env.REDIS_PORT)||6379, keyPrefix:apiVersion===2?'gps:':'' });
 async function readRecords(sessionId = defaultSessionId) {
   const values = await db.hvals('attendance:buffer:' + sessionId);
   return values

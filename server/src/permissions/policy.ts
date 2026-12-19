@@ -53,8 +53,6 @@ export function runAs<T>(
   work: () => T,
 ) {
   if (
-    !Number.isSafeInteger(actor.sourceId) ||
-    actor.sourceId !== repository.sourceId ||
     !Number.isSafeInteger(actor.userId) ||
     actor.userId < 1 ||
     !Array.isArray(actor.grants) ||
@@ -65,7 +63,6 @@ export function runAs<T>(
     {
       actor: {
         userId: actor.userId,
-        sourceId: actor.sourceId,
         grants: actor.grants,
       },
       repository,

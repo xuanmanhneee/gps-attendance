@@ -40,7 +40,7 @@ it('ghi cả kết quả và quyền trong một lệnh, giữ liên kết cờ 
     entityType: 'PERMISSION',
     entityId: '2',
     action: 'attendance.checkin',
-    metadata: { sourceId: 1, status: 201 },
+    metadata: { status: 201 },
   };
   await service.record(result, access);
   expect(auditLog.createMany).toHaveBeenCalledWith({

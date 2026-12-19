@@ -15,7 +15,7 @@ it('rà toàn bộ controller đã đăng ký và chặn route chưa khai báo',
   process.env.JWT_SECRET ??= 'permission-test-secret';
   const app = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(PrismaService)
-    .useValue({ sourceId: 1 })
+    .useValue({})
     .overrideProvider('REDIS')
     .useValue({ quit: async () => {} })
     .compile();

@@ -131,7 +131,7 @@ export class PrismaAccessRepository implements AccessRepository {
       await editable(tx, actor, userId);
       const session = await tx.attendanceSession.findUnique({
         where: { id: sessionId },
-        select: { sourceId: true },
+        select: { id: true },
       });
       if (!session) hidden();
       const key = { sessionId, userId };
@@ -140,7 +140,7 @@ export class PrismaAccessRepository implements AccessRepository {
       if (assigned)
         await tx.sessionAssignment.upsert({
           where,
-          create: { ...key, sourceId: session.sourceId },
+          create: key,
           update: { expiresAt: null },
         });
       else await tx.sessionAssignment.deleteMany({ where: key });

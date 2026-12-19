@@ -1,16 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
-import { sourceKeyPrefix } from '../../src/redis/redis.module';
 import { RedisService } from '../../src/redis/redis.service';
 
 const url = process.env.REDIS_BUFFER_TEST_URL;
 (url ? it : it.skip)(
-  'SCAN và Lua chỉ dùng key của nguồn hiện tại',
+  'SCAN và Lua chỉ dùng key của prefix hiện tại',
   async () => {
     const key = 'attendance:buffer:' + randomUUID();
     const [x, y] = [1, 2].map(
       (id) =>
-        new RedisService(new Redis(url!, { keyPrefix: sourceKeyPrefix(id) })),
+        new RedisService(new Redis(url!, { keyPrefix: key + ':' + id + ':' })),
     );
     try {
       await x.set(key, 'X');
