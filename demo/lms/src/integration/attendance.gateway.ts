@@ -2,14 +2,14 @@ import {
   type PermissionGrant,
   sameGrants,
   type UserPermissions,
-} from "./lms-role.mapper.ts";
+} from "./attendance-grants.ts";
 import { delegation } from "./attendance-client.ts";
 import {
   AttendanceApiError,
   AttendanceHttpClient,
   createAttendanceHttpClientFromEnv,
 } from "./attendance-client.ts";
-import type { AttendanceUser } from "./lms-role.mapper.ts";
+import type { AttendanceUser } from "./attendance-grants.ts";
 import type { AttendanceUnit } from "./lms-unit.mapper.ts";
 import type { AttendanceTag } from "./lms-course.mapper.ts";
 import type { AttendanceSessionInput } from "./lms-session.mapper.ts";

@@ -10,7 +10,7 @@ export default defineConfig({
       allow: [
         '.',
         '../node_modules',
-        '../src/integration/lms-role.mapper.ts',
+        '../src/integration/attendance-grants.ts',
         '../../../packages/shared/src/api/permissions',
       ],
     },

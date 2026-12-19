@@ -1,3 +1,4 @@
+import { presets } from "../admin/default-roles.ts";
 import { SyncStore } from "./sync-store.ts";
 import { DatabaseSync } from "node:sqlite";
 
@@ -15,6 +16,7 @@ import type {
   LmsCourse,
   LmsNotification,
   LmsNotificationType,
+  LmsPermissionRole,
   LmsRoom,
   LmsSession,
   LmsTimetableSlot,
@@ -32,6 +34,11 @@ export class SqliteLmsRepository implements ILmsRepository {
   constructor(path: string) {
     this.db = new DatabaseSync(path);
     this.db.exec(`
+      CREATE TABLE IF NOT EXISTS permission_roles (
+        name TEXT PRIMARY KEY,
+        normalized_name TEXT NOT NULL UNIQUE,
+        grants TEXT NOT NULL CHECK(json_valid(grants))
+      );
       CREATE TABLE IF NOT EXISTS units (
         code TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -263,7 +270,26 @@ export class SqliteLmsRepository implements ILmsRepository {
     }
   }
 
+  listRoles(): LmsPermissionRole[] {
+    const rows = this.db.prepare(
+      "SELECT name,grants FROM permission_roles ORDER BY rowid",
+    ).all() as { name: string; grants: string }[];
+    return rows.map(({ name, grants }) => ({
+      name,
+      grants: JSON.parse(grants),
+    }));
+  }
+  createRole({ name, grants }: LmsPermissionRole) {
+    return Number(
+      this.db.prepare(
+        "INSERT INTO permission_roles (name,normalized_name,grants) VALUES (?,?,?) ON CONFLICT(normalized_name) DO NOTHING",
+      ).run(name, name.toLowerCase(), JSON.stringify(grants)).changes,
+    ) > 0;
+  }
   seed(): void {
+    for (const [name, grants] of Object.entries(presets)) {
+      this.createRole({ name, grants });
+    }
     // Không khôi phục sinh viên đã rút khỏi lớp khi khởi động lại.
     if (this.db.prepare("SELECT 1 FROM users LIMIT 1").get()) return;
     this.db.exec(`

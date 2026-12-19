@@ -14,11 +14,7 @@ import type {
   AttendanceSyncResult,
   IntegrationCallReport,
 } from "./attendance.gateway.ts";
-import {
-  mapLmsUserToAttendance,
-  presets,
-  validSelection,
-} from "./lms-role.mapper.ts";
+import { mapLmsUserToAttendance, validSelection } from "./attendance-grants.ts";
 import { mapLmsUnitToAttendance } from "./lms-unit.mapper.ts";
 import { mapLmsCourseToAttendanceTag } from "./lms-course.mapper.ts";
 import { mapLmsSessionToAttendance } from "./lms-session.mapper.ts";
@@ -76,7 +72,7 @@ export class AttendanceIntegration {
     const store = this.courses.repository.sync;
     for (const user of users) {
       if (!full && store.confirmed(user.code)) continue;
-      const grants = store.grants(user.code) ?? presets[user.role];
+      const grants = store.grants(user.code);
       if (!validSelection(grants)) throw new Error("Invalid LMS permissions");
       store.confirm(await this.attendance.register(user.code, grants));
     }

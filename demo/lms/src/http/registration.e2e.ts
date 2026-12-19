@@ -1,4 +1,4 @@
-import { presets } from "../integration/lms-role.mapper.ts";
+import { presets } from "../admin/default-roles.ts";
 import { AuthService } from "../auth/auth.service.ts";
 import { CourseService } from "../courses/course.service.ts";
 import { createDatabase } from "../database/database.ts";
@@ -20,6 +20,26 @@ const client = new AttendanceHttpClient({
   apiKey: key,
   fetcher: (target, options) => {
     const headers = new Headers(options?.headers);
+    assert.ok(
+      !JSON.stringify([target, options?.body, [...headers]]).includes(
+        "local-assistant",
+      ),
+    );
+    if (String(target).endsWith("/users")) {
+      for (const u of JSON.parse(String(options?.body)).users) {
+        assert.deepEqual(Object.keys(u).sort(), [
+          "code",
+          "fullname",
+          "unitCode",
+        ]);
+      }
+    }
+    if (String(target).endsWith("/permissions") && options?.method === "PUT") {
+      assert.deepEqual(Object.keys(JSON.parse(String(options.body))).sort(), [
+        "grants",
+        "mode",
+      ]);
+    }
     headers.set("x-forwarded-proto", "https");
     return fetch(target, { ...options, headers });
   },
@@ -57,6 +77,11 @@ try {
     permission: "session.read",
     scope: "own",
   }];
+  const roleName = "local-assistant";
+  assert.equal(
+    (await post("admin/roles", { name: roleName, grants }, login.token)).status,
+    201,
+  );
   const code = "SV-REGISTER";
   const result = await post("admin/users", {
     code,
@@ -65,7 +90,7 @@ try {
     unitCode: repo.findUser("SV001")!.unitCode,
     username: "sv.register",
     password: "demo1234",
-    grants,
+    roleName,
   }, login.token);
   assert.equal(result.status, 201);
   const { data } = await result.json();

@@ -1,4 +1,4 @@
-import type { PermissionGrant } from "../integration/lms-role.mapper.ts";
+import type { PermissionGrant } from "../integration/attendance-grants.ts";
 import type {
   AttendanceGateway,
   AttendanceSessionView,
@@ -6,7 +6,7 @@ import type {
   ReportInput,
   ReportPage,
 } from "../integration/attendance.gateway.ts";
-import type { AttendanceUser } from "../integration/lms-role.mapper.ts";
+import type { AttendanceUser } from "../integration/attendance-grants.ts";
 import type { AttendanceUnit } from "../integration/lms-unit.mapper.ts";
 import type { AttendanceTag } from "../integration/lms-course.mapper.ts";
 import type { AttendanceSessionInput } from "../integration/lms-session.mapper.ts";

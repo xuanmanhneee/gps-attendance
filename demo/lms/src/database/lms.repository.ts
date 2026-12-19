@@ -1,3 +1,8 @@
+import type { PermissionGrant } from "../integration/attendance-grants.ts";
+export interface LmsPermissionRole {
+  name: string;
+  grants: PermissionGrant[];
+}
 import type { SyncStore } from "./sync-store.ts";
 export type LmsUnitType = "school" | "faculty" | "major" | "cohort_class";
 
@@ -226,6 +231,8 @@ export interface ILmsRepository {
   transferStudent(from: number, to: number, code: string): void;
   updateUnit(unit: LmsUnit): void;
   seed(): void;
+  listRoles(): LmsPermissionRole[];
+  createRole(role: LmsPermissionRole): boolean;
 
   // Units (khoa, ngành, lớp hành chính -> ánh xạ thành Unit ở Attendance)
   listUnits(): LmsUnit[];

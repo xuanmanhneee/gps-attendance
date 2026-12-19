@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import pg from "pg";
-import { choices } from "./src/integration/lms-role.mapper.ts";
+import { choices } from "./src/integration/attendance-grants.ts";
 import { MachinePermissions } from "../../packages/shared/src/api/permissions/catalog.ts";
 
 const key = process.env.INTEGRATION_API_KEY;

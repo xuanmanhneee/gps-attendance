@@ -1,14 +1,13 @@
 import {
   choices,
-  presets,
   type PermissionGrant,
-} from '../../../../src/integration/lms-role.mapper.ts';
+} from '../../../../src/integration/attendance-grants.ts';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { FiBookOpen, FiLayers, FiMapPin, FiUsers } from 'react-icons/fi';
 import { Link } from 'react-router-dom';
 import './admin-page.css';
 import { ApiError, request } from '../../api/http-client';
-import { lmsApi } from '../../api/lms-api';
+import { lmsApi, type PermissionRole } from '../../api/lms-api';
 import { AsyncState } from '../../components/async-state';
 import { PageBreadcrumb } from '../../components/ui/page-breadcrumb';
 import type {
@@ -30,6 +29,45 @@ const UNIT_TYPE_LABELS: Record<LmsUnitType, string> = {
   cohort_class: 'Lớp hành chính',
 };
 
+function GrantPicker({
+  selected,
+  setSelected,
+}: {
+  selected: PermissionGrant[];
+  setSelected: (next: PermissionGrant[]) => void;
+}) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {choices.map((g) => {
+        const checked = selected.some(
+          (s) => s.permission === g.permission && s.scope === g.scope,
+        );
+        return (
+          <label
+            className="flex items-center gap-2"
+            key={g.permission + g.scope}
+          >
+            <input
+              type="checkbox"
+              checked={checked}
+              onChange={() =>
+                setSelected(
+                  checked
+                    ? selected.filter(
+                        (s) =>
+                          s.permission !== g.permission || s.scope !== g.scope,
+                      )
+                    : [...selected, g],
+                )
+              }
+            />
+            {g.permission} · {g.scope}
+          </label>
+        );
+      })}
+    </div>
+  );
+}
 function DirectorySection({
   title,
   subtitle,
@@ -128,8 +166,10 @@ type AdminTab = 'org' | 'academic' | 'facilities';
 
 export function AdminPage() {
   const [tab, setTab] = useState<AdminTab>('org');
-  const [preset, setPreset] = useState<keyof typeof presets>('student');
-  const [selected, setSelected] = useState<PermissionGrant[]>(presets.student);
+  const [roles, setRoles] = useState<PermissionRole[]>([]);
+  const [draft, setDraft] = useState<PermissionGrant[]>([]);
+  const [preset, setPreset] = useState('student');
+  const [selected, setSelected] = useState<PermissionGrant[]>([]);
   const [userQuery, setUserQuery] = useState('');
   const [campuses, setCampuses] = useState<Campus[]>([]);
   const [buildings, setBuildings] = useState<Building[]>([]);
@@ -159,6 +199,7 @@ export function AdminPage() {
       lmsApi.adminRooms(),
       lmsApi.adminTerms(),
       lmsApi.adminSubjects(),
+      lmsApi.roles(),
     ])
       .then(
         ([
@@ -170,6 +211,7 @@ export function AdminPage() {
           roomsData,
           termsData,
           subjectsData,
+          rolesData,
         ]) => {
           if (!active) return;
           setUnits(unitsData);
@@ -180,6 +222,10 @@ export function AdminPage() {
           setRooms(roomsData);
           setTerms(termsData);
           setSubjects(subjectsData);
+          setRoles(rolesData);
+          setSelected(
+            rolesData.find((r) => r.name === 'student')?.grants ?? [],
+          );
           setError('');
         },
       )
@@ -251,12 +297,26 @@ export function AdminPage() {
     setUnits((current) => addByCode(current, unit));
   }
 
-  function applyPreset(key: keyof typeof presets) {
+  async function saveRole(data: FormData) {
+    const role = await lmsApi.createRole({
+      name: String(data.get('name')),
+      grants: draft,
+    });
+    setRoles((current) => [...current, role]);
+    setDraft([]);
+    return (
+      'Đã lưu vai trò ' +
+      role.name +
+      ' trong LMS. Bạn có thể chọn vai trò này khi tạo tài khoản.'
+    );
+  }
+  function applyPreset(key: string) {
     setPreset(key);
-    setSelected(presets[key]);
+    setSelected(roles.find((r) => r.name === key)?.grants ?? []);
   }
   async function saveUser(data: FormData) {
     const { user, sync, attendance } = await lmsApi.createUser({
+      roleName: preset,
       grants: selected,
       code: String(data.get('code')),
       fullname: String(data.get('fullname')),
@@ -560,8 +620,29 @@ export function AdminPage() {
           </DirectorySection>
 
           <DirectorySection
+            title="Tạo vai trò nội bộ LMS"
+            subtitle="Chọn quyền và lưu thành mẫu để dùng lại khi tạo tài khoản."
+            save={saveRole}
+          >
+            <label className="field field--full">
+              Tên vai trò
+              <input
+                name="name"
+                placeholder="Ví dụ: Trợ giảng"
+                required
+                maxLength={80}
+              />
+            </label>
+            <fieldset className="field--full rounded-xl border border-gray-200 p-4 text-sm dark:border-gray-700">
+              <legend className="px-2 font-semibold">
+                Quyền của vai trò · {draft.length}
+              </legend>
+              <GrantPicker selected={draft} setSelected={setDraft} />
+            </fieldset>
+          </DirectorySection>
+          <DirectorySection
             title="Sinh viên & Giảng viên"
-            subtitle="Ánh xạ giảng viên → organizer, sinh viên → participant ở Attendance."
+            subtitle="Loại tài khoản xác định cách đăng nhập LMS. Vai trò điền sẵn quyền cho từng người."
             save={saveUser}
             table={
               <>
@@ -727,7 +808,7 @@ export function AdminPage() {
               </select>
             </label>
             <label className="field">
-              Vai trò
+              Loại tài khoản LMS
               <select
                 name="role"
                 onChange={(e) =>
@@ -741,15 +822,13 @@ export function AdminPage() {
               </select>
             </label>
             <label className="field">
-              Mẫu quyền Attendance
+              Vai trò nội bộ LMS
               <select
                 value={preset}
-                onChange={(e) =>
-                  applyPreset(e.target.value as keyof typeof presets)
-                }
+                onChange={(e) => applyPreset(e.target.value)}
               >
-                {Object.keys(presets).map((key) => (
-                  <option key={key}>{key}</option>
+                {roles.map(({ name }) => (
+                  <option key={name}>{name}</option>
                 ))}
               </select>
             </label>
@@ -761,36 +840,7 @@ export function AdminPage() {
                 Thay đổi chỉ áp dụng cho người này. Chọn lại mẫu để đặt lại
                 quyền.
               </p>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {choices.map((g) => {
-                  const checked = selected.some(
-                    (s) => s.permission === g.permission && s.scope === g.scope,
-                  );
-                  return (
-                    <label
-                      className="flex items-center gap-2"
-                      key={g.permission + g.scope}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() =>
-                          setSelected(
-                            checked
-                              ? selected.filter(
-                                  (s) =>
-                                    s.permission !== g.permission ||
-                                    s.scope !== g.scope,
-                                )
-                              : [...selected, g],
-                          )
-                        }
-                      />
-                      {g.permission} · {g.scope}
-                    </label>
-                  );
-                })}
-              </div>
+              <GrantPicker selected={selected} setSelected={setSelected} />
               <button
                 className="mt-3 text-brand-600"
                 type="button"

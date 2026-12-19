@@ -51,7 +51,7 @@ $env:EXPO_PUBLIC_API_URL = 'http://127.0.0.1:38100'
 pnpm -C demo/lms/mobile-client exec expo start --localhost --port 8081
 ```
 
-Kiểm tra đích USB là 38302 trước khi điểm danh. Không trỏ tunnel vào 38302 hoặc 38302. Tài khoản mẫu dùng chung mật khẩu. Chỉ dùng tunnel có kiểm soát truy cập cho dữ liệu được phép chia sẻ.
+Kiểm tra đích USB là 38302 trước khi điểm danh. Không trỏ tunnel vào 38302 hoặc 38303. Tài khoản mẫu dùng chung mật khẩu. Chỉ dùng tunnel có kiểm soát truy cập cho dữ liệu được phép chia sẻ.
 
 ## Cài đặt và chạy
 
@@ -92,7 +92,7 @@ Seed hiện có 8 Unit, 3 giảng viên (`gv001`–`gv003`), 20 sinh viên
 (`sv001`–`sv020`) và 12 lớp, mỗi lớp đều có roster. Mọi account seed dùng mật
 khẩu `demo123`.
 
-LMS dùng role nghiệp vụ thật `admin`, `lecturer`, `student`. Web cho phép
+LMS phân loại tài khoản đăng nhập thành `admin`, `lecturer`, `student`. Web cho phép
 `admin`/`lecturer`; mobile chỉ cho phép `student`. Vai trò đăng nhập chỉ dùng trong LMS. Mỗi mẫu bên dưới khởi tạo một danh sách quyền riêng cho từng người.
 
 | Mẫu | Quyền own | Quyền all |
@@ -101,7 +101,17 @@ LMS dùng role nghiệp vụ thật `admin`, `lecturer`, `student`. Web cho phé
 | lecturer | user.read, session.create, session.read, session.cancel, record.read, analytics.read | — |
 | admin | user.read | session.read, record.read, analytics.read |
 
-Trong trang quản trị, đổi mẫu rồi chọn thêm hoặc bỏ quyền theo từng người. Chọn mẫu admin không cấp quyền quản trị LMS. Danh mục và kiểm tra scope dùng [shared](../../packages/shared/src/api/permissions/catalog.ts). Các mẫu chỉ nằm trong [LMS](src/integration/lms-role.mapper.ts).
+Trong trang quản trị, đổi mẫu rồi chọn thêm hoặc bỏ quyền theo từng người. Chọn mẫu admin không cấp quyền quản trị LMS. Danh mục và kiểm tra scope dùng [shared](../../packages/shared/src/api/permissions/catalog.ts). Ba [mẫu mặc định](src/admin/default-roles.ts) được khởi tạo trong SQLite cùng các vai trò do admin tạo.
+
+### Vai trò do admin LMS tạo
+
+Chỉ admin LMS có thể gọi GET và POST /api/admin/roles. Trong Quản trị đào tạo, nhập tên, đánh dấu các quyền rồi lưu. Vai trò mới xuất hiện ở ô Vai trò nội bộ LMS khi tạo tài khoản. Ví dụ body POST sau tạo vai trò dùng lại được.
+
+```json
+{"name":"Trợ giảng","grants":[{"permission":"user.read","scope":"own"},{"permission":"session.read","scope":"own"}]}
+```
+
+Khi POST /api/admin/users, trường `role` là loại tài khoản đăng nhập LMS. Trường `roleName` chọn mẫu đã lưu, ví dụ `"Trợ giảng"`. Nếu có `grants`, danh sách này là quyền cuối cùng của riêng người dùng, kể cả khi rỗng. Nếu không có `roleName`, LMS chọn mẫu cùng tên với loại tài khoản. Tạo vai trò không gọi Attendance. Khi đồng bộ người dùng, LMS chỉ gửi hồ sơ trung tính và danh sách quyền, không gửi tên, ID hay loại tài khoản LMS.
 
 Giao diện gồm đăng nhập, bảng điều khiển, danh sách khóa học, tạo/hủy phiên điểm
 danh theo tòa nhà và báo cáo từng lời gọi. LMS gọi Attendance API thật theo

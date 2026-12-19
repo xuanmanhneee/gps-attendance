@@ -408,6 +408,18 @@ export function createLmsRouter(
         }, 403);
       }
 
+      if (url.pathname === "/api/admin/roles") {
+        if (request.method === "GET") {
+          return json({ success: true, data: adminDirectory.roles() });
+        }
+        if (request.method === "POST") {
+          return json({
+            success: true,
+            data: adminDirectory.createRole(await request.json()),
+          }, 201);
+        }
+      }
+
       // --- Admin: Campuses, Buildings (GPS), Rooms ---
       if (url.pathname === "/api/admin/campuses") {
         if (request.method === "GET") {

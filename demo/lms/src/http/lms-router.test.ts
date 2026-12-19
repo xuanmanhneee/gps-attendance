@@ -1,4 +1,4 @@
-import { presets } from "../integration/lms-role.mapper.ts";
+import { presets } from "../admin/default-roles.ts";
 import { DatabaseSync } from "node:sqlite";
 import { MockAttendanceGateway } from "./attendance.fixture.ts";
 import { AuthService } from "../auth/auth.service.ts";
@@ -23,7 +23,7 @@ import {
 import {
   type AttendanceUser,
   mapLmsUserToAttendance,
-} from "../integration/lms-role.mapper.ts";
+} from "../integration/attendance-grants.ts";
 import { mapLmsUnitToAttendance } from "../integration/lms-unit.mapper.ts";
 import { mapLmsCourseToAttendanceTag } from "../integration/lms-course.mapper.ts";
 import { mapLmsSessionToAttendance } from "../integration/lms-session.mapper.ts";
@@ -720,6 +720,47 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
           body: JSON.stringify(body),
         }),
       );
+    const rolePath = "/api/admin/roles";
+    const getRoles = (token: string) =>
+      router(
+        new Request("http://lms.test" + rolePath, {
+          headers: { authorization: "Bearer " + token },
+        }),
+      );
+    const draft = { name: "Trợ giảng", grants: presets.student };
+    expect(
+      (await getRoles(lecturer.token)).status === 403,
+      "lecturers cannot list roles",
+    );
+    expect(
+      (await router(
+        new Request("http://lms.test" + rolePath, {
+          method: "POST",
+          headers: { authorization: "Bearer " + lecturer.token },
+          body: JSON.stringify(draft),
+        }),
+      )).status === 403,
+      "lecturers cannot create roles",
+    );
+    const calls = gateway.report().length;
+    expect(
+      (await adminRequest(rolePath, draft)).status === 201,
+      "create internal role",
+    );
+    expect(
+      (await adminRequest(rolePath, { ...draft, name: " TRỢ GIẢNG " }))
+        .status === 409,
+      "duplicate name",
+    );
+    expect(
+      (await adminRequest(rolePath, {
+        ...draft,
+        name: "bad",
+        grants: [{ permission: "permission.manage", scope: "all" }],
+      })).status === 400,
+      "reject invalid grant",
+    );
+    expect(gateway.report().length === calls, "role changes stay local");
     const path = "/api/admin/buildings";
     const location = {
       campus: "CS2",
@@ -814,6 +855,7 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
     );
     const createdUser = await adminRequest("/api/admin/users", {
       code: "SV100",
+      roleName: draft.name,
       grants: [...presets.student, {
         permission: "session.read",
         scope: "own",
@@ -830,8 +872,14 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
         presets.student.length === 3,
       "registration customizes only one student",
     );
+    const roles = await (await getRoles(admin.token)).json();
+    expect(
+      roles.data.length === 4 && roles.data[3].grants.length === 3,
+      "custom role remains unchanged",
+    );
     const retriedUser = await adminRequest("/api/admin/users", {
       code: "SV100",
+      roleName: draft.name,
       grants: [...presets.student, {
         permission: "session.read",
         scope: "own",

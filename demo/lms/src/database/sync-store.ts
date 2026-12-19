@@ -51,7 +51,7 @@ export class SyncStore {
   }
   grants(code: string): unknown {
     const row = this.db.prepare(
-      "SELECT attendance_grants FROM users WHERE code=?",
+      "SELECT COALESCE(u.attendance_grants,r.grants) AS attendance_grants FROM users u LEFT JOIN permission_roles r ON r.name=u.role WHERE u.code=?",
     ).get(code) as { attendance_grants: string | null } | undefined;
     return row?.attendance_grants
       ? JSON.parse(String(row.attendance_grants))

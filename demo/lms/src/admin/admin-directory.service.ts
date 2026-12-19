@@ -1,8 +1,7 @@
 import {
-  presets,
   sameGrants,
   validSelection,
-} from "../integration/lms-role.mapper.ts";
+} from "../integration/attendance-grants.ts";
 import type {
   ILmsRepository,
   LmsAcademicTerm,
@@ -54,6 +53,7 @@ export interface CreateLmsUnitInput {
 
 export interface CreateLmsUserInput {
   grants?: unknown;
+  roleName?: string;
   code?: string;
   fullname?: string;
   role?: string;
@@ -458,6 +458,26 @@ export class AdminDirectoryService {
     );
   }
 
+  roles() {
+    return this.repository.listRoles();
+  }
+  createRole(input: { name?: unknown; grants?: unknown }) {
+    const name = typeof input?.name === "string"
+      ? input.name.trim().normalize("NFC")
+      : "";
+    if (
+      !name || name.length > 80 || /[\x00-\x1f]/.test(name) ||
+      !validSelection(input.grants) || !input.grants.length
+    ) {
+      throw this.invalid("Cần tên vai trò và ít nhất một quyền hợp lệ");
+    }
+    const role = { name, grants: input.grants };
+    if (!this.repository.createRole(role)) {
+      throw this.conflict("Tên vai trò đã tồn tại");
+    }
+    return role;
+  }
+
   async createUser(
     input: CreateLmsUserInput,
   ): Promise<{ created: boolean; user: LmsUser }> {
@@ -496,9 +516,11 @@ export class AdminDirectoryService {
       );
     }
 
-    const grants = input.grants === undefined
-      ? presets[user.role]
-      : input.grants;
+    const template = this.roles().find((r) =>
+      r.name === (input.roleName === undefined ? user.role : input.roleName)
+    );
+    if (!template) throw this.invalid("Vai trò LMS không tồn tại");
+    const grants = input.grants === undefined ? template.grants : input.grants;
     if (!validSelection(grants) || [".", ".."].includes(user.code)) {
       throw this.invalid("Quyền Attendance hoặc mã người dùng không hợp lệ");
     }
@@ -509,7 +531,7 @@ export class AdminDirectoryService {
         existingUser.role === user.role &&
         sameGrants(
           grants,
-          this.repository.sync.grants(user.code) ?? presets[user.role],
+          this.repository.sync.grants(user.code),
         ) &&
         existingUser.unitCode === user.unitCode &&
         existingAccount?.userCode === user.code &&

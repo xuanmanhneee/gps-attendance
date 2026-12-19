@@ -10,7 +10,7 @@ services:
     volumes:
       - demo_cert:/cert
       - ./demo/lms/demo-source.mjs:/app/demo/lms/demo-source.mjs:ro
-      - ./demo/lms/src/integration/lms-role.mapper.ts:/app/demo/lms/src/integration/lms-role.mapper.ts:ro
+      - ./demo/lms/src/integration/attendance-grants.ts:/app/demo/lms/src/integration/attendance-grants.ts:ro
     command:
       - sh
       - -ec

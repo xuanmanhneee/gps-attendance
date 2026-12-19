@@ -1,7 +1,7 @@
 import type {
   PermissionGrant,
   UserPermissions,
-} from '../../../src/integration/lms-role.mapper.ts';
+} from '../../../src/integration/attendance-grants.ts';
 import { request } from './http-client';
 import type {
   AcademicTerm,
@@ -86,7 +86,14 @@ export type GradeEntryInput = {
   note?: string | null;
 };
 
+export type PermissionRole = { name: string; grants: PermissionGrant[] };
 export const lmsApi = {
+  roles: () => request<PermissionRole[]>('/api/admin/roles'),
+  createRole: (role: PermissionRole) =>
+    request<PermissionRole>('/api/admin/roles', {
+      method: 'POST',
+      body: JSON.stringify(role),
+    }),
   login: (username: string, password: string) =>
     request<{ token: string; user: LmsUser }>('/api/auth/login', {
       method: 'POST',
@@ -107,6 +114,7 @@ export const lmsApi = {
   createUser: (
     input: LmsUser & {
       role: 'lecturer' | 'student';
+      roleName: string;
       grants: PermissionGrant[];
       username: string;
       password: string;
