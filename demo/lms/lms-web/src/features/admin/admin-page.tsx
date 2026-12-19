@@ -159,6 +159,19 @@ export function AdminPage() {
   useEffect(() => {
     if (tab !== 'register') setSelected([]);
   }, [tab]);
+  const [grantCounts, setGrantCounts] = useState(new Map<string, number | null>());
+  useEffect(() => {
+    if (tab !== 'users') return;
+    let live = true;
+    setGrantCounts(new Map());
+    lmsApi.attendancePermissions().then(
+      (rows) => {
+        if (live) setGrantCounts(new Map(rows.map((r) => [r.code, r.userId ? r.grants.length : null])));
+      },
+      () => { if (live) setGrantCounts(new Map()); },
+    );
+    return () => { live = false; };
+  }, [tab]);
   const [userQuery, setUserQuery] = useState('');
   const [campuses, setCampuses] = useState<Campus[]>([]);
   const [buildings, setBuildings] = useState<Building[]>([]);
@@ -297,11 +310,8 @@ export function AdminPage() {
     setUsers((current) => addByCode(current, user));
     if (!attendance)
       throw new Error(
-        'Đã lưu trong LMS. Trạng thái đồng bộ Attendance của ' +
-          user.code +
-          ' là ' +
-          sync +
-          '.',
+        'Đã tạo tài khoản LMS ' + user.code + ' (' + sync +
+          '). Chưa xác nhận được quyền. Vào mục Quyền điểm danh để kiểm tra và cấp lại.',
       );
     setSelected([]);
     return (
@@ -600,6 +610,7 @@ export function AdminPage() {
                     <th>Mã số</th>
                     <th>Họ và tên</th>
                     <th>Vai trò</th>
+                    <th>Quyền điểm danh</th>
                     <th>Đơn vị</th>
                     <th>Liên hệ / Khóa</th>
                   </tr>
@@ -683,6 +694,7 @@ export function AdminPage() {
                             : 'Sinh viên'}
                         </span>
                       </td>
+                      <td>{grantCounts.get(user.code) === null ? 'Chưa đồng bộ' : grantCounts.get(user.code) ?? '—'}</td>
                       <td>{user.unitCode}</td>
                       <td>
                         {user.email || '—'}

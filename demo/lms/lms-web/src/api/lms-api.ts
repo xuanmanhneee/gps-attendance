@@ -94,11 +94,13 @@ export type AttendanceAccess = {
 };
 const permissionPath = '/api/admin/attendance-permissions';
 export const lmsApi = {
-  attendancePermissions: () => request<AttendanceAccess[]>(permissionPath),
-  setAttendancePermissions: (code: string, grants: PermissionGrant[]) =>
+  attendanceTemplates: () =>
+    request<{ name: string; grants: PermissionGrant[] }[]>('/api/admin/attendance-templates'),
+  attendancePermissions: () => request<AttendanceAccess[]>(permissionPath, { cache: 'no-store' }),
+  setAttendancePermissions: (code: string, grants: PermissionGrant[], expected: PermissionGrant[]) =>
     request<UserPermissions>(permissionPath, {
       method: 'PUT',
-      body: JSON.stringify({ code, grants }),
+      body: JSON.stringify({ code, grants, expected }),
     }),
   login: (username: string, password: string) =>
     request<{ token: string; user: LmsUser }>('/api/auth/login', {

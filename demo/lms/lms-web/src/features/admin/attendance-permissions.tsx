@@ -1,6 +1,7 @@
+import { ApiError } from '../../api/http-client';
 import { useEffect, useState } from 'react';
 import { permissionGroups } from '../../../../src/integration/attendance-labels.ts';
-import type { PermissionGrant } from '../../../../src/integration/attendance-grants.ts';
+import { editable, type PermissionGrant } from '../../../../src/integration/attendance-grants.ts';
 import { lmsApi, type AttendanceAccess } from '../../api/lms-api';
 
 export function GrantPicker({
@@ -10,6 +11,11 @@ export function GrantPicker({
   selected: PermissionGrant[];
   setSelected: (next: PermissionGrant[]) => void;
 }) {
+  const [templates, setTemplates] = useState<{ name: string; grants: PermissionGrant[] }[]>([]);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    lmsApi.attendanceTemplates().then(setTemplates, () => setFailed(true));
+  }, []);
   const [group, change] = useState(permissionGroups[0]);
   const has = (grant: PermissionGrant) =>
     selected.some(
@@ -20,6 +26,20 @@ export function GrantPicker({
       <legend className="mb-2 font-semibold">
         Quyền điểm danh · {selected.length}
       </legend>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <span>Áp dụng mẫu</span>
+        {templates.map(({ name, grants }) => (
+          <button
+            key={name}
+            type="button"
+            className="button button--secondary"
+            onClick={() => setSelected([...grants])}
+          >
+            {name} ({grants.length})
+          </button>
+        ))}
+        {failed && <span role="alert">Không tải được mẫu. Bạn vẫn có thể chọn từng quyền.</span>}
+      </div>
       <div className="mb-4 flex flex-wrap gap-2">
         {permissionGroups.map((section) => (
           <button
@@ -81,16 +101,23 @@ export function AttendancePermissions() {
   const [code, setCode] = useState('');
   const [selected, setSelected] = useState<PermissionGrant[]>([]);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   useEffect(() => {
     let live = true;
     lmsApi.attendancePermissions().then(
       (list) => {
-        if (live) setRows(list);
+        if (live) {
+          setRows(list);
+          setLoading(false);
+        }
       },
       () => {
-        if (live) setError('Không tải được danh sách người dùng.');
+        if (live) {
+          setLoading(false);
+          setError('Không tải được quyền từ Attendance. Hãy kiểm tra kết nối rồi mở lại mục này.');
+        }
       },
     );
     return () => {
@@ -100,18 +127,23 @@ export function AttendancePermissions() {
   const user = rows.find((r) => r.code === code);
   function choose(value: string) {
     setCode(value);
-    setSelected(rows.find((r) => r.code === value)?.grants ?? []);
+    setSelected(rows.find((r) => r.code === value)?.grants.filter(editable) ?? []);
     setMessage('');
     setError('');
   }
   async function save() {
+    if (!user) return;
     setBusy(true);
     setError('');
     setMessage('');
     try {
-      const saved = await lmsApi.setAttendancePermissions(code, selected);
+      const saved = await lmsApi.setAttendancePermissions(
+        code,
+        selected,
+        user.grants,
+      );
       setRows(rows.map((r) => (r.code === code ? { ...r, ...saved } : r)));
-      setSelected(saved.grants);
+      setSelected(saved.grants.filter(editable));
       setMessage(
         'Đã đối chiếu ' +
           saved.grants.length +
@@ -120,9 +152,19 @@ export function AttendancePermissions() {
           ' · Attendance #' +
           saved.userId,
       );
-    } catch {
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 409) {
+        const list = await lmsApi.attendancePermissions().catch(() => null);
+        const latest = list?.find((row) => row.code === code);
+        if (list && latest) {
+          setRows(list);
+          setSelected(latest.grants.filter(editable));
+          setError('Quyền đã thay đổi ở nơi khác. Đã tải lại quyền mới nhất. Hãy kiểm tra trước khi sửa tiếp.');
+          return;
+        }
+      }
       setError(
-        'Chưa xác nhận được quyền với hệ thống điểm danh. Hãy kiểm tra kết nối và thử lại.',
+        'Chưa xác nhận được quyền với hệ thống điểm danh. Mở lại mục này để kiểm tra quyền đã lưu trước khi thử lại.',
       );
     } finally {
       setBusy(false);
@@ -142,16 +184,22 @@ export function AttendancePermissions() {
       <label className="field field--full">
         Người dùng
         <select value={code} onChange={(e) => choose(e.target.value)}>
-          <option value="">Chọn người dùng</option>
+          <option value="">{loading ? 'Đang tải quyền từ Attendance…' : 'Chọn người dùng'}</option>
           {rows.map((r) => (
             <option key={r.code} value={r.code}>
-              {r.code} · {r.fullname} ({r.grants.length} quyền)
+              {r.code} · {r.fullname} ({r.userId ? r.grants.length + ' quyền' : 'Chưa đồng bộ'})
             </option>
           ))}
         </select>
       </label>
       {user && (
         <>
+          {user.grants.some((g) => !editable(g)) && (
+            <p className="field--full">
+              Quyền do Attendance quản lý riêng, được giữ nguyên khi lưu{' '}
+              {user.grants.filter((g) => !editable(g)).map((g) => g.permission + '/' + g.scope).join(', ')}
+            </p>
+          )}
           <GrantPicker
             selected={selected}
             setSelected={(g) => {
