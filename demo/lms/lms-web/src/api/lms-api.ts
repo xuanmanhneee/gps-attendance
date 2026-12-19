@@ -86,13 +86,19 @@ export type GradeEntryInput = {
   note?: string | null;
 };
 
-export type PermissionRole = { name: string; grants: PermissionGrant[] };
+export type AttendanceAccess = {
+  code: string;
+  fullname: string;
+  userId: number | null;
+  grants: PermissionGrant[];
+};
+const permissionPath = '/api/admin/attendance-permissions';
 export const lmsApi = {
-  roles: () => request<PermissionRole[]>('/api/admin/roles'),
-  createRole: (role: PermissionRole) =>
-    request<PermissionRole>('/api/admin/roles', {
-      method: 'POST',
-      body: JSON.stringify(role),
+  attendancePermissions: () => request<AttendanceAccess[]>(permissionPath),
+  setAttendancePermissions: (code: string, grants: PermissionGrant[]) =>
+    request<UserPermissions>(permissionPath, {
+      method: 'PUT',
+      body: JSON.stringify({ code, grants }),
     }),
   login: (username: string, password: string) =>
     request<{ token: string; user: LmsUser }>('/api/auth/login', {
@@ -114,7 +120,6 @@ export const lmsApi = {
   createUser: (
     input: LmsUser & {
       role: 'lecturer' | 'student';
-      roleName: string;
       grants: PermissionGrant[];
       username: string;
       password: string;

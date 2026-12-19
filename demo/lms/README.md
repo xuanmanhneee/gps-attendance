@@ -93,25 +93,9 @@ Seed hiện có 8 Unit, 3 giảng viên (`gv001`–`gv003`), 20 sinh viên
 khẩu `demo123`.
 
 LMS phân loại tài khoản đăng nhập thành `admin`, `lecturer`, `student`. Web cho phép
-`admin`/`lecturer`; mobile chỉ cho phép `student`. Vai trò đăng nhập chỉ dùng trong LMS. Mỗi mẫu bên dưới khởi tạo một danh sách quyền riêng cho từng người.
+`admin`/`lecturer`; mobile chỉ cho phép `student`. Vai trò đăng nhập chỉ dùng cho các chức năng LMS. Tài khoản mới có danh sách quyền điểm danh rỗng trừ khi admin chọn cấp quyền. Các [tài khoản demo](src/database/demo-grants.ts) có quyền được gán sẵn khi tạo dữ liệu mẫu.
 
-| Mẫu | Quyền own | Quyền all |
-|---|---|---|
-| student | user.read, session.mine, attendance.checkin | — |
-| lecturer | user.read, session.create, session.read, session.cancel, record.read, analytics.read | — |
-| admin | user.read | session.read, record.read, analytics.read |
-
-Trong trang quản trị, đổi mẫu rồi chọn thêm hoặc bỏ quyền theo từng người. Chọn mẫu admin không cấp quyền quản trị LMS. Danh mục và kiểm tra scope dùng [shared](../../packages/shared/src/api/permissions/catalog.ts). Ba [mẫu mặc định](src/admin/default-roles.ts) được khởi tạo trong SQLite cùng các vai trò do admin tạo.
-
-### Vai trò do admin LMS tạo
-
-Chỉ admin LMS có thể gọi GET và POST /api/admin/roles. Trong Quản trị đào tạo, nhập tên, đánh dấu các quyền rồi lưu. Vai trò mới xuất hiện ở ô Vai trò nội bộ LMS khi tạo tài khoản. Ví dụ body POST sau tạo vai trò dùng lại được.
-
-```json
-{"name":"Trợ giảng","grants":[{"permission":"user.read","scope":"own"},{"permission":"session.read","scope":"own"}]}
-```
-
-Khi POST /api/admin/users, trường `role` là loại tài khoản đăng nhập LMS. Trường `roleName` chọn mẫu đã lưu, ví dụ `"Trợ giảng"`. Nếu có `grants`, danh sách này là quyền cuối cùng của riêng người dùng, kể cả khi rỗng. Nếu không có `roleName`, LMS chọn mẫu cùng tên với loại tài khoản. Tạo vai trò không gọi Attendance. Khi đồng bộ người dùng, LMS chỉ gửi hồ sơ trung tính và danh sách quyền, không gửi tên, ID hay loại tài khoản LMS.
+Trong Quản trị đào tạo → Nhân sự → Quyền điểm danh, chọn người dùng rồi đánh dấu các quyền cần cấp. Tên và mô tả nằm trong [adapter](src/integration/attendance-labels.ts). Mã và phạm vi hợp lệ được kiểm tra theo [shared](../../packages/shared/src/api/permissions/catalog.ts). Khi đồng bộ, Attendance chỉ nhận hồ sơ và quyền trực tiếp.
 
 Giao diện gồm đăng nhập, bảng điều khiển, danh sách khóa học, tạo/hủy phiên điểm
 danh theo tòa nhà và báo cáo từng lời gọi. LMS gọi Attendance API thật theo
@@ -155,7 +139,13 @@ Content-Type: application/json
 {"code":"SV100","fullname":"Sinh viên mới","role":"student","unitCode":"KTPM","username":"sv100","password":"demo1234"}
 ```
 
-Nếu bỏ qua grants, LMS sao chép mẫu tương ứng. Để cấp riêng quyền xem phiên, thêm trường sau vào body đăng ký.
+Chỉ admin LMS có quyền dùng GET /api/admin/attendance-permissions để xem danh sách quyền đã lưu và PUT cùng đường dẫn để thay thế quyền cho từng mã. Ví dụ cấp quyền xem hồ sơ và lịch cá nhân.
+
+```json
+{"code":"SV100","grants":[{"permission":"user.read","scope":"own"},{"permission":"session.mine","scope":"own"}]}
+```
+
+Gửi grants rỗng để thu hồi toàn bộ quyền điểm danh. Để cấp quyền ngay khi tạo người dùng, thêm trường sau vào body đăng ký.
 
 ```json
 {"grants":[{"permission":"user.read","scope":"own"},{"permission":"session.mine","scope":"own"},{"permission":"attendance.checkin","scope":"own"},{"permission":"session.read","scope":"own"}]}

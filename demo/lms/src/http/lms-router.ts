@@ -1,3 +1,4 @@
+import { validSelection } from "../integration/attendance-grants.ts";
 import type { StudentService } from "../students/student.service.ts";
 import {
   type CourseService,
@@ -408,15 +409,34 @@ export function createLmsRouter(
         }, 403);
       }
 
-      if (url.pathname === "/api/admin/roles") {
+      if (url.pathname === "/api/admin/attendance-permissions") {
         if (request.method === "GET") {
-          return json({ success: true, data: adminDirectory.roles() });
+          return json({ success: true, data: integration.permissions() });
         }
-        if (request.method === "POST") {
+        if (request.method === "PUT") {
+          const input = await request.json();
+          if (
+            typeof input?.code !== "string" ||
+            Object.keys(input).length !== 2 || !validSelection(input.grants)
+          ) {
+            throw new AdminDirectoryError(
+              400,
+              AdminDirectoryErrorCode.INVALID_INPUT,
+              "Quyền điểm danh không hợp lệ",
+            );
+          }
+          const target = repo.findUser(input.code);
+          if (!target) {
+            throw new AdminDirectoryError(
+              404,
+              AdminDirectoryErrorCode.NOT_FOUND,
+              "Không tìm thấy người dùng",
+            );
+          }
           return json({
             success: true,
-            data: adminDirectory.createRole(await request.json()),
-          }, 201);
+            data: await integration.setPermissions(target, input.grants),
+          });
         }
       }
 

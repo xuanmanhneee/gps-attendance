@@ -1,4 +1,6 @@
-import { presets } from "../admin/default-roles.ts";
+import { permissionGroups } from "../integration/attendance-labels.ts";
+import { choices } from "../integration/attendance-grants.ts";
+import { demoGrants } from "../database/demo-grants.ts";
 import { DatabaseSync } from "node:sqlite";
 import { MockAttendanceGateway } from "./attendance.fixture.ts";
 import { AuthService } from "../auth/auth.service.ts";
@@ -35,6 +37,21 @@ import {
 const expect = (condition: unknown, message: string) => {
   if (!condition) throw new Error(message);
 };
+
+Deno.test("every adapter permission has a unique Vietnamese label", () => {
+  const labels = permissionGroups.flatMap((group) => group.items);
+  const key = (g: { permission: string; scope: string }) =>
+    g.permission + "/" + g.scope;
+  expect(
+    labels.map(key).sort().join() === choices.map(key).sort().join(),
+    "complete permission catalog",
+  );
+  expect(
+    new Set(labels.map((l) => l.title)).size === choices.length &&
+      labels.every((l) => l.description.trim()),
+    "distinct labels with descriptions",
+  );
+});
 
 class RecordingAttendanceGateway extends MockAttendanceGateway {
   syncedCodes: string[] = [];
@@ -720,47 +737,51 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
           body: JSON.stringify(body),
         }),
       );
-    const rolePath = "/api/admin/roles";
-    const getRoles = (token: string) =>
+    expect(
+      (await adminRequest("/api/admin/roles", {
+        name: "custom",
+        grants: demoGrants.checkIn,
+      })).status === 404,
+      "LMS roles do not define attendance grants",
+    );
+    const access = (token: string, method: string, grants: unknown = []) =>
       router(
-        new Request("http://lms.test" + rolePath, {
+        new Request("http://lms.test/api/admin/attendance-permissions", {
+          method,
           headers: { authorization: "Bearer " + token },
+          body: method === "PUT"
+            ? JSON.stringify({ code: "GV001", grants })
+            : undefined,
         }),
       );
-    const draft = { name: "Trợ giảng", grants: presets.student };
+    for (const method of ["GET", "PUT"]) {
+      expect(
+        (await access(lecturer.token, method)).status === 403,
+        "only admin manages attendance grants",
+      );
+    }
     expect(
-      (await getRoles(lecturer.token)).status === 403,
-      "lecturers cannot list roles",
+      (await access(admin.token, "PUT", [{
+        permission: "role.manage",
+        scope: "all",
+      }])).status === 400,
+      "invalid grant",
     );
     expect(
-      (await router(
-        new Request("http://lms.test" + rolePath, {
-          method: "POST",
-          headers: { authorization: "Bearer " + lecturer.token },
-          body: JSON.stringify(draft),
-        }),
-      )).status === 403,
-      "lecturers cannot create roles",
-    );
-    const calls = gateway.report().length;
-    expect(
-      (await adminRequest(rolePath, draft)).status === 201,
-      "create internal role",
+      (await access(admin.token, "PUT", demoGrants.checkIn)).status === 200,
+      "independent grants",
     );
     expect(
-      (await adminRequest(rolePath, { ...draft, name: " TRỢ GIẢNG " }))
-        .status === 409,
-      "duplicate name",
+      database.repository.findUser("GV001")?.role === "lecturer",
+      "permission edits preserve LMS role",
     );
+    expect((await access(admin.token, "PUT")).status === 200, "revoke all");
     expect(
-      (await adminRequest(rolePath, {
-        ...draft,
-        name: "bad",
-        grants: [{ permission: "permission.manage", scope: "all" }],
-      })).status === 400,
-      "reject invalid grant",
+      (await (await access(admin.token, "GET")).json()).data.find((
+        u: { code: string },
+      ) => u.code === "GV001").grants.length === 0,
+      "empty grants survive",
     );
-    expect(gateway.report().length === calls, "role changes stay local");
     const path = "/api/admin/buildings";
     const location = {
       campus: "CS2",
@@ -855,8 +876,7 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
     );
     const createdUser = await adminRequest("/api/admin/users", {
       code: "SV100",
-      roleName: draft.name,
-      grants: [...presets.student, {
+      grants: [...demoGrants.checkIn, {
         permission: "session.read",
         scope: "own",
       }],
@@ -869,18 +889,12 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
     const createdUserBody = JSON.stringify(await createdUser.json());
     expect(
       JSON.parse(createdUserBody).data.attendance.grants.length === 4 &&
-        presets.student.length === 3,
+        demoGrants.checkIn.length === 3,
       "registration customizes only one student",
-    );
-    const roles = await (await getRoles(admin.token)).json();
-    expect(
-      roles.data.length === 4 && roles.data[3].grants.length === 3,
-      "custom role remains unchanged",
     );
     const retriedUser = await adminRequest("/api/admin/users", {
       code: "SV100",
-      roleName: draft.name,
-      grants: [...presets.student, {
+      grants: [...demoGrants.checkIn, {
         permission: "session.read",
         scope: "own",
       }],
@@ -2375,7 +2389,7 @@ Deno.test("legacy grades require explicit confirmation and legacy warnings stay 
 
 Deno.test("registration rejects mismatched Attendance user or grants", async () => {
   for (const mismatch of [{ code: "OTHER" }, { userId: 22 }, { grants: [] }]) {
-    const data = { code: "SV001", userId: 10, grants: presets.student };
+    const data = { code: "SV001", userId: 10, grants: demoGrants.checkIn };
     const gateway = new RealAttendanceGateway(
       new AttendanceHttpClient({
         baseUrl: "https://attendance.test/v2/integration",
@@ -2391,7 +2405,7 @@ Deno.test("registration rejects mismatched Attendance user or grants", async () 
     );
     let rejected = false;
     try {
-      await gateway.register("SV001", presets.student);
+      await gateway.register("SV001", demoGrants.checkIn);
     } catch {
       rejected = true;
     }

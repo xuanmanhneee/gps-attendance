@@ -14,7 +14,11 @@ import type {
   AttendanceSyncResult,
   IntegrationCallReport,
 } from "./attendance.gateway.ts";
-import { mapLmsUserToAttendance, validSelection } from "./attendance-grants.ts";
+import {
+  mapLmsUserToAttendance,
+  type PermissionGrant,
+  validSelection,
+} from "./attendance-grants.ts";
 import { mapLmsUnitToAttendance } from "./lms-unit.mapper.ts";
 import { mapLmsCourseToAttendanceTag } from "./lms-course.mapper.ts";
 import { mapLmsSessionToAttendance } from "./lms-session.mapper.ts";
@@ -65,14 +69,39 @@ export class AttendanceIntegration {
   async syncUser(user: LmsUser): Promise<AttendanceSyncResult> {
     return await this.register([user]);
   }
+  permissions() {
+    const { repository } = this.courses;
+    return repository.listUsers().map(({ code, fullname }) => {
+      const verified = repository.sync.confirmed(code);
+      return {
+        code,
+        fullname,
+        userId: verified?.userId ?? null,
+        grants: verified?.grants ?? repository.sync.grants(code) ?? [],
+      };
+    });
+  }
+  async setPermissions(user: LmsUser, grants: PermissionGrant[]) {
+    const store = this.courses.repository.sync;
+    if (!store.confirmed(user.code)) {
+      await this.syncUnits();
+      this.ensureSynced(
+        await this.attendance.syncUsers([mapLmsUserToAttendance(user)]),
+      );
+    }
+    const saved = await this.attendance.register(user.code, grants);
+    store.confirm(saved);
+    return saved;
+  }
   private async register(users: LmsUser[], full = false) {
     const result = this.ensureSynced(
       await this.attendance.syncUsers(users.map(mapLmsUserToAttendance)),
     );
     const store = this.courses.repository.sync;
     for (const user of users) {
-      if (!full && store.confirmed(user.code)) continue;
-      const grants = store.grants(user.code);
+      const verified = store.confirmed(user.code);
+      if (!full && verified) continue;
+      const grants = verified?.grants ?? store.grants(user.code) ?? [];
       if (!validSelection(grants)) throw new Error("Invalid LMS permissions");
       store.confirm(await this.attendance.register(user.code, grants));
     }

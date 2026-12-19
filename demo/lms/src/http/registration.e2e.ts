@@ -1,4 +1,4 @@
-import { presets } from "../admin/default-roles.ts";
+import { demoGrants } from "../database/demo-grants.ts";
 import { AuthService } from "../auth/auth.service.ts";
 import { CourseService } from "../courses/course.service.ts";
 import { createDatabase } from "../database/database.ts";
@@ -20,11 +20,6 @@ const client = new AttendanceHttpClient({
   apiKey: key,
   fetcher: (target, options) => {
     const headers = new Headers(options?.headers);
-    assert.ok(
-      !JSON.stringify([target, options?.body, [...headers]]).includes(
-        "local-assistant",
-      ),
-    );
     if (String(target).endsWith("/users")) {
       for (const u of JSON.parse(String(options?.body)).users) {
         assert.deepEqual(Object.keys(u).sort(), [
@@ -73,15 +68,10 @@ try {
   const login =
     await (await post("auth/login", { username: "admin", password: "demo123" }))
       .json();
-  const grants = [...presets.student, {
+  const grants = [...demoGrants.checkIn, {
     permission: "session.read",
     scope: "own",
   }];
-  const roleName = "local-assistant";
-  assert.equal(
-    (await post("admin/roles", { name: roleName, grants }, login.token)).status,
-    201,
-  );
   const code = "SV-REGISTER";
   const result = await post("admin/users", {
     code,
@@ -90,18 +80,32 @@ try {
     unitCode: repo.findUser("SV001")!.unitCode,
     username: "sv.register",
     password: "demo1234",
-    roleName,
   }, login.token);
   assert.equal(result.status, 201);
   const { data } = await result.json();
   assert.equal(data.sync, "SYNCED");
   assert.equal(data.attendance.code, code);
-  assert.deepEqual(data.attendance.grants, grants);
+  assert.deepEqual(data.attendance.grants, []);
+  const saved = await router(
+    new Request("http://lms.test/api/admin/attendance-permissions", {
+      method: "PUT",
+      headers: { authorization: "Bearer " + login.token },
+      body: JSON.stringify({ code, grants }),
+    }),
+  );
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await saved.json()).data.grants, grants);
   await integration.sync();
   const identities = [];
   for (const id of [code, "SV001", "GV001", "ADMIN"]) {
     const confirmed = repo.sync.confirmed(id)!;
-    const expected = id === code ? grants : presets[repo.findUser(id)!.role];
+    const expected = id === code
+      ? grants
+      : id === "SV001"
+      ? demoGrants.checkIn
+      : id === "GV001"
+      ? demoGrants.manageSessions
+      : demoGrants.reports;
     assert.deepEqual(confirmed.grants, expected);
     assert.deepEqual(
       confirmed,

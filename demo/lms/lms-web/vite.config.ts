@@ -11,6 +11,7 @@ export default defineConfig({
         '.',
         '../node_modules',
         '../src/integration/attendance-grants.ts',
+        '../src/integration/attendance-labels.ts',
         '../../../packages/shared/src/api/permissions',
       ],
     },

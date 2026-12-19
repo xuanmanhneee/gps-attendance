@@ -1,4 +1,4 @@
-import { presets } from "../admin/default-roles.ts";
+import { demoGrants } from "./demo-grants.ts";
 import { SyncStore } from "./sync-store.ts";
 import { DatabaseSync } from "node:sqlite";
 
@@ -16,7 +16,6 @@ import type {
   LmsCourse,
   LmsNotification,
   LmsNotificationType,
-  LmsPermissionRole,
   LmsRoom,
   LmsSession,
   LmsTimetableSlot,
@@ -34,11 +33,6 @@ export class SqliteLmsRepository implements ILmsRepository {
   constructor(path: string) {
     this.db = new DatabaseSync(path);
     this.db.exec(`
-      CREATE TABLE IF NOT EXISTS permission_roles (
-        name TEXT PRIMARY KEY,
-        normalized_name TEXT NOT NULL UNIQUE,
-        grants TEXT NOT NULL CHECK(json_valid(grants))
-      );
       CREATE TABLE IF NOT EXISTS units (
         code TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -270,26 +264,7 @@ export class SqliteLmsRepository implements ILmsRepository {
     }
   }
 
-  listRoles(): LmsPermissionRole[] {
-    const rows = this.db.prepare(
-      "SELECT name,grants FROM permission_roles ORDER BY rowid",
-    ).all() as { name: string; grants: string }[];
-    return rows.map(({ name, grants }) => ({
-      name,
-      grants: JSON.parse(grants),
-    }));
-  }
-  createRole({ name, grants }: LmsPermissionRole) {
-    return Number(
-      this.db.prepare(
-        "INSERT INTO permission_roles (name,normalized_name,grants) VALUES (?,?,?) ON CONFLICT(normalized_name) DO NOTHING",
-      ).run(name, name.toLowerCase(), JSON.stringify(grants)).changes,
-    ) > 0;
-  }
   seed(): void {
-    for (const [name, grants] of Object.entries(presets)) {
-      this.createRole({ name, grants });
-    }
     // Không khôi phục sinh viên đã rút khỏi lớp khi khởi động lại.
     if (this.db.prepare("SELECT 1 FROM users LIMIT 1").get()) return;
     this.db.exec(`
@@ -432,6 +407,20 @@ export class SqliteLmsRepository implements ILmsRepository {
         (5, 9, 2, NULL, 780, 930, 3, 4),
         (6, 11, 5, NULL, 450, 600, 2, 2);
     `);
+    // Dữ liệu minh họa chỉ gán một lần cho các mã được seed.
+    const assign = this.db.prepare(
+      "UPDATE users SET attendance_grants=? WHERE code=?",
+    );
+    assign.run(JSON.stringify(demoGrants.reports), "ADMIN");
+    for (let n = 1; n <= 3; n++) {
+      assign.run(JSON.stringify(demoGrants.manageSessions), "GV00" + n);
+    }
+    for (let n = 1; n <= 20; n++) {
+      assign.run(
+        JSON.stringify(demoGrants.checkIn),
+        "SV" + String(n).padStart(3, "0"),
+      );
+    }
   }
 
   // --- Units ---
