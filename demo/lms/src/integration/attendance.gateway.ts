@@ -1,4 +1,10 @@
 import {
+  type PermissionGrant,
+  sameGrants,
+  type UserPermissions,
+} from "./lms-role.mapper.ts";
+import { delegation } from "./attendance-client.ts";
+import {
   AttendanceApiError,
   AttendanceHttpClient,
   createAttendanceHttpClientFromEnv,
@@ -74,14 +80,24 @@ export interface ReportInput {
   skip: number;
 }
 export interface AttendanceGateway {
+  register(code: string, grants: PermissionGrant[]): Promise<UserPermissions>;
   analytics(input: ReportInput): Promise<ReportPage>;
   syncUnits(units: AttendanceUnit[]): Promise<AttendanceSyncResult>;
   syncUsers(users: AttendanceUser[]): Promise<AttendanceSyncResult>;
   syncTags(tags: AttendanceTag[]): Promise<AttendanceSyncResult>;
   createSession(input: AttendanceSessionInput): Promise<AttendanceSessionView>;
-  getSession(externalId: string): Promise<AttendanceSessionView>;
-  getRecords(externalId: string): Promise<AttendanceRecordsView>;
-  cancelSession(externalId: string): Promise<AttendanceSessionView>;
+  getSession(
+    externalId: string,
+    subject: string,
+  ): Promise<AttendanceSessionView>;
+  getRecords(
+    externalId: string,
+    subject: string,
+  ): Promise<AttendanceRecordsView>;
+  cancelSession(
+    externalId: string,
+    subject: string,
+  ): Promise<AttendanceSessionView>;
   report(): IntegrationCallReport[];
 }
 
@@ -116,9 +132,28 @@ export class RealAttendanceGateway implements AttendanceGateway {
       throw error;
     }
   }
-  analytics(input: ReportInput) {
+  async register(code: string, grants: PermissionGrant[]) {
+    const path = "/users/" + encodeURIComponent(code) + "/permissions";
+    const saved = await this.call<UserPermissions>(
+      "PUT /users/{code}/permissions",
+      path,
+      { method: "PUT", body: JSON.stringify({ mode: "replace", grants }) },
+    );
+    const user = await this.call<UserPermissions>(
+      "GET /users/{code}/permissions",
+      path,
+    );
+    if (
+      !Number.isSafeInteger(user.userId) || user.userId <= 0 ||
+      saved.userId !== user.userId || saved.code !== code ||
+      user.code !== code || !sameGrants(grants, user.grants)
+    ) throw new Error("Attendance chưa xác nhận đúng mã và quyền");
+    return user;
+  }
+  analytics({ organizerCode, ...input }: ReportInput) {
     return this.call<ReportPage>("POST /analytics/query", "/analytics/query", {
       method: "POST",
+      headers: delegation(organizerCode),
       body: JSON.stringify(input),
     });
   }
@@ -140,29 +175,32 @@ export class RealAttendanceGateway implements AttendanceGateway {
       body: JSON.stringify({ tags }),
     });
   }
-  createSession(input: AttendanceSessionInput) {
+  createSession({ organizerCode, ...input }: AttendanceSessionInput) {
     return this.call<AttendanceSessionView>("POST /sessions", "/sessions", {
       method: "POST",
+      headers: delegation(organizerCode),
       body: JSON.stringify(input),
     });
   }
-  getSession(externalId: string) {
+  getSession(externalId: string, subject: string) {
     return this.call<AttendanceSessionView>(
       "GET /sessions/{externalId}",
       `/sessions/${encodeURIComponent(externalId)}`,
+      { headers: delegation(subject) },
     );
   }
-  getRecords(externalId: string) {
+  getRecords(externalId: string, subject: string) {
     return this.call<AttendanceRecordsView>(
       "GET /sessions/{externalId}/records",
       `/sessions/${encodeURIComponent(externalId)}/records`,
+      { headers: delegation(subject) },
     );
   }
-  cancelSession(externalId: string) {
+  cancelSession(externalId: string, subject: string) {
     return this.call<AttendanceSessionView>(
       "POST /sessions/{externalId}/cancel",
       `/sessions/${encodeURIComponent(externalId)}/cancel`,
-      { method: "POST" },
+      { method: "POST", headers: delegation(subject) },
     );
   }
   report() {

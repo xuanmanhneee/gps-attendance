@@ -477,7 +477,26 @@ integration(
           data: { ...where, sessionId, userId: person.id },
         });
         try {
-          await verifyConsumers(await app.getUrl(), key, input);
+          const adminGrants = [
+            'session.read',
+            'record.read',
+            'analytics.read',
+          ].map((permission) => ({ permission, scope: 'all' }));
+          await db.attendanceSource.update({
+            where: { id: source.id },
+            data: {
+              delegationLimits: [...limits, assigned, byUnit, ...adminGrants],
+            },
+          });
+          const mapped = await verifyConsumers(await app.getUrl(), key, input);
+          for (const entry of mapped) {
+            const row = await db.user.findUniqueOrThrow({
+              where: { sourceId_code: { ...where, code: entry.code } },
+              select: { id: true, access: true },
+            });
+            expect(row.id).toBe(entry.userId);
+            expect(row.access?.grants).toEqual(entry.grants);
+          }
         } finally {
           await db.sessionAssignment.deleteMany({ where });
         }

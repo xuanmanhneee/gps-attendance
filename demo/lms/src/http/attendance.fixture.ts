@@ -1,3 +1,4 @@
+import type { PermissionGrant } from "../integration/lms-role.mapper.ts";
 import type {
   AttendanceGateway,
   AttendanceSessionView,
@@ -10,6 +11,9 @@ import type { AttendanceUnit } from "../integration/lms-unit.mapper.ts";
 import type { AttendanceTag } from "../integration/lms-course.mapper.ts";
 import type { AttendanceSessionInput } from "../integration/lms-session.mapper.ts";
 export class MockAttendanceGateway implements AttendanceGateway {
+  register(code: string, grants: PermissionGrant[]) {
+    return Promise.resolve({ userId: 1, code, grants });
+  }
   analytics(input: ReportInput): Promise<ReportPage> {
     return Promise.resolve({
       asOf: new Date().toISOString(),

@@ -236,7 +236,11 @@ export interface ILmsRepository {
   listUsers(): LmsUser[];
   findUser(code: string): LmsUser | null;
   findAccount(username: string): LmsAccount | null;
-  createUserWithAccount(user: LmsUser, account: LmsAccount): void;
+  createUserWithAccount(
+    user: LmsUser,
+    account: LmsAccount,
+    grants?: unknown[],
+  ): void;
   updateUser(code: string, input: UpdateLmsUserInput): LmsUser | null;
 
   // Facilities: Campus, Building (duy nhất lưu GPS), Room (không lưu GPS)

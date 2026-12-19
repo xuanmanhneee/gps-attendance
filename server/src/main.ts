@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { runtimeSource } from './prisma/runtime-source';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -72,6 +73,9 @@ async function bootstrap() {
 
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger: new AppBootstrapLogger(),
+    httpsOptions: process.env.HTTPS_CERT
+      ? { cert: readFileSync(process.env.HTTPS_CERT), key: readFileSync(process.env.HTTPS_KEY!) }
+      : undefined,
   });
 
   app.use(requestAudit(app.get(AuditLogService)));

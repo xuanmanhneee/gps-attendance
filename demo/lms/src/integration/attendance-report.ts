@@ -29,13 +29,14 @@ export async function loadReport(
   gateway: Pick<AttendanceGateway, "analytics">,
   sessions: LmsSession[],
   lecturer: string,
+  subject?: string,
 ) {
   const byUser = new Map<string, Lesson[]>();
   const groups = new Map<string, LmsSession[]>();
   let finalized = 0, pending = 0, asOf: string | null = null;
   for (const session of sessions) {
     check(!session.syncState || session.syncState === "SYNCED");
-    const key = session.organizerCode ?? lecturer;
+    const key = subject ?? session.organizerCode ?? lecturer;
     const group = groups.get(key) ?? [];
     group.push(session);
     groups.set(key, group);

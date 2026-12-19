@@ -1,3 +1,4 @@
+import { presets } from "../integration/lms-role.mapper.ts";
 import { DatabaseSync } from "node:sqlite";
 import { MockAttendanceGateway } from "./attendance.fixture.ts";
 import { AuthService } from "../auth/auth.service.ts";
@@ -36,10 +37,10 @@ const expect = (condition: unknown, message: string) => {
 };
 
 class RecordingAttendanceGateway extends MockAttendanceGateway {
-  syncedRoles: string[] = [];
+  syncedCodes: string[] = [];
 
   override syncUsers(users: AttendanceUser[]) {
-    this.syncedRoles = users.map((user) => user.role);
+    this.syncedCodes = users.map((user) => user.code);
     return super.syncUsers(users);
   }
 }
@@ -65,19 +66,13 @@ Deno.test("seed provides a useful multi-class LMS dataset", () => {
         database.repository.findUser("SV001")?.role === "student",
       "LMS seed must use lecturer and student roles",
     );
-    expect(
-      ["GV001", "SV001"].map((code) =>
-        mapLmsUserToAttendance(database.repository.findUser(code)!).role
-      ).join(",") === "organizer,participant",
-      "role mapper must map syncable LMS roles",
-    );
-    let adminRejected = false;
-    try {
-      mapLmsUserToAttendance(database.repository.findUser("ADMIN")!);
-    } catch {
-      adminRejected = true;
+    for (const code of ["GV001", "SV001", "ADMIN"]) {
+      expect(
+        !("role" in
+          mapLmsUserToAttendance(database.repository.findUser(code)!)),
+        "role stays in LMS",
+      );
     }
-    expect(adminRejected, "LMS admin must not become an Attendance admin");
     expect(
       database.repository.listClasses().length === 12,
       "seed must have 12 classes",
@@ -142,7 +137,7 @@ Deno.test("Attendance gateway sends the neutral contract and retries 5xx", async
   let capturedUrl = "";
   let capturedInit: RequestInit | undefined;
   const client = new AttendanceHttpClient({
-    baseUrl: "https://attendance.test/v1/integration",
+    baseUrl: "https://attendance.test/v2/integration",
     apiKey: "test-secret",
     maxAttempts: 2,
     sleep: () => Promise.resolve(),
@@ -179,7 +174,7 @@ Deno.test("Attendance gateway sends the neutral contract and retries 5xx", async
   };
   expect(attempts === 2, "gateway must retry a transient 5xx once");
   expect(
-    capturedUrl === "https://attendance.test/v1/integration/tags" &&
+    capturedUrl === "https://attendance.test/v2/integration/tags" &&
       headers.get("x-api-key") === "test-secret",
     "gateway must call the configured Attendance endpoint securely",
   );
@@ -194,7 +189,7 @@ Deno.test("Attendance gateway sends the neutral contract and retries 5xx", async
 Deno.test("Attendance client does not retry permanent 4xx errors", async () => {
   let attempts = 0;
   const client = new AttendanceHttpClient({
-    baseUrl: "https://attendance.test/v1/integration",
+    baseUrl: "https://attendance.test/v2/integration",
     apiKey: "test-secret",
     maxAttempts: 3,
     sleep: () => Promise.resolve(),
@@ -228,7 +223,7 @@ Deno.test("Attendance client does not retry permanent 4xx errors", async () => {
 
 Deno.test("Attendance client rejects a malformed success envelope", async () => {
   const client = new AttendanceHttpClient({
-    baseUrl: "https://attendance.test/v1/integration",
+    baseUrl: "https://attendance.test/v2/integration",
     apiKey: "test-secret",
     maxAttempts: 1,
     fetcher: () => Promise.resolve(Response.json({ success: true })),
@@ -249,7 +244,7 @@ Deno.test("Attendance client rejects a malformed success envelope", async () => 
 
 Deno.test("Attendance client reports request timeouts", async () => {
   const client = new AttendanceHttpClient({
-    baseUrl: "https://attendance.test/v1/integration",
+    baseUrl: "https://attendance.test/v2/integration",
     apiKey: "test-secret",
     timeoutMs: 1,
     maxAttempts: 1,
@@ -291,7 +286,7 @@ Deno.test("login protects LMS routes and returns seeded data", async () => {
       ),
       new AuthService(database.repository),
       new MobileAttendanceIntegration(
-        "http://attendance.test/v1/integration",
+        "http://attendance.test/v2/integration",
         "test-secret",
       ),
       new AttendanceSummaryService(courses),
@@ -488,7 +483,7 @@ Deno.test("mobile integration forwards only supported Attendance routes", async 
   let receivedUserCode = "";
   let receivedBody = "";
   const integration = new MobileAttendanceIntegration(
-    "http://attendance.test/v1/integration",
+    "http://attendance.test/v2/integration",
     "integration-secret",
     async (input, init) => {
       receivedUrl = input.toString();
@@ -496,7 +491,9 @@ Deno.test("mobile integration forwards only supported Attendance routes", async 
         "authorization",
       ) ?? "";
       receivedApiKey = new Headers(init?.headers).get("x-api-key") ?? "";
-      receivedUserCode = new Headers(init?.headers).get("x-user-code") ?? "";
+      receivedUserCode = JSON.parse(
+        new Headers(init?.headers).get("X-Attendance-Delegation") ?? "{}",
+      ).subject;
       receivedBody = await new Response(init?.body).text();
       return Response.json({ success: true, data: { status: "VALID" } });
     },
@@ -515,7 +512,7 @@ Deno.test("mobile integration forwards only supported Attendance routes", async 
 
   expect(
     receivedUrl ===
-      "http://attendance.test/v1/integration/mobile/attendance/check-in",
+      "http://attendance.test/v2/integration/mobile/attendance/check-in",
     "proxy must target Attendance",
   );
   expect(
@@ -542,7 +539,7 @@ Deno.test("mobile integration forwards only supported Attendance routes", async 
   );
   expect(
     receivedUrl ===
-      "http://attendance.test/v1/integration/mobile/attendance/challenge",
+      "http://attendance.test/v2/integration/mobile/attendance/challenge",
     "proxy must forward the integrity challenge needed before check-in",
   );
 
@@ -568,17 +565,18 @@ Deno.test("mobile authenticates with LMS identity and rotates its session", asyn
       ),
       new AuthService(database.repository),
       new MobileAttendanceIntegration(
-        "http://attendance.test/v1/integration",
+        "http://attendance.test/v2/integration",
         "integration-secret",
         (_input, init) => {
-          upstreamUserCode = new Headers(init?.headers).get("x-user-code") ??
-            "";
+          upstreamUserCode = JSON.parse(
+            new Headers(init?.headers).get("X-Attendance-Delegation") ?? "{}",
+          ).subject;
           return Promise.resolve(Response.json({
             success: true,
             data: {
               code: "SV001",
               fullname: "Trần Minh Anh",
-              role: "participant",
+              permissions: ["user.read", "session.mine", "attendance.checkin"],
             },
           }));
         },
@@ -680,7 +678,7 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
       ),
       new AuthService(database.repository),
       new MobileAttendanceIntegration(
-        "http://attendance.test/v1/integration",
+        "http://attendance.test/v2/integration",
         "test-secret",
       ),
       new AttendanceSummaryService(courses),
@@ -712,7 +710,7 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
     const admin = await login("admin");
     expect(
       students.users().every((user) => user.role !== "admin"),
-      "LMS admin must not be included in Attendance sync",
+      "LMS admin must not be listed as a lecturer or student",
     );
     const adminRequest = (path: string, body: unknown) =>
       router(
@@ -801,8 +799,25 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
       "unit creation must be idempotent for sync retries",
     );
 
+    const invalid = await adminRequest("/api/admin/users", {
+      code: "SV100",
+      fullname: "Test",
+      role: "student",
+      unitCode: "KTPM",
+      username: "sv100",
+      password: "demo1234",
+      grants: [{ permission: "permission.manage", scope: "all" }],
+    });
+    expect(
+      invalid.status === 400 && !database.repository.findUser("SV100"),
+      "invalid permissions must not create a user",
+    );
     const createdUser = await adminRequest("/api/admin/users", {
       code: "SV100",
+      grants: [...presets.student, {
+        permission: "session.read",
+        scope: "own",
+      }],
       fullname: "Sinh viên mới",
       role: "student",
       unitCode: "KTPM",
@@ -810,8 +825,17 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
       password: "demo1234",
     });
     const createdUserBody = JSON.stringify(await createdUser.json());
+    expect(
+      JSON.parse(createdUserBody).data.attendance.grants.length === 4 &&
+        presets.student.length === 3,
+      "registration customizes only one student",
+    );
     const retriedUser = await adminRequest("/api/admin/users", {
       code: "SV100",
+      grants: [...presets.student, {
+        permission: "session.read",
+        scope: "own",
+      }],
       fullname: "Sinh viên mới",
       role: "student",
       unitCode: "KTPM",
@@ -912,11 +936,8 @@ Deno.test("only LMS admin creates directory data and syncs it", async () => {
       "all directory changes acknowledged",
     );
     expect(
-      gateway.syncedRoles.includes("organizer") &&
-        gateway.syncedRoles.includes("participant") &&
-        !gateway.syncedRoles.includes("lecturer") &&
-        !gateway.syncedRoles.includes("student"),
-      "integration must map LMS roles to Attendance roles",
+      gateway.syncedCodes.length > 0,
+      "sync identities by LMS code",
     );
   } finally {
     database.close();
@@ -934,7 +955,7 @@ Deno.test("LMS academic, facilities, timetable, roster and grades work end-to-en
       new AttendanceIntegration(students, courses, gateway),
       new AuthService(database.repository),
       new MobileAttendanceIntegration(
-        "http://attendance.test/v1/integration",
+        "http://attendance.test/v2/integration",
         "test-secret",
       ),
       new AttendanceSummaryService(courses, database.repository, gateway),
@@ -1210,7 +1231,7 @@ Deno.test("mobile student can read timetable, grades and update LMS profile", as
       new AttendanceIntegration(students, courses, new MockAttendanceGateway()),
       new AuthService(database.repository),
       new MobileAttendanceIntegration(
-        "http://attendance.test/v1/integration",
+        "http://attendance.test/v2/integration",
         "test-secret",
       ),
       new AttendanceSummaryService(courses, database.repository),
@@ -1405,7 +1426,7 @@ Deno.test("absence period thresholds trigger warning (<=20% safe limit) and exam
       new AttendanceIntegration(students, courses, new MockAttendanceGateway()),
       new AuthService(database.repository),
       new MobileAttendanceIntegration(
-        "http://attendance.test/v1/integration",
+        "http://attendance.test/v2/integration",
         "test-secret",
       ),
       summaries,
@@ -1528,7 +1549,7 @@ Deno.test("classes follow 1-1 Tag ownership: lecturer only sees and accesses own
     const integration = new AttendanceIntegration(students, courses, gateway);
     const auth = new AuthService(database.repository);
     const mobileAttendance = new MobileAttendanceIntegration(
-      "http://attendance.test/v1/integration",
+      "http://attendance.test/v2/integration",
       "test-secret",
     );
     const summaries = new AttendanceSummaryService(
@@ -1655,7 +1676,7 @@ Deno.test("scheduling recurring attendance from timetable auto-creates pre-sched
     const integration = new AttendanceIntegration(students, courses, gateway);
     const auth = new AuthService(database.repository);
     const mobileAttendance = new MobileAttendanceIntegration(
-      "http://attendance.test/v1/integration",
+      "http://attendance.test/v2/integration",
       "test-secret",
     );
     const summaries = new AttendanceSummaryService(
@@ -1903,7 +1924,7 @@ Deno.test("notifications push in real time via Long Polling and SSE, and SmtpEma
       new AttendanceIntegration(students, courses, new MockAttendanceGateway()),
       new AuthService(database.repository),
       new MobileAttendanceIntegration(
-        "http://attendance.test/v1/integration",
+        "http://attendance.test/v2/integration",
         "test-secret",
       ),
       summaries,
@@ -2043,7 +2064,8 @@ Deno.test("roster and pending session survive restart and reconcile lost POST re
       "seed must not restore a withdrawal",
     );
     expect(
-      db.repository.listSessionsByClass(1)[0].buildingId === sampleLesson.buildingId,
+      db.repository.listSessionsByClass(1)[0].buildingId ===
+        sampleLesson.buildingId,
       "scheduled notifications require the original building after restart",
     );
     const store = db.repository.sync;
@@ -2300,5 +2322,31 @@ Deno.test("legacy grades require explicit confirmation and legacy warnings stay 
   } finally {
     db.close();
     Deno.removeSync(path);
+  }
+});
+
+Deno.test("registration rejects mismatched Attendance user or grants", async () => {
+  for (const mismatch of [{ code: "OTHER" }, { userId: 22 }, { grants: [] }]) {
+    const data = { code: "SV001", userId: 10, grants: presets.student };
+    const gateway = new RealAttendanceGateway(
+      new AttendanceHttpClient({
+        baseUrl: "https://attendance.test/v2/integration",
+        apiKey: "test",
+        fetcher: (_url, options) =>
+          Promise.resolve(
+            Response.json({
+              success: true,
+              data: options?.method === "PUT" ? data : { ...data, ...mismatch },
+            }),
+          ),
+      }),
+    );
+    let rejected = false;
+    try {
+      await gateway.register("SV001", presets.student);
+    } catch {
+      rejected = true;
+    }
+    expect(rejected, "invalid confirmation must fail");
   }
 });

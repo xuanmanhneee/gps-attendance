@@ -1,3 +1,4 @@
+import { delegation } from "./attendance-client.ts";
 const MOBILE_ROUTES = new Map([
   ["GET /v0/users/me", "/mobile/users/me"],
   ["GET /v0/attendance-sessions/me", "/mobile/attendance-sessions/me"],
@@ -14,7 +15,7 @@ export class MobileAttendanceIntegration {
   constructor(
     private readonly attendanceIntegrationUrl = Deno.env.get(
       "ATTENDANCE_INTEGRATION_URL",
-    ) ?? "http://localhost:3000/v1/integration",
+    ) ?? "https://localhost:3000/v2/integration",
     private readonly apiKey = Deno.env.get("INTEGRATION_API_KEY") ?? "",
     private readonly fetcher: Fetcher = fetch,
     private readonly timeoutMs = 5_000,
@@ -48,7 +49,7 @@ export class MobileAttendanceIntegration {
 
     const headers = new Headers({
       "x-api-key": this.apiKey,
-      "x-user-code": userCode,
+      ...delegation(userCode),
     });
     const contentType = request.headers.get("content-type");
     if (contentType) headers.set("content-type", contentType);
@@ -57,6 +58,7 @@ export class MobileAttendanceIntegration {
       `${this.attendanceIntegrationUrl.replace(/\/$/, "")}${path}${url.search}`,
       {
         method: request.method,
+        redirect: "error",
         headers,
         signal: AbortSignal.timeout(this.timeoutMs),
         body: request.method === "GET"

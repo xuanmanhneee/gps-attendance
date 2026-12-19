@@ -66,7 +66,7 @@ services:
       JWT_SECRET: "${JWT_SECRET:-}"
       CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:38081,http://localhost:5173}"
       ENABLE_SWAGGER: "${ENABLE_SWAGGER:-false}"
-      INTEGRATION_API_KEY: "${INTEGRATION_API_KEY:-demo-integration-key}"
+      ATTENDANCE_SOURCE_ID: "${ATTENDANCE_SOURCE_ID:-1}"
       PORT: "3000"
     depends_on:
       postgres:
@@ -89,14 +89,14 @@ services:
 
   lms:
     build:
-      context: ./demo/lms
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: demo/lms/Dockerfile
     image: gps-attendance-lms:local
     ports:
       - "${LMS_PORT:-38100}:3100"
     environment:
-      ATTENDANCE_INTEGRATION_URL: http://attendance:3000/v1/integration
-      INTEGRATION_API_KEY: "${INTEGRATION_API_KEY:-demo-integration-key}"
+      ATTENDANCE_INTEGRATION_URL: ${ATTENDANCE_INTEGRATION_URL:-https://attendance:3000/v2/integration}
+      INTEGRATION_API_KEY: "${INTEGRATION_API_KEY:-}"
       LMS_DATABASE_PATH: /data/lms.sqlite
       SMTP_HOST: "${SMTP_HOST:-mailhog}"
       SMTP_PORT: "${SMTP_PORT:-1025}"

@@ -124,7 +124,10 @@ export class AttendanceSummaryService {
     private readonly gateway?: Pick<AttendanceGateway, "analytics">,
   ) {}
 
-  async getByClassId(classId: number): Promise<ClassAttendanceSummary | null> {
+  async getByClassId(
+    classId: number,
+    subject?: string,
+  ): Promise<ClassAttendanceSummary | null> {
     const course = this.courses.findEnriched(classId);
     if (!course) return null;
 
@@ -143,6 +146,7 @@ export class AttendanceSummaryService {
       this.gateway!,
       sessions,
       course.lecturerCode,
+      subject,
     );
     if (
       classVersion !== this.repository.sync.get("class", String(classId))?.id ||

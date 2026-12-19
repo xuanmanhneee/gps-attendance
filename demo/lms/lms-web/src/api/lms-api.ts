@@ -1,3 +1,7 @@
+import type {
+  PermissionGrant,
+  UserPermissions,
+} from '../../../src/integration/lms-role.mapper.ts';
 import { request } from './http-client';
 import type {
   AcademicTerm,
@@ -103,11 +107,16 @@ export const lmsApi = {
   createUser: (
     input: LmsUser & {
       role: 'lecturer' | 'student';
+      grants: PermissionGrant[];
       username: string;
       password: string;
     },
   ) =>
-    request<{ user: LmsUser }>('/api/admin/users', {
+    request<{
+      user: LmsUser;
+      sync: string;
+      attendance: UserPermissions | null;
+    }>('/api/admin/users', {
       method: 'POST',
       body: JSON.stringify(input),
     }),

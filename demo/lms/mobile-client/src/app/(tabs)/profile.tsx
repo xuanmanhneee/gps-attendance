@@ -14,18 +14,10 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { Role } from '@gps-attendance/shared';
-
 import { useAuth } from '../../context/auth-context';
 import { useLiveNotifications } from '../../context/notification-live-context';
 import { restoreDevMode, setDevMode } from '../../services/dev-mode';
 import { colors } from '../../../theme';
-
-const ROLE_LABELS: Record<Role, string> = {
-  participant: 'Sinh viên',
-  organizer: 'Giảng viên',
-  admin: 'Quản trị viên',
-};
 
 export default function Profile() {
   const insets = useSafeAreaInsets();
@@ -35,7 +27,6 @@ export default function Profile() {
 
   const fullname = user?.fullname ?? 'Người dùng';
   const initial = fullname.trim().split(' ').at(-1)?.charAt(0).toUpperCase() || '?';
-  const roleLabel = user ? ROLE_LABELS[user.role] : '—';
 
   useEffect(() => {
     void restoreDevMode().then(setDevModeEnabled);
@@ -95,8 +86,8 @@ export default function Profile() {
               {fullname}
             </Text>
             <View style={styles.metaRow}>
-              <View style={styles.rolePill}>
-                <Text style={styles.rolePillText}>{roleLabel}</Text>
+              <View style={styles.studentPill}>
+                <Text style={styles.studentPillText}>Sinh viên</Text>
               </View>
               <Text style={styles.codeText}>MS: {user?.code ?? '—'}</Text>
             </View>
@@ -273,13 +264,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
-  rolePill: {
+  studentPill: {
     backgroundColor: 'rgba(255,255,255,0.18)',
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: 999,
   },
-  rolePillText: {
+  studentPillText: {
     fontSize: 11,
     fontWeight: '700',
     color: '#FFFFFF',

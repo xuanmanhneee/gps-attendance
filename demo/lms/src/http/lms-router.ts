@@ -580,7 +580,16 @@ export function createLmsRouter(
         await integration.drain();
         const sync = repo.sync.get("user", result.user.code)?.state;
         return json(
-          { success: true, data: { user: result.user, sync } },
+          {
+            success: true,
+            data: {
+              user: result.user,
+              sync,
+              attendance: sync === "SYNCED"
+                ? repo.sync.confirmed(result.user.code)
+                : null,
+            },
+          },
           result.created ? 201 : 200,
         );
       }
@@ -819,7 +828,10 @@ export function createLmsRouter(
           }, 404);
         }
         if (!canAccessClass(cls)) return forbiddenClassResponse();
-        const summary = await attendanceSummaries.getByClassId(classId);
+        const summary = await attendanceSummaries.getByClassId(
+          classId,
+          user.code,
+        );
         return summary ? json({ success: true, data: summary }) : json({
           success: false,
           code: AttendanceSummaryErrorCode.NOT_FOUND,
@@ -900,7 +912,10 @@ export function createLmsRouter(
         }
         if (request.method === "GET") {
           if (!canAccessClass(cls)) return forbiddenClassResponse();
-          const summary = await attendanceSummaries.getByClassId(classId);
+          const summary = await attendanceSummaries.getByClassId(
+            classId,
+            user.code,
+          );
           return json({ success: true, data: summary });
         }
         if (request.method === "PUT") {
@@ -1195,8 +1210,10 @@ export function createLmsRouter(
           }
         }
         const key = resultPath[1];
-        if (!resultPath[2]) return json(await integration.getSession(key));
-        const result = await integration.getRecords(key);
+        if (!resultPath[2]) {
+          return json(await integration.getSession(key, user.code));
+        }
+        const result = await integration.getRecords(key, user.code);
         const job = repo.sync.get("session", key);
         if (result.finalized && job) {
           const expected: string[] = JSON.parse(job.payload).participantCodes;

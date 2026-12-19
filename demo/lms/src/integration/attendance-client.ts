@@ -1,3 +1,12 @@
+export function delegation(subject: string) {
+  if (!subject) throw new Error("Missing LMS subject");
+  return {
+    "X-Attendance-Delegation": JSON.stringify({ subject }).replace(
+      /[^\x20-\x7e]/g,
+      (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
+    ),
+  };
+}
 type Fetcher = (
   input: string | URL | Request,
   init?: RequestInit,
@@ -89,6 +98,7 @@ export class AttendanceHttpClient {
     headers.set("x-api-key", this.apiKey);
     const response = await this.fetcher(`${this.baseUrl}${path}`, {
       ...options,
+      redirect: "error",
       signal: AbortSignal.timeout(this.timeoutMs),
       headers,
     });
@@ -150,7 +160,7 @@ export class AttendanceHttpClient {
 export function createAttendanceHttpClientFromEnv(): AttendanceHttpClient {
   return new AttendanceHttpClient({
     baseUrl: Deno.env.get("ATTENDANCE_INTEGRATION_URL") ??
-      "http://localhost:3000/v1/integration",
+      "https://localhost:3000/v2/integration",
     apiKey: Deno.env.get("INTEGRATION_API_KEY") ?? "",
   });
 }

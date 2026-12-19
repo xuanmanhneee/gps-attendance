@@ -25,7 +25,9 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
       ...options?.headers,
     },
   });
-  const body = (await response.json()) as T | ApiErrorBody | { success: true; data: T };
+  const body = (await response.json().catch(() => {
+    throw new ApiError('Không nhận được phản hồi hợp lệ từ LMS. Vui lòng thử lại.', 'LMS_INVALID_RESPONSE', response.status);
+  })) as T | ApiErrorBody | { success: true; data: T };
   if (!response.ok) {
     const error = body as ApiErrorBody;
     throw new ApiError(error.message ?? 'Yêu cầu thất bại', error.code, response.status);

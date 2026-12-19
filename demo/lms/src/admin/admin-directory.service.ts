@@ -1,3 +1,8 @@
+import {
+  presets,
+  sameGrants,
+  validSelection,
+} from "../integration/lms-role.mapper.ts";
 import type {
   ILmsRepository,
   LmsAcademicTerm,
@@ -48,6 +53,7 @@ export interface CreateLmsUnitInput {
 }
 
 export interface CreateLmsUserInput {
+  grants?: unknown;
   code?: string;
   fullname?: string;
   role?: string;
@@ -490,11 +496,21 @@ export class AdminDirectoryService {
       );
     }
 
+    const grants = input.grants === undefined
+      ? presets[user.role]
+      : input.grants;
+    if (!validSelection(grants) || [".", ".."].includes(user.code)) {
+      throw this.invalid("Quyền Attendance hoặc mã người dùng không hợp lệ");
+    }
     const existingUser = this.repository.findUser(user.code);
     const existingAccount = this.repository.findAccount(username);
     if (existingUser || existingAccount) {
       const unchanged = existingUser?.fullname === user.fullname &&
         existingUser.role === user.role &&
+        sameGrants(
+          grants,
+          this.repository.sync.grants(user.code) ?? presets[user.role],
+        ) &&
         existingUser.unitCode === user.unitCode &&
         existingAccount?.userCode === user.code &&
         await verifyPassword(password, existingAccount.passwordHash);
@@ -506,7 +522,7 @@ export class AdminDirectoryService {
       username,
       passwordHash: await hashPassword(password),
       userCode: user.code,
-    });
+    }, grants);
     return { created: true, user };
   }
 

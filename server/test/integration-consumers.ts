@@ -66,6 +66,26 @@ export async function verifyConsumers(
       ],
       { cwd, env },
     );
+    const registration = resolve(
+      __dirname,
+      '../../demo/lms/src/http/registration.e2e.ts',
+    );
+    const result = await run(
+      'deno',
+      [
+        'run',
+        '--cached-only',
+        '--allow-env=SDK_FIXTURE',
+        '--allow-net=127.0.0.1',
+        registration,
+      ],
+      { cwd, env },
+    );
+    return JSON.parse(result.stdout.trim()) as {
+      code: string;
+      userId: number;
+      grants: unknown[];
+    }[];
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

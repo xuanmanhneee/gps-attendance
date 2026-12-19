@@ -1,3 +1,8 @@
+import {
+  choices,
+  presets,
+  type PermissionGrant,
+} from '../../../../src/integration/lms-role.mapper.ts';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { FiBookOpen, FiLayers, FiMapPin, FiUsers } from 'react-icons/fi';
 import { Link } from 'react-router-dom';
@@ -35,7 +40,7 @@ function DirectorySection({
   title: string;
   subtitle?: string;
   children: ReactNode;
-  save: (data: FormData) => Promise<void>;
+  save: (data: FormData) => Promise<void | string>;
   table?: ReactNode;
 }) {
   const [saving, setSaving] = useState(false);
@@ -50,9 +55,9 @@ function DirectorySection({
     setError('');
     setSaved('');
     try {
-      await save(data);
+      const confirmation = await save(data);
       const label = data.get('code') || data.get('name') || 'dữ liệu';
-      setSaved(`Đã lưu ${label}.`);
+      setSaved(confirmation || `Đã lưu ${label}.`);
       form.reset();
     } catch (reason) {
       if (
@@ -123,6 +128,8 @@ type AdminTab = 'org' | 'academic' | 'facilities';
 
 export function AdminPage() {
   const [tab, setTab] = useState<AdminTab>('org');
+  const [preset, setPreset] = useState<keyof typeof presets>('student');
+  const [selected, setSelected] = useState<PermissionGrant[]>(presets.student);
   const [userQuery, setUserQuery] = useState('');
   const [campuses, setCampuses] = useState<Campus[]>([]);
   const [buildings, setBuildings] = useState<Building[]>([]);
@@ -244,8 +251,13 @@ export function AdminPage() {
     setUnits((current) => addByCode(current, unit));
   }
 
+  function applyPreset(key: keyof typeof presets) {
+    setPreset(key);
+    setSelected(presets[key]);
+  }
   async function saveUser(data: FormData) {
-    const { user } = await lmsApi.createUser({
+    const { user, sync, attendance } = await lmsApi.createUser({
+      grants: selected,
       code: String(data.get('code')),
       fullname: String(data.get('fullname')),
       username: String(data.get('username')),
@@ -258,6 +270,27 @@ export function AdminPage() {
       studyMode: String(data.get('studyMode')) || null,
     });
     setUsers((current) => addByCode(current, user));
+    if (!attendance)
+      throw new Error(
+        'Đã lưu trong LMS. Trạng thái đồng bộ Attendance của ' +
+          user.code +
+          ' là ' +
+          sync +
+          '.',
+      );
+    applyPreset('student');
+    return (
+      'Đã đối chiếu ' +
+      attendance.code +
+      ' · Attendance #' +
+      attendance.userId +
+      ' · ' +
+      attendance.grants.length +
+      ' quyền. ' +
+      attendance.grants
+        .map((g) => g.permission + ' (' + g.scope + ')')
+        .join(', ')
+    );
   }
 
   async function saveTerm(data: FormData) {
@@ -695,11 +728,77 @@ export function AdminPage() {
             </label>
             <label className="field">
               Vai trò
-              <select name="role">
+              <select
+                name="role"
+                onChange={(e) =>
+                  applyPreset(
+                    e.target.value === 'lecturer' ? 'lecturer' : 'student',
+                  )
+                }
+              >
                 <option value="student">Sinh viên</option>
                 <option value="lecturer">Giảng viên</option>
               </select>
             </label>
+            <label className="field">
+              Mẫu quyền Attendance
+              <select
+                value={preset}
+                onChange={(e) =>
+                  applyPreset(e.target.value as keyof typeof presets)
+                }
+              >
+                {Object.keys(presets).map((key) => (
+                  <option key={key}>{key}</option>
+                ))}
+              </select>
+            </label>
+            <fieldset className="field--full rounded-xl border border-gray-200 p-4 text-sm dark:border-gray-700">
+              <legend className="px-2 font-semibold">
+                Quyền Attendance · {selected.length}
+              </legend>
+              <p className="mb-3 text-gray-500">
+                Thay đổi chỉ áp dụng cho người này. Chọn lại mẫu để đặt lại
+                quyền.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {choices.map((g) => {
+                  const checked = selected.some(
+                    (s) => s.permission === g.permission && s.scope === g.scope,
+                  );
+                  return (
+                    <label
+                      className="flex items-center gap-2"
+                      key={g.permission + g.scope}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setSelected(
+                            checked
+                              ? selected.filter(
+                                  (s) =>
+                                    s.permission !== g.permission ||
+                                    s.scope !== g.scope,
+                                )
+                              : [...selected, g],
+                          )
+                        }
+                      />
+                      {g.permission} · {g.scope}
+                    </label>
+                  );
+                })}
+              </div>
+              <button
+                className="mt-3 text-brand-600"
+                type="button"
+                onClick={() => applyPreset(preset)}
+              >
+                Đặt lại theo mẫu
+              </button>
+            </fieldset>
             <label className="field">
               Email
               <input name="email" type="email" maxLength={254} />

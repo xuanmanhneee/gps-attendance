@@ -174,6 +174,7 @@ export class SqliteLmsRepository implements ILmsRepository {
       "unit_type",
       "TEXT NOT NULL DEFAULT 'cohort_class'",
     );
+    this.ensureColumn("users", "attendance_grants", "TEXT");
     this.ensureColumn("users", "email", "TEXT");
     this.ensureColumn("users", "phone", "TEXT");
     this.ensureColumn("users", "date_of_birth", "TEXT");
@@ -483,14 +484,18 @@ export class SqliteLmsRepository implements ILmsRepository {
     ).get(code) as unknown as LmsUser | undefined) ?? null;
   }
 
-  createUserWithAccount(user: LmsUser, account: LmsAccount): void {
+  createUserWithAccount(
+    user: LmsUser,
+    account: LmsAccount,
+    grants?: unknown[],
+  ): void {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.prepare(
         `INSERT INTO users (
           code, fullname, role, unit_code, email, phone, date_of_birth,
-          gender, address, program_name, cohort, study_mode
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          gender, address, program_name, cohort, study_mode, attendance_grants
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         user.code,
         user.fullname,
@@ -504,6 +509,7 @@ export class SqliteLmsRepository implements ILmsRepository {
         user.programName ?? null,
         user.cohort ?? null,
         user.studyMode ?? null,
+        grants ? JSON.stringify(grants) : null,
       );
       this.db.prepare(
         "INSERT INTO accounts (username, password_hash, user_code) VALUES (?, ?, ?)",

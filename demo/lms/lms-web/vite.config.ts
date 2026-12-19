@@ -6,6 +6,14 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     port: 38082,
+    fs: {
+      allow: [
+        '.',
+        '../node_modules',
+        '../src/integration/lms-role.mapper.ts',
+        '../../../packages/shared/src/api/permissions',
+      ],
+    },
     allowedHosts: ['lms.imxuanmanh.io.vn'],
     proxy: {
       '/api': process.env.LMS_API_URL ?? 'http://127.0.0.1:38100',

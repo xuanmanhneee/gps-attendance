@@ -1,4 +1,4 @@
-name: gps-lms-private
+name: gps-lms-v2
 
 services:
   postgres:
@@ -6,17 +6,40 @@ services:
   redis:
     ports: !reset []
   attendance:
-    image: gps-lms-private-api:local
+    image: gps-lms-v2-api:local
+    volumes:
+      - demo_cert:/cert
+      - ./demo/lms/demo-source.mjs:/app/demo/lms/demo-source.mjs:ro
+      - ./demo/lms/src/integration/lms-role.mapper.ts:/app/demo/lms/src/integration/lms-role.mapper.ts:ro
+    command:
+      - sh
+      - -ec
+      - |
+        pnpm exec prisma migrate deploy
+        export JWT_SECRET=$$(openssl rand -hex 32)
+        source_id=$$(node /app/demo/lms/demo-source.mjs)
+        export ATTENDANCE_SOURCE_ID="$$source_id"
+        unset INTEGRATION_API_KEY
+        openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=attendance -addext 'subjectAltName=DNS:attendance,IP:127.0.0.1' -addext 'basicConstraints=critical,CA:FALSE' -keyout /tmp/key.pem -out /cert/attendance.pem
+        exec node dist/main.js
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('https://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
     ports: !reset []
     environment:
       INTEGRATION_API_KEY: ${LMS_DEMO_KEY:?Set LMS_DEMO_KEY}
+      HTTPS_CERT: /cert/attendance.pem
+      HTTPS_KEY: /tmp/key.pem
+      NODE_EXTRA_CA_CERTS: /cert/attendance.pem
       INTEGRITY_MODE: "off"
   lms:
-    image: gps-lms-private-lms:local
+    image: gps-lms-v2-lms:local
+    volumes:
+      - demo_cert:/cert:ro
     ports: !override
-      - "127.0.0.1:38301:3100"
+      - "127.0.0.1:38302:3100"
     environment:
       INTEGRATION_API_KEY: ${LMS_DEMO_KEY:?Set LMS_DEMO_KEY}
+      DENO_CERT: /cert/attendance.pem
       TZ: Asia/Ho_Chi_Minh
       SMTP_HOST: ""
       SMTP_USER: ""
@@ -26,3 +49,6 @@ services:
     profiles: [unused]
   admin-dashboard:
     profiles: [unused]
+
+volumes:
+  demo_cert:

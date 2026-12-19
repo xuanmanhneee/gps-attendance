@@ -25,12 +25,38 @@ export class SyncStore {
       CREATE TABLE IF NOT EXISTS roster_history (
         id INTEGER PRIMARY KEY, classId INTEGER NOT NULL, code TEXT NOT NULL, action TEXT NOT NULL,
         at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
+      CREATE TABLE IF NOT EXISTS attendance_users(code TEXT PRIMARY KEY,user_id INTEGER NOT NULL,grants TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS locked_users (code TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS verification_queue (
         kind TEXT NOT NULL, ref TEXT NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(kind,ref));
     `);
   }
 
+  confirm(user: { code: string; userId: number; grants: unknown[] }) {
+    this.db.prepare(
+      "INSERT OR REPLACE INTO attendance_users(code,user_id,grants) VALUES (?,?,?)",
+    ).run(user.code, user.userId, JSON.stringify(user.grants));
+  }
+  confirmed(code: string) {
+    const row = this.db.prepare(
+      "SELECT user_id,grants FROM attendance_users WHERE code=?",
+    ).get(code) as { user_id: number; grants: string } | undefined;
+    return row
+      ? {
+        code,
+        userId: Number(row.user_id),
+        grants: JSON.parse(String(row.grants)),
+      }
+      : null;
+  }
+  grants(code: string): unknown {
+    const row = this.db.prepare(
+      "SELECT attendance_grants FROM users WHERE code=?",
+    ).get(code) as { attendance_grants: string | null } | undefined;
+    return row?.attendance_grants
+      ? JSON.parse(String(row.attendance_grants))
+      : null;
+  }
   installTriggers() {
     for (const event of ["INSERT", "UPDATE"]) {
       this.db.exec(`

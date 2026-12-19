@@ -27,31 +27,31 @@ src/
 Từ thư mục gốc nhánh `integration/lms`, dùng Docker Compose hỗ trợ `!override` và PowerShell 7. Chạy cả hai dịch vụ cùng lúc để chúng nhận cùng khóa mới. Không cần lưu khóa vào Git.
 
 ```powershell
-$env:LMS_DEMO_KEY = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-docker compose -p gps-lms-private -f docker-compose.yml -f docker-compose.lms-demo.yml up -d --build --wait lms
+$env:LMS_DEMO_KEY = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
+docker compose -p gps-lms-v2 -f docker-compose.yml -f docker-compose.lms-demo.yml up -d --build --wait lms
 ```
 
-Ba volume của `gps-lms-private` giữ SQLite (`lms_data`), PostgreSQL (`postgres_data`) và Redis AOF (`redis_data`). Để dừng rồi chạy lại đúng bản đang có, dùng `stop` rồi `start --wait` thay cho `up -d --build --wait lms` trong lệnh trên. Không dùng `down -v` hoặc xóa volume. Đăng nhập lại sau khi API LMS khởi động lại. Chỉ cổng 38301 được công bố trên loopback. Email mô phỏng, Play Integrity tắt.
+Ba volume của `gps-lms-v2` giữ SQLite (`lms_data`), PostgreSQL (`postgres_data`) và Redis AOF (`redis_data`). Để dừng rồi chạy lại đúng bản đang có, dùng `stop` rồi `start --wait` thay cho `up -d --build --wait lms` trong lệnh trên. Không dùng `down -v` hoặc xóa volume. Đăng nhập lại sau khi API LMS khởi động lại. Chỉ cổng 38302 được công bố trên loopback. Email mô phỏng, Play Integrity tắt.
 
 Sau khi cài phụ thuộc như bên dưới, chạy web riêng trong một terminal từ gốc repo.
 
 ```powershell
-$env:LMS_API_URL = 'http://127.0.0.1:38301'
-$env:ATTENDANCE_API_URL = 'http://127.0.0.1:38301'
-pnpm -C demo/lms/lms-web dev --host 127.0.0.1 --port 38302 --strictPort
+$env:LMS_API_URL = 'http://127.0.0.1:38302'
+$env:ATTENDANCE_API_URL = 'http://127.0.0.1:38302'
+pnpm -C demo/lms/lms-web dev --host 127.0.0.1 --port 38303 --strictPort
 ```
 
-Mở [web riêng](http://127.0.0.1:38302). Dùng bản Android native DLU LMS và một terminal khác để chạy Metro qua USB. Cổng 38100 ở đây nằm trên điện thoại.
+Mở [web riêng](http://127.0.0.1:38303). Dùng bản Android native DLU LMS và một terminal khác để chạy Metro qua USB. Cổng 38100 ở đây nằm trên điện thoại.
 
 ```powershell
-adb reverse tcp:38100 tcp:38301
+adb reverse tcp:38100 tcp:38302
 adb reverse tcp:8081 tcp:8081
 adb reverse --list
 $env:EXPO_PUBLIC_API_URL = 'http://127.0.0.1:38100'
 pnpm -C demo/lms/mobile-client exec expo start --localhost --port 8081
 ```
 
-Kiểm tra đích USB là 38301 trước khi điểm danh. Không trỏ tunnel vào 38301 hoặc 38302. Tài khoản mẫu dùng chung mật khẩu. Chỉ dùng tunnel có kiểm soát truy cập cho dữ liệu được phép chia sẻ.
+Kiểm tra đích USB là 38302 trước khi điểm danh. Không trỏ tunnel vào 38302 hoặc 38302. Tài khoản mẫu dùng chung mật khẩu. Chỉ dùng tunnel có kiểm soát truy cập cho dữ liệu được phép chia sẻ.
 
 ## Cài đặt và chạy
 
@@ -69,7 +69,7 @@ pnpm dev:mobile
 ```
 
 Yêu cầu Deno >= 2.2 vì SQLite dùng `node:sqlite`. Copy `.env.example` thành
-biến môi trường tương ứng; Attendance server cần cùng `INTEGRATION_API_KEY`.
+biến môi trường tương ứng. Nguồn S2S cần cấp khóa và giới hạn theo [hướng dẫn v2](../../docs/integration/permissions-v2.md). Demo riêng tự cấu hình nguồn lms-demo và chứng chỉ HTTPS trong Docker.
 Để ký điểm danh, cài bản native bằng `pnpm -C demo/lms/mobile-client exec expo run:android`
 hoặc `expo run:ios` trên macOS. Expo Go thiếu module AttendanceKey.
 Mỗi lần điểm danh dùng userId và nonce từ challenge do Attendance cấp.
@@ -80,8 +80,7 @@ mã sinh viên đã xác thực; token LMS không được gửi sang Attendance
 Với tệp .env mẫu, web chạy tại `http://localhost:38082`, API tại `http://localhost:38100`.
 Đặt `EXPO_PUBLIC_API_URL` trong `mobile-client/.env` theo địa chỉ máy chạy API mà điện thoại truy cập được.
 Trên web có thể tạo phiên trực tiếp từ lớp học; LMS tự đồng bộ Unit, User và
-roster trước khi gọi Attendance. Mã ngoài của phiên
-được giữ bởi mapping trong module integration, không nằm trên AttendanceSession.
+roster trước khi gọi Attendance. Attendance lưu mã phiên theo từng nguồn.
 
 Tài khoản demo:
 
@@ -94,8 +93,15 @@ Seed hiện có 8 Unit, 3 giảng viên (`gv001`–`gv003`), 20 sinh viên
 khẩu `demo123`.
 
 LMS dùng role nghiệp vụ thật `admin`, `lecturer`, `student`. Web cho phép
-`admin`/`lecturer`; mobile chỉ cho phép `student`. Module integration ánh xạ
-`lecturer → organizer`, `student → participant` trước khi gọi Attendance.
+`admin`/`lecturer`; mobile chỉ cho phép `student`. Vai trò đăng nhập chỉ dùng trong LMS. Mỗi mẫu bên dưới khởi tạo một danh sách quyền riêng cho từng người.
+
+| Mẫu | Quyền own | Quyền all |
+|---|---|---|
+| student | user.read, session.mine, attendance.checkin | — |
+| lecturer | user.read, session.create, session.read, session.cancel, record.read, analytics.read | — |
+| admin | user.read | session.read, record.read, analytics.read |
+
+Trong trang quản trị, đổi mẫu rồi chọn thêm hoặc bỏ quyền theo từng người. Chọn mẫu admin không cấp quyền quản trị LMS. Danh mục và kiểm tra scope dùng [shared](../../packages/shared/src/api/permissions/catalog.ts). Các mẫu chỉ nằm trong [LMS](src/integration/lms-role.mapper.ts).
 
 Giao diện gồm đăng nhập, bảng điều khiển, danh sách khóa học, tạo/hủy phiên điểm
 danh theo tòa nhà và báo cáo từng lời gọi. LMS gọi Attendance API thật theo
@@ -104,7 +110,7 @@ không tự chuyển sang dữ liệu mock.
 
 ## Báo cáo và đồng bộ
 
-`GET /api/classes/:classId/attendance-summary` dùng `POST /v1/integration/analytics/query`.
+`GET /api/classes/:classId/attendance-summary` dùng `POST /v2/integration/analytics/query`.
 LMS tra mã phiên theo lớp và người tạo. Giảng viên phụ trách và admin xem báo cáo.
 Chỉ giảng viên phụ trách cập nhật điểm và gửi cảnh báo. Sinh viên xem dữ liệu
 của mình qua `GET /v0/lms/grades/me`.
@@ -138,6 +144,14 @@ Content-Type: application/json
 
 {"code":"SV100","fullname":"Sinh viên mới","role":"student","unitCode":"KTPM","username":"sv100","password":"demo1234"}
 ```
+
+Nếu bỏ qua grants, LMS sao chép mẫu tương ứng. Để cấp riêng quyền xem phiên, thêm trường sau vào body đăng ký.
+
+```json
+{"grants":[{"permission":"user.read","scope":"own"},{"permission":"session.mine","scope":"own"},{"permission":"attendance.checkin","scope":"own"},{"permission":"session.read","scope":"own"}]}
+```
+
+LMS gọi PUT /v2/integration/users rồi PUT và GET /v2/integration/users/SV100/permissions. Chỉ coi là thành công khi data.sync là SYNCED và data.attendance có code, userId cùng grants đã đối chiếu. POST /api/integration/sync bằng token quản trị đồng bộ toàn bộ danh mục, bao gồm tài khoản ADMIN. Thao tác toàn bộ thay thế quyền bằng danh sách đã lưu tại LMS. Đồng bộ hồ sơ thông thường giữ quyền đã xác nhận. Nguồn phải cho phép mọi quyền được chọn. Chạy demo v2 với volume mới, giữ nguyên volume v1.
 
 Tạo lớp bắt buộc gửi toàn bộ roster:
 

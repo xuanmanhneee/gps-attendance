@@ -1,8 +1,9 @@
 FROM denoland/deno:2.2.0
 
-WORKDIR /app
-COPY deno.json ./
-COPY src ./src
+WORKDIR /app/demo/lms
+COPY packages/shared/src/api/permissions/catalog.ts /app/packages/shared/src/api/permissions/catalog.ts
+COPY demo/lms/deno.json ./
+COPY demo/lms/src ./src
 RUN deno check src/main.ts
 
 USER root
