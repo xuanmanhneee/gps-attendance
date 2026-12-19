@@ -3,7 +3,6 @@ import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { isRetryableApiError } from '@gps-attendance/shared';
 import {
-  Alert,
   Keyboard,
   KeyboardAvoidingView,
   LayoutAnimation,
@@ -36,6 +35,7 @@ export default function LoginScreen() {
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [isKeyboardVisible, setKeyboardVisible] = useState(false);
@@ -63,19 +63,16 @@ export default function LoginScreen() {
 
   const handleLogin = async () => {
     if (!username.trim() || !password) {
-      Alert.alert(
-        'Thiếu thông tin',
-        'Vui lòng nhập tên đăng nhập và mật khẩu.',
-      );
+      setLoginError('Vui lòng nhập tên đăng nhập và mật khẩu.');
       return;
     }
 
+    setLoginError('');
     try {
       await login(username.trim(), password, rememberMe);
       router.replace('/home');
     } catch (error) {
-      Alert.alert(
-        'Đăng nhập thất bại',
+      setLoginError(
         isRetryableApiError(error)
           ? error.message
           : 'Tên đăng nhập hoặc mật khẩu không đúng.',
@@ -148,7 +145,10 @@ export default function LoginScreen() {
               <Input
                 placeholder="Nhập tên đăng nhập"
                 value={username}
-                onChangeText={setUsername}
+                onChangeText={(value) => {
+                  setLoginError('');
+                  setUsername(value);
+                }}
                 editable={!isLoading}
                 autoCapitalize="none"
                 leftIcon={
@@ -165,7 +165,11 @@ export default function LoginScreen() {
               <Input
                 placeholder="Nhập mật khẩu"
                 value={password}
-                onChangeText={setPassword}
+                error={loginError}
+                onChangeText={(value) => {
+                  setLoginError('');
+                  setPassword(value);
+                }}
                 editable={!isLoading}
                 secureTextEntry={!showPassword}
                 leftIcon={
