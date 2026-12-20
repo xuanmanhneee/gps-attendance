@@ -63,10 +63,9 @@ Bọc `AuthProvider` quanh `App`. CSS: `index.css` (Tailwind).
 ### `context/auth-context.tsx`
 
 - State: `user: UserProfileDto | null`, `isLoading`
-- Khởi động: nếu có token → `GET /users/me`; lỗi thì xóa token
-- `login`: `POST /v0/admin/auth/login` → lưu **accessToken** vào localStorage → `getMe`
-- `logout`: dashboard hiện xóa token phía client; chưa gọi endpoint logout/revoke phía backend
-- Login response có refresh token nhưng dashboard chỉ lưu access token; chưa có refresh tự động
+- Access token chỉ giữ trong RAM; refresh token nằm trong cookie `HttpOnly`.
+- Khi tải lại trang, provider xin CSRF token, gọi refresh cookie để khôi phục access token rồi tải `getMe`.
+- `logout` thu hồi phiên refresh ở backend và xóa cookie.
 
 ### `hooks/useAuth.ts`
 
@@ -74,7 +73,9 @@ Bọc `AuthProvider` quanh `App`. CSS: `index.css` (Tailwind).
 
 ### `services/token.service.ts`
 
-Key `localStorage`: `token` — get / set / remove.
+Access token chỉ giữ trong RAM; refresh-session marker được lưu trong
+`sessionStorage` hoặc `localStorage` tùy lựa chọn “remember me”. Refresh token
+nằm trong cookie `HttpOnly`.
 
 ### `App.tsx` — route
 
@@ -149,11 +150,9 @@ Lecturer: API `GET /v0/attendance-sessions` chỉ trả phiên mình tạo. Admi
 
 ### `http.ts`
 
-```ts
-createHttpClient(import.meta.env.VITE_API_BASE_URL, () => localStorage.getItem('token'))
-```
-
-Mọi request gắn Bearer nếu có token. Unwrap `ApiResponse` phía shared client.
+Development calls the current Dashboard origin; Vite proxies `/v0/*` to the
+configured backend. Requests include credentials and use the in-memory access
+token when available. The shared client unwraps `ApiResponse`.
 
 ### `auth.api.ts`
 
@@ -206,10 +205,12 @@ Load danh sách lúc mount; `createSession` prepend list; `closeSession` set sta
 `.env.example`:
 
 ```env
-VITE_API_BASE_URL=http://127.0.0.1:3001
+VITE_API_BASE_URL=http://127.0.0.1:3000
 ```
 
-Local dev: Vite **http://localhost:5173** (`pnpm dev:admin`) gọi backend NestJS tại `http://127.0.0.1:3001`. Nếu dùng ngrok, đặt `VITE_API_BASE_URL` thành URL HTTPS của tunnel rồi khởi động lại Vite để nạp biến môi trường mới.
+Local dev: Vite **http://localhost:5173** (`pnpm dev:admin`) proxy `/v0/*` tới `VITE_API_BASE_URL` (mặc định backend `http://127.0.0.1:3000`). Trình duyệt luôn gọi cùng origin với Dashboard để cookie refresh `SameSite=Lax` được gửi khi tải lại trang. Nếu backend qua ngrok, có thể đặt URL HTTPS của tunnel làm target; không đổi URL gọi từ trình duyệt sang host ngrok. Khởi động lại Vite sau khi đổi env.
+
+Production cần phục vụ Dashboard và API cùng site (ví dụ reverse proxy `/v0/*` về backend), vì cookie refresh dùng `SameSite=Lax`.
 
 `vite.config.ts`: plugin React + Tailwind.
 
@@ -237,7 +238,7 @@ Trong package: `pnpm dev`, `pnpm build` (`tsc -b && vite build`), `pnpm clean`.
 ## 10. Auth, quyền và giới hạn
 
 - `ProtectedRoute` trong `App.tsx` xác thực đăng nhập; role guard API ở backend mới là quyền kiểm soát cuối cùng. Course-section actions chỉ admin; lecturer chỉ xem/sửa các nội dung được endpoint cho phép.
-- Dashboard chưa lưu/refresh access token tự động; token hết hạn thì đăng nhập lại.
-- Logout hiện xóa token local, chưa gọi endpoint logout/revoke dù backend có endpoint.
+- Khi tải lại trang, Dashboard dùng refresh cookie để khôi phục access token; cookie cần được gửi cùng-site.
+- Logout gọi backend để thu hồi refresh session và xóa cookie.
 - Course-section UI hỗ trợ nhập mã môn, tạo lớp và quản lý roster; chưa phải bộ CRUD đầy đủ cho mọi dữ liệu học vụ như chỉnh sửa kỳ học hoặc timetable.
 - Không suy luận API/functionality chỉ từ dependency hoặc file component chưa được route; đối chiếu `App.tsx` và `src/api/`.

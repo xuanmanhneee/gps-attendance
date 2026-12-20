@@ -5,12 +5,11 @@ import { createRefreshableHttpClient } from './refreshable-http-client';
 import { tokenService } from '../services/token.service';
 import { csrfTokenService } from '../services/csrf-token.service';
 
-const defaultApiBaseUrl =
-  import.meta.env.DEV && typeof window !== 'undefined'
-    ? `http://${window.location.hostname}:3000`
-    : 'http://127.0.0.1:3000';
-const apiBaseUrl =
-  import.meta.env.VITE_API_BASE_URL?.trim() || defaultApiBaseUrl;
+const currentOrigin =
+  typeof window !== 'undefined' ? window.location.origin : '';
+const apiBaseUrl = import.meta.env.DEV
+  ? currentOrigin
+  : import.meta.env.VITE_API_BASE_URL?.trim() || currentOrigin;
 
 const getToken = () => tokenService.get();
 const baseClient = createHttpClient(

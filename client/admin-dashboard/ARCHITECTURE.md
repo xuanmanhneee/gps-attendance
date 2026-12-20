@@ -34,7 +34,7 @@ package — nơi ghi các quyết định gần nhất như wizard `/sessions/ne
 | HTTP | `createHttpClient` từ `@gps-attendance/shared`; Vite alias `@gps-attendance/shared` → `packages/shared/src` (dùng source trực tiếp, không build package) |
 | i18n | Tự viết trong `src/i18n`: 2 locale `vi`/`en`, mỗi dictionary 276 key; `TranslationKey` suy ra từ dictionary `vi` nên sai key bị bắt lúc compile |
 | Test | `node --test --experimental-strip-types "src/**/*.test.ts"`: 16 file, 115 test case, 42 suite, không cần thư viện test nào thêm |
-| Biến môi trường | `VITE_API_BASE_URL` (local dev mặc định `http://127.0.0.1:3001`; có thể đặt URL ngrok HTTPS) — không có proxy dev |
+| Biến môi trường | `VITE_API_BASE_URL` là upstream cho Vite proxy `/v0/*`; request trình duyệt giữ same-origin để gửi refresh cookie |
 | Script | `dev`, `build` (`tsc -b && vite build`), `test`, `clean` |
 | HTML shell | `index.html` — `lang="vi"`, title "GPS Attendance — Dashboard", favicon `/favicon.svg` |
 
@@ -68,8 +68,8 @@ Provider tree (`src/App.tsx`):
 ```
 
 `LocaleProvider` và `ThemeProvider` độc lập với auth; role hiển thị không có provider riêng mà suy ra
-từ auth context qua `useRole()` (`src/hooks/useRole.ts`) — nhờ vậy không thể tồn tại "role giả" lưu
-trong localStorage.
+từ auth context qua `useRole()` (`src/hooks/useRole.ts`), không lưu role riêng trong storage.
+Access token chỉ được giữ trong RAM; refresh token nằm trong cookie `HttpOnly`.
 
 Luồng render và luồng import (một chiều, từ trên xuống):
 
@@ -82,7 +82,7 @@ AppRoutes                     routes/AppRoutes.tsx  + ProtectedRoute + RoleGuard
               ├── hooks/*                    state async + race guard
               │     └── api/*.api.ts         endpoint + validate id/name
               │           └── @gps-attendance/shared  createHttpClient(...)
-              │                    └── fetch tới VITE_API_BASE_URL, token từ localStorage('token')
+              │                    └── fetch cùng origin; dev proxy /v0/* tới backend, access token từ RAM
               └── utils/*, types/*, config/*, i18n/*   logic thuần, không React
 ```
 
@@ -228,7 +228,7 @@ Nhóm này là "hợp đồng hình thức" của dashboard: chỉ nhận props 
 
 | Thành phần | Vị trí | Mục đích |
 |---|---|---|
-| HTTP client | `api/http.ts` | `createHttpClient(VITE_API_BASE_URL, () => localStorage.getItem('token'))`; đọc token trực tiếp từ storage để `api/` không phụ thuộc vòng vào `AuthProvider` |
+| HTTP client | `api/http.ts` | `createHttpClient` dùng Dashboard origin trong dev; Vite proxy `/v0/*` tới backend upstream; access token đọc từ RAM qua `tokenService` |
 | Auth | `api/auth.api.ts` | `POST /v0/admin/auth/login` → `LoginResponse.accessToken` |
 | Users | `api/users.api.ts` | `GET /v0/users/me` (khôi phục phiên), `GET /v0/users` (directory cho dropdown organizer + panel gán tag) |
 | Attendance sessions | `api/attendance-sessions.api.ts` | `create`, `getAll`, `getCreatedByMe` (backend yêu cầu role organizer), `getCreatedBy(userId)` (backend yêu cầu role admin), `getDetail`; `assertSessionId` chặn id không hợp lệ trước khi ghép URL |
@@ -272,9 +272,9 @@ Services & Context:
 
 | Thành phần | Vị trí | Mục đích |
 |---|---|---|
-| Token | `services/token.service.ts` | `get/set/remove` token trong `localStorage` key `token` — cùng key mà `api/http.ts` đọc |
+| Token | `services/token.service.ts` | Access token giữ trong RAM; chỉ lưu refresh-session marker theo lựa chọn remember-me, refresh token nằm trong cookie `HttpOnly` |
 | Tuỳ chọn hiển thị | `services/preference.service.ts` | Lưu theme/locale (`gps-attendance.theme`, `gps-attendance.locale`); giá trị đọc từ storage luôn được validate lại, sai thì về mặc định |
-| Auth context | `context/auth-context.tsx` + `context/auth-context-value.ts` | Provider giữ `user`/`isLoading`/`login`/`logout`, khôi phục phiên bằng `usersApi.getMe()` khi có token, xoá token khi `getMe` lỗi; file `*-value.ts` chứa `createContext` + type để provider chỉ export component (tương thích `react-refresh/only-export-components`) |
+| Auth context | `context/auth-context.tsx` + `context/auth-context-value.ts` | Provider giữ `user`/`isLoading`/`login`/`logout`, khôi phục phiên qua refresh cookie rồi tải user; file `*-value.ts` chứa `createContext` + type để provider chỉ export component (tương thích `react-refresh/only-export-components`) |
 | Locale context | `context/locale-context.tsx` + `*-value.ts` | Đọc locale đã lưu ngay lần render đầu (không nhấp nháy ngôn ngữ), tạo `t` bằng `useMemo`, set `document.documentElement.lang` |
 | Theme context | `context/theme-context.tsx` + `*-value.ts` | `mode` + `resolvedTheme` (theo dõi `prefers-color-scheme` khi mode là `system`), `cycleMode`, set `data-theme` trên `<html>` |
 
