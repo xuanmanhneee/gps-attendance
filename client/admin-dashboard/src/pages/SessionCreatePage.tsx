@@ -5,18 +5,18 @@ import {
   MdArrowBack,
   MdArrowForward,
   MdCheckCircle,
+  MdClose,
   MdDomain,
-  MdGroups,
   MdLocationOn,
   MdOutlineTitle,
-  MdSchool,
 } from 'react-icons/md';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 
 import { attendanceSessionsApi } from '../api/attendance-sessions.api';
 import type { TeachingSectionOption } from '../api/attendance-sessions.api';
-import { PageActionBarPortal } from '../components/layout/page-action-bar';
+import { courseSectionsApi } from '../api/course-sections.api';
+import { locationRegistryApi } from '../api/location-registry.api';
 import { SessionLocationMap } from '../components/sessions/SessionLocationMap';
 import { ParticipantCriteriaEditor } from '../components/sessions/ParticipantCriteriaEditor';
 
@@ -32,7 +32,6 @@ import {
   Panel,
   PanelBody,
   PanelFooter,
-  PanelHeader,
 } from '../components/ui/Panel';
 import { useTranslation } from '../hooks/useTranslation';
 import { ROUTE_PATHS } from '../routes/paths';
@@ -63,6 +62,7 @@ const DETAILS_STEP_FIELDS: FieldPath<SessionFormValues>[] = [
   'openTime',
   'closeDate',
   'closeTime',
+  'bleRssiThreshold',
 ];
 
 const INPUT_CLASS =
@@ -87,12 +87,29 @@ const formatSlotWeekday = (weekday: number): string =>
   weekday === 7 ? 'Chủ nhật' : `Thứ ${weekday + 1}`;
 
 const SessionCreatePage = () => {
-  const { locale, t } = useTranslation();
+  const { t } = useTranslation();
   const navigate = useNavigate();
 
   const [currentStep, setCurrentStep] = useState(DETAILS_STEP_INDEX);
   const [sections, setSections] = useState<TeachingSectionOption[]>([]);
   const [isLoadingSections, setIsLoadingSections] = useState(false);
+  const [sectionsLoadError, setSectionsLoadError] = useState(false);
+  const [sectionsRetryCount, setSectionsRetryCount] = useState(0);
+  const [rooms, setRooms] = useState<
+    Awaited<ReturnType<typeof locationRegistryApi.listRooms>>
+  >([]);
+  const [isLoadingRooms, setIsLoadingRooms] = useState(false);
+  const [roomsLoadError, setRoomsLoadError] = useState(false);
+  const [isSlotEditorOpen, setIsSlotEditorOpen] = useState(false);
+  const [slotScheduleMode, setSlotScheduleMode] = useState<
+    'weekly' | 'specific'
+  >('weekly');
+  const [slotDay, setSlotDay] = useState('1');
+  const [slotDate, setSlotDate] = useState('');
+  const [slotStart, setSlotStart] = useState('08:00');
+  const [slotEnd, setSlotEnd] = useState('09:00');
+  const [slotRoomId, setSlotRoomId] = useState('');
+  const [isAddingSlot, setIsAddingSlot] = useState(false);
   const [selectedSectionId, setSelectedSectionId] = useState<number | null>(
     null,
   );
@@ -127,14 +144,20 @@ const SessionCreatePage = () => {
   const codeIncludeText = useWatch({ control, name: 'codeIncludeText' });
   const codeExcludeText = useWatch({ control, name: 'codeExcludeText' });
   const cohortInclude = useWatch({ control, name: 'cohortInclude' });
+  const cohortExclude = useWatch({ control, name: 'cohortExclude' });
   const bleVerificationMode = useWatch({
     control,
     name: 'bleVerificationMode',
+  });
+  const bleRssiThreshold = useWatch({
+    control,
+    name: 'bleRssiThreshold',
   });
 
   useEffect(() => {
     let active = true;
     setIsLoadingSections(true);
+    setSectionsLoadError(false);
     attendanceSessionsApi
       .getTeachingSections()
       .then((items) => {
@@ -142,6 +165,7 @@ const SessionCreatePage = () => {
       })
       .catch((error: unknown) => {
         if (active) {
+          setSectionsLoadError(true);
           toast.error(
             error instanceof Error
               ? error.message
@@ -156,6 +180,33 @@ const SessionCreatePage = () => {
     return () => {
       active = false;
     };
+  }, [sectionsRetryCount]);
+
+  useEffect(() => {
+    let active = true;
+    setIsLoadingRooms(true);
+    locationRegistryApi
+      .listRooms(false)
+      .then((items) => {
+        if (active) setRooms(items);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setRoomsLoadError(true);
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : 'Không tải được danh sách phòng học',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoadingRooms(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   const selectedSection = sections.find(
@@ -164,6 +215,11 @@ const SessionCreatePage = () => {
   const selectedSlot = selectedSection?.timetable.find(
     (slot) => slot.id === selectedSlotId,
   );
+  useEffect(() => {
+    setIsSlotEditorOpen(
+      Boolean(selectedSection && selectedSection.timetable.length === 0),
+    );
+  }, [selectedSection?.id, selectedSection?.timetable.length]);
   const selectedRoom = selectedSlot?.room ?? selectedSection?.room;
   const selectedBuilding = selectedRoom?.building;
   const selectedFloorMatch = selectedRoom?.floor
@@ -176,13 +232,30 @@ const SessionCreatePage = () => {
     Number.isInteger(selectedFloorValue) &&
     selectedFloorValue >= -5 &&
     selectedFloorValue <= 120;
+  const accuracyThreshold =
+    typeof selectedBuilding?.gpsAccuracyThreshold === 'number' &&
+    Number.isFinite(selectedBuilding.gpsAccuracyThreshold) &&
+    selectedBuilding.gpsAccuracyThreshold > 0
+      ? selectedBuilding.gpsAccuracyThreshold
+      : null;
   const isSelectedLocationReady =
     selectedRoom?.status === 'ACTIVE' &&
     selectedBuilding?.type === 'BUILDING' &&
     selectedBuilding.status === 'ACTIVE' &&
     selectedBuilding.verified &&
-    selectedBuilding.geofenceRadius !== null &&
-    selectedBuilding.gpsAccuracyThreshold !== null;
+    typeof selectedBuilding.geofenceRadius === 'number' &&
+    selectedBuilding.geofenceRadius > 0 &&
+    accuracyThreshold !== null;
+
+  const roomIsActive = selectedRoom?.status === 'ACTIVE';
+  const buildingIsActive =
+    selectedBuilding?.type === 'BUILDING' &&
+    selectedBuilding.status === 'ACTIVE';
+  const buildingGpsIsVerified =
+    selectedBuilding?.verified === true &&
+    typeof selectedBuilding.geofenceRadius === 'number' &&
+    selectedBuilding.geofenceRadius > 0 &&
+    accuracyThreshold !== null;
 
   useEffect(() => {
     if (!selectedBuilding) {
@@ -214,6 +287,37 @@ const SessionCreatePage = () => {
     longitude <= LONGITUDE_MAX;
   const canOpenMap =
     hasCoordinates && Number.isFinite(radius) && radius >= RADIUS_MIN;
+  const openAt = combineLocalDateTime(openDate, openTime);
+  const closeAt = combineLocalDateTime(closeDate, closeTime);
+  const isTimeRangeReady = isCloseAfterOpen(openAt, closeAt);
+  const durationMinutes = isTimeRangeReady
+    ? Math.round((Date.parse(closeAt) - Date.parse(openAt)) / 60_000)
+    : null;
+  const durationLabel =
+    durationMinutes === null
+      ? 'Chưa hợp lệ'
+      : [
+          durationMinutes >= 60
+            ? `${Math.floor(durationMinutes / 60)} giờ`
+            : '',
+          durationMinutes % 60 > 0 ? `${durationMinutes % 60} phút` : '',
+        ]
+          .filter(Boolean)
+          .join(' ') || 'Dưới 1 phút';
+  const isRssiThresholdReady =
+    Number.isFinite(bleRssiThreshold) &&
+    bleRssiThreshold >= -100 &&
+    bleRssiThreshold <= -30;
+  const isFloorReady =
+    bleVerificationMode !== 'REQUIRED' || selectedFloorSupportsBle;
+  const canContinue =
+    Boolean(title.trim()) &&
+    Boolean(selectedSection && selectedSlot) &&
+    isSelectedLocationReady &&
+    canOpenMap &&
+    isTimeRangeReady &&
+    isRssiThresholdReady &&
+    isFloorReady;
 
   const participantRuleCount =
     unitInclude.length +
@@ -222,11 +326,96 @@ const SessionCreatePage = () => {
     tagExclude.length +
     parseParticipantCodes(codeIncludeText).length +
     parseParticipantCodes(codeExcludeText).length +
-    cohortInclude.length;
+    cohortInclude.length +
+    cohortExclude.length;
+
+  const createWarnings = [
+    participantRuleCount === 0
+      ? t('sessions.form.participantCodesRequired')
+      : null,
+    bleVerificationMode === 'REQUIRED' && !selectedFloorSupportsBle
+      ? 'Phòng cần có số tầng dạng số (-5 đến 120) trước khi bật chế độ BLE bắt buộc.'
+      : null,
+  ].filter((warning): warning is string => warning !== null);
 
   useEffect(() => {
     if (participantRuleCount > 0) clearErrors('codeIncludeText');
   }, [clearErrors, participantRuleCount]);
+
+  const handleAddTimetableSlot = async () => {
+    if (!selectedSection) return;
+
+    const [startHour, startMinutePart] = slotStart.split(':').map(Number);
+    const [endHour, endMinutePart] = slotEnd.split(':').map(Number);
+    const startMinute = startHour * 60 + startMinutePart;
+    const endMinute = endHour * 60 + endMinutePart;
+    if (endMinute <= startMinute) {
+      toast.error(t('sessions.form.slotTimeInvalid'));
+      return;
+    }
+
+    const termStart = selectedSection.term.startDate.slice(0, 10);
+    const termEnd = selectedSection.term.endDate.slice(0, 10);
+    if (
+      slotScheduleMode === 'specific' &&
+      (!slotDate || slotDate < termStart || slotDate > termEnd)
+    ) {
+      toast.error(t('sessions.form.slotDateInvalid'));
+      return;
+    }
+
+    const dayOfWeek =
+      slotScheduleMode === 'weekly'
+        ? Number(slotDay)
+        : new Date(`${slotDate}T00:00:00Z`).getUTCDay() || 7;
+    const roomId = slotRoomId ? Number(slotRoomId) : undefined;
+
+    setIsAddingSlot(true);
+    let createdSlot: { id: number };
+    try {
+      createdSlot = await courseSectionsApi.createTimetableSlot(
+        selectedSection.id,
+        {
+          ...(slotScheduleMode === 'weekly'
+            ? { dayOfWeek }
+            : { scheduledDate: slotDate }),
+          startMinute,
+          endMinute,
+          ...(roomId !== undefined ? { roomId } : {}),
+        },
+      );
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : t('sessions.form.slotAddError'),
+      );
+      setIsAddingSlot(false);
+      return;
+    }
+
+    const sessionDate =
+      slotScheduleMode === 'specific'
+        ? slotDate
+        : nextDateForWeekday(openDate, dayOfWeek);
+    setValue('openDate', sessionDate, { shouldDirty: true });
+    setValue('closeDate', sessionDate, { shouldDirty: true });
+    setValue('openTime', slotStart, { shouldDirty: true });
+    setValue('closeTime', slotEnd, { shouldDirty: true });
+    setIsSlotEditorOpen(false);
+    toast.success(t('sessions.form.slotAdded'));
+
+    try {
+      const updatedSections = await attendanceSessionsApi.getTeachingSections();
+      setSections(updatedSections);
+      setSelectedSlotId(createdSlot.id);
+    } catch {
+      setSectionsLoadError(true);
+      toast.error(t('sessions.form.slotRefreshError'));
+    } finally {
+      setIsAddingSlot(false);
+    }
+  };
 
   const validateTimeRange = (values: SessionFormValues): boolean => {
     const openAt = combineLocalDateTime(values.openDate, values.openTime);
@@ -272,6 +461,14 @@ const SessionCreatePage = () => {
     // Defensive: nếu vẫn ở bước 1, chuyển bước thay vì submit
     if (currentStep === DETAILS_STEP_INDEX) {
       await handleNextStep();
+      return;
+    }
+
+    if (participantRuleCount === 0) {
+      setError('codeIncludeText', {
+        type: 'validate',
+        message: t('sessions.form.participantCodesRequired'),
+      });
       return;
     }
 
@@ -330,39 +527,83 @@ const SessionCreatePage = () => {
   ];
 
   const isDetailsStep = currentStep === DETAILS_STEP_INDEX;
-  const formatDraftDateTime = (date: string, time: string) => {
-    const value = combineLocalDateTime(date, time);
-    if (!value) return t('sessions.form.notSet');
-
-    const parsed = new Date(value);
-    if (Number.isNaN(parsed.getTime())) return t('sessions.form.notSet');
-
-    return new Intl.DateTimeFormat(locale === 'vi' ? 'vi-VN' : 'en-US', {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    }).format(parsed);
-  };
+  const readinessItems = [
+    {
+      label: t('sessions.form.readiness.title'),
+      ready: Boolean(title.trim()),
+    },
+    {
+      label: t('sessions.form.readiness.section'),
+      ready: Boolean(selectedSection && selectedSlot),
+    },
+    {
+      label: selectedRoom
+        ? `${t('sessions.form.readiness.room')} ${selectedRoom.code}`
+        : t('sessions.form.readiness.room'),
+      ready: Boolean(roomIsActive),
+    },
+    {
+      label: selectedBuilding
+        ? `${t('sessions.form.readiness.building')} ${selectedBuilding.code}`
+        : t('sessions.form.readiness.building'),
+      ready: Boolean(buildingIsActive),
+    },
+    {
+      label: t('sessions.form.readiness.gpsVerified'),
+      ready: Boolean(buildingGpsIsVerified),
+    },
+    {
+      label: `${t('sessions.form.readiness.accuracy')}: ${accuracyThreshold === null ? t('sessions.form.notSet') : `${accuracyThreshold} m`}`,
+      ready: accuracyThreshold !== null,
+    },
+    {
+      label: `${t('sessions.form.readiness.geofence')}: ${Number.isFinite(radius) ? `${radius} m` : t('sessions.form.notSet')}`,
+      ready: canOpenMap,
+    },
+    {
+      label: `${t('sessions.form.readiness.duration')}: ${durationLabel}`,
+      ready: isTimeRangeReady,
+    },
+    {
+      label:
+        bleVerificationMode === 'REQUIRED'
+          ? `${t('sessions.form.readiness.floor')}: ${selectedRoom?.floor || t('sessions.form.notSet')}`
+          : t('sessions.form.readiness.floorOptional'),
+      ready: isFloorReady,
+    },
+  ];
 
   return (
-    <>
-      <PageActionBarPortal>
-        <div className="flex w-full items-center">
-          <button
-            type="button"
-            onClick={() => navigate(ROUTE_PATHS.attendanceSessions)}
-            className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border border-line bg-surface px-3 text-xs font-bold text-ink transition-colors hover:border-accent-strong hover:text-accent-strong"
-          >
-            <MdArrowBack aria-hidden="true" />
-            {t('sessionDetail.backToList')}
-          </button>
-        </div>
-      </PageActionBarPortal>
-
+    <div className="h-full min-h-0 overflow-hidden bg-surface-subtle">
       <Panel className="flex h-full min-h-0 flex-col">
-        <PanelHeader
-          title={t('sessions.form.heading')}
-          subtitle={t('sessions.form.description')}
-        />
+        <header className="shrink-0 border-b border-line bg-surface px-5 py-4 sm:px-8">
+          {!isDetailsStep && (
+            <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-muted">
+              {t('sessions.form.breadcrumbOverview')}{' '}
+              <span className="mx-1 text-muted-soft">/</span>{' '}
+              {t('sessions.form.breadcrumbCreate')}
+            </p>
+          )}
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <h1 className="text-lg font-bold text-ink sm:text-xl">
+                {t('sessions.form.heading')}
+              </h1>
+              <p className="mt-1 text-xs text-muted sm:text-sm">
+                {t('sessions.form.description')}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate(ROUTE_PATHS.attendanceSessions)}
+              aria-label={t('sessions.form.close')}
+              title={t('sessions.form.close')}
+              className="grid size-9 shrink-0 place-items-center rounded-lg border border-line bg-surface text-muted transition-colors hover:border-accent-strong hover:text-accent-strong"
+            >
+              <MdClose aria-hidden="true" />
+            </button>
+          </div>
+        </header>
 
         <PanelBody className="overflow-hidden">
           <form
@@ -378,53 +619,40 @@ const SessionCreatePage = () => {
                 void handleNextStep();
               }
             }}
-            className="h-full w-full overflow-y-auto px-4 py-5 sm:px-6"
+            className="h-full w-full overflow-y-auto px-4 py-4 sm:px-6 sm:py-5"
             noValidate
           >
             <div className="mx-auto w-full max-w-6xl">
               <SessionStepIndicator steps={steps} currentStep={currentStep} />
 
               {isDetailsStep ? (
-                <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_19rem]">
-                  <div className="space-y-5">
-                    {/* Tên phiên */}
-                    <div>
-                      <label className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-ink">
+                <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.55fr)_minmax(18rem,0.9fr)]">
+                  <div className="flex flex-col gap-4">
+                    <section className="space-y-4 rounded-xl border border-line bg-surface p-4">
+                      <h2 className="text-sm font-bold text-ink">
+                        {t('sessions.form.basicInfo')}
+                      </h2>
+                      <label className="block text-xs font-medium text-muted">
+                        <span className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-ink">
                         <MdOutlineTitle className="text-accent-strong text-sm" />
                         {t('sessions.form.title')}{' '}
                         <span className="text-danger">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        placeholder={t('sessions.form.titlePlaceholder')}
-                        aria-invalid={Boolean(errors.title)}
-                        {...register('title', {
-                          required: t('sessions.form.titleRequired'),
-                        })}
-                        className={INPUT_CLASS}
-                      />
-                      {errors.title && (
-                        <p className="text-danger mt-1 text-xs">
-                          {errors.title.message}
-                        </p>
-                      )}
-                    </div>
-
-                    <section className="space-y-4 rounded-xl border border-line bg-surface-subtle p-4">
-                      <div className="flex items-center gap-2">
-                        <MdSchool
-                          aria-hidden="true"
-                          className="text-accent-strong"
+                        </span>
+                        <input
+                          type="text"
+                          placeholder={t('sessions.form.titlePlaceholder')}
+                          aria-invalid={Boolean(errors.title)}
+                          {...register('title', {
+                            required: t('sessions.form.titleRequired'),
+                          })}
+                          className={INPUT_CLASS}
                         />
-                        <div>
-                          <h2 className="text-sm font-bold text-ink">
-                            Lớp học phần và địa điểm
-                          </h2>
-                          <p className="text-xs text-muted">
-                            Vị trí điểm danh được lấy từ Building đã xác minh trong Location Registry.
+                        {errors.title && (
+                          <p className="text-danger mt-1 text-xs">
+                            {errors.title.message}
                           </p>
-                        </div>
-                      </div>
+                        )}
+                      </label>
 
                       <label className="block text-xs font-medium text-muted">
                         Lớp học phần <span className="text-danger">*</span>
@@ -453,6 +681,35 @@ const SessionCreatePage = () => {
                           ))}
                         </select>
                       </label>
+
+                      {!isLoadingSections && sectionsLoadError && (
+                        <div
+                          role="alert"
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900"
+                        >
+                          <span>{t('sessions.form.sectionsLoadError')}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSectionsRetryCount((count) => count + 1)
+                            }
+                            className="font-bold underline"
+                          >
+                            {t('sessions.form.retrySections')}
+                          </button>
+                        </div>
+                      )}
+
+                      {!isLoadingSections &&
+                        !sectionsLoadError &&
+                        sections.length === 0 && (
+                          <p
+                            role="status"
+                            className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900"
+                          >
+                            {t('sessions.form.noAssignedSections')}
+                          </p>
+                        )}
 
                       {selectedSection && (
                         <>
@@ -504,44 +761,253 @@ const SessionCreatePage = () => {
                               ))}
                             </select>
                           </label>
-                          <p className="text-xs text-muted">
-                            {selectedSection.activeEnrollmentCount} sinh viên active trong roster của lớp.
-                            {selectedRoom
-                              ? ` Phòng ${selectedRoom.code} — ${selectedRoom.name}.`
-                              : ' Chưa gán phòng học.'}
-                          </p>
+                          {selectedSection.timetable.length === 0 && (
+                            <p
+                              role="status"
+                              className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900"
+                            >
+                              {t('sessions.form.noAssignedTimetable')}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs text-muted">
+                              {selectedSection.activeEnrollmentCount} sinh viên active trong roster của lớp.
+                              {selectedRoom
+                                ? ` Phòng ${selectedRoom.code} — ${selectedRoom.name}.`
+                                : ' Chưa gán phòng học.'}
+                            </p>
+                            <button
+                              type="button"
+                              aria-expanded={isSlotEditorOpen}
+                              aria-controls="timetable-slot-editor"
+                              onClick={() =>
+                                setIsSlotEditorOpen((isOpen) => !isOpen)
+                              }
+                              className="shrink-0 rounded-lg border border-accent-strong px-3 py-2 text-xs font-semibold text-accent-strong transition-colors hover:bg-accent-soft"
+                            >
+                              {t(
+                                isSlotEditorOpen
+                                  ? 'sessions.form.slotHide'
+                                  : 'sessions.form.slotShow',
+                              )}
+                            </button>
+                          </div>
+
+                          {isSlotEditorOpen && (
+                            <section
+                              id="timetable-slot-editor"
+                              aria-labelledby="timetable-slot-editor-title"
+                              className="space-y-4 rounded-xl border border-emerald-200 bg-emerald-50/40 p-4"
+                            >
+                              <div className="flex items-start gap-3">
+                                <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-sm font-bold text-emerald-800">
+                                  02
+                                </span>
+                                <div>
+                                  <h3
+                                    id="timetable-slot-editor-title"
+                                    className="text-sm font-bold text-ink"
+                                  >
+                                    {t('sessions.form.slotSetupTitle')}
+                                  </h3>
+                                  <p className="mt-1 text-xs leading-5 text-muted">
+                                    {t('sessions.form.slotSetupDescription')}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div
+                                className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3"
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter') {
+                                    event.stopPropagation();
+                                  }
+                                }}
+                              >
+                                <label className="block text-xs font-medium text-muted">
+                                  {t('sessions.form.slotScheduleMode')}
+                                  <select
+                                    value={slotScheduleMode}
+                                    onChange={(event) =>
+                                      setSlotScheduleMode(
+                                        event.target.value as
+                                          | 'weekly'
+                                          | 'specific',
+                                      )
+                                    }
+                                    className={`${INPUT_CLASS} mt-1.5`}
+                                  >
+                                    <option value="weekly">
+                                      {t('sessions.form.slotWeekly')}
+                                    </option>
+                                    <option value="specific">
+                                      {t('sessions.form.slotSpecific')}
+                                    </option>
+                                  </select>
+                                </label>
+
+                                {slotScheduleMode === 'weekly' ? (
+                                  <label className="block text-xs font-medium text-muted">
+                                    {t('sessions.form.slotDay')}
+                                    <select
+                                      value={slotDay}
+                                      onChange={(event) =>
+                                        setSlotDay(event.target.value)
+                                      }
+                                      className={`${INPUT_CLASS} mt-1.5`}
+                                    >
+                                      <option value="1">
+                                        {t('sessions.form.slotMonday')}
+                                      </option>
+                                      <option value="2">
+                                        {t('sessions.form.slotTuesday')}
+                                      </option>
+                                      <option value="3">
+                                        {t('sessions.form.slotWednesday')}
+                                      </option>
+                                      <option value="4">
+                                        {t('sessions.form.slotThursday')}
+                                      </option>
+                                      <option value="5">
+                                        {t('sessions.form.slotFriday')}
+                                      </option>
+                                      <option value="6">
+                                        {t('sessions.form.slotSaturday')}
+                                      </option>
+                                      <option value="7">
+                                        {t('sessions.form.slotSunday')}
+                                      </option>
+                                    </select>
+                                  </label>
+                                ) : (
+                                  <label className="block text-xs font-medium text-muted">
+                                    {t('sessions.form.slotDate')}
+                                    <input
+                                      type="date"
+                                      min={selectedSection.term.startDate.slice(
+                                        0,
+                                        10,
+                                      )}
+                                      max={selectedSection.term.endDate.slice(
+                                        0,
+                                        10,
+                                      )}
+                                      value={slotDate}
+                                      onChange={(event) =>
+                                        setSlotDate(event.target.value)
+                                      }
+                                      className={`${INPUT_CLASS} mt-1.5`}
+                                    />
+                                  </label>
+                                )}
+
+                                <label className="block text-xs font-medium text-muted">
+                                  {t('sessions.form.slotRoom')}
+                                  <select
+                                    value={slotRoomId}
+                                    onChange={(event) =>
+                                      setSlotRoomId(event.target.value)
+                                    }
+                                    className={`${INPUT_CLASS} mt-1.5`}
+                                  >
+                                    <option value="">
+                                      {t('sessions.form.slotDefaultRoom')}
+                                    </option>
+                                    {rooms
+                                      .filter((room) => room.status === 'ACTIVE')
+                                      .map((room) => (
+                                        <option key={room.id} value={room.id}>
+                                          {room.code === room.name
+                                            ? room.code
+                                            : `${room.code} — ${room.name}`}
+                                        </option>
+                                      ))}
+                                  </select>
+                                </label>
+
+                                <label className="block text-xs font-medium text-muted">
+                                  {t('sessions.form.slotStart')}
+                                  <input
+                                    type="time"
+                                    value={slotStart}
+                                    onChange={(event) =>
+                                      setSlotStart(event.target.value)
+                                    }
+                                    className={`${INPUT_CLASS} mt-1.5`}
+                                  />
+                                </label>
+                                <label className="block text-xs font-medium text-muted">
+                                  {t('sessions.form.slotEnd')}
+                                  <input
+                                    type="time"
+                                    value={slotEnd}
+                                    onChange={(event) =>
+                                      setSlotEnd(event.target.value)
+                                    }
+                                    className={`${INPUT_CLASS} mt-1.5`}
+                                  />
+                                </label>
+                                <div className="flex items-end sm:col-span-2 xl:col-span-1">
+                                  <button
+                                    type="button"
+                                    disabled={isAddingSlot}
+                                    onClick={() =>
+                                      void handleAddTimetableSlot()
+                                    }
+                                    className="inline-flex min-h-10 items-center rounded-lg bg-accent-strong px-4 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                                  >
+                                    {t(
+                                      isAddingSlot
+                                        ? 'sessions.form.slotAdding'
+                                        : 'sessions.form.slotAdd',
+                                    )}
+                                  </button>
+                                </div>
+                              </div>
+
+                              {roomsLoadError && (
+                                <p
+                                  role="alert"
+                                  className="text-xs text-rose-700"
+                                >
+                                  {t('sessions.form.roomsLoadError')}
+                                </p>
+                              )}
+                              {rooms.length === 0 &&
+                                !roomsLoadError &&
+                                !isLoadingRooms && (
+                                <p
+                                  role="status"
+                                  className="text-xs text-amber-800"
+                                >
+                                  {t('sessions.form.noActiveRooms')}
+                                </p>
+                              )}
+                            </section>
+                          )}
                         </>
                       )}
 
-                      {selectedBuilding &&
-                        isSelectedLocationReady &&
-                        hasCoordinates &&
-                        canOpenMap && (
-                        <div className="space-y-2">
-                          <p className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-                            <MdDomain aria-hidden="true" />
-                            {selectedBuilding.code} — {selectedBuilding.name}
-                            {selectedBuilding.verified
-                              ? ' · Đã xác minh'
-                              : ' · Chưa xác minh'}
-                          </p>
-                          <SessionLocationMap
-                            latitude={latitude}
-                            longitude={longitude}
-                            radius={radius}
-                            readOnly
-                            containerClassName="relative z-0 h-[320px] w-full overflow-hidden rounded-xl border border-line"
-                            onChange={() => undefined}
-                          />
-                          <p className="text-[11px] text-muted">
-                            Tâm {latitude.toFixed(6)}, {longitude.toFixed(6)} · Bán kính {radius} m.
-                            Muốn hiệu chỉnh, hãy cập nhật Building trong Location Registry.
-                          </p>
-                        </div>
-                      )}
+                      {selectedSection &&
+                        selectedSlot &&
+                        !isSelectedLocationReady && (
+                          <div
+                            role="alert"
+                            className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs leading-5 text-amber-900"
+                          >
+                            Phòng phải đang hoạt động và thuộc tòa nhà đã xác minh GPS.
+                            {' '}
+                            <Link
+                              to={ROUTE_PATHS.locationRegistry}
+                              className="font-bold underline"
+                            >
+                              {t('sessions.form.locationRegistryLink')}
+                            </Link>
+                          </div>
+                        )}
                     </section>
 
-                    <section className="space-y-3 rounded-xl border border-violet-200 bg-violet-50/60 p-4">
+                    <section className="order-2 space-y-3 rounded-xl border border-violet-200 bg-violet-50/60 p-4">
                       <div>
                         <h2 className="text-sm font-bold text-ink">
                           Xác thực tầng bằng Bluetooth
@@ -580,6 +1046,21 @@ const SessionCreatePage = () => {
                       <p className="text-xs text-muted">
                         Mặc định -75 dBm; RSSI được lấy trung bình trong 4 giây. Có thể điều chỉnh ngưỡng theo môi trường thực tế.
                       </p>
+                      {selectedRoom && (
+                        <p className="text-xs text-muted">
+                          Phòng {selectedRoom.code} (tầng {selectedRoom.floor || 'chưa cấu hình'})
+                          {bleVerificationMode === 'REQUIRED'
+                            ? selectedFloorSupportsBle
+                              ? ' hợp lệ khi bật Bắt buộc · Có QR dự phòng.'
+                              : ' chưa đủ điều kiện bật Bắt buộc.'
+                            : ' · BLE bắt buộc cần tầng dạng số từ -5 đến 120.'}
+                        </p>
+                      )}
+                      {!isRssiThresholdReady && (
+                        <p role="alert" className="text-xs font-medium text-amber-800">
+                          Ngưỡng RSSI phải nằm trong khoảng -100 đến -30 dBm.
+                        </p>
+                      )}
                       {bleVerificationMode === 'REQUIRED' &&
                         !selectedFloorSupportsBle && (
                           <p role="alert" className="text-xs font-medium text-amber-800">
@@ -589,7 +1070,7 @@ const SessionCreatePage = () => {
                     </section>
 
                     {/* Thời gian — gọn 1 card, 2 hàng */}
-                    <div className="rounded-xl border border-line bg-surface-subtle p-4">
+                    <div className="order-1 rounded-xl border border-line bg-surface p-4">
                       <div className="mb-3 flex items-center gap-1.5">
                         <MdAccessTime
                           className="text-accent-strong text-sm"
@@ -601,64 +1082,84 @@ const SessionCreatePage = () => {
                       </div>
 
                       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                        <div className="rounded-lg border border-line bg-surface p-3">
+                        <div className="min-w-0">
                           <p className="mb-2 text-[12px] font-bold text-ink">
-                            {t('sessions.form.openTime')}
+                            {t('sessions.form.startDateTime')}{' '}
+                            <span className="text-danger">*</span>
                           </p>
-                          <div className="grid grid-cols-2 gap-2">
-                            <label className="text-[11px] text-muted">
-                              {t('sessions.form.openDate')}
-                              <input
-                                type="date"
-                                {...register('openDate', {
-                                  required: t('sessions.form.openTimeRequired'),
-                                })}
-                                className={INPUT_CLASS + ' mt-1 text-[13px]'}
-                              />
-                            </label>
-                            <label className="text-[11px] text-muted">
-                              {t('sessions.form.openClock')}
-                              <input
-                                type="time"
-                                {...register('openTime', {
-                                  required: t('sessions.form.openTimeRequired'),
-                                })}
-                                className={INPUT_CLASS + ' mt-1 text-[13px]'}
-                              />
-                            </label>
-                          </div>
+                          <input
+                            type="hidden"
+                            {...register('openDate', {
+                              required: t('sessions.form.openTimeRequired'),
+                            })}
+                          />
+                          <input
+                            type="hidden"
+                            {...register('openTime', {
+                              required: t('sessions.form.openTimeRequired'),
+                            })}
+                          />
+                          <input
+                            type="datetime-local"
+                            value={combineLocalDateTime(openDate, openTime)}
+                            onChange={(event) => {
+                              const [date = '', time = ''] =
+                                event.target.value.split('T');
+                              setValue('openDate', date, {
+                                shouldDirty: true,
+                                shouldValidate: true,
+                                shouldTouch: true,
+                              });
+                              setValue('openTime', time, {
+                                shouldDirty: true,
+                                shouldValidate: true,
+                                shouldTouch: true,
+                              });
+                            }}
+                            aria-label={t('sessions.form.startDateTime')}
+                            aria-invalid={Boolean(errors.openDate || errors.openTime)}
+                            className={`${INPUT_CLASS} min-w-0 text-[13px]`}
+                          />
                         </div>
 
-                        <div className="rounded-lg border border-line bg-surface p-3">
+                        <div className="min-w-0">
                           <p className="mb-2 text-[12px] font-bold text-ink">
-                            {t('sessions.form.closeTime')}
+                            {t('sessions.form.endDateTime')}{' '}
+                            <span className="text-danger">*</span>
                           </p>
-                          <div className="grid grid-cols-2 gap-2">
-                            <label className="text-[11px] text-muted">
-                              {t('sessions.form.closeDate')}
-                              <input
-                                type="date"
-                                {...register('closeDate', {
-                                  required: t(
-                                    'sessions.form.closeTimeRequired',
-                                  ),
-                                })}
-                                className={INPUT_CLASS + ' mt-1 text-[13px]'}
-                              />
-                            </label>
-                            <label className="text-[11px] text-muted">
-                              {t('sessions.form.closeClock')}
-                              <input
-                                type="time"
-                                {...register('closeTime', {
-                                  required: t(
-                                    'sessions.form.closeTimeRequired',
-                                  ),
-                                })}
-                                className={INPUT_CLASS + ' mt-1 text-[13px]'}
-                              />
-                            </label>
-                          </div>
+                          <input
+                            type="hidden"
+                            {...register('closeDate', {
+                              required: t('sessions.form.closeTimeRequired'),
+                            })}
+                          />
+                          <input
+                            type="hidden"
+                            {...register('closeTime', {
+                              required: t('sessions.form.closeTimeRequired'),
+                            })}
+                          />
+                          <input
+                            type="datetime-local"
+                            value={combineLocalDateTime(closeDate, closeTime)}
+                            onChange={(event) => {
+                              const [date = '', time = ''] =
+                                event.target.value.split('T');
+                              setValue('closeDate', date, {
+                                shouldDirty: true,
+                                shouldValidate: true,
+                                shouldTouch: true,
+                              });
+                              setValue('closeTime', time, {
+                                shouldDirty: true,
+                                shouldValidate: true,
+                                shouldTouch: true,
+                              });
+                            }}
+                            aria-label={t('sessions.form.endDateTime')}
+                            aria-invalid={Boolean(errors.closeDate || errors.closeTime)}
+                            className={`${INPUT_CLASS} min-w-0 text-[13px]`}
+                          />
                         </div>
                       </div>
 
@@ -692,83 +1193,102 @@ const SessionCreatePage = () => {
                     </div>
                   </div>
 
-                  <aside className="rounded-xl border border-line bg-surface p-4 lg:sticky lg:top-0">
-                    <div className="flex items-center gap-2">
-                      <span className="grid size-8 place-items-center rounded-lg bg-accent-soft text-accent-strong">
-                        <MdCheckCircle aria-hidden="true" />
-                      </span>
-                      <div>
-                        <h2 className="text-sm font-bold text-ink">
-                          {t('sessions.form.draftSummary')}
-                        </h2>
-                        <p className="text-xs text-muted">
-                          {t('sessions.form.draftSummaryHint')}
-                        </p>
-                      </div>
-                    </div>
+                  <aside className="space-y-4 lg:sticky lg:top-0">
+                    <section className="rounded-xl border border-line bg-surface p-4">
+                      <h2 className="mb-3 flex items-center gap-2 text-sm font-bold text-ink">
+                        <MdLocationOn
+                          aria-hidden="true"
+                          className="text-accent-strong"
+                        />
+                        {t('sessions.form.mapReadOnly')}
+                      </h2>
+                      {selectedBuilding &&
+                      isSelectedLocationReady &&
+                      hasCoordinates &&
+                      canOpenMap ? (
+                        <>
+                          <div className="relative">
+                            <SessionLocationMap
+                              latitude={latitude}
+                              longitude={longitude}
+                              radius={radius}
+                              readOnly
+                              containerClassName="relative z-0 h-[190px] w-full overflow-hidden rounded-lg border border-line"
+                              onChange={() => undefined}
+                            />
+                            <span className="absolute left-2 top-2 z-[500] rounded-md bg-white/95 px-2 py-1 text-[10px] font-semibold text-ink shadow">
+                              {selectedBuilding.code}
+                            </span>
+                            <span className="absolute bottom-2 right-2 z-[500] rounded-md bg-white/95 px-2 py-1 text-[10px] text-ink shadow">
+                              Bán kính: {radius} m
+                            </span>
+                          </div>
+                          <p className="mt-2 text-xs text-muted">
+                            <MdDomain className="mr-1 inline" aria-hidden="true" />
+                            {selectedBuilding.name} · GPS đã xác minh
+                          </p>
+                        </>
+                      ) : (
+                        <div className="grid h-[190px] place-items-center rounded-lg border border-dashed border-line bg-surface-subtle px-5 text-center text-xs text-muted">
+                          {t('sessions.form.locationMapUnavailable')}
+                        </div>
+                      )}
+                      <Link
+                        to={ROUTE_PATHS.locationRegistry}
+                        className="mt-3 inline-flex text-xs font-semibold text-accent-strong hover:underline"
+                      >
+                        {t('sessions.form.locationRegistryLink')}
+                      </Link>
+                    </section>
 
-                    <dl className="mt-4 divide-y divide-line text-xs">
-                      <div className="py-3 first:pt-0">
-                        <dt className="flex items-center gap-1.5 font-medium text-muted">
-                          <MdOutlineTitle aria-hidden="true" />
-                          {t('sessions.form.title')}
-                        </dt>
-                        <dd className="mt-1 break-words font-semibold text-ink">
-                          {title.trim() || t('sessions.form.untitled')}
-                        </dd>
-                      </div>
-                      <div className="py-3">
-                        <dt className="flex items-center gap-1.5 font-medium text-muted">
-                          <MdAccessTime aria-hidden="true" />
-                          {t('sessions.form.timeSection')}
-                        </dt>
-                        <dd className="mt-1 space-y-1 text-ink">
-                          <span className="block">
-                            {formatDraftDateTime(openDate, openTime)}
-                          </span>
-                          <span className="block text-muted">
-                            → {formatDraftDateTime(closeDate, closeTime)}
-                          </span>
-                        </dd>
-                      </div>
-                      <div className="py-3 last:pb-0">
-                        <dt className="flex items-center gap-1.5 font-medium text-muted">
-                          <MdLocationOn aria-hidden="true" />
-                          {t('sessions.form.locationSection')}
-                        </dt>
-                        <dd className="mt-1 font-semibold text-ink">
-                          {hasCoordinates
-                            ? `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`
-                            : t('sessions.form.notSet')}
-                        </dd>
-                        {hasCoordinates && (
-                          <dd className="mt-1 text-muted">
-                            {t('sessions.form.radius')}: {radius} m
-                          </dd>
-                        )}
-                      </div>
-                    </dl>
-
-                    <p className="mt-4 flex gap-2 rounded-lg bg-surface-subtle p-3 text-xs leading-5 text-muted">
-                      <MdGroups
-                        aria-hidden="true"
-                        className="mt-0.5 shrink-0 text-accent-strong"
-                      />
-                      {t('sessions.form.participantsNextHint')}
-                    </p>
+                    <section className="rounded-xl border border-line bg-surface p-4">
+                      <h2 className="mb-3 flex items-center gap-2 text-sm font-bold text-ink">
+                        <MdCheckCircle
+                          aria-hidden="true"
+                          className="text-accent-strong"
+                        />
+                        {t('sessions.form.configurationSummary')}
+                      </h2>
+                      <ul className="space-y-2.5">
+                        {readinessItems.map((item) => (
+                          <li
+                            key={item.label}
+                            className="flex items-start gap-2 text-xs"
+                          >
+                            <MdCheckCircle
+                              aria-hidden="true"
+                              className={`mt-0.5 shrink-0 ${item.ready ? 'text-emerald-600' : 'text-amber-600'}`}
+                            />
+                            <span className={item.ready ? 'text-muted' : 'font-medium text-amber-800'}>
+                              {item.label}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="mt-3 border-t border-line pt-3 text-[11px] leading-5 text-muted">
+                        {selectedSection
+                          ? t('sessions.form.rosterSummary', {
+                              count: selectedSection.activeEnrollmentCount,
+                            })
+                          : t('sessions.form.rosterDefault')}
+                        {' '}
+                        {t('sessions.form.gpsSnapshotSummary')}
+                      </p>
+                    </section>
                   </aside>
                 </div>
               ) : (
                 <>
-                  <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface-subtle px-4 py-3">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-bold text-ink">
-                        {title.trim()}
-                      </p>
-                      <p className="mt-0.5 text-xs text-muted">
-                        {formatDraftDateTime(openDate, openTime)} · {radius} m
-                      </p>
-                    </div>
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                    <p className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-2 text-xs font-semibold text-ink">
+                      <MdCheckCircle
+                        aria-hidden="true"
+                        className="text-emerald-600"
+                      />
+                      {t('sessions.form.rosterSource', {
+                        count: selectedSection?.activeEnrollmentCount ?? 0,
+                      })}
+                    </p>
                     <button
                       type="button"
                       onClick={handlePreviousStep}
@@ -778,14 +1298,22 @@ const SessionCreatePage = () => {
                     </button>
                   </div>
 
-                  <div className="mb-4">
-                    <h2 className="text-base font-bold text-ink">
-                      {t('sessions.form.participantHeading')}
-                    </h2>
-                    <p className="mt-1 text-xs leading-5 text-muted">
-                      {t('sessions.form.participantsStepNote')}
-                    </p>
-                  </div>
+                  {cohortInclude.length > 0 && (
+                    <div
+                      role="status"
+                      className="mb-4 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs leading-5 text-amber-900"
+                    >
+                      <MdCheckCircle
+                        aria-hidden="true"
+                        className="mt-0.5 shrink-0 text-amber-700"
+                      />
+                      {t('sessions.form.cohortReplacesRoster')}
+                    </div>
+                  )}
+
+                  <p className="mb-3 text-xs leading-5 text-muted">
+                    {t('sessions.form.participantsStepNote')}
+                  </p>
 
                   {errors.codeIncludeText && (
                     <div
@@ -799,7 +1327,25 @@ const SessionCreatePage = () => {
                   <ParticipantCriteriaEditor
                     control={control}
                     setValue={setValue}
+                    activeEnrollmentCount={
+                      selectedSection?.activeEnrollmentCount ?? 0
+                    }
                   />
+                  {createWarnings.length > 0 && (
+                    <div
+                      role="alert"
+                      className="mt-4 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900"
+                    >
+                      <p className="mb-1 font-bold">
+                        {t('sessions.form.createWarningsHeading')}
+                      </p>
+                      <ul className="list-disc space-y-1 pl-4">
+                        {createWarnings.map((warning) => (
+                          <li key={warning}>{warning}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </>
               )}
 
@@ -810,47 +1356,60 @@ const SessionCreatePage = () => {
 
         <PanelFooter className="bg-surface">
           <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={() =>
-                isDetailsStep
-                  ? navigate(ROUTE_PATHS.attendanceSessions)
-                  : handlePreviousStep()
-              }
-              className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-line bg-surface px-5 text-xs font-bold text-ink transition-colors hover:border-accent-strong hover:text-accent-strong"
-            >
-              {!isDetailsStep && <MdArrowBack aria-hidden="true" />}
-              {isDetailsStep
-                ? t('sessions.form.cancel')
-                : t('sessions.form.back')}
-            </button>
+            {isDetailsStep ? (
+              <button
+                type="button"
+                onClick={() => navigate(ROUTE_PATHS.attendanceSessions)}
+                className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-line bg-surface px-5 text-xs font-bold text-ink transition-colors hover:border-accent-strong hover:text-accent-strong"
+              >
+                {t('sessions.form.cancel')}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handlePreviousStep}
+                className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-line bg-surface px-4 text-xs font-bold text-ink transition-colors hover:border-accent-strong hover:text-accent-strong"
+              >
+                <MdArrowBack aria-hidden="true" />
+                {t('sessions.form.backToStepOne')}
+              </button>
+            )}
 
             {isDetailsStep ? (
               <button
                 type="button"
                 onClick={() => void handleNextStep()}
-                className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent-strong px-5 text-xs font-bold text-white shadow-sm transition-opacity hover:opacity-90"
+                disabled={!canContinue}
+                className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent-strong px-5 text-xs font-bold text-white shadow-sm transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {t('sessions.form.next')}
+                {t('sessions.form.continueToParticipants')}
                 <MdArrowForward aria-hidden="true" />
               </button>
             ) : (
-              <button
-                type="submit"
-                form="create-session-form"
-                disabled={isSubmitting}
-                className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent-strong px-5 text-xs font-bold text-white shadow-sm transition-opacity hover:opacity-90 disabled:cursor-wait disabled:opacity-50"
-              >
-                {isSubmitting
-                  ? t('sessions.form.submitting')
-                  : t('sessions.form.submit')}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => navigate(ROUTE_PATHS.attendanceSessions)}
+                  className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-line bg-surface px-4 text-xs font-bold text-ink transition-colors hover:border-accent-strong hover:text-accent-strong"
+                >
+                  {t('sessions.form.cancel')}
+                </button>
+                <button
+                  type="submit"
+                  form="create-session-form"
+                  disabled={isSubmitting || createWarnings.length > 0}
+                  className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent-strong px-5 text-xs font-bold text-white shadow-sm transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isSubmitting
+                    ? t('sessions.form.submitting')
+                    : t('sessions.form.submit')}
+                </button>
+              </div>
             )}
           </div>
         </PanelFooter>
       </Panel>
-
-    </>
+    </div>
   );
 };
 

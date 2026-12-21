@@ -31,6 +31,7 @@ import { AbsenceAlertService } from './absence-alert.service';
     ATTENDANCE_RECORD_REPOSITORY,
     ATTENDANCE_RECORD_STORE,
     AttendanceRecordsService,
+    AbsenceAlertService,
   ],
 })
 export class AttendanceRecordModule {}

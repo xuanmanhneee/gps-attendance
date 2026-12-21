@@ -46,6 +46,11 @@ export interface TeachingSectionOption {
   };
   room: RegistryRoomOption | null;
   activeEnrollmentCount: number;
+  taughtSessionCount: number;
+  allowOrganizerDeviceTrust: boolean;
+  lecturerName?: string | null;
+  lecturerCode?: string | null;
+  lecturers?: Array<{ id: number; code: string; fullname: string }>;
   timetable: Array<{
     id: number;
     dayOfWeek: number;

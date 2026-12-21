@@ -26,6 +26,8 @@ import { JobSchedulerModule } from './job-scheduler/job-scheduler.module';
 import { IntegrationModule } from './integration/integration.module';
 import { PolicyModule } from './common/policy/policy.module';
 import { PolicyLoaderService } from './common/policy/policy-loader.service';
+import { MustChangePasswordInterceptor } from './auth/interceptors/must-change-password.interceptor';
+import { CourseScopeModule } from './course-scope/course-scope.module';
 
 const loadTestMode =
   process.env.NODE_ENV === 'test' && process.env.LOAD_TEST_MODE === 'true';
@@ -60,6 +62,7 @@ const loadTestMode =
     UnitOfWorkModule,
     UnitModule,
     AuthModule,
+    CourseScopeModule,
     UsersModule,
     AttendanceSessionsModule,
     LocationRegistryModule,
@@ -75,6 +78,7 @@ const loadTestMode =
     AppService,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_INTERCEPTOR, useClass: HttpLoggingInterceptor },
+    { provide: APP_INTERCEPTOR, useClass: MustChangePasswordInterceptor },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
   ],
 })

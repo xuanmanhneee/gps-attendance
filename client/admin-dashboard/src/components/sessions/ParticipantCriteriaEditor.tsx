@@ -25,6 +25,7 @@ export type CriteriaPayload = {
   codeInclude: string[];
   codeExclude: string[];
   cohortInclude: string[];
+  cohortExclude: string[];
 };
 
 export type CriteriaPreview = {
@@ -35,6 +36,7 @@ export type CriteriaPreview = {
 type Props = {
   control: Control<SessionFormValues>;
   setValue: UseFormSetValue<SessionFormValues>;
+  activeEnrollmentCount: number;
   /** Tuỳ chọn: gọi API đếm số người phù hợp. Không truyền thì ẩn khối xem trước. */
   onPreview?: (criteria: CriteriaPayload) => Promise<CriteriaPreview>;
 };
@@ -49,7 +51,7 @@ const TEXT = {
   tabs: {
     units: 'Đơn vị',
     tags: 'Tag',
-    codes: 'Mã người tham gia',
+    codes: 'Mã sinh viên',
     cohorts: 'Lớp hành chính',
   } as Record<TabKey, string>,
   include: 'Bao gồm',
@@ -62,7 +64,7 @@ const TEXT = {
   clearAll: 'Xoá tất cả',
   none: 'Chưa có',
   emptySummary:
-    'Chưa có điều kiện. Chọn lớp, đơn vị, tag hoặc nhập mã người tham gia ở bên trái.',
+    'Chọn ít nhất một lớp hành chính, đơn vị, tag hoặc mã sinh viên ở bên trái.',
   unitsHint:
     'Bấm tên để bao gồm nhanh, bao gồm một đơn vị là bao gồm cả đơn vị con. Dùng "Loại trừ" để bỏ một đơn vị hoặc nhánh con.',
   tagsHint: 'Bấm tên để bao gồm nhanh, hoặc chọn "Loại trừ" để bỏ tag đó.',
@@ -78,8 +80,8 @@ const TEXT = {
   noUnits: 'Không tìm thấy đơn vị.',
   noTags: 'Chưa có tag nào.',
   noTagsMatch: 'Không tìm thấy tag.',
-  codesIncludeLabel: 'Bao gồm mã',
-  codesExcludeLabel: 'Loại trừ mã',
+  codesIncludeLabel: 'Bao gồm MSSV',
+  codesExcludeLabel: 'Loại trừ MSSV',
   codesIncludePlaceholder: 'VD: SV001, SV002\nSV003',
   codesExcludePlaceholder: 'VD: SV010\nSV011',
   codesUnit: 'mã',
@@ -493,9 +495,10 @@ function SearchBox({
 export function ParticipantCriteriaEditor({
   control,
   setValue,
+  activeEnrollmentCount,
   onPreview,
 }: Props) {
-  const [activeTab, setActiveTab] = useState<TabKey>('units');
+  const [activeTab, setActiveTab] = useState<TabKey>('cohorts');
 
   const [units, setUnits] = useState<UnitTreeResponse[]>([]);
   const [tags, setTags] = useState<TagResponse[]>([]);
@@ -519,6 +522,7 @@ export function ParticipantCriteriaEditor({
   const codeIncludeText = useWatch({ control, name: 'codeIncludeText' }) ?? '';
   const codeExcludeText = useWatch({ control, name: 'codeExcludeText' }) ?? '';
   const cohortInclude = useWatch({ control, name: 'cohortInclude' }) ?? [];
+  const cohortExclude = useWatch({ control, name: 'cohortExclude' }) ?? [];
 
   const codeInclude = useMemo(
     () => parseCodes(codeIncludeText),
@@ -629,6 +633,7 @@ export function ParticipantCriteriaEditor({
     codeInclude,
     codeExclude,
     cohortInclude,
+    cohortExclude,
   });
 
   const hasAnyCriteria =
@@ -638,7 +643,8 @@ export function ParticipantCriteriaEditor({
     unitExclude.length > 0 ||
     tagExclude.length > 0 ||
     codeExclude.length > 0 ||
-    cohortInclude.length > 0;
+    cohortInclude.length > 0 ||
+    cohortExclude.length > 0;
 
   useEffect(() => {
     if (!onPreview) return;
@@ -737,6 +743,10 @@ export function ParticipantCriteriaEditor({
       shouldDirty: true,
       shouldValidate: true,
     });
+    setValue('cohortExclude', [], {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
   };
 
   const tagMode = (id: number): Mode =>
@@ -791,13 +801,23 @@ export function ParticipantCriteriaEditor({
       label: code,
       remove: () => removeCode('codeExcludeText', codeExclude, code),
     })),
+    ...cohortExclude.map((cohort) => ({
+      key: `cohort-${cohort}`,
+      label: `Lớp: ${cohort}`,
+      remove: () =>
+        setValue(
+          'cohortExclude',
+          cohortExclude.filter((value) => value !== cohort),
+          { shouldDirty: true, shouldValidate: true },
+        ),
+    })),
   ];
 
   const tabCounts: Record<TabKey, number> = {
     units: unitInclude.length + unitExclude.length,
     tags: tagInclude.length + tagExclude.length,
     codes: codeInclude.length + codeExclude.length,
-    cohorts: cohortInclude.length,
+    cohorts: cohortInclude.length + cohortExclude.length,
   };
 
   const previewIsEmpty = preview !== null && preview.count === 0;
@@ -990,13 +1010,17 @@ export function ParticipantCriteriaEditor({
 
   const renderCohortsPanel = (): ReactNode => (
     <CohortSelector
-      value={cohortInclude}
-      onChange={(cohorts) =>
-        setValue('cohortInclude', cohorts, {
+      value={{ include: cohortInclude, exclude: cohortExclude }}
+      onChange={(criteria) => {
+        setValue('cohortInclude', criteria.include, {
           shouldDirty: true,
           shouldValidate: true,
-        })
-      }
+        });
+        setValue('cohortExclude', criteria.exclude, {
+          shouldDirty: true,
+          shouldValidate: true,
+        });
+      }}
     />
   );
 
@@ -1156,7 +1180,7 @@ export function ParticipantCriteriaEditor({
         </div>
       </div>
 
-      {/* Bên phải: tóm tắt + xem trước, luôn nhìn thấy khi cuộn */}
+      {/* Bên phải: quy tắc áp dụng và tiêu chí đã chọn */}
       <aside
         aria-label={TEXT.summary}
         className="space-y-4 self-start rounded-xl border border-line bg-surface p-4 lg:sticky lg:top-0"
@@ -1175,6 +1199,17 @@ export function ParticipantCriteriaEditor({
         </div>
 
         {renderPreview()}
+
+        <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs leading-5 text-blue-900">
+          <p className="font-semibold">Thứ tự áp dụng</p>
+          <p className="mt-1">
+            Lớp hành chính Bao gồm (nếu có) thay roster mặc định → Cộng các điều
+            kiện Bao gồm → Trừ các điều kiện Loại trừ.
+          </p>
+        </div>
+        <p className="text-xs text-muted">
+          Roster lớp học phần tham khảo: {activeEnrollmentCount} SV active.
+        </p>
 
         {!hasAnyCriteria ? (
           <p className="text-sm text-muted">{TEXT.emptySummary}</p>

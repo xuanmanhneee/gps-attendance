@@ -28,10 +28,7 @@ export const DashboardLayout = () => {
     preferenceService.setSidebarCollapsed(nextIsCollapsed);
   };
 
-  const hasSessionActionBar =
-    pathname === ROUTE_PATHS.attendanceSessions ||
-    pathname.startsWith(`${ROUTE_PATHS.attendanceSessions}/`);
-  const hasPageActionBar = hasSessionActionBar;
+  const hasPageActionBar = pathname === ROUTE_PATHS.attendanceSessions;
 
   return (
     <div className="flex h-dvh overflow-hidden">

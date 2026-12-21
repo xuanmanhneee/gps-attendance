@@ -10,6 +10,7 @@ export interface UserProfileResponse {
   code: string;
   role: Role;
   fullname: string;
+  mustChangePassword?: boolean;
   email?: string | null;
   emailVerified: boolean;
   phone?: string | null;

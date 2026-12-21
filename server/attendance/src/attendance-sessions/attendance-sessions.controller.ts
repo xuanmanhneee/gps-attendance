@@ -23,9 +23,12 @@ import {
   AttendanceSessionErrorCode,
   MyAttendanceSessionResponse,
   BleBeaconToken,
+  SectionAbsenceAlertCandidate,
+  SendAbsenceAlertsResult,
 } from '@gps-attendance/shared';
 import { AttendanceSessionsService } from './attendance-sessions.service';
 import { AttendanceSessionQueryService } from './attendance-session-query.service';
+import { AbsenceAlertService } from '../attendance-record/absence-alert.service';
 import { DynamicQrService } from './dynamic-qr.service';
 import { DynamicBleBeaconService } from './dynamic-ble-beacon.service';
 import { toAttendanceSessionResponse } from './attendance-session.mapper';
@@ -34,16 +37,23 @@ import { UpdateAttendanceSessionDto } from './dto/update-attendance-session.dto'
 import { ReviewAttendanceAttemptDto } from './dto/review-attendance-attempt.dto';
 import { ImportSectionRosterDto } from './dto/import-section-roster.dto';
 import { CreateCourseSectionDto } from './dto/create-course-section.dto';
+import { UpdateSectionDeviceTrustDelegationDto } from './dto/update-section-device-trust-delegation.dto';
 import { ImportCoursesDto } from './dto/import-courses.dto';
 import { OverrideAttendanceStatusDto } from './dto/override-attendance-status.dto';
+import { SendAbsenceAlertsDto } from '../attendance-record/dto/send-absence-alerts.dto';
 import { CreateTimetableSlotDto } from './dto/create-timetable-slot.dto';
 import { UpdateTimetableSlotDto } from './dto/update-timetable-slot.dto';
+import { UpdateSectionStudentDto } from './dto/update-section-student.dto';
+import { UpdateCourseSectionCapacityDto } from './dto/update-course-section-capacity.dto';
+import { UpdateCourseSectionLecturersDto } from './dto/update-course-section-lecturers.dto';
 import { AbsenceStatisticsQueryDto } from './dto/absence-statistics-query.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
+import { CourseScopeGuard } from '../course-scope/course-scope.guard';
+import { CourseScopeTarget } from '../course-scope/course-scope.decorator';
 
 @ApiTags('attendance-sessions')
 @ApiBearerAuth()
@@ -52,13 +62,15 @@ export class AttendanceSessionsController {
   constructor(
     private readonly attendanceSessionsService: AttendanceSessionsService,
     private readonly attendanceSessionQueryService: AttendanceSessionQueryService,
+    private readonly absenceAlertService: AbsenceAlertService,
     private readonly dynamicQrService: DynamicQrService = new DynamicQrService(),
     private readonly dynamicBleBeaconService: DynamicBleBeaconService = new DynamicBleBeaconService(),
   ) {}
 
   @ApiOperation({ summary: 'Tạo session điểm danh mới (lecturer)' })
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)
   @Roles('organizer', 'admin')
+  @CourseScopeTarget('section', 'courseSectionId', true)
   @Post()
   async create(
     @Body() dto: CreateAttendanceSessionDto,
@@ -178,10 +190,51 @@ export class AttendanceSessionsController {
   }
 
   @ApiOperation({
-    summary: 'Danh sách sinh viên đang ghi danh trong lớp học phần (admin)',
+    summary: 'Cập nhật danh sách giảng viên được phân công cho lớp (admin)',
   })
   @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Patch('sections/:sectionId/lecturers')
+  async setCourseSectionLecturers(
+    @Param('sectionId', ParseIntPipe) sectionId: number,
+    @Body() dto: UpdateCourseSectionLecturersDto,
+  ) {
+    return {
+      success: true,
+      data: await this.attendanceSessionQueryService.setCourseSectionLecturers(
+        sectionId,
+        dto.lecturerIds,
+      ),
+    };
+  }
+
+  @ApiOperation({
+    summary: 'Bật hoặc tắt quyền quản lý thiết bị của giảng viên trong lớp',
+  })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Patch('sections/:sectionId/device-trust-delegation')
+  async setSectionDeviceTrustDelegation(
+    @Param('sectionId', ParseIntPipe) sectionId: number,
+    @Body() dto: UpdateSectionDeviceTrustDelegationDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return {
+      success: true,
+      data: await this.attendanceSessionQueryService.setSectionDeviceTrustDelegation(
+        sectionId,
+        dto.allowOrganizerDeviceTrust,
+        user.userId,
+      ),
+    };
+  }
+
+  @ApiOperation({
+    summary: 'Danh sách sinh viên đang ghi danh trong lớp học phần (admin)',
+  })
+  @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)
   @Roles('admin', 'organizer')
+  @CourseScopeTarget('section', 'sectionId')
   @Get('sections/:sectionId/roster')
   async getSectionRoster(
     @Param('sectionId', ParseIntPipe) sectionId: number,
@@ -197,6 +250,73 @@ export class AttendanceSessionsController {
   }
 
   @ApiOperation({
+    summary: 'Tổng hợp điểm danh và các phiên của lớp học phần',
+  })
+  @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)
+  @Roles('admin', 'organizer')
+  @CourseScopeTarget('section', 'sectionId')
+  @Get('sections/:sectionId/overview')
+  async getSectionOverview(
+    @Param('sectionId', ParseIntPipe) sectionId: number,
+  ): Promise<
+    ApiResponse<
+      Awaited<ReturnType<AttendanceSessionQueryService['getSectionOverview']>>
+    >
+  > {
+    return {
+      success: true,
+      data: await this.attendanceSessionQueryService.getSectionOverview(
+        sectionId,
+      ),
+    };
+  }
+
+  @ApiOperation({
+    summary: 'Liệt kê sinh viên vắng từ 3 buổi và trạng thái email xác minh',
+  })
+  @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)
+  @Roles('admin', 'organizer')
+  @CourseScopeTarget('section', 'sectionId')
+  @Get('sections/:sectionId/absence-alerts/recipients')
+  async listSectionAbsenceFeedbackRecipients(
+    @Param('sectionId', ParseIntPipe) sectionId: number,
+  ): Promise<ApiResponse<SectionAbsenceAlertCandidate[]>> {
+    const overview =
+      await this.attendanceSessionQueryService.getSectionOverview(sectionId);
+    const recipients = await this.absenceAlertService.listSectionWarningCandidates(
+      overview.students.map(({ id, absentCount }) => ({ id, absentCount })),
+    );
+
+    return { success: true, data: recipients };
+  }
+
+  @ApiOperation({
+    summary: 'Gửi phản hồi vắng học cho các sinh viên được chọn trong lớp',
+  })
+  @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)
+  @Roles('admin', 'organizer')
+  @CourseScopeTarget('section', 'sectionId')
+  @Post('sections/:sectionId/absence-alerts/send')
+  async sendSectionAbsenceFeedback(
+    @Param('sectionId', ParseIntPipe) sectionId: number,
+    @Body() dto: SendAbsenceAlertsDto,
+  ): Promise<ApiResponse<SendAbsenceAlertsResult>> {
+    const overview =
+      await this.attendanceSessionQueryService.getSectionOverview(sectionId);
+    const result = await this.absenceAlertService.sendSectionWarnings(
+      {
+        id: sectionId,
+        code: overview.section.code,
+        courseName: overview.section.course.name,
+      },
+      overview.students.map(({ id, absentCount }) => ({ id, absentCount })),
+      dto.userIds,
+    );
+
+    return { success: true, data: result };
+  }
+
+  @ApiOperation({
     summary: 'Mở rộng sức chứa lớp học phần lên 10.000 sinh viên (admin)',
   })
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -204,17 +324,19 @@ export class AttendanceSessionsController {
   @Patch('sections/:sectionId/capacity')
   async expandCourseSectionCapacity(
     @Param('sectionId', ParseIntPipe) sectionId: number,
+    @Body() dto?: UpdateCourseSectionCapacityDto,
   ) {
     return {
       success: true,
       data: await this.attendanceSessionQueryService.expandCourseSectionCapacity(
         sectionId,
+        dto?.capacity,
       ),
     };
   }
 
   @ApiOperation({
-    summary: 'Nhập danh sách sinh viên vào lớp học phần (admin)',
+    summary: 'Nhập sinh viên và giảng viên vào lớp học phần (admin)',
   })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
@@ -233,10 +355,55 @@ export class AttendanceSessionsController {
   }
 
   @ApiOperation({
-    summary: 'Thêm ca học vào thời khóa biểu lớp học phần (admin)',
+    summary: 'Cập nhật hồ sơ sinh viên trong roster (cập nhật hồ sơ User toàn hệ thống)',
   })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
+  @Patch('sections/:sectionId/roster/:userId')
+  async updateSectionStudent(
+    @Param('sectionId', ParseIntPipe) sectionId: number,
+    @Param('userId', ParseIntPipe) userId: number,
+    @Body() dto: UpdateSectionStudentDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return {
+      success: true,
+      data: await this.attendanceSessionQueryService.updateSectionStudent(
+        sectionId,
+        userId,
+        user.userId,
+        dto,
+      ),
+    };
+  }
+
+  @ApiOperation({
+    summary: 'Gỡ sinh viên khỏi roster nhưng giữ lại lịch sử điểm danh',
+  })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Delete('sections/:sectionId/roster/:userId')
+  async removeSectionStudent(
+    @Param('sectionId', ParseIntPipe) sectionId: number,
+    @Param('userId', ParseIntPipe) userId: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return {
+      success: true,
+      data: await this.attendanceSessionQueryService.removeSectionStudent(
+        sectionId,
+        userId,
+        user.userId,
+      ),
+    };
+  }
+
+  @ApiOperation({
+    summary: 'Thêm ca học vào thời khóa biểu lớp học phần',
+  })
+  @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)
+  @Roles('admin', 'organizer')
+  @CourseScopeTarget('section', 'sectionId')
   @Post('sections/:sectionId/timetable')
   async createTimetableSlot(
     @Param('sectionId', ParseIntPipe) sectionId: number,
@@ -303,8 +470,9 @@ export class AttendanceSessionsController {
   }
 
   @ApiOperation({ summary: 'Cấp token BLE xoay vòng cho phòng học hiện tại' })
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)
   @Roles('organizer', 'admin')
+  @CourseScopeTarget('session', 'sessionId')
   @Get(':sessionId/ble-beacon-token')
   async getBleBeaconToken(
     @Param('sessionId', ParseIntPipe) sessionId: number,
@@ -371,9 +539,7 @@ export class AttendanceSessionsController {
     @Query() query: AbsenceStatisticsQueryDto,
   ): Promise<
     ApiResponse<
-      Awaited<
-        ReturnType<AttendanceSessionQueryService['getAbsenceStatistics']>
-      >
+      Awaited<ReturnType<AttendanceSessionQueryService['getAbsenceStatistics']>>
     >
   > {
     return {
@@ -413,8 +579,9 @@ export class AttendanceSessionsController {
   @ApiOperation({
     summary: 'Giảng viên duyệt hoặc từ chối lượt điểm danh cần xem xét',
   })
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)
   @Roles('admin', 'organizer')
+  @CourseScopeTarget('session', 'id')
   @Post(':id/attempts/:attemptId/review')
   async reviewAttempt(
     @Param('id', ParseIntPipe) id: number,
@@ -437,8 +604,9 @@ export class AttendanceSessionsController {
   @ApiOperation({
     summary: 'Xóa session và toàn bộ dữ liệu điểm danh liên quan',
   })
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)
   @Roles('admin', 'organizer')
+  @CourseScopeTarget('session', 'id')
   @Delete(':id')
   async delete(
     @Param('id', ParseIntPipe) id: number,
@@ -449,8 +617,9 @@ export class AttendanceSessionsController {
   }
 
   @ApiOperation({ summary: 'Đóng phiên điểm danh sớm' })
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)
   @Roles('admin', 'organizer')
+  @CourseScopeTarget('session', 'id')
   @Post(':id/close')
   async close(
     @Param('id', ParseIntPipe) id: number,
@@ -461,8 +630,9 @@ export class AttendanceSessionsController {
   }
 
   @ApiOperation({ summary: 'Hủy phiên điểm danh chưa kết thúc' })
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)
   @Roles('admin', 'organizer')
+  @CourseScopeTarget('session', 'id')
   @Patch(':id/cancel')
   async cancel(
     @Param('id', ParseIntPipe) id: number,
@@ -475,8 +645,9 @@ export class AttendanceSessionsController {
   @ApiOperation({
     summary: 'Cập nhật thủ công trạng thái điểm danh của sinh viên',
   })
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)
   @Roles('admin', 'organizer')
+  @CourseScopeTarget('session', 'sessionId')
   @Patch(':sessionId/records/:userId/status')
   async overrideRecordStatus(
     @Param('sessionId', ParseIntPipe) sessionId: number,
@@ -508,8 +679,9 @@ export class AttendanceSessionsController {
   }
 
   @ApiOperation({ summary: 'Trạng thái điểm danh trực tiếp từ Redis' })
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)
   @Roles('admin', 'organizer')
+  @CourseScopeTarget('session', 'id')
   @Get(':id/live-attendance')
   async getLiveSnapshot(
     @Param('id', ParseIntPipe) id: number,
@@ -532,8 +704,9 @@ export class AttendanceSessionsController {
   }
 
   @ApiOperation({ summary: 'Lấy token QR động của phiên đang mở' })
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)
   @Roles('organizer', 'admin')
+  @CourseScopeTarget('session', 'id')
   @Get(':id/dynamic-qr')
   async getDynamicQr(
     @Param('id', ParseIntPipe) id: number,
@@ -564,8 +737,9 @@ export class AttendanceSessionsController {
   // ---- 3. CÁC ROUTE ĐỘNG ':id' ĐẶT Ở CUỐI CÙNG ----
 
   @ApiOperation({ summary: 'Chi tiết 1 session (kèm danh sách sinh viên)' })
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)
   @Roles('admin', 'organizer')
+  @CourseScopeTarget('session', 'id')
   @Get(':id/detail')
   async getDetail(
     @Param('id', ParseIntPipe) id: number,
@@ -579,8 +753,9 @@ export class AttendanceSessionsController {
   }
 
   @ApiOperation({ summary: 'Lấy thông tin cơ bản 1 session theo id' })
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)
   @Roles('admin', 'organizer')
+  @CourseScopeTarget('session', 'id')
   @Patch(':id')
   async update(
     @Param('id', ParseIntPipe) id: number,
@@ -592,8 +767,9 @@ export class AttendanceSessionsController {
   }
 
   @ApiOperation({ summary: 'Lấy thông tin cơ bản 1 session theo id' })
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)
   @Roles('admin', 'organizer')
+  @CourseScopeTarget('session', 'id')
   @Get(':id')
   async getById(
     @Param('id', ParseIntPipe) id: number,

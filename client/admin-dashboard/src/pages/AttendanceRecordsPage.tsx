@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { MdRefresh } from 'react-icons/md';
 
 import type { AttendanceStatus } from '@gps-attendance/shared';
 
@@ -83,10 +82,6 @@ const AttendanceRecordsPage = () => {
   );
   const localeTag = LOCALE_TAGS[locale];
 
-  const handleRefresh = async () => {
-    await Promise.all([reloadSessions(), reloadDetail()]);
-  };
-
   const summaryItems: Array<{
     status: AttendanceStatus | 'total';
     value: number;
@@ -109,19 +104,6 @@ const AttendanceRecordsPage = () => {
                   title: selectedSession.title,
                 })
               : t('attendanceRecords.description')
-          }
-          action={
-            effectiveSessionId !== null ? (
-              <button
-                type="button"
-                onClick={() => void handleRefresh()}
-                disabled={sessionsLoading || detailLoading}
-                className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface-subtle px-3 py-2 text-[12px] font-bold text-accent-strong transition-colors hover:border-accent-strong/40 hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <MdRefresh aria-hidden="true" className="text-[16px]" />
-                {t('common.refresh')}
-              </button>
-            ) : undefined
           }
         />
 

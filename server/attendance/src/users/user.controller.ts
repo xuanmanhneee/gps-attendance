@@ -26,6 +26,7 @@ import { UpdateMyProfileDto } from './dto/update-my-profile.dto';
 import { RequestMyEmailChangeDto } from './dto/request-my-email-change.dto';
 import { ConfirmMyEmailChangeDto } from './dto/confirm-my-email-change.dto';
 import { UserEmailChangeService } from './user-email-change.service';
+import { AllowMustChangePassword } from '../auth/decorators/allow-must-change-password.decorator';
 
 @ApiTags('users')
 @ApiBearerAuth()
@@ -38,6 +39,7 @@ export class UserController {
 
   @ApiOperation({ summary: 'Lấy thông tin profile người dùng hiện tại' })
   @UseGuards(JwtAuthGuard)
+  @AllowMustChangePassword()
   @Get('me')
   async getMe(
     @Req() req: AuthenticatedRequest,
@@ -51,7 +53,13 @@ export class UserController {
       });
     }
 
-    return { success: true, data: this.toProfileResponse(user) };
+    return {
+      success: true,
+      data: {
+        ...this.toProfileResponse(user),
+        mustChangePassword: req.user.mustChangePassword ?? false,
+      },
+    };
   }
 
   @ApiOperation({ summary: 'Cập nhật thông tin hồ sơ người dùng hiện tại' })

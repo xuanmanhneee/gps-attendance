@@ -4,16 +4,32 @@ import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import { AuthProvider } from '../context/auth-context';
+import {
+  useFonts,
+  BeVietnamPro_400Regular,
+  BeVietnamPro_500Medium,
+  BeVietnamPro_600SemiBold,
+  BeVietnamPro_700Bold,
+} from '@expo-google-fonts/be-vietnam-pro';
 
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
   const colorScheme = useColorScheme();
+  const [fontsLoaded] = useFonts({
+    'Be Vietnam Pro': BeVietnamPro_400Regular,
+    'Be Vietnam Pro Medium': BeVietnamPro_500Medium,
+    'Be Vietnam Pro SemiBold': BeVietnamPro_600SemiBold,
+    'Be Vietnam Pro Bold': BeVietnamPro_700Bold,
+  });
 
   useEffect(() => {
+    if (!fontsLoaded) return;
     NativeStatusBar.setHidden(true, 'none');
-    SplashScreen.hideAsync();
-  }, []);
+    void SplashScreen.hideAsync();
+  }, [fontsLoaded]);
+
+  if (!fontsLoaded) return null;
 
   return (
     <AuthProvider>
@@ -23,6 +39,7 @@ export default function RootLayout() {
           <Stack.Screen name="index" />
           <Stack.Screen name="login" />
           <Stack.Screen name="forgot-password" />
+          <Stack.Screen name="change-password" />
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="attendance/[id]" options={{ headerShown: false }} />
           <Stack.Screen name="attendance-location/[id]" options={{ headerShown: false }} />

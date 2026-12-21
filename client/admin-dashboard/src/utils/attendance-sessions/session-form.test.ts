@@ -32,6 +32,9 @@ const VALID_VALUES: SessionFormValues = {
   codeIncludeText: ' SV001, SV002, SV001 , ',
   codeExcludeText: '',
   cohortInclude: [],
+  cohortExclude: [],
+  bleVerificationMode: 'OPTIONAL',
+  bleRssiThreshold: -75,
 };
 
 describe('isCloseAfterOpen', () => {
@@ -175,6 +178,23 @@ describe('buildCreateSessionRequest', () => {
         exclude: [],
       },
     });
+    assert.equal(request.bleVerificationMode, 'OPTIONAL');
+    assert.equal(request.bleRssiThreshold, -75);
+  });
+
+  it('uses excluded cohorts without replacing the section roster', () => {
+    const request = buildCreateSessionRequest({
+      ...VALID_VALUES,
+      codeIncludeText: '',
+      cohortExclude: ['CTK47C'],
+    });
+
+    assert.deepEqual(request.participantCriteria, {
+      cohortFilter: {
+        include: [],
+        exclude: ['CTK47C'],
+      },
+    });
   });
 
   it('payload khá»›p CreateAttendanceSessionRequest vá»›i participantCriteria', () => {
@@ -185,6 +205,8 @@ describe('buildCreateSessionRequest', () => {
       radius: 50,
       openAt: '2026-09-20T08:00',
       closeAt: '2026-09-20T10:00',
+      bleVerificationMode: 'OPTIONAL',
+      bleRssiThreshold: -75,
       participantCriteria: {
         codeFilter: {
           include: ['SV001', 'SV002'],
@@ -203,6 +225,7 @@ describe('buildCreateSessionRequest', () => {
           codeIncludeText: '',
           codeExcludeText: '',
           cohortInclude: [],
+          cohortExclude: [],
         }).participantCriteria,
         undefined,
       );

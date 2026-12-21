@@ -30,6 +30,7 @@ export type SessionFormValues = {
   codeIncludeText: string;
   codeExcludeText: string;
   cohortInclude: string[];
+  cohortExclude: string[];
   bleVerificationMode: BleVerificationMode;
   bleRssiThreshold: number;
 };
@@ -93,6 +94,7 @@ export const createDefaultSessionFormValues = (
     codeIncludeText: '',
     codeExcludeText: '',
     cohortInclude: [],
+    cohortExclude: [],
     bleVerificationMode: 'OPTIONAL',
     bleRssiThreshold: -75,
   };
@@ -198,7 +200,8 @@ export const validateSessionForm = (
     values.unitExclude.length === 0 &&
     values.tagInclude.length === 0 &&
     values.tagExclude.length === 0 &&
-    values.cohortInclude.length === 0
+    values.cohortInclude.length === 0 &&
+    values.cohortExclude.length === 0
   ) {
     errors.codeIncludeText = 'sessions.form.participantCodesRequired';
   }
@@ -238,8 +241,11 @@ export const buildCreateSessionRequest = (
         }
       : undefined;
   const cohortFilter =
-    values.cohortInclude.length > 0
-      ? { include: values.cohortInclude, exclude: [] }
+    values.cohortInclude.length > 0 || values.cohortExclude.length > 0
+      ? {
+          include: values.cohortInclude,
+          exclude: values.cohortExclude,
+        }
       : undefined;
 
   let participantCriteria: CreateAttendanceSessionRequest['participantCriteria'] =

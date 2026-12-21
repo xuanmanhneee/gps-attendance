@@ -6,9 +6,9 @@ import {
   ScrollView,
   StyleSheet,
   Switch,
-  Text,
   View,
 } from 'react-native';
+import { Text } from '@/components/ui/app-text';
 
 import DebugDeviceCard from '../components/debug-device-card';
 import { Button } from '../components/ui/button';

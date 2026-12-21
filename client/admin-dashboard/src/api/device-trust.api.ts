@@ -7,6 +7,7 @@ export interface RegisteredDeviceItem {
   userCode: string;
   userFullname: string;
   userEmail: string;
+  className: string | null;
   deviceId: string;
   isActive: boolean;
   platform: string;
@@ -19,6 +20,8 @@ export interface RegisteredDeviceItem {
   firstSeenAt: string;
   lastSeenAt: string;
   blockedAt: string | null;
+  wasUsedByAnotherAccount: boolean;
+  historyStatus: 'RESET' | 'BLOCKED' | 'UNVERIFIED' | null;
 }
 
 export interface ListDevicesResponse {
@@ -27,6 +30,14 @@ export interface ListDevicesResponse {
   page: number;
   limit: number;
   totalPages: number;
+  stats: {
+    activeTotal: number;
+    trusted: number;
+    unverified: number;
+    blocked: number;
+    historyTotal: number;
+  };
+  classes: string[];
 }
 
 export interface ReplaceDevicePayload {
@@ -37,7 +48,119 @@ export interface ReplaceDevicePayload {
   note?: string;
 }
 
+export interface SectionDeviceStudent {
+  userId: number;
+  userCode: string;
+  userFullname: string;
+  userEmail: string | null;
+  organizerDeviceChanges: { used: number; limit: number };
+  devices: Array<{
+    id: number;
+    deviceId: string;
+    platform: string;
+    model: string | null;
+    isActive: boolean;
+    trustStatus: 'UNVERIFIED' | 'TRUSTED' | 'BLOCKED';
+    isDuplicateDeviceId: boolean;
+    trustedPermanentlyAt: string | null;
+    trustedExceptionSessionId: number | null;
+    trustedExceptionExpiresAt: string | null;
+    trustedExceptionReason: string | null;
+    trustedExceptionUsedAt: string | null;
+    firstSeenAt: string;
+    lastSeenAt: string;
+    blockedAt: string | null;
+  }>;
+  latestBindingRequest: {
+    id: number;
+    deviceId: string;
+    platform: string;
+    model: string | null;
+    reason: string;
+    status: string;
+    isDuplicateDeviceId: boolean;
+    requestedAt: string;
+    reviewedAt: string | null;
+    reviewerNote: string | null;
+  } | null;
+}
+
+export interface SectionDevicesResponse {
+  section: {
+    id: number;
+    code: string;
+    term: { name: string; academicYear: string; semester: number };
+    allowOrganizerDeviceTrust: boolean;
+  };
+  students: SectionDeviceStudent[];
+}
+
 export const deviceTrustApi = {
+  getPendingSectionBindingRequestCount() {
+    return httpClient.get<{ pendingCount: number }>(
+      '/v0/attendance-sessions/device-binding-requests/pending-count',
+    );
+  },
+
+  listSectionDevices(sectionId: number) {
+    return httpClient.get<SectionDevicesResponse>(
+      `/v0/attendance-sessions/sections/${sectionId}/devices`,
+    );
+  },
+
+  approveSectionBindingRequest(
+    sectionId: number,
+    requestId: number,
+    note?: string,
+  ) {
+    return httpClient.post(
+      `/v0/attendance-sessions/sections/${sectionId}/device-binding-requests/${requestId}/approve`,
+      { note },
+    );
+  },
+
+  rejectSectionBindingRequest(
+    sectionId: number,
+    requestId: number,
+    note?: string,
+  ) {
+    return httpClient.post(
+      `/v0/attendance-sessions/sections/${sectionId}/device-binding-requests/${requestId}/reject`,
+      { note },
+    );
+  },
+
+  updateSectionDeviceTrust(
+    sectionId: number,
+    deviceId: number,
+    trustStatus: 'UNVERIFIED' | 'TRUSTED' | 'BLOCKED',
+    note?: string,
+    sessionId?: number,
+  ) {
+    return httpClient.patch(
+      `/v0/attendance-sessions/sections/${sectionId}/devices/${deviceId}/trust`,
+      { trustStatus, note, sessionId },
+    );
+  },
+
+  replaceSectionDevice(
+    sectionId: number,
+    deviceId: number,
+    data: ReplaceDevicePayload,
+  ) {
+    return httpClient.post(
+      `/v0/attendance-sessions/sections/${sectionId}/devices/${deviceId}/replace`,
+      data,
+    );
+  },
+
+  resetSectionDevice(sectionId: number, deviceId: number, note?: string) {
+    const query = note ? `?note=${encodeURIComponent(note)}` : '';
+    return httpClient.delete(
+      `/v0/attendance-sessions/sections/${sectionId}/devices/${deviceId}${query}`,
+    );
+  },
+
   listBindingRequests() {
     return httpClient.get<AdminDeviceBindingRequestResponse[]>(
       '/v0/admin/device-binding-requests',
@@ -65,6 +188,9 @@ export const deviceTrustApi = {
     trustStatus?: string;
     page?: number;
     limit?: number;
+    className?: string;
+    scope?: 'active' | 'history';
+    includeHistory?: boolean;
   }) {
     const query = new URLSearchParams();
     if (params?.search) query.set('search', params.search);
@@ -73,9 +199,17 @@ export const deviceTrustApi = {
     }
     if (params?.page) query.set('page', String(params.page));
     if (params?.limit) query.set('limit', String(params.limit));
+    if (params?.className) query.set('className', params.className);
+    if (params?.scope) query.set('scope', params.scope);
+    if (params?.includeHistory) query.set('includeHistory', 'true');
 
     const qs = query.toString();
-    return httpClient.get<ListDevicesResponse>(`/v0/admin/devices${qs ? `?${qs}` : ''}`);
+    return httpClient.get<ListDevicesResponse>(
+      `/v0/admin/devices${qs ? `?${qs}` : ''}`,
+    );
+  },
+  listClasses() {
+    return httpClient.get<string[]>('/v0/admin/devices/classes');
   },
 
   updateTrust(

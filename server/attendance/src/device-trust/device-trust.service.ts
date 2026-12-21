@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { DeviceTrustStatus, Prisma } from '@prisma/client';
 import { DeviceTrustErrorCode } from '@gps-attendance/shared';
@@ -11,6 +12,8 @@ import { PrismaService } from '../common/database/prisma.service';
 import { UpdateDeviceTrustDto } from './dto/update-device-trust.dto';
 import { ReplaceDeviceDto } from './dto/replace-device.dto';
 import { RedisService } from '../redis/redis.service';
+import { ScopeService } from '../course-scope/scope.service';
+import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import {
   DEVICE_TRUST_CACHE_TTL_SECONDS,
   deviceBindingCacheKey,
@@ -22,19 +25,367 @@ export class DeviceTrustService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redisService: RedisService,
+    @Optional() private readonly scopeService?: ScopeService,
   ) {}
+
+  async listClasses() {
+    const users = await this.prisma.user.findMany({
+      where: {
+        role: 'participant',
+        cohort: { not: null },
+      },
+      select: { cohort: true },
+      distinct: ['cohort'],
+      orderBy: { cohort: 'asc' },
+    });
+    return users
+      .map(({ cohort }) => cohort)
+      .filter((value): value is string => Boolean(value?.trim()))
+      .filter(
+        (value, index, values) =>
+          values.findIndex(
+            (candidate) => candidate.toLowerCase() === value.toLowerCase(),
+          ) === index,
+      );
+  }
+
+  async listDevicesForSection(sectionId: number, user: AuthenticatedUser) {
+    const scopeService = this.requireScopeService();
+    await scopeService.assertCanManageSection(user, sectionId);
+    const section = await this.prisma.courseSection.findUnique({
+      where: { id: sectionId },
+      select: {
+        id: true,
+        code: true,
+        allowOrganizerDeviceTrust: true,
+        term: {
+          select: {
+            name: true,
+            academicYear: true,
+            semester: true,
+            startDate: true,
+            endDate: true,
+          },
+        },
+      },
+    });
+    if (!section) {
+      await scopeService.assertCanManageSection(user, sectionId);
+      throw new NotFoundException('Course section was not found');
+    }
+
+    const enrollments = await this.prisma.classEnrollment.findMany({
+      where: { courseSectionId: sectionId, status: 'active' },
+      orderBy: { user: { code: 'asc' } },
+      select: {
+        user: {
+          select: {
+            id: true,
+            code: true,
+            fullname: true,
+            email: true,
+            registeredDevices: {
+              where: { isActive: true },
+              orderBy: { lastSeenAt: 'desc' },
+              select: {
+                id: true,
+                deviceId: true,
+                platform: true,
+                model: true,
+                isActive: true,
+                trustStatus: true,
+                trustedPermanentlyAt: true,
+                trustedExceptionSessionId: true,
+                trustedExceptionExpiresAt: true,
+                trustedExceptionReason: true,
+                trustedExceptionUsedAt: true,
+                firstSeenAt: true,
+                lastSeenAt: true,
+                blockedAt: true,
+              },
+            },
+            requestedDeviceBindingRequests: {
+              orderBy: { requestedAt: 'desc' },
+              take: 1,
+              select: {
+                id: true,
+                deviceId: true,
+                platform: true,
+                model: true,
+                reason: true,
+                status: true,
+                requestedAt: true,
+                reviewedAt: true,
+                reviewerNote: true,
+              },
+            },
+          },
+        },
+      },
+    });
+    const userIds = enrollments.map(({ user }) => user.id);
+    const deviceIds = [
+      ...new Set(
+        enrollments.flatMap(({ user }) => [
+          ...user.registeredDevices.map((device) => device.deviceId),
+          ...(user.requestedDeviceBindingRequests[0]
+            ? [user.requestedDeviceBindingRequests[0].deviceId]
+            : []),
+        ]),
+      ),
+    ];
+    const endExclusive = new Date(section.term.endDate);
+    endExclusive.setDate(endExclusive.getDate() + 1);
+    const [activeDeviceOwners, changeLogs] = await Promise.all([
+      deviceIds.length
+        ? this.prisma.registeredDevice.findMany({
+            where: { deviceId: { in: deviceIds }, isActive: true },
+            select: { deviceId: true, userId: true },
+          })
+        : Promise.resolve([] as Array<{ deviceId: string; userId: number }>),
+      userIds.length
+        ? this.prisma.auditLog.findMany({
+            where: {
+              action: {
+                in: [
+                  'DEVICE_RESET_ALLOWED_CHANGE',
+                  'DEVICE_REPLACED_FOR_STUDENT',
+                  'DEVICE_BINDING_REQUEST_APPROVED',
+                ],
+              },
+              createdAt: {
+                gte: section.term.startDate,
+                lt: endExclusive,
+              },
+            },
+            select: { action: true, metadata: true },
+          })
+        : Promise.resolve(
+            [] as Array<{ action: string; metadata: Prisma.JsonValue }>,
+          ),
+    ]);
+    const ownersByDeviceId = new Map<string, Set<number>>();
+    for (const owner of activeDeviceOwners) {
+      const owners = ownersByDeviceId.get(owner.deviceId) ?? new Set<number>();
+      owners.add(owner.userId);
+      ownersByDeviceId.set(owner.deviceId, owners);
+    }
+    const duplicateDeviceIds = new Set(
+      [...ownersByDeviceId.entries()]
+        .filter(([, owners]) => owners.size > 1)
+        .map(([deviceId]) => deviceId),
+    );
+    const usedChangesByUser = new Map<number, number>();
+    for (const { action, metadata } of changeLogs) {
+      if (
+        !metadata ||
+        typeof metadata !== 'object' ||
+        Array.isArray(metadata)
+      ) {
+        continue;
+      }
+      const targetUserId = metadata.targetUserId;
+      const isOrganizerChange =
+        metadata.actorRole === 'organizer' &&
+        typeof targetUserId === 'number' &&
+        userIds.includes(targetUserId) &&
+        (action === 'DEVICE_RESET_ALLOWED_CHANGE' ||
+          action === 'DEVICE_REPLACED_FOR_STUDENT' ||
+          (action === 'DEVICE_BINDING_REQUEST_APPROVED' &&
+            metadata.isDeviceReplacement === true));
+      if (isOrganizerChange) {
+        usedChangesByUser.set(
+          targetUserId,
+          (usedChangesByUser.get(targetUserId) ?? 0) + 1,
+        );
+      }
+    }
+    const now = new Date();
+
+    return {
+      section: {
+        id: section.id,
+        code: section.code,
+        term: {
+          name: section.term.name,
+          academicYear: section.term.academicYear,
+          semester: section.term.semester,
+        },
+        allowOrganizerDeviceTrust: section.allowOrganizerDeviceTrust,
+      },
+      students: enrollments.map(({ user: student }) => ({
+        userId: student.id,
+        userCode: student.code,
+        userFullname: student.fullname,
+        userEmail: student.email,
+        organizerDeviceChanges: {
+          used: usedChangesByUser.get(student.id) ?? 0,
+          limit: 2,
+        },
+        devices: student.registeredDevices.map((device) => ({
+          ...device,
+          isDuplicateDeviceId: duplicateDeviceIds.has(device.deviceId),
+          trustStatus: this.effectiveTrustStatus(device, now),
+          trustedPermanentlyAt:
+            device.trustedPermanentlyAt?.toISOString() ?? null,
+          trustedExceptionExpiresAt:
+            device.trustedExceptionExpiresAt?.toISOString() ?? null,
+          firstSeenAt: device.firstSeenAt.toISOString(),
+          lastSeenAt: device.lastSeenAt.toISOString(),
+          blockedAt: device.blockedAt?.toISOString() ?? null,
+        })),
+        latestBindingRequest: student.requestedDeviceBindingRequests[0]
+          ? {
+              ...student.requestedDeviceBindingRequests[0],
+              isDuplicateDeviceId: activeDeviceOwners.some(
+                (owner) =>
+                  owner.deviceId ===
+                    student.requestedDeviceBindingRequests[0].deviceId &&
+                  owner.userId !== student.id,
+              ),
+              requestedAt:
+                student.requestedDeviceBindingRequests[0].requestedAt.toISOString(),
+              reviewedAt:
+                student.requestedDeviceBindingRequests[0].reviewedAt?.toISOString() ??
+                null,
+            }
+          : null,
+      })),
+    };
+  }
+
+  async countPendingBindingRequestsForOrganizer(organizerId: number) {
+    const sections = await this.prisma.courseSection.findMany({
+      where: {
+        OR: [
+          { lecturerId: organizerId },
+          { lecturers: { some: { userId: organizerId } } },
+        ],
+        allowOrganizerDeviceTrust: true,
+      },
+      select: { id: true },
+    });
+    const sectionIds = sections.map(({ id }) => id);
+    if (sectionIds.length === 0) {
+      return { pendingCount: 0 };
+    }
+
+    const enrollments = await this.prisma.classEnrollment.findMany({
+      where: {
+        courseSectionId: { in: sectionIds },
+        status: 'active',
+      },
+      select: { userId: true },
+      distinct: ['userId'],
+    });
+    const userIds = enrollments.map(({ userId }) => userId);
+    if (userIds.length === 0) {
+      return { pendingCount: 0 };
+    }
+
+    const pendingCount = await this.prisma.deviceBindingRequest.count({
+      where: {
+        userId: { in: userIds },
+        status: 'PENDING',
+      },
+    });
+    return { pendingCount };
+  }
+
+  private requireScopeService(): ScopeService {
+    if (!this.scopeService) {
+      throw new Error('Course scope service is not configured');
+    }
+    return this.scopeService;
+  }
+
+  private async authorizeSectionDeviceAction(
+    sectionId: number,
+    deviceId: number,
+    actorUserId: number,
+    actorRole: AuthenticatedUser['role'],
+  ): Promise<{ userId: number; termId: number }> {
+    const scopeService = this.requireScopeService();
+    const user: AuthenticatedUser = {
+      userId: actorUserId,
+      username: '',
+      role: actorRole,
+    };
+    const section = await scopeService.assertCanManageSectionDeviceTrust(
+      user,
+      sectionId,
+    );
+    const device = await scopeService.assertDeviceInSection(
+      sectionId,
+      deviceId,
+    );
+    return { userId: device.userId, termId: section.termId };
+  }
+
+  private async assertOrganizerChangeLimit(
+    targetUserId: number,
+    termId: number,
+  ): Promise<void> {
+    const term = await this.prisma.academicTerm.findUnique({
+      where: { id: termId },
+      select: { startDate: true, endDate: true },
+    });
+    if (!term) {
+      throw new NotFoundException('Academic term was not found');
+    }
+    const endExclusive = new Date(term.endDate);
+    endExclusive.setDate(endExclusive.getDate() + 1);
+    const logs = await this.prisma.auditLog.findMany({
+      where: {
+        action: {
+          in: ['DEVICE_RESET_ALLOWED_CHANGE', 'DEVICE_REPLACED_FOR_STUDENT'],
+        },
+        createdAt: { gte: term.startDate, lt: endExclusive },
+      },
+      select: { metadata: true },
+    });
+    const usedChanges = logs.filter(({ metadata }) => {
+      if (
+        !metadata ||
+        typeof metadata !== 'object' ||
+        Array.isArray(metadata)
+      ) {
+        return false;
+      }
+      return (
+        metadata.targetUserId === targetUserId &&
+        metadata.actorRole === 'organizer'
+      );
+    }).length;
+    if (usedChanges >= 2) {
+      throw new ConflictException({
+        code: DeviceTrustErrorCode.SEMESTER_CHANGE_LIMIT_REACHED,
+        message:
+          'Đã đạt giới hạn 2 lần reset/thay thiết bị cho sinh viên trong học kỳ; vui lòng chuyển Admin xử lý.',
+      });
+    }
+  }
 
   async listDevices(options: {
     search?: string;
     trustStatus?: DeviceTrustStatus;
     page?: number;
     limit?: number;
+    className?: string;
+    scope?: 'active' | 'history';
+    includeHistory?: boolean;
   }) {
     const page = Math.max(1, options.page ?? 1);
     const limit = Math.min(100, Math.max(1, options.limit ?? 50));
     const skip = (page - 1) * limit;
 
-    const where: Prisma.RegisteredDeviceWhereInput = {};
+    const scope = options.scope ?? 'active';
+    const where: Prisma.RegisteredDeviceWhereInput = {
+      isActive: scope === 'active',
+    };
+    if (options.includeHistory) {
+      delete where.isActive;
+    }
 
     if (options.trustStatus) {
       where.trustStatus = options.trustStatus;
@@ -47,24 +398,91 @@ export class DeviceTrustService {
         { model: { contains: q, mode: 'insensitive' } },
         { user: { code: { contains: q, mode: 'insensitive' } } },
         { user: { fullname: { contains: q, mode: 'insensitive' } } },
+        { user: { cohort: { contains: q, mode: 'insensitive' } } },
       ];
     }
+    if (options.className?.trim()) {
+      const className = options.className.trim();
+      where.user = {
+        cohort: { equals: className, mode: 'insensitive' },
+      };
+    }
 
-    const [total, items] = await Promise.all([
+    const [
+      total,
+      items,
+      activeStatsRows,
+      allDeviceHistoryRows,
+      resetAuditRows,
+      classes,
+    ] = await Promise.all([
       this.prisma.registeredDevice.count({ where }),
       this.prisma.registeredDevice.findMany({
         where,
         include: {
           user: {
-            select: { id: true, code: true, fullname: true, email: true },
+            select: {
+              id: true,
+              code: true,
+              fullname: true,
+              email: true,
+              cohort: true,
+            },
           },
         },
         orderBy: { lastSeenAt: 'desc' },
         skip,
         take: limit,
       }),
+      this.prisma.registeredDevice.findMany({
+        where: { isActive: true },
+        select: { trustStatus: true },
+      }),
+      this.prisma.registeredDevice.findMany({
+        select: { id: true, userId: true, deviceId: true, trustStatus: true },
+      }),
+      this.prisma.auditLog.findMany({
+        where: { action: 'DEVICE_RESET_ALLOWED_CHANGE' },
+        select: { entityId: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.user.findMany({
+        where: {
+          role: 'participant',
+          cohort: { not: null },
+        },
+        select: { cohort: true },
+        distinct: ['cohort'],
+        orderBy: { cohort: 'asc' },
+      }),
     ]);
     const now = new Date();
+    const activeStats = {
+      activeTotal: activeStatsRows.length,
+      trusted: activeStatsRows.filter(
+        (item) => item.trustStatus === DeviceTrustStatus.TRUSTED,
+      ).length,
+      unverified: activeStatsRows.filter(
+        (item) => item.trustStatus === DeviceTrustStatus.UNVERIFIED,
+      ).length,
+      blocked: activeStatsRows.filter(
+        (item) => item.trustStatus === DeviceTrustStatus.BLOCKED,
+      ).length,
+      historyTotal: allDeviceHistoryRows.filter((item) => false).length,
+    };
+    const historyTotal = await this.prisma.registeredDevice.count({
+      where: { isActive: false },
+    });
+    activeStats.historyTotal = historyTotal;
+    const resetDeviceIds = new Set(
+      resetAuditRows.map(({ entityId }) => entityId),
+    );
+    const ownerCounts = new Map<string, Set<number>>();
+    for (const row of allDeviceHistoryRows) {
+      const owners = ownerCounts.get(row.deviceId) ?? new Set<number>();
+      owners.add(row.userId);
+      ownerCounts.set(row.deviceId, owners);
+    }
 
     return {
       items: items.map((item) => ({
@@ -73,6 +491,7 @@ export class DeviceTrustService {
         userCode: item.user.code,
         userFullname: item.user.fullname,
         userEmail: item.user.email,
+        className: item.user.cohort,
         deviceId: item.deviceId,
         isActive: item.isActive,
         platform: item.platform,
@@ -87,7 +506,26 @@ export class DeviceTrustService {
         firstSeenAt: item.firstSeenAt.toISOString(),
         lastSeenAt: item.lastSeenAt.toISOString(),
         blockedAt: item.blockedAt?.toISOString() ?? null,
+        wasUsedByAnotherAccount:
+          (ownerCounts.get(item.deviceId)?.size ?? 0) > 1,
+        historyStatus: item.isActive
+          ? null
+          : resetDeviceIds.has(String(item.id))
+            ? 'RESET'
+            : item.trustStatus === DeviceTrustStatus.BLOCKED
+              ? 'BLOCKED'
+              : 'UNVERIFIED',
       })),
+      stats: activeStats,
+      classes: classes
+        .map(({ cohort }) => cohort)
+        .filter((value): value is string => Boolean(value?.trim()))
+        .filter(
+          (value, index, values) =>
+            values.findIndex(
+              (candidate) => candidate.toLowerCase() === value.toLowerCase(),
+            ) === index,
+        ),
       total,
       page,
       limit,
@@ -248,7 +686,8 @@ export class DeviceTrustService {
     deviceId: number,
     actorUserId: number,
     dto: UpdateDeviceTrustDto,
-    actorRole: 'admin' | 'organizer' | 'participant' = 'admin',
+    actorRole: AuthenticatedUser['role'] = 'admin',
+    sectionId?: number,
   ) {
     const existing = await this.prisma.registeredDevice.findUnique({
       where: { id: deviceId },
@@ -263,13 +702,31 @@ export class DeviceTrustService {
         message: 'Thiết bị này không còn được gắn với tài khoản',
       });
     }
+    if (sectionId !== undefined) {
+      await this.authorizeSectionDeviceAction(
+        sectionId,
+        deviceId,
+        actorUserId,
+        actorRole,
+      );
+      if (actorRole === 'organizer' && (dto.note?.trim().length ?? 0) < 5) {
+        throw new BadRequestException({
+          code: DeviceTrustErrorCode.NOTE_REQUIRED,
+          message: 'A reason of at least 5 characters is required',
+        });
+      }
+    }
 
     const now = new Date();
     let exceptionSession:
       | { id: number; closeAt: Date; createdBy: number; openAt: Date }
       | undefined;
     if (dto.trustStatus === DeviceTrustStatus.TRUSTED) {
-      if (!dto.sessionId || !dto.note?.trim() || dto.note.trim().length < 3) {
+      if (
+        !dto.sessionId ||
+        !dto.note?.trim() ||
+        dto.note.trim().length < (actorRole === 'organizer' ? 5 : 3)
+      ) {
         throw new BadRequestException({
           code: DeviceTrustErrorCode.EXCEPTION_DETAILS_REQUIRED,
           message:
@@ -332,7 +789,12 @@ export class DeviceTrustService {
       await transaction.auditLog.create({
         data: {
           actorUserId,
-          action: 'DEVICE_TRUST_UPDATED',
+          action:
+            dto.trustStatus === DeviceTrustStatus.BLOCKED
+              ? 'DEVICE_TRUST_BLOCKED'
+              : dto.trustStatus === DeviceTrustStatus.UNVERIFIED
+                ? 'DEVICE_TRUST_UNBLOCKED'
+                : 'DEVICE_TRUST_UPDATED',
           entityType: 'RegisteredDevice',
           entityId: String(deviceId),
           metadata: {
@@ -341,6 +803,12 @@ export class DeviceTrustService {
             before: existing.trustStatus,
             after: updated.trustStatus,
             reason: dto.note?.trim() ?? null,
+            actorRole,
+            sectionId: sectionId ?? null,
+            targetUserId: existing.userId,
+            previousStatus: existing.trustStatus,
+            nextStatus: updated.trustStatus,
+            note: dto.note?.trim() ?? null,
             sessionId: exceptionSession?.id ?? null,
             expiresAt: exceptionSession?.closeAt.toISOString() ?? null,
             maxUses: exceptionSession ? 1 : 0,
@@ -379,6 +847,8 @@ export class DeviceTrustService {
     deviceId: number,
     actorUserId: number,
     dto: ReplaceDeviceDto,
+    actorRole: AuthenticatedUser['role'] = 'admin',
+    sectionId?: number,
   ) {
     const existing = await this.prisma.registeredDevice.findUnique({
       where: { id: deviceId },
@@ -392,6 +862,23 @@ export class DeviceTrustService {
         code: DeviceTrustErrorCode.ACCOUNT_DEVICE_CHANGE_REQUIRES_ADMIN,
         message: 'Chỉ có thể thay thế thiết bị đang được gắn với tài khoản',
       });
+    }
+    if (sectionId !== undefined) {
+      const scope = await this.authorizeSectionDeviceAction(
+        sectionId,
+        deviceId,
+        actorUserId,
+        actorRole,
+      );
+      if (actorRole === 'organizer') {
+        if ((dto.note?.trim().length ?? 0) < 5) {
+          throw new BadRequestException({
+            code: DeviceTrustErrorCode.NOTE_REQUIRED,
+            message: 'A reason of at least 5 characters is required',
+          });
+        }
+        await this.assertOrganizerChangeLimit(scope.userId, scope.termId);
+      }
     }
 
     const newDeviceId = dto.newDeviceId?.trim() || existing.deviceId;
@@ -522,12 +1009,17 @@ export class DeviceTrustService {
             entityId: String(deviceId),
             metadata: {
               userCode: existing.user.code,
+              targetUserId: existing.userId,
+              actorRole,
+              sectionId: sectionId ?? null,
               oldDeviceId: existing.deviceId,
               oldModel: existing.model,
               newDeviceId: updated.deviceId,
               newModel: updated.model,
+              previousStatus: existing.trustStatus,
+              nextStatus: updated.trustStatus,
               trustStatus: updated.trustStatus,
-              note: dto.note ?? 'Đổi điện thoại cho sinh viên',
+              note: dto.note?.trim() || null,
             },
           },
         });
@@ -581,7 +1073,13 @@ export class DeviceTrustService {
   /**
    * Đặt lại (reset/xóa) thiết bị để sinh viên tự do liên kết điện thoại mới trong lần điểm danh tới
    */
-  async resetDevice(deviceId: number, actorUserId: number, note?: string) {
+  async resetDevice(
+    deviceId: number,
+    actorUserId: number,
+    note?: string,
+    actorRole: AuthenticatedUser['role'] = 'admin',
+    sectionId?: number,
+  ) {
     const existing = await this.prisma.registeredDevice.findUnique({
       where: { id: deviceId },
       include: { user: { select: { code: true, fullname: true } } },
@@ -595,6 +1093,23 @@ export class DeviceTrustService {
         message: 'Thiết bị này đã được gỡ khỏi tài khoản',
       });
     }
+    if (sectionId !== undefined) {
+      const scope = await this.authorizeSectionDeviceAction(
+        sectionId,
+        deviceId,
+        actorUserId,
+        actorRole,
+      );
+      if (actorRole === 'organizer') {
+        if ((note?.trim().length ?? 0) < 5) {
+          throw new BadRequestException({
+            code: DeviceTrustErrorCode.NOTE_REQUIRED,
+            message: 'A reason of at least 5 characters is required',
+          });
+        }
+        await this.assertOrganizerChangeLimit(scope.userId, scope.termId);
+      }
+    }
 
     await this.redisService.del(deviceBindingCacheKey(existing.userId));
     await this.redisService.del(
@@ -605,9 +1120,7 @@ export class DeviceTrustService {
         where: { id: deviceId },
         data: {
           isActive: false,
-          trustStatus: DeviceTrustStatus.BLOCKED,
           trustedPermanentlyAt: null,
-          blockedAt: new Date(),
           trustedExceptionSessionId: null,
           trustedExceptionExpiresAt: null,
           trustedExceptionReason: null,
@@ -624,10 +1137,14 @@ export class DeviceTrustService {
           metadata: {
             userCode: existing.user.code,
             userFullname: existing.user.fullname,
+            targetUserId: existing.userId,
+            actorRole,
+            sectionId: sectionId ?? null,
             oldDeviceId: existing.deviceId,
             oldModel: existing.model,
-            note:
-              note ?? 'Đặt lại thiết bị cho phép sinh viên liên kết máy mới',
+            previousStatus: existing.trustStatus,
+            nextStatus: DeviceTrustStatus.BLOCKED,
+            note: note?.trim() || null,
           },
         },
       });

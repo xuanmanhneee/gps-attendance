@@ -263,13 +263,18 @@ export class AttendanceSessionsService implements OnModuleInit {
             where: { status: 'active' },
             select: { userId: true },
           },
+          lecturers: { select: { userId: true } },
         },
       });
 
       if (!section) {
         throw new NotFoundException('Không tìm thấy lớp học phần');
       }
-      if (creatorRole !== 'admin' && section.lecturerId !== createdBy) {
+      if (
+        creatorRole !== 'admin' &&
+        section.lecturerId !== createdBy &&
+        !section.lecturers.some(({ userId }) => userId === createdBy)
+      ) {
         throw new ForbiddenException(
           'Bạn không được phân công giảng dạy lớp học phần này',
         );
@@ -549,17 +554,34 @@ export class AttendanceSessionsService implements OnModuleInit {
     return this.authorizeSessionForUser(this.withComputedStatus(cached), user);
   }
 
-  private authorizeSessionForUser(
+  private async authorizeSessionForUser(
     session: AttendanceSession,
     user: { userId: number; role: string },
-  ): AttendanceSession {
-    if (user.role !== 'admin' && session.createdBy !== user.userId) {
-      throw new ForbiddenException(
-        'Bạn không có quyền truy cập phiên điểm danh này',
-      );
+  ): Promise<AttendanceSession> {
+    if (user.role === 'admin' || session.createdBy === user.userId) {
+      return session;
     }
 
-    return session;
+    if (user.role === 'organizer' && session.courseSectionId) {
+      const section = await this.prisma.courseSection.findUnique({
+        where: { id: session.courseSectionId },
+        select: {
+          lecturerId: true,
+          lecturers: { select: { userId: true } },
+        },
+      });
+      if (
+        section &&
+        (section.lecturerId === user.userId ||
+          section.lecturers.some(({ userId }) => userId === user.userId))
+      ) {
+        return session;
+      }
+    }
+
+    throw new ForbiddenException(
+      'Bạn không có quyền truy cập phiên điểm danh này',
+    );
   }
 
   async findByUser(userId: number): Promise<AttendanceSession[]> {

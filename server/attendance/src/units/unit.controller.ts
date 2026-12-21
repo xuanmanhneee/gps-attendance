@@ -6,6 +6,7 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  UseInterceptors,
   UseGuards,
 } from '@nestjs/common';
 import { UnitTreeResponse } from '@gps-attendance/shared';
@@ -17,10 +18,12 @@ import { UnitService } from './units.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
+import { ResponseInterceptor } from '../common/interceptors/response.interceptor';
 
 @ApiTags('units')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
+@UseInterceptors(ResponseInterceptor)
 @Controller('units')
 export class UnitController {
   constructor(private readonly unitService: UnitService) {}

@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  MdAdd,
   MdCheckCircleOutline,
   MdClose,
+  MdDevices,
   MdEventNote,
   MdGroups,
   MdInfoOutline,
   MdOutlineRateReview,
   MdPersonOff,
-  MdRefresh,
   MdSearch,
   MdSend,
 } from 'react-icons/md';
@@ -16,12 +17,14 @@ import type { LecturerAttendanceAnalytics } from '@gps-attendance/shared';
 import { toast } from 'react-toastify';
 import { attendanceSessionsApi } from '../api/attendance-sessions.api';
 import { attendanceRecordsApi } from '../api/attendance-records.api';
+import { deviceTrustApi } from '../api/device-trust.api';
 import { CreateSessionModal } from '../components/CreateSessionModal';
 import { StudentAbsenceDetailsDialog } from '../components/StudentAbsenceDetailsDialog';
 import DashboardSidebar from '../components/DashboardSidebar';
 import SessionTable from '../components/SessionTable';
 import { useAttendanceSessions } from '../hooks/useAttendanceSessions';
 import { useAuth } from '../hooks/useAuth';
+import { ROUTE_PATHS } from '../routes/paths';
 
 const RISK_LIST_LIMIT = 5;
 const REVIEW_DETAIL_BATCH_SIZE = 5;
@@ -42,9 +45,14 @@ const DashboardPage = () => {
   const [analytics, setAnalytics] = useState<LecturerAttendanceAnalytics | null>(null);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
   const [isAnalyticsLoading, setIsAnalyticsLoading] = useState(true);
-  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [pendingDeviceRequestCount, setPendingDeviceRequestCount] =
+    useState<number | null>(null);
+  const [pendingDeviceRequestError, setPendingDeviceRequestError] =
+    useState<string | null>(null);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
   const [riskSearch, setRiskSearch] = useState('');
+  const [isAbsenceAlertDialogOpen, setIsAbsenceAlertDialogOpen] =
+    useState(false);
   const [selectedAbsenceAlertStudentIds, setSelectedAbsenceAlertStudentIds] =
     useState<number[]>([]);
   const [isSendingAbsenceAlerts, setIsSendingAbsenceAlerts] = useState(false);
@@ -157,6 +165,17 @@ const DashboardPage = () => {
   }, [closeSummaryMetric, openSummaryMetric]);
 
   useEffect(() => {
+    if (!isAbsenceAlertDialogOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !isSendingAbsenceAlerts) {
+        setIsAbsenceAlertDialogOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isAbsenceAlertDialogOpen, isSendingAbsenceAlerts]);
+
+  useEffect(() => {
     if (
       openSummaryMetric !== 'reviews' ||
       !analytics ||
@@ -217,18 +236,25 @@ const DashboardPage = () => {
     };
   }, [analytics, hasReviewItemsResponse, openSummaryMetric, sessions]);
 
-  const loadAnalytics = useCallback(async () => {
-    setIsAnalyticsLoading(true);
+  const loadPendingDeviceRequests = useCallback(async () => {
+    if (user?.role !== 'organizer') return;
     try {
-      setAnalytics(await attendanceSessionsApi.getAnalytics());
-      setAnalyticsError(null);
-      setLastUpdatedAt(new Date());
-    } catch {
-      setAnalyticsError('Không thể tải thống kê chuyên cần.');
-    } finally {
-      setIsAnalyticsLoading(false);
+      const result =
+        await deviceTrustApi.getPendingSectionBindingRequestCount();
+      setPendingDeviceRequestCount(result.pendingCount);
+      setPendingDeviceRequestError(null);
+    } catch (error) {
+      setPendingDeviceRequestError(
+        error instanceof Error
+          ? error.message
+          : 'Không tải được số yêu cầu thiết bị chờ duyệt.',
+      );
     }
-  }, []);
+  }, [user?.role]);
+
+  useEffect(() => {
+    void loadPendingDeviceRequests();
+  }, [loadPendingDeviceRequests]);
 
   useEffect(() => {
     let isCurrent = true;
@@ -257,10 +283,12 @@ const DashboardPage = () => {
     navigate('/login', { replace: true });
   };
 
-  const refreshDashboard = async () => {
-    setIsRefreshing(true);
-    await Promise.all([reloadSessions(), loadAnalytics()]);
-    setIsRefreshing(false);
+  const handleCreateSession = () => {
+    if (user?.role === 'organizer') {
+      navigate(ROUTE_PATHS.attendanceSessionCreate);
+      return;
+    }
+    setIsCreateModalOpen(true);
   };
 
   const toggleAbsenceAlertStudent = (userId: number) => {
@@ -271,10 +299,21 @@ const DashboardPage = () => {
     );
   };
 
-  const selectAllAbsenceAlertStudents = () => {
-    setSelectedAbsenceAlertStudentIds(
-      studentsEligibleForAbsenceAlerts.map((student) => student.userId),
+  const toggleFilteredAbsenceAlertStudents = (checked: boolean) => {
+    const filteredIds = new Set(
+      filteredAtRiskStudents.map((student) => student.userId),
     );
+    setSelectedAbsenceAlertStudentIds((current) => {
+      if (checked) {
+        return [
+          ...new Set([
+            ...current,
+            ...filteredAtRiskStudents.map((student) => student.userId),
+          ]),
+        ];
+      }
+      return current.filter((userId) => !filteredIds.has(userId));
+    });
   };
 
   const sendAbsenceAlerts = async () => {
@@ -313,6 +352,7 @@ const DashboardPage = () => {
 
       if (result.failedDeliveryCount === 0) {
         setSelectedAbsenceAlertStudentIds([]);
+        setIsAbsenceAlertDialogOpen(false);
       }
     } catch {
       toast.error(
@@ -331,12 +371,15 @@ const DashboardPage = () => {
     });
   };
 
+  const analyticsScope = user?.role === 'admin'
+    ? 'Toàn hệ thống'
+    : 'Các phiên do bạn tạo';
   const summaryCards = [
         {
           key: 'attendance',
           label: 'Chuyên cần',
           value: analytics ? `${analytics.attendanceRate}%` : '—',
-          note: 'Tỷ lệ trên các lượt điểm danh',
+          note: analyticsScope,
           description: 'Tổng hợp trạng thái các lượt điểm danh trong phạm vi thống kê.',
           details: analytics
             ? [
@@ -348,33 +391,39 @@ const DashboardPage = () => {
               ]
             : [],
           Icon: MdCheckCircleOutline,
-          tone: 'blue',
+          tone: analytics && analytics.attendanceRate < 70 ? 'rose' : 'blue',
+          valueTone:
+            analytics && analytics.attendanceRate < 70
+              ? 'text-rose-700'
+              : 'text-slate-950',
         },
         {
           key: 'students',
           label: 'Sinh viên',
           value: analytics?.totalStudents ?? '—',
-          note: 'Tổng số sinh viên',
+          note: analyticsScope,
           description: 'Số sinh viên có bản ghi điểm danh. Danh sách bên dưới là nhóm đang được theo dõi.',
           details: [],
           Icon: MdGroups,
           tone: 'indigo',
+          valueTone: 'text-slate-950',
         },
         {
           key: 'sessions',
           label: 'Buổi học',
           value: analytics?.totalSessions ?? '—',
-          note: 'Tổng số buổi học',
+          note: analyticsScope,
           description: 'Thông tin ngắn gọn các buổi học gần đây trong phạm vi thống kê.',
           details: [],
           Icon: MdEventNote,
           tone: 'cyan',
+          valueTone: 'text-slate-950',
         },
         {
           key: 'absences',
           label: 'Lượt vắng',
           value: analytics?.absentCount ?? '—',
-          note: 'Lượt vắng được ghi nhận',
+          note: analyticsScope,
           description: 'Các sinh viên có lượt vắng, lấy từ danh sách theo dõi hiện có.',
           details: analytics
             ? [
@@ -384,16 +433,18 @@ const DashboardPage = () => {
             : [],
           Icon: MdPersonOff,
           tone: 'rose',
+          valueTone: 'text-rose-700',
         },
         {
           key: 'reviews',
           label: 'Chờ xem xét',
           value: analytics?.reviewCount ?? '—',
-          note: 'Lượt điểm danh cần xử lý',
+          note: analyticsScope,
           description: 'Danh sách sinh viên và buổi học có lượt điểm danh đang chờ xem xét.',
           details: [],
           Icon: MdOutlineRateReview,
           tone: 'amber',
+          valueTone: 'text-amber-700',
         },
       ];
   const openSummaryCard = summaryCards.find(({ key }) => key === openSummaryMetric);
@@ -409,11 +460,15 @@ const DashboardPage = () => {
     rose: 'bg-rose-50 text-rose-700',
     amber: 'bg-amber-50 text-amber-700',
   };
+  const toneBorderClasses: Record<string, string> = {
+    blue: 'border-t-blue-500',
+    indigo: 'border-t-indigo-500',
+    cyan: 'border-t-cyan-500',
+    rose: 'border-t-rose-500',
+    amber: 'border-t-amber-500',
+  };
   const hasDashboardError = Boolean(analyticsError || sessionsError);
   const isDashboardLoading = isAnalyticsLoading || isLoading;
-  const analyticsScope = user?.role === 'admin'
-    ? 'Toàn bộ phiên điểm danh'
-    : 'Các phiên do bạn tạo';
 
   return (
     <div className="flex h-dvh overflow-hidden bg-slate-50 font-sans text-slate-900">
@@ -463,12 +518,11 @@ const DashboardPage = () => {
               </span>
               <button
                 type="button"
-                onClick={() => void refreshDashboard()}
-                disabled={isRefreshing}
-                className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60"
+                onClick={handleCreateSession}
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white transition hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
               >
-                <MdRefresh aria-hidden="true" className={`text-lg ${isRefreshing ? 'animate-spin' : ''}`} />
-                {isRefreshing ? 'Đang làm mới' : 'Làm mới'}
+                <MdAdd aria-hidden="true" />
+                Tạo phiên mới
               </button>
             </div>
           </header>
@@ -477,6 +531,32 @@ const DashboardPage = () => {
             <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
               {analyticsError}
             </p>
+          )}
+
+          {user?.role === 'organizer' && (
+            <button
+              type="button"
+              onClick={() => navigate('/my-courses')}
+              className="flex w-full items-center justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-left shadow-sm transition hover:bg-amber-100"
+            >
+              <span className="flex items-center gap-3">
+                <span className="grid h-10 w-10 place-items-center rounded-lg bg-white text-amber-800">
+                  <MdDevices aria-hidden="true" className="text-xl" />
+                </span>
+                <span>
+                  <span className="block font-semibold text-amber-950">
+                    Yêu cầu gắn thiết bị chờ duyệt
+                  </span>
+                  <span className="block text-xs text-amber-800">
+                    {pendingDeviceRequestError ??
+                      'Chỉ tính sinh viên thuộc lớp đã ủy quyền quản lý thiết bị.'}
+                  </span>
+                </span>
+              </span>
+              <span className="text-2xl font-bold tabular-nums text-amber-900">
+                {pendingDeviceRequestCount ?? '—'}
+              </span>
+            </button>
           )}
 
           <section aria-label="Thống kê chuyên cần">
@@ -496,7 +576,7 @@ const DashboardPage = () => {
                         <div className="mt-2 h-7 w-16 rounded bg-slate-100" />
                       </div>
                     ))
-                  : summaryCards.map(({ key, label, value, note, Icon, tone }) => {
+                  : summaryCards.map(({ key, label, value, note, Icon, tone, valueTone }) => {
                       const isOpen = openSummaryMetric === key;
                       return (
                         <button
@@ -522,7 +602,7 @@ const DashboardPage = () => {
                               setIsReviewItemsLoading(false);
                             }
                           }}
-                          className="group min-h-36 w-full rounded-xl border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-default disabled:hover:translate-y-0 disabled:hover:border-slate-200 disabled:hover:shadow-sm"
+                          className={`group min-h-36 w-full rounded-xl border border-t-4 border-slate-200 ${toneBorderClasses[tone]} bg-white p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-default disabled:hover:translate-y-0 disabled:hover:border-slate-200 disabled:hover:shadow-sm`}
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div className={`grid h-11 w-11 place-items-center rounded-xl ${toneClasses[tone]}`}>
@@ -534,14 +614,14 @@ const DashboardPage = () => {
                               </span>
                             )}
                           </div>
-                          <p className="mt-4 text-sm font-medium text-slate-500">{label}</p>
+                          <p className="ui-uppercase-label mt-4">{label}</p>
                           <div className="mt-1 flex items-end justify-between gap-2">
-                            <p className="text-3xl font-bold tracking-tight text-slate-950">{value}</p>
+                            <p className={`ui-kpi-value ${valueTone}`}>{value}</p>
                             <p className="pb-1 text-xs text-slate-500">{note}</p>
                           </div>
                           <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-blue-700">
                             <MdInfoOutline aria-hidden="true" className="text-base" />
-                            Xem chi tiết
+                            Xem chi tiết →
                           </span>
                         </button>
                       );
@@ -612,7 +692,13 @@ const DashboardPage = () => {
                         {summaryStudents.length > 0 && (
                           <button
                             type="button"
-                            onClick={() => scrollToDashboardSection('student-monitoring')}
+                            onClick={() => {
+                              if (studentsEligibleForAbsenceAlerts.length > 0) {
+                                setIsAbsenceAlertDialogOpen(true);
+                              } else {
+                                navigate('/absence-statistics');
+                              }
+                            }}
                             className="mt-2 text-sm font-semibold text-blue-700 hover:text-blue-800"
                           >
                             Mở danh sách theo dõi
@@ -727,8 +813,58 @@ const DashboardPage = () => {
             </div>
           </section>
 
-          {analytics && atRiskStudents.length > 0 && (
-            <section id="student-monitoring" className="scroll-mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          {analytics && studentsEligibleForAbsenceAlerts.length > 0 && (
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 shadow-sm">
+              <p className="flex min-w-0 items-center gap-2 text-sm text-amber-900">
+                <MdOutlineRateReview
+                  aria-hidden="true"
+                  className="shrink-0 text-lg text-amber-700"
+                />
+                <span>
+                  Có{' '}
+                  <strong>{studentsEligibleForAbsenceAlerts.length}</strong>{' '}
+                  sinh viên vắng từ 2 buổi trở lên (tính trên các phiên đã kết
+                  thúc).
+                </span>
+              </p>
+              <div className="flex shrink-0 items-center gap-2">
+                {user?.role === 'admin' && (
+                  <button
+                    type="button"
+                    onClick={() => setIsAbsenceAlertDialogOpen(true)}
+                    className="rounded-lg border border-amber-400 bg-white px-3 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100"
+                  >
+                    Gửi cảnh báo nhanh
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => navigate('/absence-statistics')}
+                  className="rounded-lg bg-emerald-800 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-900"
+                >
+                  Xem tất cả ({studentsEligibleForAbsenceAlerts.length}) →
+                </button>
+              </div>
+            </section>
+          )}
+
+          {isAbsenceAlertDialogOpen &&
+            analytics &&
+            studentsEligibleForAbsenceAlerts.length > 0 && (
+            <div
+              className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4"
+              onClick={() =>
+                !isSendingAbsenceAlerts && setIsAbsenceAlertDialogOpen(false)
+              }
+            >
+            <section
+              id="student-monitoring"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="student-monitoring-title"
+              onClick={(event) => event.stopPropagation()}
+              className="my-auto max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl"
+            >
               <div className="flex flex-col justify-between gap-4 border-b border-slate-200 px-5 py-4 xl:flex-row xl:items-center">
                 <div className="flex items-start gap-3">
                   <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-amber-50 text-amber-700">
@@ -736,41 +872,28 @@ const DashboardPage = () => {
                   </div>
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-base font-semibold text-slate-900">Sinh viên vắng từ 2 buổi trở lên</h2>
+                      <h2 id="student-monitoring-title" className="text-base font-semibold text-slate-900">Chọn sinh viên gửi cảnh báo vắng học</h2>
                       <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800">
                         {studentsEligibleForAbsenceAlerts.length} trường hợp
                       </span>
                     </div>
                     <p className="mt-0.5 text-sm text-slate-500">
-                      Chỉ tính các phiên đã kết thúc. Email chỉ được gửi khi admin chọn sinh viên và nhấn nút gửi.
+                      Chỉ tính các phiên đã kết thúc; chọn người nhận trước khi gửi email.
                     </p>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsAbsenceAlertDialogOpen(false)}
+                    disabled={isSendingAbsenceAlerts}
+                    aria-label="Đóng danh sách chọn sinh viên"
+                    className="ml-auto shrink-0 rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800 disabled:opacity-50"
+                  >
+                    <MdClose aria-hidden="true" className="text-lg" />
+                  </button>
                 </div>
                 <div className="flex w-full flex-col gap-3 xl:max-w-3xl">
                   {user?.role === 'admin' && (
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={selectAllAbsenceAlertStudents}
-                        disabled={
-                          studentsEligibleForAbsenceAlerts.length === 0 ||
-                          isSendingAbsenceAlerts
-                        }
-                        className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        Chọn tất cả đủ điều kiện
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedAbsenceAlertStudentIds([])}
-                        disabled={
-                          selectedEligibleAbsenceAlertStudentIds.length === 0 ||
-                          isSendingAbsenceAlerts
-                        }
-                        className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        Bỏ chọn
-                      </button>
                       <button
                         type="button"
                         onClick={() => void sendAbsenceAlerts()}
@@ -814,14 +937,35 @@ const DashboardPage = () => {
                   role="region"
                   aria-label="Danh sách sinh viên vắng ít nhất 2 buổi đã kết thúc, cuộn dọc"
                   tabIndex={0}
-                  className="h-[560px] overflow-x-auto overflow-y-scroll"
+                  className="overflow-x-auto"
                 >
                   <table className="w-full min-w-[760px] text-left text-sm">
                     <thead className="sticky top-0 z-10 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
                       <tr>
                         {user?.role === 'admin' && (
                           <th className="w-12 px-4 py-3">
-                            <span className="sr-only">Chọn sinh viên</span>
+                            <input
+                              type="checkbox"
+                              checked={
+                                filteredAtRiskStudents.length > 0 &&
+                                filteredAtRiskStudents.every((student) =>
+                                  selectedAbsenceAlertStudentIds.includes(
+                                    student.userId,
+                                  ),
+                                )
+                              }
+                              onChange={(event) =>
+                                toggleFilteredAbsenceAlertStudents(
+                                  event.target.checked,
+                                )
+                              }
+                              disabled={
+                                filteredAtRiskStudents.length === 0 ||
+                                isSendingAbsenceAlerts
+                              }
+                              aria-label="Chọn tất cả sinh viên đang hiển thị"
+                              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed"
+                            />
                           </th>
                         )}
                         <th className="px-5 py-3">Sinh viên</th>
@@ -855,7 +999,14 @@ const DashboardPage = () => {
                             )}
                             <td className="px-5 py-3.5">
                               <p className="font-semibold text-slate-900">{student.fullname}</p>
-                              <p className="mt-0.5 font-mono text-xs text-slate-500">{student.userCode}</p>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono text-xs text-slate-500">{student.userCode}</span>
+                                {student.cohort && (
+                                  <span className="rounded-full bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-800">
+                                    {student.cohort}
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="px-5 py-3.5 font-medium text-slate-700">
                               {student.closedAbsentCount}
@@ -891,6 +1042,7 @@ const DashboardPage = () => {
                 </div>
               )}
             </section>
+            </div>
           )}
 
           <section id="attendance-sessions" aria-label="Phiên điểm danh gần đây" className="scroll-mt-4 space-y-4">
@@ -899,13 +1051,6 @@ const DashboardPage = () => {
                 <h2 className="text-lg font-semibold text-slate-900">Phiên điểm danh gần đây</h2>
                 <p className="mt-0.5 text-sm text-slate-500">Theo dõi và quản lý các phiên điểm danh GPS</p>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsCreateModalOpen(true)}
-                className="inline-flex h-10 items-center rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
-              >
-                + Tạo phiên mới
-              </button>
             </div>
             <SessionTable
               sessions={sessions}
@@ -914,7 +1059,7 @@ const DashboardPage = () => {
               onRetry={reloadSessions}
               onDelete={deleteSession}
               onCloseSession={closeSession}
-              onCreateNew={() => setIsCreateModalOpen(true)}
+              onCreateNew={handleCreateSession}
             />
           </section>
         </div>

@@ -39,6 +39,163 @@ describe('AttendanceSessionQueryService', () => {
       prisma as any,
     );
 
+  it('includes course and location details in student session responses', async () => {
+    const courseSection = {
+      id: 19,
+      code: 'CT1101-A1',
+      course: { code: 'CT1101', name: 'Nhập môn CNTT' },
+    };
+    const attendanceSessionsService = {
+      findByIds: jest.fn().mockResolvedValue([
+        {
+          id: 41,
+          title: 'Phiên điểm danh',
+          latitude: 11.946839,
+          longitude: 108.504291,
+          radius: 50,
+          buildingId: 3,
+          roomId: 8,
+          building: { id: 3, code: 'A3', name: 'Tòa A3' },
+          room: { id: 8, code: 'A3.2', name: 'Phòng A3.2', floor: '2' },
+          courseSection,
+          openAt: new Date('2026-12-21T02:00:00.000Z'),
+          closeAt: new Date('2026-12-21T04:00:00.000Z'),
+          status: 'open',
+        },
+      ]),
+    };
+    const attendanceRecordsService = {
+      findByUser: jest.fn().mockResolvedValue([
+        {
+          sessionId: 41,
+          userId: 7,
+          status: 'present',
+          checkedInAt: new Date('2026-12-21T02:08:00.000Z'),
+        },
+      ]),
+    };
+    const service = new AttendanceSessionQueryService(
+      attendanceSessionsService as any,
+      attendanceRecordsService as any,
+      {} as any,
+      {} as any,
+    );
+
+    const [session] = await service.getMySessions(7);
+
+    expect(session.courseSection).toEqual(courseSection);
+    expect(session.location).toEqual({
+      building: { id: 3, code: 'A3', name: 'Tòa A3' },
+      room: { id: 8, code: 'A3.2', name: 'Phòng A3.2', floor: '2' },
+    });
+  });
+
+  it('replaces section lecturers and keeps the primary lecturer in sync', async () => {
+    const transaction = {
+      courseSection: {
+        findUnique: jest.fn().mockResolvedValue({ id: 4 }),
+        update: jest.fn().mockResolvedValue({ id: 4 }),
+      },
+      courseSectionLecturer: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        createMany: jest.fn().mockResolvedValue({ count: 2 }),
+      },
+      user: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 9, code: 'GV009', fullname: 'Giảng viên A' },
+          { id: 12, code: 'GV012', fullname: 'Giảng viên B' },
+        ]),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn((callback) => callback(transaction)),
+    };
+    const service = makeService(prisma);
+
+    await expect(service.setCourseSectionLecturers(4, [9, 12])).resolves.toEqual(
+      {
+        id: 4,
+        lecturerIds: [9, 12],
+        lecturers: [
+          { id: 9, code: 'GV009', fullname: 'Giảng viên A' },
+          { id: 12, code: 'GV012', fullname: 'Giảng viên B' },
+        ],
+      },
+    );
+    expect(transaction.courseSectionLecturer.deleteMany).toHaveBeenCalledWith({
+      where: { courseSectionId: 4, userId: { notIn: [9, 12] } },
+    });
+    expect(transaction.courseSectionLecturer.createMany).toHaveBeenCalledWith({
+      data: [
+        { courseSectionId: 4, userId: 9 },
+        { courseSectionId: 4, userId: 12 },
+      ],
+      skipDuplicates: true,
+    });
+    expect(transaction.courseSection.update).toHaveBeenCalledWith({
+      where: { id: 4 },
+      data: { lecturerId: 9 },
+    });
+  });
+
+  it('allows clearing every section lecturer assignment', async () => {
+    const transaction = {
+      courseSection: {
+        findUnique: jest.fn().mockResolvedValue({ id: 4 }),
+        update: jest.fn().mockResolvedValue({ id: 4 }),
+      },
+      courseSectionLecturer: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+        createMany: jest.fn(),
+      },
+      user: { findMany: jest.fn() },
+    };
+    const service = makeService({
+      $transaction: jest.fn((callback) => callback(transaction)),
+    });
+
+    await expect(service.setCourseSectionLecturers(4, [])).resolves.toEqual({
+      id: 4,
+      lecturerIds: [],
+      lecturers: [],
+    });
+    expect(transaction.courseSectionLecturer.deleteMany).toHaveBeenCalledWith({
+      where: { courseSectionId: 4 },
+    });
+    expect(transaction.user.findMany).not.toHaveBeenCalled();
+    expect(transaction.courseSection.update).toHaveBeenCalledWith({
+      where: { id: 4 },
+      data: { lecturerId: null },
+    });
+  });
+
+  it('rejects assignments containing a non-organizer without changing the section', async () => {
+    const transaction = {
+      courseSection: {
+        findUnique: jest.fn().mockResolvedValue({ id: 4 }),
+        update: jest.fn(),
+      },
+      courseSectionLecturer: {
+        deleteMany: jest.fn(),
+        createMany: jest.fn(),
+      },
+      user: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 9, code: 'GV009', fullname: 'Giảng viên A' },
+        ]),
+      },
+    };
+    const service = makeService({
+      $transaction: jest.fn((callback) => callback(transaction)),
+    });
+
+    await expect(
+      service.setCourseSectionLecturers(4, [9, 12]),
+    ).rejects.toThrow(BadRequestException);
+    expect(transaction.courseSectionLecturer.deleteMany).not.toHaveBeenCalled();
+    expect(transaction.courseSection.update).not.toHaveBeenCalled();
+  });
+
   it('returns live attendance statuses from the Redis-backed buffer for an authorized open session', async () => {
     const session = { id: 12, status: 'open' };
     const findByIdForUser = jest.fn().mockResolvedValue(session);
@@ -267,7 +424,11 @@ describe('AttendanceSessionQueryService', () => {
               {
                 userId: 4,
                 status: 'absent',
-                user: { code: 'S004', fullname: 'Student Four' },
+                user: {
+                  code: 'S004',
+                  fullname: 'Student Four',
+                  cohort: 'CTK47B',
+                },
               },
               {
                 userId: 4,
@@ -325,6 +486,7 @@ describe('AttendanceSessionQueryService', () => {
       atRiskStudents: [
         {
           userId: 4,
+          cohort: 'CTK47B',
           absentCount: 1,
           closedAbsentCount: 1,
           totalSessions: 2,
@@ -460,9 +622,22 @@ describe('AttendanceSessionQueryService', () => {
       duplicateCodes: [],
       capacityExceededCodes: [],
       createdAccountCodes: [],
+      oneTimeCredentials: [],
       usernameConflictCodes: [],
       missingAccountDataCodes: ['UNKNOWN'],
       conflictingCodes: [],
+      totalRows: 3,
+      studentsEnrolled: 1,
+      lecturersAssigned: 0,
+      createdAccounts: 0,
+      updatedAccounts: 2,
+      errors: [
+        {
+          row: 4,
+          code: 'ATTENDANCE_SESSION_ROSTER_MISSING_NAME',
+          reason: 'Không tìm thấy tài khoản UNKNOWN; cần có họ tên để tạo mới.',
+        },
+      ],
     });
     expect(tx.classEnrollment.upsert).toHaveBeenCalledWith({
       where: { courseSectionId_userId: { courseSectionId: 4, userId: 11 } },
@@ -481,22 +656,42 @@ describe('AttendanceSessionQueryService', () => {
     );
   });
 
-  it('rejects duplicate student codes regardless of casing before importing', async () => {
+  it('reports duplicate student codes by row while processing the first occurrence', async () => {
+    const tx = {
+      classEnrollment: {
+        findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
+        upsert: jest.fn(),
+      },
+    };
     const prisma = {
       courseSection: {
         findUnique: jest.fn().mockResolvedValue({ id: 4, capacity: 5 }),
       },
-      user: { findMany: jest.fn() },
-      account: { findMany: jest.fn() },
-      $transaction: jest.fn(),
+      user: { findMany: jest.fn().mockResolvedValue([]) },
+      account: { findMany: jest.fn().mockResolvedValue([]) },
+      $transaction: jest.fn((callback: (transaction: typeof tx) => unknown) =>
+        callback(tx),
+      ),
     };
     const service = makeService(prisma);
 
-    await expect(
-      service.importSectionRoster(4, [' sv001 ', 'SV001']),
-    ).rejects.toBeInstanceOf(BadRequestException);
-    expect(prisma.user.findMany).not.toHaveBeenCalled();
-    expect(prisma.$transaction).not.toHaveBeenCalled();
+    const result = await service.importSectionRoster(4, [' sv001 ', 'SV001']);
+    expect(result.duplicateCodes).toEqual(['SV001']);
+    expect(result.errors).toEqual(
+      expect.arrayContaining([
+        {
+          row: 3,
+          code: 'ATTENDANCE_SESSION_ROSTER_DUPLICATE_CODE',
+          reason: 'Mã SV001 đã xuất hiện ở dòng 2.',
+        },
+        expect.objectContaining({
+          row: 2,
+          code: 'ATTENDANCE_SESSION_ROSTER_MISSING_NAME',
+        }),
+      ]),
+    );
+    expect(prisma.user.findMany).toHaveBeenCalled();
   });
 
   it('does not import students beyond section capacity', async () => {
@@ -586,7 +781,7 @@ describe('AttendanceSessionQueryService', () => {
     expect(tx.classEnrollment.upsert).toHaveBeenCalledTimes(1);
   });
 
-  it('creates a student account with a hashed student-code initial password', async () => {
+  it('creates a new account with a one-time random password and requires password change', async () => {
     const tx = {
       classEnrollment: {
         findMany: jest.fn().mockResolvedValue([]),
@@ -594,7 +789,7 @@ describe('AttendanceSessionQueryService', () => {
         upsert: jest.fn().mockResolvedValue({}),
       },
       user: {
-        create: jest.fn().mockResolvedValue({ id: 25, code: 'SV025' }),
+        create: jest.fn().mockResolvedValue({ id: 25, code: '231025' }),
       },
     };
     const prisma = {
@@ -611,7 +806,7 @@ describe('AttendanceSessionQueryService', () => {
 
     const result = await service.importSectionRoster(4, [
       {
-        studentCode: 'SV025',
+        studentCode: '231025',
         username: 'sv025',
         middleName: 'Nguyễn Văn',
         firstName: 'An',
@@ -622,22 +817,32 @@ describe('AttendanceSessionQueryService', () => {
       },
     ]);
 
-    expect(result.createdAccountCodes).toEqual(['SV025']);
-    expect(result.importedCodes).toEqual(['SV025']);
+    expect(result.createdAccountCodes).toEqual(['231025']);
+    expect(result.importedCodes).toEqual(['231025']);
+    expect(result.oneTimeCredentials).toHaveLength(1);
     const createCall = tx.user.create.mock.calls[0][0];
     expect(createCall.data).toMatchObject({
-      code: 'SV025',
+      code: '231025',
       role: 'participant',
       fullname: 'Nguyễn Văn An',
       email: 'an.nguyen@example.edu.vn',
       dateOfBirth: '2005-01-31',
       gender: 'Nam',
       cohort: 'CTK47B',
-      account: { create: { username: 'sv025' } },
+      account: {
+        create: {
+          username: 'sv025',
+          mustChangePassword: true,
+        },
+      },
     });
     await expect(
-      bcrypt.compare('SV025', createCall.data.account.create.passwordHash),
+      bcrypt.compare(
+        result.oneTimeCredentials[0].temporaryPassword,
+        createCall.data.account.create.passwordHash,
+      ),
     ).resolves.toBe(true);
+    expect(result.oneTimeCredentials[0].temporaryPassword).not.toBe('231025');
     expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
       timeout: 30_000,
     });
@@ -651,7 +856,7 @@ describe('AttendanceSessionQueryService', () => {
         upsert: jest.fn().mockResolvedValue({}),
       },
       user: {
-        create: jest.fn().mockResolvedValue({ id: 26, code: 'SV026' }),
+        create: jest.fn().mockResolvedValue({ id: 26, code: '231026' }),
       },
     };
     const prisma = {
@@ -668,7 +873,7 @@ describe('AttendanceSessionQueryService', () => {
 
     await service.importSectionRoster(4, [
       {
-        studentCode: 'SV026',
+        studentCode: '231026',
         fullname: 'Trần Văn Bình',
       },
     ]);
@@ -676,21 +881,109 @@ describe('AttendanceSessionQueryService', () => {
     expect(tx.user.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          account: { create: expect.objectContaining({ username: 'SV026' }) },
-          email: 'SV026@dlu.edu.vn',
+          account: { create: expect.objectContaining({ username: '231026' }) },
+          email: '231026@dlu.edu.vn',
         }),
       }),
     );
   });
 
-  it('updates an existing student profile and resets its password to the student code', async () => {
+  it('assigns multiple imported lecturers and stores their homeroom classes', async () => {
+    let nextUserId = 40;
+    const tx = {
+      user: {
+        create: jest.fn(async () => ({
+          id: nextUserId++,
+        })),
+      },
+      courseSectionLecturer: { upsert: jest.fn().mockResolvedValue({}) },
+      courseSection: { update: jest.fn().mockResolvedValue({}) },
+    };
+    const prisma = {
+      courseSection: {
+        findUnique: jest.fn().mockResolvedValue({ id: 4, lecturerId: null }),
+      },
+      user: {
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
+      account: {
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
+      $transaction: jest.fn((callback: (transaction: typeof tx) => unknown) =>
+        callback(tx),
+      ),
+    };
+    const service = makeService(prisma);
+
+    const result = await service.importSectionRoster(4, [
+      {
+        studentCode: 'GV001',
+        fullname: 'Lecturer One',
+        cohort: 'CTK47',
+      },
+      {
+        studentCode: 'GV002',
+        fullname: 'Lecturer Two',
+      },
+    ]);
+
+    expect(result.lecturersAssigned).toBe(2);
+    expect(result.createdAccounts).toBe(2);
+    expect(result.oneTimeCredentials).toHaveLength(2);
+    expect(tx.user.create).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        data: expect.objectContaining({
+          role: 'organizer',
+          homeroomClass: 'CTK47',
+          account: {
+            create: expect.objectContaining({ mustChangePassword: true }),
+          },
+        }),
+      }),
+    );
+    expect(tx.user.create).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        data: expect.objectContaining({
+          role: 'organizer',
+          homeroomClass: null,
+        }),
+      }),
+    );
+    expect(tx.courseSectionLecturer.upsert).toHaveBeenCalledTimes(2);
+    expect(tx.courseSection.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns a row error when an explicit roster role conflicts with its code prefix', async () => {
+    const prisma = {
+      courseSection: {
+        findUnique: jest.fn().mockResolvedValue({ id: 4, lecturerId: null }),
+      },
+    };
+    const service = makeService(prisma);
+
+    const result = await service.importSectionRoster(4, [
+      { studentCode: '2310001', role: 'Giảng viên', row: 8 },
+    ]);
+
+    expect(result.errors).toEqual([
+      {
+        row: 8,
+        code: 'ATTENDANCE_SESSION_ROSTER_ROLE_MISMATCH',
+        reason: 'Vai trò không khớp với ký tự đầu của mã.',
+      },
+    ]);
+  });
+
+  it('updates an existing student profile without changing its password', async () => {
     const tx = {
       classEnrollment: {
         findMany: jest.fn().mockResolvedValue([]),
         count: jest.fn().mockResolvedValue(0),
         upsert: jest.fn().mockResolvedValue({}),
       },
-      user: { update: jest.fn().mockResolvedValue({ id: 26, code: 'SV026' }) },
+      user: { update: jest.fn().mockResolvedValue({ id: 26, code: '231026' }) },
     };
     const prisma = {
       courseSection: {
@@ -700,7 +993,7 @@ describe('AttendanceSessionQueryService', () => {
         findMany: jest.fn().mockResolvedValue([
           {
             id: 26,
-            code: 'SV026',
+            code: '231026',
             role: 'participant',
             fullname: 'Tên cũ',
             email: 'old@example.com',
@@ -717,7 +1010,7 @@ describe('AttendanceSessionQueryService', () => {
 
     const result = await service.importSectionRoster(4, [
       {
-        studentCode: 'SV026',
+        studentCode: '231026',
         username: 'sv026',
         middleName: 'Trần Văn',
         firstName: 'Bình',
@@ -728,7 +1021,7 @@ describe('AttendanceSessionQueryService', () => {
       },
     ]);
 
-    expect(result.importedCodes).toEqual(['SV026']);
+    expect(result.importedCodes).toEqual(['231026']);
     const updateCall = tx.user.update.mock.calls[0][0];
     expect(updateCall).toEqual(
       expect.objectContaining({
@@ -739,13 +1032,115 @@ describe('AttendanceSessionQueryService', () => {
           dateOfBirth: '2004-07-31',
           gender: 'Nam',
           cohort: 'CTK47B',
-          account: { update: { passwordHash: expect.any(String) } },
         }),
       }),
     );
+    expect(updateCall.data.account).toBeUndefined();
+    expect(result.oneTimeCredentials).toEqual([]);
+  });
+
+  it('rejects a section capacity below its active enrollment count', async () => {
+    const prisma = {
+      courseSection: {
+        findUnique: jest.fn().mockResolvedValue({ id: 4, capacity: 5 }),
+        update: jest.fn(),
+      },
+      classEnrollment: { count: jest.fn().mockResolvedValue(3) },
+    };
+    const service = makeService(prisma);
+
     await expect(
-      bcrypt.compare('SV026', updateCall.data.account.update.passwordHash),
-    ).resolves.toBe(true);
+      service.expandCourseSectionCapacity(4, 2),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.classEnrollment.count).toHaveBeenCalledWith({
+      where: { courseSectionId: 4, status: 'active' },
+    });
+    expect(prisma.courseSection.update).not.toHaveBeenCalled();
+  });
+
+  it('updates only an active participant profile and records a global-profile audit entry', async () => {
+    const transaction = {
+      classEnrollment: {
+        findUnique: jest.fn().mockResolvedValue({
+          status: 'active',
+          user: { id: 26, role: 'participant' },
+        }),
+      },
+      user: {
+        update: jest.fn().mockResolvedValue({
+          id: 26,
+          code: '231026',
+          fullname: 'Bình Trần',
+        }),
+      },
+      auditLog: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const prisma = {
+      $transaction: jest.fn((callback: (tx: typeof transaction) => unknown) =>
+        callback(transaction),
+      ),
+    };
+    const service = makeService(prisma);
+
+    await expect(
+      service.updateSectionStudent(4, 26, 7, { fullname: ' Bình Trần ' }),
+    ).resolves.toEqual({
+      id: 26,
+      code: '231026',
+      fullname: 'Bình Trần',
+    });
+    expect(transaction.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 26 },
+        data: { fullname: 'Bình Trần' },
+      }),
+    );
+    expect(transaction.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        actorUserId: 7,
+        action: 'COURSE_SECTION_STUDENT_PROFILE_UPDATED',
+        entityId: '26',
+        metadata: expect.objectContaining({
+          courseSectionId: 4,
+          profileScope: 'global',
+        }),
+      }),
+    });
+  });
+
+  it('withdraws an enrollment without deleting attendance history', async () => {
+    const transaction = {
+      classEnrollment: {
+        findUnique: jest.fn().mockResolvedValue({
+          status: 'active',
+          user: { code: '231026' },
+        }),
+        update: jest.fn().mockResolvedValue({
+          courseSectionId: 4,
+          userId: 26,
+          status: 'withdrawn',
+        }),
+      },
+      auditLog: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const prisma = {
+      $transaction: jest.fn((callback: (tx: typeof transaction) => unknown) =>
+        callback(transaction),
+      ),
+    };
+    const service = makeService(prisma);
+
+    await expect(service.removeSectionStudent(4, 26, 7)).resolves.toEqual({
+      courseSectionId: 4,
+      userId: 26,
+      status: 'withdrawn',
+    });
+    expect(transaction.classEnrollment.update).toHaveBeenCalledWith({
+      where: { courseSectionId_userId: { courseSectionId: 4, userId: 26 } },
+      data: { status: 'withdrawn' },
+      select: { courseSectionId: true, userId: true, status: true },
+    });
+    expect(transaction.auditLog.create).toHaveBeenCalled();
   });
 
   it('creates a course section with reusable course and academic term records', async () => {

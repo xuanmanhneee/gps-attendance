@@ -25,6 +25,8 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../auth/types/authenticated-user.type';
+import { CourseScopeGuard } from '../course-scope/course-scope.guard';
+import { CourseScopeTarget } from '../course-scope/course-scope.decorator';
 
 @ApiTags('attendance-records')
 @ApiBearerAuth()
@@ -120,7 +122,8 @@ export class AttendanceRecordController {
   @ApiOperation({
     summary: 'Lấy chi tiết một bản ghi điểm danh theo ID',
   })
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, CourseScopeGuard)
+  @CourseScopeTarget('record', 'id')
   @Get(':id')
   async findById(
     @Param('id', ParseIntPipe) id: number,

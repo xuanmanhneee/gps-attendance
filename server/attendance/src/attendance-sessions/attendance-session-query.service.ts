@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
+import { randomBytes } from 'node:crypto';
 import type { ImportSectionStudentDto } from './dto/import-section-roster.dto';
 import { AttendanceSessionsService } from './attendance-sessions.service';
 import { AttendanceRecordsService } from '../attendance-record/attendance-records.service';
@@ -33,17 +34,18 @@ import { GeoService } from '../geo/geo.service';
 const REGISTERED_DEVICE_LOOKUP_BATCH_SIZE = 25_000;
 const MAX_COURSE_SECTION_CAPACITY = 10_000;
 
-const FACULTY_BY_COHORT_PREFIX: Record<
-  string,
-  { code: string; name: string }
-> = {
-  CTK: { code: 'CNTT', name: 'Khoa Công nghệ Thông tin' },
-  CNTT: { code: 'CNTT', name: 'Khoa Công nghệ Thông tin' },
-  SPK: { code: 'SPK', name: 'Khoa Sư phạm' },
-};
+const FACULTY_BY_COHORT_PREFIX: Record<string, { code: string; name: string }> =
+  {
+    CTK: { code: 'CNTT', name: 'Khoa Công nghệ Thông tin' },
+    CNTT: { code: 'CNTT', name: 'Khoa Công nghệ Thông tin' },
+    SPK: { code: 'SPK', name: 'Khoa Sư phạm' },
+  };
 
 const resolveFacultyFromCohort = (cohort: string | null) => {
-  const prefix = cohort?.trim().match(/^[a-z]+/i)?.[0].toUpperCase();
+  const prefix = cohort
+    ?.trim()
+    .match(/^[a-z]+/i)?.[0]
+    .toUpperCase();
   return (
     (prefix ? FACULTY_BY_COHORT_PREFIX[prefix] : undefined) ?? {
       code: null,
@@ -127,6 +129,38 @@ type RegisteredDeviceLookupBatch = {
   deviceIds: string[];
 };
 
+type RosterRole = 'participant' | 'organizer';
+
+const normalizeRosterRole = (value: string): RosterRole | undefined => {
+  const normalized = value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .trim()
+    .toLowerCase();
+  if (['sv', 'sinh vien', 'student', 'participant'].includes(normalized)) {
+    return 'participant';
+  }
+  if (['gv', 'giang vien', 'lecturer', 'organizer'].includes(normalized)) {
+    return 'organizer';
+  }
+  return undefined;
+};
+
+const inferRosterRole = (code: string): RosterRole | undefined => {
+  if (/^\d/.test(code)) return 'participant';
+  if (/^[A-Za-z]/.test(code)) return 'organizer';
+  return undefined;
+};
+
+const isValidRosterDate = (value: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return (
+    !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+  );
+};
+
 export function createRegisteredDeviceLookupBatches(
   attempts: readonly RegisteredDeviceAttemptPair[],
 ): RegisteredDeviceLookupBatch[] {
@@ -170,11 +204,24 @@ export class AttendanceSessionQueryService {
   async getTeachingSections(lecturerId: number, isAdmin = false) {
     const sections = await this.prisma.courseSection.findMany({
       where: {
-        ...(isAdmin ? {} : { lecturerId }),
+        ...(isAdmin
+          ? {}
+          : {
+              OR: [
+                { lecturerId },
+                { lecturers: { some: { userId: lecturerId } } },
+              ],
+            }),
         course: { isActive: true },
       },
       include: {
         course: { select: { code: true, name: true } },
+        lecturer: { select: { id: true, code: true, fullname: true } },
+        lecturers: {
+          select: {
+            user: { select: { id: true, code: true, fullname: true } },
+          },
+        },
         term: {
           select: {
             name: true,
@@ -196,6 +243,24 @@ export class AttendanceSessionQueryService {
       },
       orderBy: [{ code: 'asc' }],
     });
+    const sectionIds = sections.map((section) => section.id);
+    const completedSessionCounts = sectionIds.length
+      ? await this.prisma.attendanceSession.groupBy({
+          by: ['courseSectionId'],
+          where: {
+            courseSectionId: { in: sectionIds },
+            status: { not: 'cancelled' },
+            OR: [{ status: 'closed' }, { closeAt: { lte: new Date() } }],
+          },
+          _count: { _all: true },
+        })
+      : [];
+    const completedCountBySection = new Map(
+      completedSessionCounts.map(({ courseSectionId, _count }) => [
+        courseSectionId,
+        _count._all,
+      ]),
+    );
 
     const toRoom = (room: (typeof sections)[number]['room']) =>
       room
@@ -232,9 +297,31 @@ export class AttendanceSessionQueryService {
       id: section.id,
       code: section.code,
       course: section.course,
+      lecturerName: section.lecturer?.fullname ?? null,
+      lecturerCode: section.lecturer?.code ?? null,
+      lecturers: [
+        ...(section.lecturer
+          ? [
+              {
+                id: section.lecturer.id,
+                code: section.lecturer.code,
+                fullname: section.lecturer.fullname,
+              },
+            ]
+          : []),
+        ...section.lecturers
+          .map(({ user }) => user)
+          .filter(
+            (lecturer, index, lecturers) =>
+              lecturers.findIndex(({ id }) => id === lecturer.id) === index &&
+              lecturer.id !== section.lecturer?.id,
+          ),
+      ],
       term: section.term,
+      allowOrganizerDeviceTrust: section.allowOrganizerDeviceTrust,
       room: toRoom(section.room),
       activeEnrollmentCount: section.enrollments.length,
+      taughtSessionCount: completedCountBySection.get(section.id) ?? 0,
       timetable: section.timetable.map((slot) => ({
         id: slot.id,
         dayOfWeek: slot.dayOfWeek,
@@ -431,9 +518,7 @@ export class AttendanceSessionQueryService {
               },
             })
           : existing;
-      const newCourseCodes = new Set(
-        newCourses.map((course) => course.code),
-      );
+      const newCourseCodes = new Set(newCourses.map((course) => course.code));
       const createdCourses = courseRecords.filter((course) =>
         newCourseCodes.has(course.code.toUpperCase()),
       );
@@ -769,12 +854,34 @@ export class AttendanceSessionQueryService {
         lecturerId: true,
         course: { select: { code: true, name: true } },
         term: { select: { name: true, academicYear: true, semester: true } },
+        lecturer: {
+          select: { id: true, code: true, fullname: true, homeroomClass: true },
+        },
+        lecturers: {
+          select: {
+            user: {
+              select: {
+                id: true,
+                code: true,
+                fullname: true,
+                homeroomClass: true,
+              },
+            },
+          },
+        },
       },
     });
     if (!section) {
       throw new NotFoundException('Không tìm thấy lớp học phần.');
     }
-    if (user && user.role !== 'admin' && section.lecturerId !== user.userId) {
+    if (
+      user &&
+      user.role !== 'admin' &&
+      section.lecturerId !== user.userId &&
+      !(section.lecturers ?? []).some(
+        ({ user: lecturer }) => lecturer.id === user.userId,
+      )
+    ) {
       throw new ForbiddenException(
         'Bạn không được phân công giảng dạy lớp học phần này.',
       );
@@ -798,8 +905,15 @@ export class AttendanceSessionQueryService {
       orderBy: { user: { code: 'asc' } },
     });
 
+    const lecturers = new Map(
+      (section.lecturers ?? []).map(({ user: lecturer }) => [
+        lecturer.id,
+        lecturer,
+      ]),
+    );
+    if (section.lecturer) lecturers.set(section.lecturer.id, section.lecturer);
     return {
-      section,
+      section: { ...section, lecturers: [...lecturers.values()] },
       students: enrollments.map(({ user, enrolledAt }) => ({
         id: user.id,
         code: user.code,
@@ -813,13 +927,295 @@ export class AttendanceSessionQueryService {
     };
   }
 
-  async expandCourseSectionCapacity(sectionId: number) {
+  async setCourseSectionLecturers(
+    sectionId: number,
+    lecturerIds: number[],
+  ) {
+    const uniqueLecturerIds = [...new Set(lecturerIds)];
+
+    return this.prisma.$transaction(async (transaction) => {
+      const section = await transaction.courseSection.findUnique({
+        where: { id: sectionId },
+        select: { id: true },
+      });
+      if (!section) {
+        throw new NotFoundException({
+          code: AttendanceSessionErrorCode.SECTION_NOT_FOUND,
+          message: 'Không tìm thấy lớp học phần.',
+        });
+      }
+
+      const lecturers = uniqueLecturerIds.length
+        ? await transaction.user.findMany({
+            where: {
+              id: { in: uniqueLecturerIds },
+              role: 'organizer',
+            },
+            select: { id: true, code: true, fullname: true },
+          })
+        : [];
+      if (lecturers.length !== uniqueLecturerIds.length) {
+        throw new BadRequestException({
+          code: AttendanceSessionErrorCode.INVALID_SECTION_LECTURER_ASSIGNMENT,
+          message:
+            'Một hoặc nhiều tài khoản được chọn không phải giảng viên hợp lệ.',
+        });
+      }
+
+      await transaction.courseSectionLecturer.deleteMany({
+        where: {
+          courseSectionId: sectionId,
+          ...(uniqueLecturerIds.length
+            ? { userId: { notIn: uniqueLecturerIds } }
+            : {}),
+        },
+      });
+      if (uniqueLecturerIds.length) {
+        await transaction.courseSectionLecturer.createMany({
+          data: uniqueLecturerIds.map((userId) => ({
+            courseSectionId: sectionId,
+            userId,
+          })),
+          skipDuplicates: true,
+        });
+      }
+      await transaction.courseSection.update({
+        where: { id: sectionId },
+        data: { lecturerId: uniqueLecturerIds[0] ?? null },
+      });
+
+      return {
+        id: sectionId,
+        lecturerIds: uniqueLecturerIds,
+        lecturers,
+      };
+    });
+  }
+
+  async getSectionOverview(sectionId: number) {
+    const section = await this.prisma.courseSection.findUnique({
+      where: { id: sectionId },
+      select: {
+        id: true,
+        code: true,
+        lecturerId: true,
+        allowOrganizerDeviceTrust: true,
+        course: { select: { code: true, name: true } },
+        term: {
+          select: {
+            name: true,
+            academicYear: true,
+            semester: true,
+            startDate: true,
+            endDate: true,
+          },
+        },
+        enrollments: {
+          where: { status: 'active' },
+          orderBy: { user: { code: 'asc' } },
+          select: {
+            enrolledAt: true,
+            user: {
+              select: { id: true, code: true, fullname: true, email: true },
+            },
+          },
+        },
+        attendanceSessions: {
+          orderBy: { openAt: 'desc' },
+          select: {
+            id: true,
+            title: true,
+            openAt: true,
+            closeAt: true,
+            status: true,
+          },
+        },
+      },
+    });
+    if (!section) {
+      throw new NotFoundException('Không tìm thấy lớp học phần.');
+    }
+
+    const now = new Date();
+    const completedSessions = section.attendanceSessions.filter(
+      (session) =>
+        session.status !== 'cancelled' &&
+        (session.status === 'closed' || session.closeAt <= now),
+    );
+    const sectionSessionIds = section.attendanceSessions.map(
+      (session) => session.id,
+    );
+    const completedSessionIds = completedSessions.map((session) => session.id);
+    const studentIds = section.enrollments.map(({ user }) => user.id);
+    const [studentStatusCounts, sessionStatusCounts] = await Promise.all([
+      completedSessionIds.length && studentIds.length
+        ? this.prisma.attendanceRecord.groupBy({
+            by: ['userId', 'status'],
+            where: {
+              sessionId: { in: completedSessionIds },
+              userId: { in: studentIds },
+            },
+            _count: { _all: true },
+          })
+        : Promise.resolve([]),
+      sectionSessionIds.length
+        ? this.prisma.attendanceRecord.groupBy({
+            by: ['sessionId', 'status'],
+            where: { sessionId: { in: sectionSessionIds } },
+            _count: { _all: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const countsForStatuses = () => ({
+      presentCount: 0,
+      lateCount: 0,
+      absentCount: 0,
+      excusedCount: 0,
+    });
+    const studentCounts = new Map<
+      number,
+      ReturnType<typeof countsForStatuses>
+    >();
+    for (const { userId, status, _count } of studentStatusCounts) {
+      const counts = studentCounts.get(userId) ?? countsForStatuses();
+      if (status === 'present') counts.presentCount = _count._all;
+      if (status === 'late') counts.lateCount = _count._all;
+      if (status === 'absent') counts.absentCount = _count._all;
+      if (status === 'excused') counts.excusedCount = _count._all;
+      studentCounts.set(userId, counts);
+    }
+
+    const sessionCounts = new Map<
+      number,
+      ReturnType<typeof countsForStatuses>
+    >();
+    for (const { sessionId, status, _count } of sessionStatusCounts) {
+      const counts = sessionCounts.get(sessionId) ?? countsForStatuses();
+      if (status === 'present') counts.presentCount = _count._all;
+      if (status === 'late') counts.lateCount = _count._all;
+      if (status === 'absent') counts.absentCount = _count._all;
+      if (status === 'excused') counts.excusedCount = _count._all;
+      sessionCounts.set(sessionId, counts);
+    }
+
+    return {
+      section: {
+        id: section.id,
+        code: section.code,
+        lecturerId: section.lecturerId,
+        course: section.course,
+        term: section.term,
+        allowOrganizerDeviceTrust: section.allowOrganizerDeviceTrust,
+      },
+      taughtSessionCount: completedSessions.length,
+      sessions: section.attendanceSessions.map((session) => {
+        const counts = sessionCounts.get(session.id) ?? countsForStatuses();
+        return {
+          id: session.id,
+          title: session.title,
+          status: session.status,
+          openAt: session.openAt.toISOString(),
+          closeAt: session.closeAt.toISOString(),
+          isCompleted: completedSessions.some(
+            (completedSession) => completedSession.id === session.id,
+          ),
+          ...counts,
+          totalRecords:
+            counts.presentCount +
+            counts.lateCount +
+            counts.absentCount +
+            counts.excusedCount,
+        };
+      }),
+      students: section.enrollments.map(({ user, enrolledAt }) => {
+        const counts = studentCounts.get(user.id) ?? countsForStatuses();
+        const totalRecords =
+          counts.presentCount +
+          counts.lateCount +
+          counts.absentCount +
+          counts.excusedCount;
+        const attendedCount =
+          counts.presentCount + counts.lateCount + counts.excusedCount;
+        return {
+          id: user.id,
+          code: user.code,
+          fullname: user.fullname,
+          email: user.email,
+          enrolledAt: enrolledAt.toISOString(),
+          ...counts,
+          totalRecords,
+          attendanceRate: totalRecords
+            ? Math.round((attendedCount / totalRecords) * 100)
+            : 0,
+          absenceRate: totalRecords
+            ? Math.round((counts.absentCount / totalRecords) * 100)
+            : 0,
+        };
+      }),
+    };
+  }
+
+  async setSectionDeviceTrustDelegation(
+    sectionId: number,
+    allowOrganizerDeviceTrust: boolean,
+    actorUserId: number,
+  ) {
+    const section = await this.prisma.courseSection.findUnique({
+      where: { id: sectionId },
+      select: { id: true, code: true, allowOrganizerDeviceTrust: true },
+    });
+    if (!section) {
+      throw new NotFoundException('Không tìm thấy lớp học phần.');
+    }
+
+    return this.prisma.$transaction(async (transaction) => {
+      const updated = await transaction.courseSection.update({
+        where: { id: sectionId },
+        data: { allowOrganizerDeviceTrust },
+        select: { id: true, code: true, allowOrganizerDeviceTrust: true },
+      });
+      await transaction.auditLog.create({
+        data: {
+          actorUserId,
+          action: 'DEVICE_TRUST_DELEGATION_UPDATED',
+          entityType: 'CourseSection',
+          entityId: String(sectionId),
+          metadata: {
+            sectionId,
+            sectionCode: section.code,
+            previousStatus: section.allowOrganizerDeviceTrust,
+            nextStatus: allowOrganizerDeviceTrust,
+          },
+        },
+      });
+      return updated;
+    });
+  }
+
+  async expandCourseSectionCapacity(sectionId: number, capacity?: number) {
     const section = await this.prisma.courseSection.findUnique({
       where: { id: sectionId },
       select: { id: true, capacity: true },
     });
     if (!section) {
       throw new NotFoundException('Không tìm thấy lớp học phần.');
+    }
+    if (capacity !== undefined) {
+      const activeEnrollmentCount = await this.prisma.classEnrollment.count({
+        where: { courseSectionId: sectionId, status: 'active' },
+      });
+      if (capacity < activeEnrollmentCount) {
+        throw new BadRequestException({
+          code: AttendanceSessionErrorCode.CAPACITY_BELOW_ENROLLMENT,
+          message: `Sức chứa không thể thấp hơn ${activeEnrollmentCount} sinh viên đã ghi danh.`,
+        });
+      }
+      return this.prisma.courseSection.update({
+        where: { id: sectionId },
+        data: { capacity },
+        select: { id: true, capacity: true },
+      });
     }
     if (
       section.capacity === null ||
@@ -834,7 +1230,458 @@ export class AttendanceSessionQueryService {
     });
   }
 
+  async updateSectionStudent(
+    sectionId: number,
+    userId: number,
+    actorUserId: number,
+    data: {
+      fullname: string;
+      dateOfBirth?: string | null;
+      gender?: string | null;
+      cohort?: string | null;
+      email?: string | null;
+    },
+  ) {
+    return this.prisma.$transaction(async (transaction) => {
+      const enrollment = await transaction.classEnrollment.findUnique({
+        where: {
+          courseSectionId_userId: { courseSectionId: sectionId, userId },
+        },
+        select: { status: true, user: { select: { id: true, role: true } } },
+      });
+      if (!enrollment || enrollment.status !== 'active' || enrollment.user.role !== 'participant') {
+        throw new NotFoundException({
+          code: AttendanceSessionErrorCode.ROSTER_STUDENT_NOT_FOUND,
+          message: 'Không tìm thấy sinh viên đang ghi danh trong lớp học phần.',
+        });
+      }
+
+      const updatedUser = await transaction.user.update({
+        where: { id: userId },
+        data: {
+          fullname: data.fullname.trim(),
+          ...(data.dateOfBirth !== undefined && {
+            dateOfBirth: data.dateOfBirth,
+          }),
+          ...(data.gender !== undefined && { gender: data.gender }),
+          ...(data.cohort !== undefined && { cohort: data.cohort }),
+          ...(data.email !== undefined && { email: data.email?.trim() || null }),
+        },
+        select: {
+          id: true,
+          code: true,
+          fullname: true,
+          email: true,
+          dateOfBirth: true,
+          gender: true,
+          cohort: true,
+        },
+      });
+      await transaction.auditLog.create({
+        data: {
+          actorUserId,
+          action: 'COURSE_SECTION_STUDENT_PROFILE_UPDATED',
+          entityType: 'User',
+          entityId: String(userId),
+          metadata: {
+            courseSectionId: sectionId,
+            changedFields: Object.keys(data),
+            profileScope: 'global',
+          },
+        },
+      });
+
+      return updatedUser;
+    });
+  }
+
+  async removeSectionStudent(
+    sectionId: number,
+    userId: number,
+    actorUserId: number,
+  ) {
+    return this.prisma.$transaction(async (transaction) => {
+      const enrollment = await transaction.classEnrollment.findUnique({
+        where: {
+          courseSectionId_userId: { courseSectionId: sectionId, userId },
+        },
+        select: { status: true, user: { select: { code: true } } },
+      });
+      if (!enrollment || enrollment.status !== 'active') {
+        throw new NotFoundException({
+          code: AttendanceSessionErrorCode.ROSTER_STUDENT_NOT_FOUND,
+          message: 'Không tìm thấy sinh viên đang ghi danh trong lớp học phần.',
+        });
+      }
+
+      const updatedEnrollment = await transaction.classEnrollment.update({
+        where: {
+          courseSectionId_userId: { courseSectionId: sectionId, userId },
+        },
+        data: { status: 'withdrawn' },
+        select: { courseSectionId: true, userId: true, status: true },
+      });
+      await transaction.auditLog.create({
+        data: {
+          actorUserId,
+          action: 'COURSE_SECTION_STUDENT_WITHDRAWN',
+          entityType: 'ClassEnrollment',
+          entityId: `${sectionId}:${userId}`,
+          metadata: {
+            courseSectionId: sectionId,
+            userId,
+            studentCode: enrollment.user.code,
+            previousStatus: enrollment.status,
+            nextStatus: updatedEnrollment.status,
+          },
+        },
+      });
+      return updatedEnrollment;
+    });
+  }
+
   async importSectionRoster(
+    sectionId: number,
+    rawStudents: Array<string | ImportSectionStudentDto>,
+  ) {
+    const section = await this.prisma.courseSection.findUnique({
+      where: { id: sectionId },
+      select: { id: true, lecturerId: true },
+    });
+    if (!section) {
+      throw new NotFoundException('Không tìm thấy lớp học phần.');
+    }
+
+    const errors: Array<{ row: number; code: string; reason: string }> = [];
+    const duplicateCodes: string[] = [];
+    const addError = (row: number, code: string, reason: string) => {
+      errors.push({ row, code, reason });
+    };
+    const rowsByCode = new Map<string, ImportSectionStudentDto>();
+    const participantRows: ImportSectionStudentDto[] = [];
+    const lecturerRows: ImportSectionStudentDto[] = [];
+
+    rawStudents.forEach((rawStudent, index) => {
+      const student =
+        typeof rawStudent === 'string'
+          ? { studentCode: rawStudent }
+          : rawStudent;
+      const row = student.row ?? index + 2;
+      const code = student.studentCode.trim().toUpperCase();
+      const hasOtherData = Boolean(
+        student.fullname ||
+        student.middleName ||
+        student.firstName ||
+        student.email ||
+        student.dateOfBirth ||
+        student.gender ||
+        student.cohort ||
+        student.role,
+      );
+      if (!code) {
+        if (hasOtherData) {
+          addError(
+            row,
+            AttendanceSessionErrorCode.ROSTER_INVALID_CODE,
+            'Thiếu mã sinh viên hoặc giảng viên.',
+          );
+        }
+        return;
+      }
+
+      const legacyStudentCode = typeof rawStudent === 'string';
+      const inferredRole = legacyStudentCode
+        ? 'participant'
+        : inferRosterRole(code);
+      if (!inferredRole) {
+        addError(
+          row,
+          AttendanceSessionErrorCode.ROSTER_INVALID_CODE,
+          'Mã phải bắt đầu bằng chữ số (sinh viên) hoặc chữ cái (giảng viên).',
+        );
+        return;
+      }
+      if (rowsByCode.has(code)) {
+        duplicateCodes.push(code);
+        addError(
+          row,
+          AttendanceSessionErrorCode.ROSTER_DUPLICATE_CODE,
+          `Mã ${code} đã xuất hiện ở dòng ${rowsByCode.get(code)?.row ?? 'trước đó'}.`,
+        );
+        return;
+      }
+      const declaredRole = student.role?.trim()
+        ? normalizeRosterRole(student.role)
+        : undefined;
+      if (student.role?.trim() && !declaredRole) {
+        addError(
+          row,
+          AttendanceSessionErrorCode.ROSTER_INVALID_ROLE,
+          'Vai trò phải là Sinh viên/SV/Student hoặc Giảng viên/GV/Lecturer.',
+        );
+        return;
+      }
+      if (declaredRole && declaredRole !== inferredRole) {
+        addError(
+          row,
+          AttendanceSessionErrorCode.ROSTER_ROLE_MISMATCH,
+          'Vai trò không khớp với ký tự đầu của mã.',
+        );
+        return;
+      }
+      const email = student.email?.trim();
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        addError(
+          row,
+          AttendanceSessionErrorCode.ROSTER_INVALID_EMAIL,
+          'Email không hợp lệ.',
+        );
+        return;
+      }
+      const dateOfBirth = student.dateOfBirth?.trim();
+      if (dateOfBirth && !isValidRosterDate(dateOfBirth)) {
+        addError(
+          row,
+          AttendanceSessionErrorCode.ROSTER_INVALID_DATE,
+          'Ngày sinh không hợp lệ; dùng định dạng YYYY-MM-DD.',
+        );
+        return;
+      }
+
+      const normalizedStudent = {
+        ...student,
+        studentCode: code,
+        role: inferredRole,
+        row,
+      };
+      rowsByCode.set(code, normalizedStudent);
+      (inferredRole === 'participant' ? participantRows : lecturerRows).push(
+        normalizedStudent,
+      );
+    });
+
+    const participantResult =
+      participantRows.length > 0
+        ? await this.importParticipantSectionRoster(
+            sectionId,
+            participantRows.map(
+              ({ role: _role, row: _row, ...student }) => student,
+            ),
+          )
+        : {
+            importedCodes: [],
+            alreadyEnrolledCodes: [],
+            unknownCodes: [],
+            duplicateCodes: [],
+            capacityExceededCodes: [],
+            createdAccountCodes: [],
+            oneTimeCredentials: [],
+            usernameConflictCodes: [],
+            missingAccountDataCodes: [],
+            conflictingCodes: [],
+            updatedAccountCodes: [],
+          };
+
+    const rowByCode = new Map(
+      [...rowsByCode.values()].map((student) => [student.studentCode, student]),
+    );
+    const reportCodes = (
+      codes: string[],
+      errorCode: string,
+      reason: (code: string) => string,
+    ) => {
+      for (const code of codes) {
+        addError(rowByCode.get(code)?.row ?? 0, errorCode, reason(code));
+      }
+    };
+    reportCodes(
+      participantResult.unknownCodes,
+      AttendanceSessionErrorCode.ROSTER_MISSING_NAME,
+      (code) => `Không tìm thấy tài khoản ${code}; cần có họ tên để tạo mới.`,
+    );
+    reportCodes(
+      participantResult.usernameConflictCodes,
+      AttendanceSessionErrorCode.ROSTER_USERNAME_CONFLICT,
+      (code) => `Tên đăng nhập của ${code} đã được sử dụng.`,
+    );
+    reportCodes(
+      participantResult.capacityExceededCodes,
+      AttendanceSessionErrorCode.ROSTER_CAPACITY_EXCEEDED,
+      (code) => `Lớp đã hết sức chứa; chưa ghi danh ${code}.`,
+    );
+    reportCodes(
+      participantResult.conflictingCodes,
+      AttendanceSessionErrorCode.ROSTER_ROLE_CONFLICT,
+      (code) => `Mã ${code} đang thuộc tài khoản có vai trò không phù hợp.`,
+    );
+
+    let lecturersAssigned = 0;
+    const lecturerCreatedCodes: string[] = [];
+    let lecturerOneTimeCredentials: Array<{
+      studentCode: string;
+      username: string;
+      temporaryPassword: string;
+    }> = [];
+    let lecturerUpdatedAccounts = 0;
+
+    for (const lecturer of lecturerRows) {
+      const code = lecturer.studentCode;
+      const fullname =
+        lecturer.fullname?.trim() ||
+        [lecturer.middleName?.trim(), lecturer.firstName?.trim()]
+          .filter(Boolean)
+          .join(' ');
+      const existingUser = await this.prisma.user.findUnique({
+        where: { code },
+        select: {
+          id: true,
+          role: true,
+          email: true,
+          account: { select: { username: true } },
+        },
+      });
+      if (!existingUser && !fullname) {
+        addError(
+          lecturer.row ?? 0,
+          AttendanceSessionErrorCode.ROSTER_MISSING_NAME,
+          `Cần có họ tên để tạo tài khoản giảng viên ${code}.`,
+        );
+      } else {
+        const username = lecturer.username?.trim() || code;
+        const usernameOwner = existingUser?.account
+          ? null
+          : await this.prisma.account.findUnique({
+              where: { username },
+              select: { userId: true },
+            });
+        if (usernameOwner && usernameOwner.userId !== existingUser?.id) {
+          addError(
+            lecturer.row ?? 0,
+            AttendanceSessionErrorCode.ROSTER_USERNAME_CONFLICT,
+            `Tên đăng nhập ${username} đã được sử dụng.`,
+          );
+        } else {
+          const needsAccount = !existingUser?.account;
+          const temporaryPassword = needsAccount
+            ? randomBytes(24).toString('base64url')
+            : undefined;
+          const passwordHash = temporaryPassword
+            ? await bcrypt.hash(temporaryPassword, 10)
+            : undefined;
+          const email = lecturer.email?.trim() || existingUser?.email || null;
+          await this.prisma.$transaction(async (transaction) => {
+            const user = existingUser
+              ? await transaction.user.update({
+                  where: { id: existingUser.id },
+                  data: {
+                    role: 'organizer',
+                    ...(fullname ? { fullname } : {}),
+                    email,
+                    ...(lecturer.dateOfBirth
+                      ? { dateOfBirth: lecturer.dateOfBirth }
+                      : {}),
+                    ...(lecturer.gender
+                      ? { gender: lecturer.gender.trim() }
+                      : {}),
+                    homeroomClass: lecturer.cohort?.trim() || null,
+                  },
+                  select: { id: true },
+                })
+              : await transaction.user.create({
+                  data: {
+                    code,
+                    role: 'organizer',
+                    fullname,
+                    email,
+                    ...(lecturer.dateOfBirth
+                      ? { dateOfBirth: lecturer.dateOfBirth }
+                      : {}),
+                    ...(lecturer.gender
+                      ? { gender: lecturer.gender.trim() }
+                      : {}),
+                    homeroomClass: lecturer.cohort?.trim() || null,
+                    account: {
+                      create: {
+                        username,
+                        passwordHash: passwordHash!,
+                        mustChangePassword: true,
+                      },
+                    },
+                  },
+                  select: { id: true },
+                });
+            if (existingUser && !existingUser.account) {
+              await transaction.account.create({
+                data: {
+                  userId: user.id,
+                  username,
+                  passwordHash: passwordHash!,
+                  mustChangePassword: true,
+                },
+              });
+            }
+            await transaction.courseSectionLecturer.upsert({
+              where: {
+                courseSectionId_userId: {
+                  courseSectionId: sectionId,
+                  userId: user.id,
+                },
+              },
+              update: {},
+              create: { courseSectionId: sectionId, userId: user.id },
+            });
+            if (section.lecturerId === null) {
+              await transaction.courseSection.update({
+                where: { id: sectionId },
+                data: { lecturerId: user.id },
+              });
+              section.lecturerId = user.id;
+            }
+          });
+          lecturersAssigned += 1;
+          if (needsAccount) lecturerCreatedCodes.push(code);
+          if (temporaryPassword && needsAccount) {
+            lecturerOneTimeCredentials.push({
+              studentCode: code,
+              username,
+              temporaryPassword,
+            });
+          }
+          lecturerUpdatedAccounts =
+            lecturerUpdatedAccounts + (existingUser?.account ? 1 : 0);
+        }
+      }
+    }
+
+    const oneTimeCredentials = [
+      ...participantResult.oneTimeCredentials,
+      ...lecturerOneTimeCredentials,
+    ];
+    const createdAccountCodes = [
+      ...participantResult.createdAccountCodes,
+      ...lecturerCreatedCodes,
+    ];
+    const {
+      updatedAccountCodes: updatedStudentAccountCodes,
+      ...participantResponse
+    } = participantResult;
+
+    return {
+      ...participantResponse,
+      duplicateCodes,
+      createdAccountCodes,
+      oneTimeCredentials,
+      totalRows: rawStudents.length,
+      studentsEnrolled: participantResult.importedCodes.length,
+      lecturersAssigned,
+      createdAccounts: createdAccountCodes.length,
+      updatedAccounts:
+        updatedStudentAccountCodes.length + lecturerUpdatedAccounts,
+      errors: errors.sort((left, right) => left.row - right.row),
+    };
+  }
+
+  private async importParticipantSectionRoster(
     sectionId: number,
     rawStudents: Array<string | ImportSectionStudentDto>,
   ) {
@@ -847,7 +1694,6 @@ export class AttendanceSessionQueryService {
     }
 
     const seen = new Set<string>();
-    const resetPasswordCodes = new Set<string>();
     const requestedStudents: ImportSectionStudentDto[] = [];
     const duplicateCodes: string[] = [];
     for (const rawStudent of rawStudents) {
@@ -862,9 +1708,6 @@ export class AttendanceSessionQueryService {
       } else {
         seen.add(code);
         requestedStudents.push({ ...student, studentCode: code });
-        if (typeof rawStudent !== 'string') {
-          resetPasswordCodes.add(code);
-        }
       }
     }
     if (duplicateCodes.length > 0) {
@@ -958,24 +1801,21 @@ export class AttendanceSessionQueryService {
       });
     }
 
+    const temporaryPasswords = new Map<string, string>();
     const passwordHashes = new Map<string, string>();
-    const rowsNeedingPasswordHash = [
-      ...importableRows.filter(
-        ({ student, existingUser }) =>
-          existingUser && resetPasswordCodes.has(student.studentCode),
-      ),
-      ...importableRows
-        .filter(({ existingUser }) => !existingUser)
-        .slice(0, MAX_COURSE_SECTION_CAPACITY),
-    ];
+    const rowsNeedingPasswordHash = importableRows.filter(
+      ({ existingUser }) => !existingUser?.account,
+    );
     for (let index = 0; index < rowsNeedingPasswordHash.length; index += 50) {
       await Promise.all(
         rowsNeedingPasswordHash
           .slice(index, index + 50)
           .map(async ({ student }) => {
+            const temporaryPassword = randomBytes(24).toString('base64url');
+            temporaryPasswords.set(student.studentCode, temporaryPassword);
             passwordHashes.set(
               student.studentCode,
-              await bcrypt.hash(student.studentCode, 10),
+              await bcrypt.hash(temporaryPassword, 10),
             );
           }),
       );
@@ -1004,17 +1844,6 @@ export class AttendanceSessionQueryService {
         await Promise.all(
           importableRows.map(({ student, existingUser, fullname }) => {
             if (!existingUser) return null;
-            const shouldResetPassword = resetPasswordCodes.has(
-              student.studentCode,
-            );
-            const passwordHash = shouldResetPassword
-              ? passwordHashes.get(student.studentCode)
-              : undefined;
-            if (shouldResetPassword && !passwordHash) {
-              throw new BadRequestException(
-                `Không tạo được thông tin xác thực cho sinh viên ${student.studentCode}.`,
-              );
-            }
             return transaction.user.update({
               where: { id: existingUser.id },
               data: {
@@ -1026,19 +1855,6 @@ export class AttendanceSessionQueryService {
                   : {}),
                 ...(student.gender ? { gender: student.gender.trim() } : {}),
                 ...(student.cohort ? { cohort: student.cohort.trim() } : {}),
-                ...(passwordHash
-                  ? {
-                      account: existingUser.account
-                        ? { update: { passwordHash } }
-                        : {
-                            create: {
-                              username:
-                                student.username?.trim() || student.studentCode,
-                              passwordHash,
-                            },
-                          },
-                    }
-                  : {}),
               },
             });
           }),
@@ -1062,6 +1878,31 @@ export class AttendanceSessionQueryService {
         const capacityExceededCodes = candidates
           .slice(availableSlots)
           .map(({ student }) => student.studentCode);
+
+        const existingUsersNeedingAccounts = [
+          ...alreadyEnrolledRows,
+          ...acceptedRows,
+        ].filter((row) => row.existingUser && !row.existingUser.account);
+        await Promise.all(
+          existingUsersNeedingAccounts.map(
+            async ({ student, existingUser }) => {
+              const passwordHash = passwordHashes.get(student.studentCode);
+              if (!passwordHash || !existingUser) {
+                throw new BadRequestException(
+                  `Không tạo được thông tin xác thực cho sinh viên ${student.studentCode}.`,
+                );
+              }
+              await transaction.account.create({
+                data: {
+                  userId: existingUser.id,
+                  username: student.username?.trim() || student.studentCode,
+                  passwordHash,
+                  mustChangePassword: true,
+                },
+              });
+            },
+          ),
+        );
 
         const acceptedUsers = await Promise.all(
           acceptedRows.map(async (row) => {
@@ -1096,6 +1937,7 @@ export class AttendanceSessionQueryService {
                   create: {
                     username: student.username?.trim() || student.studentCode,
                     passwordHash,
+                    mustChangePassword: true,
                   },
                 },
               },
@@ -1123,6 +1965,24 @@ export class AttendanceSessionQueryService {
           ),
         );
 
+        const oneTimeCredentialRows = [
+          ...existingUsersNeedingAccounts,
+          ...acceptedRows.filter(({ existingUser }) => !existingUser),
+        ];
+        const oneTimeCredentials = oneTimeCredentialRows.map(({ student }) => {
+          const temporaryPassword = temporaryPasswords.get(student.studentCode);
+          if (!temporaryPassword) {
+            throw new BadRequestException(
+              `Không tạo được thông tin kích hoạt cho sinh viên ${student.studentCode}.`,
+            );
+          }
+          return {
+            studentCode: student.studentCode,
+            username: student.username?.trim() || student.studentCode,
+            temporaryPassword,
+          };
+        });
+
         return {
           importedCodes: acceptedUsers.map((user) => user.code),
           alreadyEnrolledCodes: alreadyEnrolledRows.map(
@@ -1131,12 +1991,17 @@ export class AttendanceSessionQueryService {
           unknownCodes,
           duplicateCodes,
           capacityExceededCodes,
-          createdAccountCodes: acceptedUsers
-            .filter((user) => !usersByCode.has(user.code.toUpperCase()))
-            .map((user) => user.code),
+          createdAccountCodes: oneTimeCredentials.map(
+            ({ studentCode }) => studentCode,
+          ),
+          oneTimeCredentials,
           usernameConflictCodes,
           missingAccountDataCodes,
           conflictingCodes,
+          updatedAccountCodes: importableRows.flatMap(
+            ({ student, existingUser }) =>
+              existingUser?.account ? [student.studentCode] : [],
+          ),
         };
       },
       { timeout: 30_000 },
@@ -1546,7 +2411,7 @@ export class AttendanceSessionQueryService {
           select: {
             userId: true,
             status: true,
-            user: { select: { code: true, fullname: true } },
+            user: { select: { code: true, fullname: true, cohort: true } },
           },
         },
         attempts: {
@@ -1581,6 +2446,7 @@ export class AttendanceSessionQueryService {
       {
         userCode: string;
         fullname: string;
+        cohort: string | null;
         absentCount: number;
         closedAbsentCount: number;
         total: number;
@@ -1596,6 +2462,7 @@ export class AttendanceSessionQueryService {
         const student = byStudent.get(record.userId) ?? {
           userCode: record.user.code,
           fullname: record.user.fullname,
+          cohort: record.user.cohort ?? null,
           absentCount: 0,
           closedAbsentCount: 0,
           total: 0,
@@ -1622,6 +2489,7 @@ export class AttendanceSessionQueryService {
         userId,
         userCode: student.userCode,
         fullname: student.fullname,
+        cohort: student.cohort,
         absentCount: student.absentCount,
         closedAbsentCount: student.closedAbsentCount,
         totalSessions: student.total,
@@ -1729,18 +2597,26 @@ export class AttendanceSessionQueryService {
     };
 
     type EventGroup = AttendanceAbsenceStatisticsResponse['byEvent'][number];
-    type ClassGroup = AttendanceAbsenceStatisticsResponse['faculties'][number]['classes'][number];
-    type FacultyGroup = AttendanceAbsenceStatisticsResponse['faculties'][number];
+    type ClassGroup =
+      AttendanceAbsenceStatisticsResponse['faculties'][number]['classes'][number];
+    type FacultyGroup =
+      AttendanceAbsenceStatisticsResponse['faculties'][number];
     const eventsById = new Map<number, EventGroup>();
     const periodsByKey = new Map<
       string,
       AttendanceAbsenceStatisticsResponse['byPeriod'][number]
     >();
-    const facultiesByCode = new Map<string, FacultyGroup & {
-      classesByCohort: Map<string, ClassGroup & {
-        studentsById: Map<number, ClassGroup['students'][number]>;
-      }>;
-    }>();
+    const facultiesByCode = new Map<
+      string,
+      FacultyGroup & {
+        classesByCohort: Map<
+          string,
+          ClassGroup & {
+            studentsById: Map<number, ClassGroup['students'][number]>;
+          }
+        >;
+      }
+    >();
     const affectedStudents = new Set<number>();
 
     for (const record of records) {
@@ -1748,29 +2624,25 @@ export class AttendanceSessionQueryService {
       const periodLabel = slot
         ? formatPeriod(slot.startMinute, slot.endMinute)
         : null;
-      const event =
-        eventsById.get(record.sessionId) ??
-        {
-          sessionId: record.sessionId,
-          title: record.session.title,
-          openAt: record.session.openAt.toISOString(),
-          periodLabel,
-          absenceCount: 0,
-        };
+      const event = eventsById.get(record.sessionId) ?? {
+        sessionId: record.sessionId,
+        title: record.session.title,
+        openAt: record.session.openAt.toISOString(),
+        periodLabel,
+        absenceCount: 0,
+      };
       event.absenceCount += 1;
       eventsById.set(record.sessionId, event);
 
       const periodKey = slot
         ? `${slot.startMinute}:${slot.endMinute}`
         : 'unassigned';
-      const period =
-        periodsByKey.get(periodKey) ??
-        {
-          label: periodLabel ?? 'Không gắn tiết học',
-          startMinute: slot?.startMinute ?? null,
-          endMinute: slot?.endMinute ?? null,
-          absenceCount: 0,
-        };
+      const period = periodsByKey.get(periodKey) ?? {
+        label: periodLabel ?? 'Không gắn tiết học',
+        startMinute: slot?.startMinute ?? null,
+        endMinute: slot?.endMinute ?? null,
+        absenceCount: 0,
+      };
       period.absenceCount += 1;
       periodsByKey.set(periodKey, period);
 
@@ -2044,7 +2916,7 @@ export class AttendanceSessionQueryService {
 
       return {
         ...this.toSessionBase(session),
-
+        lecturerName: session.courseSection?.lecturer?.fullname ?? null,
         myAttendance: {
           status: record.status,
           checkedInAt: record.checkedInAt?.toISOString() ?? null,
@@ -2075,6 +2947,7 @@ export class AttendanceSessionQueryService {
         building: session.building ?? null,
         room: session.room ?? null,
       },
+      courseSection: session.courseSection ?? null,
     };
   }
 }

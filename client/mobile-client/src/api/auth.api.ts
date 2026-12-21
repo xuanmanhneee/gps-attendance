@@ -80,6 +80,18 @@ export const AuthAPI = {
       { refreshToken: token },
     );
   },
+
+  changePassword(
+    currentPassword: string,
+    newPassword: string,
+    token: string,
+  ): Promise<ApiResponse<{ mustChangePassword: false }>> {
+    return http.post<ApiResponse<{ mustChangePassword: false }>>(
+      '/v0/user/auth/password/change',
+      { currentPassword, newPassword },
+      token,
+    );
+  },
 };
 
 export const authApi = {

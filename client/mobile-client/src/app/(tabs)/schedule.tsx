@@ -6,9 +6,9 @@ import {
   Pressable,
   RefreshControl,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
+import { Text } from '@/components/ui/app-text';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import type { MyAttendanceSessionResponse } from '@gps-attendance/shared';
@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiRequestError } from '../../api/api';
 import { AttendanceAPI } from '../../api/attendance.api';
 import { DluLogo } from '../../components/dlu-logo';
+import { DluWatermarkBackground } from '../../components/dlu-watermark-background';
 import { COLORS } from '../../constants/theme';
 import { useAuth } from '../../context/auth-context';
 
@@ -80,14 +81,28 @@ function getDayLabel(date: Date): string {
   return day === 0 ? 'CN' : `T${day + 1}`;
 }
 
-function getStatus(session: MyAttendanceSessionResponse): { label: string; color: string; background: string } {
-  if (session.status === 'cancelled') return { label: 'Đã hủy', color: '#5D7063', background: '#EDF4EF' };
-  if (session.myAttendance.status === 'present') return { label: 'Đã điểm danh', color: '#176B45', background: '#E9F4ED' };
-  if (session.myAttendance.status === 'late') return { label: 'Đi muộn', color: '#A56A00', background: '#FFF4DB' };
-  if (session.myAttendance.status === 'excused') return { label: 'Có phép', color: '#24784B', background: '#E9F4ED' };
-  if (session.status === 'open') return { label: 'Đang mở', color: '#176B45', background: '#E9F4ED' };
-  if (session.status === 'pending') return { label: 'Chưa mở', color: '#A56A00', background: '#FFF4DB' };
-  return { label: 'Đã kết thúc', color: '#5D7063', background: '#EDF4EF' };
+function getCourseLabel(session: MyAttendanceSessionResponse): string {
+  const course = session.courseSection?.course;
+  if (course) return `${course.code} · ${course.name}`;
+  return session.courseSection?.code ?? session.title;
+}
+
+function getLocationLabel(session: MyAttendanceSessionResponse): string {
+  const parts = [
+    session.location?.room?.code ? `Phòng ${session.location.room.code}` : null,
+    session.location?.building?.code ? `Tòa ${session.location.building.code}` : null,
+  ].filter((part): part is string => part !== null);
+  return parts.length > 0 ? parts.join(' · ') : 'Chưa có thông tin phòng học';
+}
+
+function getSelectedDayHeading(value: string, sessionCount: number): string {
+  const date = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return `${sessionCount} CA HỌC`;
+  const weekday = date
+    .toLocaleDateString('vi-VN', { timeZone: 'UTC', weekday: 'long' })
+    .toLocaleUpperCase('vi-VN');
+  const dateLabel = `${String(date.getUTCDate()).padStart(2, '0')}/${String(date.getUTCMonth() + 1).padStart(2, '0')}/${date.getUTCFullYear()}`;
+  return `${weekday}, ${dateLabel} · ${sessionCount} CA HỌC`;
 }
 
 export default function ScheduleScreen() {
@@ -138,6 +153,7 @@ export default function ScheduleScreen() {
     const unique = new Map<string, Date>();
     const current = startOfWeek(new Date());
     unique.set(dateKey(current), current);
+    unique.set(dateKey(weekStart), weekStart);
     sessions.forEach((session) => {
       const openAt = new Date(session.openAt);
       if (!Number.isNaN(openAt.getTime())) {
@@ -146,7 +162,7 @@ export default function ScheduleScreen() {
       }
     });
     return [...unique.values()].sort((left, right) => right.getTime() - left.getTime());
-  }, [sessions]);
+  }, [sessions, weekStart]);
 
   const weekDays = useMemo(
     () => Array.from({ length: 7 }, (_, index) => addDays(weekStart, index)),
@@ -159,6 +175,27 @@ export default function ScheduleScreen() {
       .sort((left, right) => new Date(left.openAt).getTime() - new Date(right.openAt).getTime()),
     [selectedDay, sessions],
   );
+
+  const sessionNumberById = useMemo(() => {
+    const grouped = new Map<number, MyAttendanceSessionResponse[]>();
+    for (const session of sessions) {
+      const sectionId = session.courseSection?.id;
+      if (sectionId === undefined) continue;
+      const group = grouped.get(sectionId) ?? [];
+      group.push(session);
+      grouped.set(sectionId, group);
+    }
+    const numbers = new Map<number, number>();
+    for (const group of grouped.values()) {
+      group
+        .sort(
+          (left, right) =>
+            new Date(left.openAt).getTime() - new Date(right.openAt).getTime(),
+        )
+        .forEach((session, index) => numbers.set(session.id, index + 1));
+    }
+    return numbers;
+  }, [sessions]);
 
   const openSessionDetail = (sessionId: number) => {
     router.push({ pathname: '/attendance/[id]', params: { id: String(sessionId) } });
@@ -176,34 +213,64 @@ export default function ScheduleScreen() {
     setWeekMenuVisible(false);
   };
 
-  const bellPress = () => router.push('/notifications');
+  const navigateWeek = (offset: number) => {
+    const nextWeek = addDays(weekStart, offset * 7);
+    const todayKey = dateKey(new Date());
+    const nextWeekKey = dateKey(nextWeek);
+    const nextWeekEndKey = dateKey(addDays(nextWeek, 6));
+    setWeekStart(nextWeek);
+    setSelectedDay(
+      todayKey >= nextWeekKey && todayKey <= nextWeekEndKey
+        ? todayKey
+        : nextWeekKey,
+    );
+  };
 
   if (isLoading) {
     return (
-      <View style={[styles.loading, { paddingTop: insets.top }]}>
+      <DluWatermarkBackground style={[styles.loading, { paddingTop: insets.top }]}>
         <ActivityIndicator size="large" color={COLORS.primary} />
         <Text style={styles.loadingText}>Đang tải lịch học...</Text>
-      </View>
+      </DluWatermarkBackground>
     );
   }
 
   return (
-    <View style={styles.screen}>
+    <DluWatermarkBackground style={styles.screen}>
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 10) }]}>
         <View style={styles.headerTitleGroup}>
           <DluLogo size={34} />
-          <Text style={styles.title}>Lịch học</Text>
+          <Text style={styles.title}>LỊCH HỌC</Text>
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Thông báo" onPress={bellPress} style={styles.bellButton}>
-          <MaterialCommunityIcons name="bell-outline" size={20} color="#18382A" />
-          <View style={styles.bellDot} />
-        </Pressable>
       </View>
 
-      <Pressable accessibilityRole="button" onPress={() => setWeekMenuVisible(true)} style={styles.weekButton}>
-        <Text style={styles.weekButtonText}>{weekLabel(weekStart)}</Text>
-        <MaterialCommunityIcons name="chevron-down" size={17} color="#7C8D81" />
-      </Pressable>
+      <View style={styles.weekSelector}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Tuần trước"
+          onPress={() => navigateWeek(-1)}
+          style={styles.weekArrow}
+        >
+          <MaterialCommunityIcons name="chevron-left" size={22} color="#506257" />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Chọn tuần"
+          onPress={() => setWeekMenuVisible(true)}
+          style={styles.weekButton}
+        >
+          <Text style={styles.weekButtonText} numberOfLines={1}>{weekLabel(weekStart)}</Text>
+          <MaterialCommunityIcons name="chevron-down" size={17} color="#34443A" />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Tuần sau"
+          onPress={() => navigateWeek(1)}
+          style={styles.weekArrow}
+        >
+          <MaterialCommunityIcons name="chevron-right" size={22} color="#506257" />
+        </Pressable>
+      </View>
 
       <View style={styles.dayStrip}>
         {weekDays.map((date) => {
@@ -219,11 +286,17 @@ export default function ScheduleScreen() {
               style={[styles.dayButton, selected && styles.dayButtonSelected]}
             >
               <Text style={[styles.dayName, selected && styles.dayTextSelected]}>{getDayLabel(date)}</Text>
-              <Text style={[styles.dayNumber, selected && styles.dayTextSelected]}>{date.getDate()}</Text>
+              <Text style={[styles.dayNumber, selected && styles.dayTextSelected]}>{date.getUTCDate()}</Text>
               {hasClass && <View style={[styles.dayDot, selected && styles.dayDotSelected]} />}
             </Pressable>
           );
         })}
+      </View>
+
+      <View style={styles.selectedDayHeading}>
+        <Text style={styles.selectedDayHeadingText}>
+          {getSelectedDayHeading(selectedDay, selectedDaySessions.length)}
+        </Text>
       </View>
 
       {loadError && (
@@ -250,32 +323,59 @@ export default function ScheduleScreen() {
           />
         }
         renderItem={({ item }) => {
-          const status = getStatus(item);
+          const sessionNumber = sessionNumberById.get(item.id);
           return (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Mở chi tiết ${item.title}, ${formatClock(item.openAt)}`}
+              accessibilityLabel={`Mở chi tiết ${getCourseLabel(item)}, ${formatClock(item.openAt)} đến ${formatClock(item.closeAt)}`}
               onPress={() => openSessionDetail(item.id)}
-              style={({ pressed }) => [styles.classCard, pressed && styles.classCardPressed]}
+              style={({ pressed }) => [
+                styles.classCard,
+                pressed && styles.classCardPressed,
+              ]}
             >
-              <View style={styles.timeColumn}>
-                <Text style={styles.startTime}>{formatClock(item.openAt)}</Text>
-                <Text style={styles.endTime}>{formatClock(item.closeAt)}</Text>
+              <View style={styles.sessionIcon}>
+                <MaterialCommunityIcons name="school-outline" size={22} color={COLORS.primary} />
               </View>
-              <View style={styles.classInfo}>
-                <Text style={styles.classTitle} numberOfLines={1}>{item.title}</Text>
-                <Text style={styles.classMeta} numberOfLines={1}>
-                  {item.radius} m · {item.latitude.toFixed(4)}, {item.longitude.toFixed(4)}
-                </Text>
-                <Text style={styles.classMeta}>Phiên #{item.id}</Text>
+              <View style={styles.sessionInfo}>
+                <View style={styles.sessionTitleRow}>
+                  <Text
+                    style={styles.sessionTitle}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
+                    {getCourseLabel(item)}
+                  </Text>
+                </View>
+                <View style={styles.sessionMetaRow}>
+                  <MaterialCommunityIcons name="map-marker-outline" size={14} color="#5D7063" />
+                  <Text style={styles.sessionMetaText} numberOfLines={1}>{getLocationLabel(item)}</Text>
+                </View>
+                {item.lecturerName ? (
+                  <View style={styles.sessionMetaRow}>
+                    <MaterialCommunityIcons name="account-outline" size={14} color="#5D7063" />
+                    <Text style={styles.sessionMetaText} numberOfLines={1}>{item.lecturerName}</Text>
+                  </View>
+                ) : null}
+                <View style={styles.sessionMetaRow}>
+                  <MaterialCommunityIcons name="clock-outline" size={14} color="#5D7063" />
+                  <Text style={styles.sessionMetaText}>
+                    {formatClock(item.openAt)} – {formatClock(item.closeAt)}
+                  </Text>
+                  <Text style={styles.metaSeparator}>·</Text>
+                  <Text style={styles.sessionMetaText}>
+                    {sessionNumber ? `Buổi ${sessionNumber}` : `Phiên #${item.id}`}
+                  </Text>
+                </View>
               </View>
-              <View style={[styles.statusBadge, { backgroundColor: status.background }]}>
-                <Text style={[styles.statusText, { color: status.color }]}>{status.label}</Text>
-              </View>
+              <MaterialCommunityIcons name="chevron-right" size={22} color="#7C8D81" />
             </Pressable>
           );
         }}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
+        ListFooterComponent={
+          <Text style={styles.pullHint}>↓ Kéo xuống để cập nhật lịch học</Text>
+        }
         ListEmptyComponent={
           <View style={styles.emptyState}>
             <MaterialCommunityIcons name="calendar-blank-outline" size={36} color="#7C8D81" />
@@ -302,7 +402,7 @@ export default function ScheduleScreen() {
           </View>
         </View>
       </Modal>
-    </View>
+    </DluWatermarkBackground>
   );
 }
 
@@ -317,48 +417,113 @@ function formatDayLabel(value: string): string {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#FFFFFF' },
-  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
-  loadingText: { marginTop: 10, color: '#5D7063', fontSize: 12 },
-  header: { minHeight: 44, paddingHorizontal: 14, paddingBottom: 5, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  headerTitleGroup: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  title: { color: '#18382A', fontSize: 17, fontWeight: '800' },
-  bellButton: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', position: 'relative' },
-  bellDot: { position: 'absolute', top: 4, right: 3, width: 8, height: 8, borderRadius: 4, backgroundColor: '#E5484D', borderWidth: 1, borderColor: '#FFFFFF' },
-  weekButton: { height: 34, marginHorizontal: 13, paddingHorizontal: 10, borderWidth: 1, borderColor: '#DDE9E0', borderRadius: 9, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  weekButtonText: { color: '#34443A', fontSize: 10, fontWeight: '600' },
-  dayStrip: { paddingHorizontal: 12, paddingVertical: 9, flexDirection: 'row', justifyContent: 'space-between', gap: 5 },
-  dayButton: { flex: 1, minHeight: 42, borderRadius: 9, borderWidth: 1, borderColor: '#DDE9E0', alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', gap: 2 },
+  screen: { flex: 1, backgroundColor: '#F6FAF7' },
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F6FAF7' },
+  loadingText: { marginTop: 10, color: '#5D7063', fontSize: 14 },
+  header: {
+    minHeight: 58,
+    paddingHorizontal: 16,
+    paddingBottom: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  headerTitleGroup: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  title: { color: '#18382A', fontSize: 24, fontWeight: '700', letterSpacing: 0.6 },
+  weekSelector: {
+    height: 52,
+    marginHorizontal: 14,
+    paddingHorizontal: 6,
+    borderWidth: 1,
+    borderColor: '#DDE9E0',
+    borderRadius: 13,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#183B2A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 5,
+    elevation: 1,
+  },
+  weekArrow: {
+    width: 36,
+    height: 36,
+    borderWidth: 1,
+    borderColor: '#DDE9E0',
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+  },
+  weekButton: {
+    flex: 1,
+    minWidth: 0,
+    height: 40,
+    paddingHorizontal: 5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+  },
+  weekButtonText: { flexShrink: 1, color: '#34443A', fontSize: 13, fontWeight: '600' },
+  dayStrip: { paddingHorizontal: 14, paddingVertical: 14, flexDirection: 'row', justifyContent: 'space-between', gap: 6 },
+  dayButton: { flex: 1, minHeight: 62, borderRadius: 12, borderWidth: 1, borderColor: '#DDE9E0', alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', gap: 3 },
   dayButtonSelected: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
-  dayName: { color: '#5D7063', fontSize: 8, fontWeight: '700' },
-  dayNumber: { color: '#18382A', fontSize: 10, fontWeight: '800' },
+  dayName: { color: '#5D7063', fontSize: 11, fontWeight: '600' },
+  dayNumber: { color: '#18382A', fontSize: 14, fontWeight: '700' },
   dayTextSelected: { color: '#FFFFFF' },
-  dayDot: { position: 'absolute', bottom: 3, width: 3, height: 3, borderRadius: 2, backgroundColor: COLORS.primary },
+  dayDot: { position: 'absolute', bottom: 5, width: 5, height: 5, borderRadius: 3, backgroundColor: '#22A45D' },
   dayDotSelected: { backgroundColor: '#FFFFFF' },
-  listContent: { flexGrow: 1, paddingHorizontal: 12, paddingTop: 3 },
+  selectedDayHeading: { paddingHorizontal: 16, paddingTop: 1, paddingBottom: 10 },
+  selectedDayHeadingText: { color: '#5D7063', fontSize: 12, fontWeight: '600', letterSpacing: 0.6 },
+  listContent: { flexGrow: 1, paddingHorizontal: 16, paddingTop: 2 },
   emptyList: { justifyContent: 'center' },
-  classCard: { minHeight: 69, paddingVertical: 10, paddingHorizontal: 5, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, backgroundColor: '#FFFFFF' },
-  classCardPressed: { opacity: 0.65 },
-  timeColumn: { width: 43, alignSelf: 'stretch', justifyContent: 'center', gap: 4 },
-  startTime: { color: '#18382A', fontSize: 9, fontWeight: '800' },
-  endTime: { color: '#7C8D81', fontSize: 8 },
-  classInfo: { flex: 1, gap: 3 },
-  classTitle: { color: '#18382A', fontSize: 9, fontWeight: '800' },
-  classMeta: { color: '#5D7063', fontSize: 8 },
-  statusBadge: { maxWidth: 70, paddingHorizontal: 6, paddingVertical: 4, borderRadius: 6 },
-  statusText: { fontSize: 8, fontWeight: '700', textAlign: 'center' },
-  separator: { height: 1, backgroundColor: '#DDE9E0' },
+  classCard: {
+    minHeight: 94,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#DDE9E0',
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#183B2A',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.06,
+    shadowRadius: 7,
+    elevation: 2,
+  },
+  classCardPressed: { opacity: 0.8, transform: [{ scale: 0.99 }] },
+  sessionIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#E9F4ED',
+  },
+  sessionInfo: { flex: 1, minWidth: 0, gap: 5 },
+  sessionTitleRow: { flexDirection: 'row', alignItems: 'center' },
+  sessionTitle: { flex: 1, minWidth: 0, color: '#18382A', fontSize: 13, fontWeight: '700' },
+  sessionMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  sessionMetaText: { flexShrink: 1, color: '#5D7063', fontSize: 12 },
+  metaSeparator: { color: '#7C8D81', fontSize: 12 },
+  separator: { height: 10 },
+  pullHint: { paddingVertical: 18, color: '#8A9B90', fontSize: 12, textAlign: 'center' },
   emptyState: { alignItems: 'center', paddingHorizontal: 24, paddingVertical: 50 },
-  emptyTitle: { marginTop: 10, color: '#34443A', fontSize: 13, fontWeight: '700' },
-  emptyText: { marginTop: 5, color: '#5D7063', fontSize: 10, lineHeight: 15, textAlign: 'center' },
-  errorBanner: { marginHorizontal: 12, marginBottom: 6, padding: 9, borderRadius: 8, backgroundColor: '#FFF1EF', flexDirection: 'row', justifyContent: 'space-between' },
-  errorText: { flex: 1, color: '#A43A34', fontSize: 10 },
-  retryText: { color: COLORS.primary, fontSize: 10, fontWeight: '700' },
+  emptyTitle: { marginTop: 10, color: '#34443A', fontSize: 14, fontWeight: '600' },
+  emptyText: { marginTop: 5, color: '#5D7063', fontSize: 12, lineHeight: 18, textAlign: 'center' },
+  errorBanner: { marginHorizontal: 14, marginBottom: 8, padding: 10, borderRadius: 9, backgroundColor: '#FFF1EF', flexDirection: 'row', justifyContent: 'space-between' },
+  errorText: { flex: 1, color: '#A43A34', fontSize: 12 },
+  retryText: { color: COLORS.primary, fontSize: 12, fontWeight: '600' },
   modalRoot: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(20, 31, 24, 0.28)' },
   weekSheet: { paddingHorizontal: 18, paddingTop: 10, borderTopLeftRadius: 20, borderTopRightRadius: 20, backgroundColor: '#FFFFFF' },
   sheetHandle: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', backgroundColor: '#DDE9E0', marginBottom: 14 },
-  sheetTitle: { marginBottom: 8, color: '#18382A', fontSize: 15, fontWeight: '800' },
+  sheetTitle: { marginBottom: 8, color: '#18382A', fontSize: 16, fontWeight: '700' },
   weekOption: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#DDE9E0' },
-  weekOptionText: { color: '#5D7063', fontSize: 11 },
+  weekOptionText: { color: '#5D7063', fontSize: 13 },
   weekOptionSelected: { color: COLORS.primary, fontWeight: '700' },
 });

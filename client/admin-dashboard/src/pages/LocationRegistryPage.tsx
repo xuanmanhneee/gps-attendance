@@ -2,26 +2,22 @@ import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
-import { MdMap, MdSearch } from 'react-icons/md';
+import { MdAdd, MdSearch } from 'react-icons/md';
 import DashboardSidebar from '../components/DashboardSidebar';
+import { BuildingCalibrationModal } from '../components/BuildingCalibrationModal';
 import { BuildingCoordinatePickerModal } from '../components/BuildingCoordinatePickerModal';
+import { Pagination } from '../components/Pagination';
 import { locationRegistryApi } from '../api/location-registry.api';
 import type {
-  LocationRegistryCampus,
   LocationRegistryBuilding,
+  LocationRegistryCampus,
   LocationRegistryRoom,
+  UpdateLocationRegistryBuilding,
 } from '../api/location-registry.api';
 import { useAuth } from '../hooks/useAuth';
 
-interface BuildingDraft {
-  latitude: string;
-  longitude: string;
-  geofenceRadius: string;
-  gpsAccuracyThreshold: string;
-  lecturerValidationRadius: string;
-  verified: boolean;
-  status: 'ACTIVE' | 'INACTIVE';
-}
+const PAGE_SIZE = 10;
+const DEFAULT_CAMPUS_MAP_CENTER: [number, number] = [11.956, 108.445];
 
 const normalizeSearchText = (value: string) =>
   value
@@ -30,27 +26,42 @@ const normalizeSearchText = (value: string) =>
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/g, 'd');
 
-const DEFAULT_CAMPUS_MAP_CENTER: [number, number] = [11.956, 108.445];
-
 const matchesSearch = (
   query: string,
   values: Array<string | null | undefined>,
 ) => {
   const normalizedQuery = normalizeSearchText(query.trim());
-  return !normalizedQuery || values.some((value) =>
-    normalizeSearchText(value ?? '').includes(normalizedQuery),
+  return (
+    !normalizedQuery ||
+    values.some((value) =>
+      normalizeSearchText(value ?? '').includes(normalizedQuery),
+    )
   );
 };
 
-const toDraft = (building: LocationRegistryBuilding): BuildingDraft => ({
-  latitude: String(building.latitude),
-  longitude: String(building.longitude),
-  geofenceRadius: building.geofenceRadius?.toString() ?? '',
-  gpsAccuracyThreshold: building.gpsAccuracyThreshold?.toString() ?? '',
-  lecturerValidationRadius: building.lecturerValidationRadius?.toString() ?? '',
-  verified: building.verified,
-  status: building.status,
-});
+const fetchRegistryData = () =>
+  Promise.all([
+    locationRegistryApi.listCampuses(),
+    locationRegistryApi.listBuildings(true),
+    locationRegistryApi.listRooms(true),
+  ]);
+
+const StatusBadge = ({
+  status,
+}: {
+  status: 'ACTIVE' | 'INACTIVE';
+}) => (
+  <span
+    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${
+      status === 'ACTIVE'
+        ? 'bg-emerald-100 text-emerald-800'
+        : 'bg-slate-100 text-slate-600'
+    }`}
+  >
+    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+    {status === 'ACTIVE' ? 'Đang hoạt động' : 'Tạm ngưng'}
+  </span>
+);
 
 const LocationRegistryPage = () => {
   const navigate = useNavigate();
@@ -59,9 +70,23 @@ const LocationRegistryPage = () => {
   const [campuses, setCampuses] = useState<LocationRegistryCampus[]>([]);
   const [buildings, setBuildings] = useState<LocationRegistryBuilding[]>([]);
   const [rooms, setRooms] = useState<LocationRegistryRoom[]>([]);
+  const [activeTab, setActiveTab] = useState<'buildings' | 'rooms'>(
+    'buildings',
+  );
   const [buildingSearch, setBuildingSearch] = useState('');
+  const [campusFilter, setCampusFilter] = useState('');
+  const [buildingStatusFilter, setBuildingStatusFilter] = useState('');
+  const [verificationFilter, setVerificationFilter] = useState('');
   const [roomSearch, setRoomSearch] = useState('');
-  const [drafts, setDrafts] = useState<Record<number, BuildingDraft>>({});
+  const [roomBuildingFilter, setRoomBuildingFilter] = useState('');
+  const [roomStatusFilter, setRoomStatusFilter] = useState('');
+  const [buildingPage, setBuildingPage] = useState(1);
+  const [roomPage, setRoomPage] = useState(1);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [isBuildingCreateOpen, setIsBuildingCreateOpen] = useState(false);
+  const [isCreatingBuilding, setIsCreatingBuilding] = useState(false);
   const [newBuildingCampusId, setNewBuildingCampusId] = useState('');
   const [newBuildingCode, setNewBuildingCode] = useState('');
   const [newBuildingName, setNewBuildingName] = useState('');
@@ -72,75 +97,147 @@ const LocationRegistryPage = () => {
     useState<[number, number]>(DEFAULT_CAMPUS_MAP_CENTER);
   const [coordinatePickerInitiallySelected, setCoordinatePickerInitiallySelected] =
     useState(false);
-  const [isCreatingBuilding, setIsCreatingBuilding] = useState(false);
+  const [calibratingBuilding, setCalibratingBuilding] =
+    useState<LocationRegistryBuilding | null>(null);
+
+  const [isRoomEditorOpen, setIsRoomEditorOpen] = useState(false);
+  const [editingRoom, setEditingRoom] = useState<LocationRegistryRoom | null>(
+    null,
+  );
   const [roomCode, setRoomCode] = useState('');
   const [roomName, setRoomName] = useState('');
   const [roomFloor, setRoomFloor] = useState('');
-  const [roomFloorDrafts, setRoomFloorDrafts] = useState<Record<number, string>>({});
   const [roomBuildingId, setRoomBuildingId] = useState(0);
-  const [roomSavingId, setRoomSavingId] = useState<number | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [savingId, setSavingId] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const filteredBuildings = useMemo(
-    () =>
-      buildings.filter((building) =>
-        matchesSearch(buildingSearch, [
-          building.code,
-          building.name,
-          building.type,
-          building.status,
-          building.campus.code,
-          building.campus.name,
-        ]),
-      ),
-    [buildings, buildingSearch],
-  );
-  const filteredRooms = useMemo(
-    () =>
-      rooms.filter((room) =>
-        matchesSearch(roomSearch, [
-          room.code,
-          room.name,
-          room.floor,
-          room.status,
-          room.building?.code,
-          room.building?.name,
-        ]),
-      ),
-    [roomSearch, rooms],
-  );
+  const [roomStatus, setRoomStatus] = useState<'ACTIVE' | 'INACTIVE'>('ACTIVE');
+  const [isSavingRoom, setIsSavingRoom] = useState(false);
 
-  const loadBuildings = async () => {
+  const loadRegistry = async () => {
     try {
+      const [campusData, buildingData, roomData] = await fetchRegistryData();
       setError(null);
-      const [campusData, data, roomData] = await Promise.all([
-        locationRegistryApi.listCampuses(),
-        locationRegistryApi.listBuildings(true),
-        locationRegistryApi.listRooms(true),
-      ]);
       setCampuses(campusData);
-      setBuildings(data);
+      setBuildings(buildingData);
       setRooms(roomData);
-      setRoomFloorDrafts(
-        Object.fromEntries(
-          roomData.map((room) => [room.id, room.floor ?? '']),
-        ),
-      );
       setNewBuildingCampusId((current) =>
         current || (campusData.length === 1 ? String(campusData[0].id) : ''),
       );
-      setDrafts(Object.fromEntries(data.map((item) => [item.id, toDraft(item)])));
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'Không tải được Location Registry.');
+      setError(
+        loadError instanceof Error
+          ? loadError.message
+          : 'Không tải được Location Registry.',
+      );
     } finally {
       setIsLoading(false);
     }
   };
 
+  const refreshRegistry = () => {
+    setIsLoading(true);
+    void loadRegistry();
+  };
+
   useEffect(() => {
-    void loadBuildings();
+    let active = true;
+    void fetchRegistryData()
+      .then(([campusData, buildingData, roomData]) => {
+        if (!active) return;
+        setError(null);
+        setCampuses(campusData);
+        setBuildings(buildingData);
+        setRooms(roomData);
+        setNewBuildingCampusId((current) =>
+          current || (campusData.length === 1 ? String(campusData[0].id) : ''),
+        );
+      })
+      .catch((loadError: unknown) => {
+        if (active) {
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : 'Không tải được Location Registry.',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
+
+  const buildingCount = buildings.length;
+  const verifiedBuildingCount = buildings.filter(
+    (building) => building.verified,
+  ).length;
+  const unverifiedBuildingCount = buildingCount - verifiedBuildingCount;
+
+  const filteredBuildings = useMemo(
+    () =>
+      buildings.filter(
+        (building) =>
+          matchesSearch(buildingSearch, [
+            building.code,
+            building.name,
+            building.type,
+            building.campus.code,
+            building.campus.name,
+          ]) &&
+          (!campusFilter || building.campus.code === campusFilter) &&
+          (!buildingStatusFilter ||
+            building.status === buildingStatusFilter) &&
+          (!verificationFilter ||
+            String(building.verified) === verificationFilter),
+      ),
+    [
+      buildingSearch,
+      buildingStatusFilter,
+      buildings,
+      campusFilter,
+      verificationFilter,
+    ],
+  );
+
+  const filteredRooms = useMemo(
+    () =>
+      rooms
+        .filter(
+          (room) =>
+            matchesSearch(roomSearch, [
+              room.code,
+              room.name,
+              room.floor,
+              room.status,
+              room.building?.code,
+              room.building?.name,
+            ]) &&
+            (!roomBuildingFilter ||
+              String(room.building?.id ?? '') === roomBuildingFilter) &&
+            (!roomStatusFilter || room.status === roomStatusFilter),
+        )
+        .sort((first, second) =>
+          first.code.localeCompare(second.code, 'vi', {
+            numeric: true,
+            sensitivity: 'base',
+          }),
+        ),
+    [roomBuildingFilter, roomSearch, roomStatusFilter, rooms],
+  );
+
+  const totalBuildingPages = Math.max(
+    1,
+    Math.ceil(filteredBuildings.length / PAGE_SIZE),
+  );
+  const totalRoomPages = Math.max(1, Math.ceil(filteredRooms.length / PAGE_SIZE));
+  const visibleBuildings = filteredBuildings.slice(
+    (buildingPage - 1) * PAGE_SIZE,
+    buildingPage * PAGE_SIZE,
+  );
+  const visibleRooms = filteredRooms.slice(
+    (roomPage - 1) * PAGE_SIZE,
+    roomPage * PAGE_SIZE,
+  );
 
   const openCoordinatePicker = () => {
     const latitude = Number(newBuildingLatitude);
@@ -159,25 +256,24 @@ const LocationRegistryPage = () => {
       setCoordinatePickerPosition([latitude, longitude]);
       setCoordinatePickerInitiallySelected(true);
     } else {
-      const selectedCampus = campuses.find(
-        (campus) => String(campus.id) === newBuildingCampusId,
+      const campus = campuses.find(
+        (item) => String(item.id) === newBuildingCampusId,
       );
       const campusBuildings = buildings.filter(
-        (building) => building.campus.code === selectedCampus?.code,
+        (building) => building.campus.code === campus?.code,
       );
-      if (campusBuildings.length > 0) {
-        setCoordinatePickerPosition([
-          campusBuildings.reduce((sum, building) => sum + building.latitude, 0) /
-            campusBuildings.length,
-          campusBuildings.reduce((sum, building) => sum + building.longitude, 0) /
-            campusBuildings.length,
-        ]);
-      } else {
-        setCoordinatePickerPosition(DEFAULT_CAMPUS_MAP_CENTER);
-      }
+      setCoordinatePickerPosition(
+        campusBuildings.length
+          ? [
+              campusBuildings.reduce((sum, item) => sum + item.latitude, 0) /
+                campusBuildings.length,
+              campusBuildings.reduce((sum, item) => sum + item.longitude, 0) /
+                campusBuildings.length,
+            ]
+          : DEFAULT_CAMPUS_MAP_CENTER,
+      );
       setCoordinatePickerInitiallySelected(false);
     }
-
     setIsCoordinatePickerOpen(true);
   };
 
@@ -215,149 +311,117 @@ const LocationRegistryPage = () => {
       setNewBuildingName('');
       setNewBuildingLatitude('');
       setNewBuildingLongitude('');
-      await loadBuildings();
-      toast.success('Đã đăng ký tòa nhà với tọa độ master data; cần field test trước khi cấu hình radius/accuracy.');
+      setIsBuildingCreateOpen(false);
+      await loadRegistry();
+      toast.success(
+        'Đã đăng ký tòa nhà; cần field test trước khi cấu hình radius/accuracy.',
+      );
     } catch (createError) {
-      toast.error(createError instanceof Error ? createError.message : 'Không đăng ký được tòa nhà.');
+      toast.error(
+        createError instanceof Error
+          ? createError.message
+          : 'Không đăng ký được tòa nhà.',
+      );
     } finally {
       setIsCreatingBuilding(false);
     }
   };
 
-  const updateDraft = <K extends keyof BuildingDraft>(
-    id: number,
-    key: K,
-    value: BuildingDraft[K],
+  const saveBuilding = async (
+    buildingId: number,
+    update: UpdateLocationRegistryBuilding,
   ) => {
-    setDrafts((current) => ({
-      ...current,
-      [id]: { ...current[id], [key]: value },
-    }));
+    const original = buildings.find((item) => item.id === buildingId);
+    await locationRegistryApi.updateBuilding(buildingId, update);
+    await loadRegistry();
+    toast.success(
+      original &&
+        (update.latitude !== original.latitude ||
+          update.longitude !== original.longitude)
+        ? 'Đã lưu tọa độ. Tòa nhà chuyển về Chưa xác minh; cần field test lại.'
+        : 'Đã lưu cấu hình và audit log.',
+    );
   };
 
-  const saveBuilding = async (building: LocationRegistryBuilding) => {
-    if (!isAdmin) return;
-    const draft = drafts[building.id];
-    if (!draft) return;
-
-    const latitude = Number(draft.latitude);
-    const longitude = Number(draft.longitude);
-    if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
-        !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
-      toast.error('Latitude/longitude không hợp lệ.');
-      return;
-    }
-
-    const parseOptionalPositive = (value: string, label: string) => {
-      if (!value.trim()) return undefined;
-      const parsed = Number(value);
-      if (!Number.isFinite(parsed) || parsed <= 0) {
-        throw new Error(`${label} phải là số lớn hơn 0.`);
-      }
-      return parsed;
-    };
-
-    try {
-      const geofenceRadius = parseOptionalPositive(draft.geofenceRadius, 'Radius');
-      const gpsAccuracyThreshold = parseOptionalPositive(draft.gpsAccuracyThreshold, 'GPS accuracy');
-      const lecturerValidationRadius = parseOptionalPositive(
-        draft.lecturerValidationRadius,
-        'Lecturer validation radius',
-      );
-      setSavingId(building.id);
-      await locationRegistryApi.updateBuilding(building.id, {
-        latitude,
-        longitude,
-        ...(geofenceRadius !== undefined ? { geofenceRadius } : {}),
-        ...(gpsAccuracyThreshold !== undefined ? { gpsAccuracyThreshold } : {}),
-        ...(lecturerValidationRadius !== undefined ? { lecturerValidationRadius } : {}),
-        verified: draft.verified,
-        status: draft.status,
-      });
-      await loadBuildings();
-      toast.success(
-        latitude !== building.latitude || longitude !== building.longitude
-          ? 'Đã lưu tọa độ. Building được chuyển về chưa xác minh; cần kiểm tra lại thực địa.'
-          : 'Đã lưu cấu hình Location Registry và audit log.',
-      );
-    } catch (saveError) {
-      toast.error(saveError instanceof Error ? saveError.message : 'Không lưu được cấu hình.');
-    } finally {
-      setSavingId(null);
-    }
+  const openCreateRoom = () => {
+    setEditingRoom(null);
+    setRoomCode('');
+    setRoomName('');
+    setRoomFloor('');
+    setRoomStatus('ACTIVE');
+    const firstActiveBuilding = buildings.find(
+      (building) =>
+        building.type === 'BUILDING' && building.status === 'ACTIVE',
+    );
+    setRoomBuildingId(firstActiveBuilding?.id ?? 0);
+    setIsRoomEditorOpen(true);
   };
 
-  const createRoom = async (event: FormEvent<HTMLFormElement>) => {
+  const openEditRoom = (room: LocationRegistryRoom) => {
+    setEditingRoom(room);
+    setRoomCode(room.code);
+    setRoomName(room.name);
+    setRoomFloor(room.floor ?? '');
+    setRoomStatus(room.status);
+    setRoomBuildingId(room.building?.id ?? 0);
+    setIsRoomEditorOpen(true);
+  };
+
+  const saveRoom = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!isAdmin) return;
-    if (!roomCode.trim() || !roomName.trim() || roomBuildingId <= 0) {
-      toast.error('Nhập mã, tên phòng và chọn Building.');
-      return;
-    }
+
     const floor = roomFloor.trim();
     if (floor && !/^-?\d+$/.test(floor)) {
       toast.error('Tầng chỉ được nhập số nguyên hoặc để trống.');
       return;
     }
-    try {
-      setRoomSavingId(-1);
-      await locationRegistryApi.createRoom({
-        code: roomCode.trim(),
-        name: roomName.trim(),
-        buildingId: roomBuildingId,
-        ...(floor ? { floor } : {}),
-      });
-      setRoomCode('');
-      setRoomName('');
-      setRoomFloor('');
-      await loadBuildings();
-      toast.success('Đã tạo phòng và liên kết Building.');
-    } catch (roomError) {
-      toast.error(roomError instanceof Error ? roomError.message : 'Không tạo được phòng.');
-    } finally {
-      setRoomSavingId(null);
-    }
-  };
-
-  const saveRoomFloor = async (room: LocationRegistryRoom) => {
-    if (!isAdmin) return;
-    const floor = (roomFloorDrafts[room.id] ?? '').trim();
-    if (floor && !/^-?\d+$/.test(floor)) {
-      toast.error('Tầng chỉ được nhập số nguyên hoặc để trống.');
+    if (!editingRoom && roomBuildingId <= 0) {
+      toast.error('Chọn tòa nhà cho phòng học.');
       return;
     }
-    if (floor === (room.floor ?? '')) return;
 
     try {
-      setRoomSavingId(room.id);
-      await locationRegistryApi.updateRoom(room.id, {
-        floor: floor || null,
-      });
-      await loadBuildings();
-      toast.success(floor ? `Đã cập nhật tầng ${floor} cho ${room.code}.` : `Đã xóa tầng của ${room.code}.`);
+      setIsSavingRoom(true);
+      if (editingRoom) {
+        await locationRegistryApi.updateRoom(editingRoom.id, {
+          ...(roomBuildingId > 0 &&
+          roomBuildingId !== editingRoom.building?.id
+            ? { buildingId: roomBuildingId }
+            : {}),
+          floor: floor || null,
+          status: roomStatus,
+        });
+      } else {
+        await locationRegistryApi.createRoom({
+          code: roomCode.trim(),
+          name: roomName.trim(),
+          buildingId: roomBuildingId,
+          ...(floor ? { floor } : {}),
+        });
+      }
+      setIsRoomEditorOpen(false);
+      await loadRegistry();
+      toast.success(
+        editingRoom ? 'Đã cập nhật phòng học.' : 'Đã tạo phòng học.',
+      );
     } catch (roomError) {
-      toast.error(roomError instanceof Error ? roomError.message : 'Không cập nhật được tầng phòng.');
+      toast.error(
+        roomError instanceof Error
+          ? roomError.message
+          : 'Không lưu được phòng học.',
+      );
     } finally {
-      setRoomSavingId(null);
+      setIsSavingRoom(false);
     }
   };
 
-  const linkRoom = async (room: LocationRegistryRoom, buildingId: number) => {
-    if (!isAdmin || buildingId <= 0) return;
-    try {
-      setRoomSavingId(room.id);
-      await locationRegistryApi.updateRoom(room.id, { buildingId });
-      await loadBuildings();
-      toast.success(`Đã liên kết ${room.code} với Building.`);
-    } catch (roomError) {
-      toast.error(roomError instanceof Error ? roomError.message : 'Không cập nhật được phòng.');
-    } finally {
-      setRoomSavingId(null);
-    }
-  };
+  const selectedRoomBuilding = buildings.find(
+    (building) => building.id === roomBuildingId,
+  );
 
   return (
-    <div className="flex h-screen bg-gray-100 font-sans text-gray-900">
+    <div className="flex h-screen bg-slate-50 font-sans text-slate-900">
       <DashboardSidebar
         user={user}
         onLogout={() => {
@@ -365,72 +429,547 @@ const LocationRegistryPage = () => {
           navigate('/login', { replace: true });
         }}
       />
-      <main className="min-w-0 flex-1 overflow-y-auto p-6 md:p-8">
-        <header className="mb-6 flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-semibold">Location Registry</h1>
-            <p className="mt-1 max-w-3xl text-sm text-slate-600">
-              Tọa độ master data; radius và ngưỡng accuracy chỉ nhập sau field test. Đổi tọa độ sẽ tự bỏ xác minh và ghi audit before/after.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void loadBuildings()}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50"
-          >
-            Tải lại
-          </button>
-        </header>
-
-        {!isAdmin && (
-          <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-            Bạn có quyền xem registry; chỉ admin mới được hiệu chuẩn hoặc thay đổi tọa độ.
-          </p>
-        )}
-        {error && <p role="alert" className="mb-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
-
-        {isAdmin && (
-          <section className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="mb-4">
-              <h2 className="text-lg font-semibold">Đăng ký tòa nhà</h2>
-              <p className="mt-1 text-sm text-slate-600">
-                Nhập mã, tên, khuôn viên và tọa độ thực địa. Tòa nhà mới chưa được xác minh; radius và ngưỡng accuracy để trống đến sau field test.
+      <main className="min-w-0 flex-1 overflow-y-auto p-4 md:p-7">
+        <div className="mx-auto w-full max-w-[1600px] space-y-5">
+          <header className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h1 className="text-2xl font-bold text-slate-950">
+                Location Registry
+              </h1>
+              <p className="mt-1 max-w-3xl text-sm text-slate-600">
+                Quản lý dữ liệu khuôn viên, tòa nhà và phòng học làm căn cứ xác
+                minh vị trí điểm danh.
               </p>
             </div>
-            <form onSubmit={(event) => void createBuilding(event)} className="grid gap-3 md:grid-cols-3">
-              <select
-                required
-                aria-label="Khuôn viên trường"
-                value={newBuildingCampusId}
-                onChange={(event) => setNewBuildingCampusId(event.target.value)}
-                className="rounded border bg-white px-3 py-2 text-sm"
+            <div className="flex flex-wrap items-center gap-2">
+              {isAdmin && (
+                <>
+                  <button
+                    type="button"
+                    onClick={openCreateRoom}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-emerald-700 bg-white px-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-50"
+                  >
+                    <MdAdd aria-hidden="true" />
+                    Thêm phòng học
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsBuildingCreateOpen(true)}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-emerald-800 px-3 text-sm font-semibold text-white hover:bg-emerald-900"
+                  >
+                    <MdAdd aria-hidden="true" />
+                    Đăng ký tòa nhà
+                  </button>
+                </>
+              )}
+            </div>
+          </header>
+
+          {!isAdmin && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              Bạn có quyền xem registry; chỉ admin mới được thay đổi dữ liệu
+              hoặc hiệu chuẩn địa điểm.
+            </p>
+          )}
+          {error && (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"
+            >
+              <span>{error}</span>
+              <button
+                type="button"
+                onClick={refreshRegistry}
+                className="shrink-0 font-semibold underline"
               >
-                <option value="">Chọn khuôn viên</option>
-                {campuses.map((campus) => (
-                  <option key={campus.id} value={campus.id}>
-                    {campus.code} — {campus.name}
-                  </option>
-                ))}
-              </select>
-              <input
-                required
-                maxLength={50}
-                value={newBuildingCode}
-                onChange={(event) => setNewBuildingCode(event.target.value)}
-                placeholder="Mã tòa nhà (ví dụ A33)"
-                aria-label="Mã tòa nhà"
-                className="rounded border px-3 py-2 text-sm"
+                Thử lại
+              </button>
+            </div>
+          )}
+
+          <section
+            aria-label="Thống kê Location Registry"
+            className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
+          >
+            {[
+              {
+                label: 'Tổng tòa nhà',
+                value: buildingCount,
+                detail: 'Khuôn viên & địa điểm',
+                valueClass: 'text-slate-950',
+              },
+              {
+                label: 'Đã xác minh',
+                value: verifiedBuildingCount,
+                detail: 'Sẵn sàng điểm danh',
+                valueClass: 'text-emerald-700',
+              },
+              {
+                label: 'Chưa xác minh',
+                value: unverifiedBuildingCount,
+                detail: 'Cần đo đạc & hiệu chuẩn',
+                valueClass: 'text-amber-700',
+              },
+              {
+                label: 'Tổng phòng học',
+                value: rooms.length,
+                detail: 'Liên kết với tòa nhà',
+                valueClass: 'text-slate-700',
+              },
+            ].map((item) => (
+              <article
+                key={item.label}
+                className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+              >
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  {item.label}
+                </p>
+                <p
+                  className={`mt-1 text-3xl font-bold tabular-nums ${item.valueClass}`}
+                >
+                  {item.value.toLocaleString('vi-VN')}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">{item.detail}</p>
+              </article>
+            ))}
+          </section>
+
+          <div
+            role="tablist"
+            aria-label="Danh mục Location Registry"
+            className="flex border-b border-slate-200"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'buildings'}
+              onClick={() => setActiveTab('buildings')}
+              className={`border-b-2 px-4 py-3 text-sm font-semibold ${
+                activeTab === 'buildings'
+                  ? 'border-emerald-700 text-emerald-800'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Tòa nhà ({buildingCount})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'rooms'}
+              onClick={() => setActiveTab('rooms')}
+              className={`border-b-2 px-4 py-3 text-sm font-semibold ${
+                activeTab === 'rooms'
+                  ? 'border-emerald-700 text-emerald-800'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Phòng học ({rooms.length})
+            </button>
+          </div>
+
+          {activeTab === 'buildings' ? (
+            <section
+              role="tabpanel"
+              aria-label="Danh sách tòa nhà"
+              className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"
+            >
+              <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 p-4">
+                <label className="relative min-w-[220px] flex-1 sm:max-w-sm">
+                  <span className="sr-only">Tìm tòa nhà</span>
+                  <MdSearch
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-lg text-slate-400"
+                  />
+                  <input
+                    type="search"
+                    value={buildingSearch}
+                    onChange={(event) => {
+                      setBuildingSearch(event.target.value);
+                      setBuildingPage(1);
+                    }}
+                    placeholder="Tìm mã, tên tòa nhà, khuôn viên…"
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  />
+                </label>
+                <select
+                  aria-label="Lọc theo khuôn viên"
+                  value={campusFilter}
+                  onChange={(event) => {
+                    setCampusFilter(event.target.value);
+                    setBuildingPage(1);
+                  }}
+                  className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                >
+                  <option value="">Khuôn viên: Tất cả</option>
+                  {campuses.map((campus) => (
+                    <option key={campus.id} value={campus.code}>
+                      {campus.code} — {campus.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Lọc trạng thái tòa nhà"
+                  value={buildingStatusFilter}
+                  onChange={(event) => {
+                    setBuildingStatusFilter(event.target.value);
+                    setBuildingPage(1);
+                  }}
+                  className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                >
+                  <option value="">Trạng thái: Tất cả</option>
+                  <option value="ACTIVE">Đang hoạt động</option>
+                  <option value="INACTIVE">Tạm ngưng</option>
+                </select>
+                <select
+                  aria-label="Lọc trạng thái xác minh"
+                  value={verificationFilter}
+                  onChange={(event) => {
+                    setVerificationFilter(event.target.value);
+                    setBuildingPage(1);
+                  }}
+                  className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                >
+                  <option value="">Xác minh: Tất cả</option>
+                  <option value="true">Đã xác minh</option>
+                  <option value="false">Chưa xác minh</option>
+                </select>
+                <p className="ml-auto text-xs text-slate-500">
+                  Hiển thị {filteredBuildings.length} / {buildingCount} địa điểm
+                </p>
+              </div>
+
+              <div className="max-h-[680px] overflow-auto">
+                <table className="w-full min-w-[1040px] text-left text-sm">
+                  <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3">Tòa nhà &amp; khuôn viên</th>
+                      <th className="px-4 py-3">Tọa độ &amp; bản đồ</th>
+                      <th className="px-4 py-3">Cấu hình bán kính</th>
+                      <th className="px-4 py-3">Trạng thái &amp; xác minh</th>
+                      <th className="px-4 py-3 text-center">Phòng</th>
+                      <th className="px-4 py-3 text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {visibleBuildings.map((building) => (
+                      <tr key={building.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3">
+                          <strong className="font-semibold text-slate-900">
+                            {building.code}
+                          </strong>
+                          <p className="mt-0.5 text-sm text-slate-700">
+                            {building.name}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {building.campus.name} · {building.type}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className="font-mono text-xs text-slate-700">
+                            {building.latitude.toFixed(6)},{' '}
+                            {building.longitude.toFixed(6)}
+                          </span>
+                          <a
+                            href={`https://www.google.com/maps?q=${building.latitude},${building.longitude}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="mt-1 block text-xs font-medium text-emerald-700 hover:underline"
+                          >
+                            Mở bản đồ
+                          </a>
+                        </td>
+                        <td className="px-4 py-3 text-xs text-slate-700">
+                          {building.geofenceRadius !== null &&
+                          building.gpsAccuracyThreshold !== null ? (
+                            <span className="whitespace-nowrap">
+                              Radius: {building.geofenceRadius} m · Acc:{' '}
+                              {building.gpsAccuracyThreshold} m · GV:{' '}
+                              {building.lecturerValidationRadius ?? '—'} m
+                            </span>
+                          ) : (
+                            <span className="font-medium text-rose-700">
+                              Chưa cấu hình radius &amp; accuracy
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap gap-1.5">
+                            <StatusBadge status={building.status} />
+                            <span
+                              className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${
+                                building.verified
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {building.verified
+                                ? '✓ Đã xác minh'
+                                : '⚠ Chưa xác minh'}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-center tabular-nums text-slate-700">
+                          {building.roomCount}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          {isAdmin ? (
+                            <button
+                              type="button"
+                              onClick={() => setCalibratingBuilding(building)}
+                              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-emerald-700 hover:text-emerald-800"
+                            >
+                              Hiệu chuẩn
+                            </button>
+                          ) : (
+                            <span className="text-xs text-slate-400">Chỉ xem</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {!isLoading && visibleBuildings.length === 0 && (
+                      <tr>
+                        <td
+                          colSpan={6}
+                          className="p-8 text-center text-sm text-slate-500"
+                        >
+                          {buildings.length === 0
+                            ? 'Không có dữ liệu registry.'
+                            : 'Không tìm thấy tòa nhà phù hợp.'}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+                {isLoading && (
+                  <p className="p-6 text-center text-sm text-slate-500">
+                    Đang tải registry…
+                  </p>
+                )}
+              </div>
+              <Pagination
+                currentPage={buildingPage}
+                totalPages={totalBuildingPages}
+                totalItems={filteredBuildings.length}
+                pageSize={PAGE_SIZE}
+                onPageChange={setBuildingPage}
+                className="border-t border-slate-100 px-4"
               />
-              <input
-                required
-                maxLength={150}
-                value={newBuildingName}
-                onChange={(event) => setNewBuildingName(event.target.value)}
-                placeholder="Tên tòa nhà"
-                aria-label="Tên tòa nhà"
-                className="rounded border px-3 py-2 text-sm"
+            </section>
+          ) : (
+            <section
+              role="tabpanel"
+              aria-label="Danh sách phòng học"
+              className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"
+            >
+              <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 p-4">
+                <label className="relative min-w-[220px] flex-1 sm:max-w-sm">
+                  <span className="sr-only">Tìm phòng học</span>
+                  <MdSearch
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-lg text-slate-400"
+                  />
+                  <input
+                    type="search"
+                    value={roomSearch}
+                    onChange={(event) => {
+                      setRoomSearch(event.target.value);
+                      setRoomPage(1);
+                    }}
+                    placeholder="Tìm mã phòng, tầng hoặc tòa nhà…"
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  />
+                </label>
+                <select
+                  aria-label="Lọc theo tòa nhà"
+                  value={roomBuildingFilter}
+                  onChange={(event) => {
+                    setRoomBuildingFilter(event.target.value);
+                    setRoomPage(1);
+                  }}
+                  className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                >
+                  <option value="">Tòa nhà: Tất cả</option>
+                  {buildings
+                    .filter((building) => building.type === 'BUILDING')
+                    .map((building) => (
+                      <option key={building.id} value={building.id}>
+                        {building.code} — {building.name}
+                      </option>
+                    ))}
+                </select>
+                <select
+                  aria-label="Lọc trạng thái phòng học"
+                  value={roomStatusFilter}
+                  onChange={(event) => {
+                    setRoomStatusFilter(event.target.value);
+                    setRoomPage(1);
+                  }}
+                  className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                >
+                  <option value="">Trạng thái: Tất cả</option>
+                  <option value="ACTIVE">Đang hoạt động</option>
+                  <option value="INACTIVE">Tạm ngưng</option>
+                </select>
+                <p className="ml-auto text-xs text-slate-500">
+                  Hiển thị {filteredRooms.length} / {rooms.length} phòng
+                </p>
+              </div>
+
+              <div className="max-h-[680px] overflow-auto">
+                <table className="w-full min-w-[720px] text-left text-sm">
+                  <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3">Phòng học</th>
+                      <th className="px-4 py-3">Tầng</th>
+                      <th className="px-4 py-3">Tòa nhà</th>
+                      <th className="px-4 py-3">Trạng thái</th>
+                      <th className="px-4 py-3 text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {visibleRooms.map((room) => (
+                      <tr key={room.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3">
+                          <strong className="font-semibold text-slate-900">
+                            {room.code}
+                          </strong>
+                          {room.name !== room.code && (
+                            <span className="ml-1 text-slate-600">
+                              · {room.name}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">
+                          {room.floor ?? '—'}
+                        </td>
+                        <td className="px-4 py-3">
+                          {room.building ? (
+                            <span className="text-slate-700">
+                              {room.building.code} · {room.building.name}
+                            </span>
+                          ) : (
+                            <span className="text-amber-700">Chưa liên kết</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusBadge status={room.status} />
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          {isAdmin ? (
+                            <button
+                              type="button"
+                              onClick={() => openEditRoom(room)}
+                              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-blue-500 hover:text-blue-700"
+                            >
+                              Sửa
+                            </button>
+                          ) : (
+                            <span className="text-xs text-slate-400">Chỉ xem</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {!isLoading && visibleRooms.length === 0 && (
+                      <tr>
+                        <td
+                          colSpan={5}
+                          className="p-8 text-center text-sm text-slate-500"
+                        >
+                          {rooms.length === 0
+                            ? 'Chưa có dữ liệu phòng học.'
+                            : 'Không tìm thấy phòng phù hợp.'}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+                {isLoading && (
+                  <p className="p-6 text-center text-sm text-slate-500">
+                    Đang tải danh sách phòng…
+                  </p>
+                )}
+              </div>
+              <Pagination
+                currentPage={roomPage}
+                totalPages={totalRoomPages}
+                totalItems={filteredRooms.length}
+                pageSize={PAGE_SIZE}
+                onPageChange={setRoomPage}
+                className="border-t border-slate-100 px-4"
               />
-              <label className="text-xs text-slate-600">
+            </section>
+          )}
+        </div>
+      </main>
+
+      {isBuildingCreateOpen && (
+        <div
+          className="fixed inset-0 z-[800] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4"
+          onClick={() => !isCreatingBuilding && setIsBuildingCreateOpen(false)}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="create-building-title"
+            onClick={(event) => event.stopPropagation()}
+            className="my-auto w-full max-w-3xl rounded-2xl bg-white p-5 shadow-2xl"
+          >
+            <div className="mb-4">
+              <h2
+                id="create-building-title"
+                className="text-lg font-bold text-slate-950"
+              >
+                Đăng ký tòa nhà
+              </h2>
+              <p className="mt-1 text-sm text-slate-600">
+                Tòa nhà mới chưa được xác minh. Chỉ nhập radius và ngưỡng
+                accuracy sau field test.
+              </p>
+            </div>
+            <form
+              onSubmit={(event) => void createBuilding(event)}
+              className="grid gap-4 sm:grid-cols-2"
+            >
+              <label className="text-sm font-medium text-slate-700 sm:col-span-2">
+                Khuôn viên
+                <select
+                  required
+                  value={newBuildingCampusId}
+                  onChange={(event) =>
+                    setNewBuildingCampusId(event.target.value)
+                  }
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3"
+                >
+                  <option value="">Chọn khuôn viên</option>
+                  {campuses.map((campus) => (
+                    <option key={campus.id} value={campus.id}>
+                      {campus.code} — {campus.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-sm font-medium text-slate-700">
+                Mã tòa nhà
+                <input
+                  required
+                  maxLength={50}
+                  value={newBuildingCode}
+                  onChange={(event) => setNewBuildingCode(event.target.value)}
+                  placeholder="Ví dụ A33"
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3"
+                />
+              </label>
+              <label className="text-sm font-medium text-slate-700">
+                Tên tòa nhà
+                <input
+                  required
+                  maxLength={150}
+                  value={newBuildingName}
+                  onChange={(event) => setNewBuildingName(event.target.value)}
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3"
+                />
+              </label>
+              <label className="text-sm font-medium text-slate-700">
                 Latitude
                 <input
                   required
@@ -439,12 +978,13 @@ const LocationRegistryPage = () => {
                   max="90"
                   step="any"
                   value={newBuildingLatitude}
-                  onChange={(event) => setNewBuildingLatitude(event.target.value)}
-                  aria-label="Latitude tòa nhà"
-                  className="mt-1 w-full rounded border px-3 py-2 text-sm text-slate-900"
+                  onChange={(event) =>
+                    setNewBuildingLatitude(event.target.value)
+                  }
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3"
                 />
               </label>
-              <label className="text-xs text-slate-600">
+              <label className="text-sm font-medium text-slate-700">
                 Longitude
                 <input
                   required
@@ -453,269 +993,217 @@ const LocationRegistryPage = () => {
                   max="180"
                   step="any"
                   value={newBuildingLongitude}
-                  onChange={(event) => setNewBuildingLongitude(event.target.value)}
-                  aria-label="Longitude tòa nhà"
-                  className="mt-1 w-full rounded border px-3 py-2 text-sm text-slate-900"
+                  onChange={(event) =>
+                    setNewBuildingLongitude(event.target.value)
+                  }
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3"
                 />
               </label>
-              <div className="flex flex-wrap items-center gap-3 md:col-span-3">
+              <div className="sm:col-span-2">
                 <button
                   type="button"
                   onClick={openCoordinatePicker}
-                  className="inline-flex items-center gap-2 rounded border border-blue-600 bg-white px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50"
+                  className="rounded-lg border border-emerald-700 px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50"
                 >
-                  <MdMap aria-hidden="true" />
-                  Chọn vị trí trên bản đồ
+                  Chọn tọa độ trên bản đồ / Lấy GPS hiện tại
                 </button>
-                <span className="text-xs text-slate-500">
-                  Chọn hoặc kéo ghim đến vị trí tòa nhà, rồi xác nhận để điền tọa độ.
-                </span>
+                <p className="mt-1.5 text-xs text-slate-500">
+                  Có thể chọn/kéo ghim trên bản đồ hoặc dùng GPS của trình
+                  duyệt để điền tọa độ.
+                </p>
               </div>
-              <button
-                type="submit"
-                disabled={isCreatingBuilding || campuses.length === 0}
-                className="self-end rounded bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-              >
-                {isCreatingBuilding ? 'Đang đăng ký…' : 'Đăng ký tọa độ'}
-              </button>
               {campuses.length === 0 && (
-                <p className="text-sm text-amber-800 md:col-span-3">
-                  Chưa có khuôn viên nào để chọn; cần tạo dữ liệu khuôn viên trước.
+                <p className="text-sm text-amber-800 sm:col-span-2">
+                  Chưa có khuôn viên để chọn; cần tạo dữ liệu khuôn viên trước.
                 </p>
               )}
+              <div className="flex justify-end gap-2 pt-2 sm:col-span-2">
+                <button
+                  type="button"
+                  onClick={() => setIsBuildingCreateOpen(false)}
+                  disabled={isCreatingBuilding}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={isCreatingBuilding || campuses.length === 0}
+                  className="rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"
+                >
+                  {isCreatingBuilding ? 'Đang đăng ký…' : 'Đăng ký tọa độ'}
+                </button>
+              </div>
             </form>
           </section>
-        )}
-
-        {isCoordinatePickerOpen && (
-          <BuildingCoordinatePickerModal
-            initialPosition={coordinatePickerPosition}
-            initiallySelected={coordinatePickerInitiallySelected}
-            onCancel={() => setIsCoordinatePickerOpen(false)}
-            onConfirm={({ latitude, longitude }) => {
-              setNewBuildingLatitude(latitude.toFixed(6));
-              setNewBuildingLongitude(longitude.toFixed(6));
-              setIsCoordinatePickerOpen(false);
-            }}
-          />
-        )}
-
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <label className="relative w-full sm:max-w-sm">
-            <span className="sr-only">Tìm tòa nhà</span>
-            <MdSearch aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-lg text-slate-400" />
-            <input
-              type="search"
-              value={buildingSearch}
-              onChange={(event) => setBuildingSearch(event.target.value)}
-              placeholder="Tìm mã, tên, khuôn viên hoặc loại tòa nhà"
-              className="h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-            />
-          </label>
-          <p aria-live="polite" className="text-xs text-slate-500">
-            {filteredBuildings.length} / {buildings.length} tòa nhà
-          </p>
         </div>
+      )}
+
+      {isCoordinatePickerOpen && (
+        <BuildingCoordinatePickerModal
+          initialPosition={coordinatePickerPosition}
+          initiallySelected={coordinatePickerInitiallySelected}
+          onCancel={() => setIsCoordinatePickerOpen(false)}
+          onConfirm={({ latitude, longitude }) => {
+            setNewBuildingLatitude(latitude.toFixed(6));
+            setNewBuildingLongitude(longitude.toFixed(6));
+            setIsCoordinatePickerOpen(false);
+          }}
+        />
+      )}
+
+      {calibratingBuilding && isAdmin && (
+        <BuildingCalibrationModal
+          key={calibratingBuilding.id}
+          building={calibratingBuilding}
+          onClose={() => setCalibratingBuilding(null)}
+          onSave={async (buildingId, update) => {
+            await saveBuilding(buildingId, update);
+          }}
+        />
+      )}
+
+      {isRoomEditorOpen && isAdmin && (
         <div
-          role="region"
-          aria-label="Danh sách tòa nhà, cuộn dọc"
-          className="max-h-[820px] overflow-x-auto overflow-y-scroll rounded-xl border border-slate-200 bg-white shadow-sm"
+          className="fixed inset-0 z-[800] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4"
+          onClick={() => !isSavingRoom && setIsRoomEditorOpen(false)}
         >
-          <table className="min-w-[1180px] w-full text-left text-sm">
-            <thead className="sticky top-0 z-10 bg-slate-50 text-xs uppercase text-slate-500">
-              <tr>
-                <th className="px-3 py-3">Mã / loại</th>
-                <th className="px-3 py-3">Địa điểm</th>
-                <th className="px-3 py-3">Latitude</th>
-                <th className="px-3 py-3">Longitude</th>
-                <th className="px-3 py-3">Radius m</th>
-                <th className="px-3 py-3">Accuracy m</th>
-                <th className="px-3 py-3">GV radius m</th>
-                <th className="px-3 py-3">Trạng thái</th>
-                <th className="px-3 py-3">Phòng</th>
-                <th className="px-3 py-3">Lưu</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredBuildings.map((building) => {
-                const draft = drafts[building.id] ?? toDraft(building);
-                return (
-                  <tr key={building.id} className="align-top hover:bg-slate-50/70">
-                    <td className="px-3 py-3">
-                      <strong>{building.code}</strong>
-                      <div className="mt-1 text-[11px] text-slate-500">{building.type}</div>
-                    </td>
-                    <td className="px-3 py-3">
-                      <div className="font-medium">{building.name}</div>
-                      <a
-                        href={`https://www.google.com/maps?q=${draft.latitude},${draft.longitude}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-1 inline-block text-xs text-blue-600 hover:underline"
-                      >
-                        Mở bản đồ
-                      </a>
-                    </td>
-                    <td className="px-2 py-3"><input aria-label={`${building.code} latitude`} disabled={!isAdmin} type="number" step="any" value={draft.latitude} onChange={(event) => updateDraft(building.id, 'latitude', event.target.value)} className="w-28 rounded border px-2 py-1 disabled:bg-slate-100" /></td>
-                    <td className="px-2 py-3"><input aria-label={`${building.code} longitude`} disabled={!isAdmin} type="number" step="any" value={draft.longitude} onChange={(event) => updateDraft(building.id, 'longitude', event.target.value)} className="w-28 rounded border px-2 py-1 disabled:bg-slate-100" /></td>
-                    <td className="px-2 py-3"><input aria-label={`${building.code} radius`} disabled={!isAdmin} type="number" min="0.01" step="0.01" placeholder="Field test" value={draft.geofenceRadius} onChange={(event) => updateDraft(building.id, 'geofenceRadius', event.target.value)} className="w-24 rounded border px-2 py-1 disabled:bg-slate-100" /></td>
-                    <td className="px-2 py-3"><input aria-label={`${building.code} GPS accuracy`} disabled={!isAdmin} type="number" min="0.01" step="0.01" placeholder="Field test" value={draft.gpsAccuracyThreshold} onChange={(event) => updateDraft(building.id, 'gpsAccuracyThreshold', event.target.value)} className="w-24 rounded border px-2 py-1 disabled:bg-slate-100" /></td>
-                    <td className="px-2 py-3"><input aria-label={`${building.code} lecturer radius`} disabled={!isAdmin} type="number" min="0.01" step="0.01" placeholder="Optional" value={draft.lecturerValidationRadius} onChange={(event) => updateDraft(building.id, 'lecturerValidationRadius', event.target.value)} className="w-24 rounded border px-2 py-1 disabled:bg-slate-100" /></td>
-                    <td className="px-3 py-3">
-                      <label className="flex items-center gap-1 text-xs">
-                        <input disabled={!isAdmin} type="checkbox" checked={draft.verified} onChange={(event) => updateDraft(building.id, 'verified', event.target.checked)} />
-                        Đã xác minh
-                      </label>
-                      <select disabled={!isAdmin} value={draft.status} onChange={(event) => updateDraft(building.id, 'status', event.target.value as BuildingDraft['status'])} className="mt-2 rounded border px-2 py-1 text-xs disabled:bg-slate-100">
-                        <option value="ACTIVE">ACTIVE</option>
-                        <option value="INACTIVE">INACTIVE</option>
-                      </select>
-                    </td>
-                    <td className="px-3 py-3 text-center">{building.roomCount}</td>
-                    <td className="px-3 py-3">
-                      {isAdmin ? (
-                        <button type="button" disabled={savingId === building.id} onClick={() => void saveBuilding(building)} className="rounded bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
-                          {savingId === building.id ? 'Lưu…' : 'Lưu'}
-                        </button>
-                      ) : '—'}
-                      <div className={`mt-1 text-[10px] ${building.verified ? 'text-emerald-700' : 'text-amber-700'}`}>
-                        {building.verified ? 'READY' : 'CHƯA XÁC MINH'}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-              {!isLoading && filteredBuildings.length === 0 && (
-                <tr>
-                  <td colSpan={10} className="p-8 text-center text-slate-500">
-                    {buildings.length === 0 ? 'Không có dữ liệu registry.' : 'Không tìm thấy tòa nhà phù hợp.'}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-          {isLoading && <p className="p-6 text-center text-slate-500">Đang tải registry…</p>}
-        </div>
-
-        <section className="mt-8 space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div>
-            <h2 className="text-lg font-semibold">Rooms → Buildings</h2>
-            <p className="mt-1 text-sm text-slate-600">
-              Nhãn phòng theo dạng mã tòa.1–10; tầng chỉ nhập số và có thể để trống nếu chưa có dữ liệu học vụ. Tòa INACTIVE vẫn lưu được phòng nhưng phòng mới sẽ ở trạng thái INACTIVE.
-            </p>
-          </div>
-          {isAdmin && (
-            <form onSubmit={(event) => void createRoom(event)} className="grid gap-3 rounded-lg bg-slate-50 p-4 md:grid-cols-5">
-              <input required maxLength={50} value={roomCode} onChange={(event) => setRoomCode(event.target.value)} placeholder="Mã phòng A24-202" className="rounded border bg-white px-3 py-2 text-sm" />
-              <input required maxLength={100} value={roomName} onChange={(event) => setRoomName(event.target.value)} placeholder="Tên phòng" className="rounded border bg-white px-3 py-2 text-sm" />
-              <input type="number" step="1" value={roomFloor} onChange={(event) => setRoomFloor(event.target.value)} placeholder="Tầng (tùy chọn)" aria-label="Tầng, chỉ nhập số nguyên" className="rounded border bg-white px-3 py-2 text-sm" />
-              <select required value={roomBuildingId} onChange={(event) => setRoomBuildingId(Number(event.target.value))} className="rounded border bg-white px-3 py-2 text-sm">
-                <option value={0}>Chọn tòa BUILDING</option>
-                {buildings.filter((building) => building.type === 'BUILDING').map((building) => (
-                  <option key={building.id} value={building.id}>{building.code} — {building.name}</option>
-                ))}
-              </select>
-              <button type="submit" disabled={roomSavingId === -1} className="rounded bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
-                {roomSavingId === -1 ? 'Đang tạo…' : 'Tạo phòng'}
-              </button>
-            </form>
-          )}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <label className="relative w-full sm:max-w-sm">
-              <span className="sr-only">Tìm phòng theo tòa nhà</span>
-              <MdSearch aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-lg text-slate-400" />
-              <input
-                type="search"
-                value={roomSearch}
-                onChange={(event) => setRoomSearch(event.target.value)}
-                placeholder="Tìm mã phòng, tầng hoặc tòa nhà"
-                className="h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-              />
-            </label>
-            <p aria-live="polite" className="text-xs text-slate-500">
-              {filteredRooms.length} / {rooms.length} phòng
-            </p>
-          </div>
-          <div
-            role="region"
-            aria-label="Danh sách Rooms theo Buildings, cuộn dọc"
-            className="max-h-[500px] overflow-x-auto overflow-y-scroll rounded-lg border border-slate-100"
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="room-editor-title"
+            onClick={(event) => event.stopPropagation()}
+            className="my-auto w-full max-w-xl rounded-2xl bg-white p-5 shadow-2xl"
           >
-            <table className="min-w-[650px] w-full text-left text-sm">
-              <thead className="sticky top-0 z-10 bg-slate-50 text-xs uppercase text-slate-500">
-                <tr><th className="px-3 py-2">Phòng</th><th className="px-3 py-2">Tầng</th><th className="px-3 py-2">Building</th><th className="px-3 py-2">Trạng thái</th></tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredRooms.map((room) => (
-                  <tr key={room.id}>
-                    <td className="px-3 py-2">
-                      <strong>{room.code}</strong>
-                      {room.name !== room.code && <> · {room.name}</>}
-                    </td>
-                    <td className="px-3 py-2">
-                      {isAdmin ? (
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="number"
-                            step="1"
-                            value={roomFloorDrafts[room.id] ?? ''}
-                            aria-label={`Tầng của phòng ${room.code}, chỉ nhập số nguyên`}
-                            onChange={(event) =>
-                              setRoomFloorDrafts((current) => ({
-                                ...current,
-                                [room.id]: event.target.value,
-                              }))
-                            }
-                            disabled={roomSavingId === room.id}
-                            placeholder="—"
-                            className="w-20 rounded border px-2 py-1 text-xs"
-                          />
-                          <button
-                            type="button"
-                            disabled={
-                              roomSavingId === room.id ||
-                              (roomFloorDrafts[room.id] ?? '') === (room.floor ?? '')
-                            }
-                            onClick={() => void saveRoomFloor(room)}
-                            className="rounded bg-blue-600 px-2 py-1 text-xs font-semibold text-white disabled:opacity-50"
-                          >
-                            {roomSavingId === room.id ? 'Đang lưu…' : 'Lưu'}
-                          </button>
-                        </div>
-                      ) : (
-                        room.floor ?? '—'
-                      )}
-                    </td>
-                    <td className="px-3 py-2">
-                      {isAdmin ? (
-                        <select
-                          value={room.building?.id ?? 0}
-                          disabled={roomSavingId === room.id}
-                          onChange={(event) => void linkRoom(room, Number(event.target.value))}
-                          className="rounded border px-2 py-1 text-xs"
-                        >
-                          <option value={0}>Chưa liên kết</option>
-                          {buildings.filter((building) => building.type === 'BUILDING').map((building) => (
-                            <option key={building.id} value={building.id}>{building.code}</option>
-                          ))}
-                        </select>
-                      ) : room.building?.code ?? 'Chưa liên kết'}
-                    </td>
-                    <td className="px-3 py-2">{room.status}</td>
-                  </tr>
-                ))}
-                {!isLoading && filteredRooms.length === 0 && (
-                  <tr>
-                    <td colSpan={4} className="p-5 text-center text-slate-500">
-                      {rooms.length === 0 ? 'Chưa có dữ liệu phòng học.' : 'Không tìm thấy phòng phù hợp.'}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </main>
+            <h2
+              id="room-editor-title"
+              className="text-lg font-bold text-slate-950"
+            >
+              {editingRoom ? `Sửa phòng ${editingRoom.code}` : 'Thêm phòng học'}
+            </h2>
+            <form
+              onSubmit={(event) => void saveRoom(event)}
+              className="mt-4 grid gap-3 sm:grid-cols-2"
+            >
+              <label className="text-sm font-medium text-slate-700">
+                Mã phòng
+                <input
+                  required
+                  maxLength={50}
+                  readOnly={Boolean(editingRoom)}
+                  value={roomCode}
+                  onChange={(event) => setRoomCode(event.target.value)}
+                  placeholder="Ví dụ A24-202"
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 read-only:bg-slate-50"
+                />
+              </label>
+              <label className="text-sm font-medium text-slate-700">
+                Tên phòng
+                <input
+                  required
+                  maxLength={100}
+                  readOnly={Boolean(editingRoom)}
+                  value={roomName}
+                  onChange={(event) => setRoomName(event.target.value)}
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 read-only:bg-slate-50"
+                />
+              </label>
+              <label className="text-sm font-medium text-slate-700">
+                Tầng (tùy chọn)
+                <input
+                  type="number"
+                  step="1"
+                  value={roomFloor}
+                  onChange={(event) => setRoomFloor(event.target.value)}
+                  placeholder="—"
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3"
+                />
+              </label>
+              <label className="text-sm font-medium text-slate-700">
+                Tòa nhà
+                <select
+                  required={!editingRoom}
+                  value={roomBuildingId}
+                  onChange={(event) => {
+                    const buildingId = Number(event.target.value);
+                    setRoomBuildingId(buildingId);
+                    const building = buildings.find(
+                      (item) => item.id === buildingId,
+                    );
+                    if (building?.status === 'INACTIVE') {
+                      setRoomStatus('INACTIVE');
+                    }
+                  }}
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3"
+                >
+                  <option value={0}>
+                    {editingRoom?.building ? 'Giữ tòa nhà hiện tại' : 'Chọn tòa nhà'}
+                  </option>
+                  {buildings
+                    .filter((building) => building.type === 'BUILDING')
+                    .map((building) => (
+                      <option key={building.id} value={building.id}>
+                        {building.code} — {building.name}
+                        {building.status === 'INACTIVE' ? ' (Tạm ngưng)' : ''}
+                      </option>
+                    ))}
+                  {editingRoom?.building?.type === 'FACILITY' && (
+                    <option value={editingRoom.building.id}>
+                      {editingRoom.building.code} — {editingRoom.building.name}
+                    </option>
+                  )}
+                </select>
+              </label>
+              {selectedRoomBuilding?.status === 'INACTIVE' && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 sm:col-span-2">
+                  {editingRoom
+                    ? 'Tòa nhà đang tạm ngưng; phòng không thể được chuyển sang trạng thái hoạt động.'
+                    : 'Tòa nhà đang tạm ngưng; phòng mới sẽ được tạo ở trạng thái không hoạt động.'}
+                </p>
+              )}
+              {editingRoom && (
+                <label className="text-sm font-medium text-slate-700 sm:col-span-2">
+                  Trạng thái phòng
+                  <select
+                    value={roomStatus}
+                    onChange={(event) =>
+                      setRoomStatus(
+                        event.target.value as 'ACTIVE' | 'INACTIVE',
+                      )
+                    }
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3"
+                  >
+                    <option
+                      value="ACTIVE"
+                      disabled={selectedRoomBuilding?.status === 'INACTIVE'}
+                    >
+                      Đang hoạt động
+                    </option>
+                    <option value="INACTIVE">Tạm ngưng</option>
+                  </select>
+                </label>
+              )}
+              <div className="flex justify-end gap-2 pt-2 sm:col-span-2">
+                <button
+                  type="button"
+                  onClick={() => setIsRoomEditorOpen(false)}
+                  disabled={isSavingRoom}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingRoom}
+                  className="rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"
+                >
+                  {isSavingRoom ? 'Đang lưu…' : 'Lưu phòng học'}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
     </div>
   );
 };

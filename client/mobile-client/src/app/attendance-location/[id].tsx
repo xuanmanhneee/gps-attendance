@@ -5,9 +5,9 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
+import { Text } from '@/components/ui/app-text';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Device from 'expo-device';
@@ -20,7 +20,7 @@ import { ApiRequestError } from '../../api/api';
 import { AttendanceLocationMap } from '../../components/attendance-location-map';
 import { DluLogo } from '../../components/dlu-logo';
 import { Card } from '../../components/ui/card';
-import { COLORS } from '../../constants/theme';
+import { COLORS, Fonts } from '../../constants/theme';
 import { useAuth } from '../../context/auth-context';
 import { assessGeofence } from '../../utils/geofence-assessment';
 
@@ -39,14 +39,24 @@ function formatDateTime(value: string): string {
   });
 }
 
-function InfoLine({ icon, label, value }: { icon: string; label: string; value: string }) {
+function InfoLine({
+  icon,
+  label,
+  value,
+  monospace = false,
+}: {
+  icon: string;
+  label: string;
+  value: string;
+  monospace?: boolean;
+}) {
   return (
     <View style={styles.infoLine}>
       <View style={styles.infoLabel}>
         <MaterialCommunityIcons name={icon as never} size={16} color="#5D7063" />
         <Text style={styles.infoLabelText}>{label}</Text>
       </View>
-      <Text style={styles.infoValue} numberOfLines={2}>{value}</Text>
+      <Text style={[styles.infoValue, monospace && styles.monoValue]} numberOfLines={2}>{value}</Text>
     </View>
   );
 }
@@ -231,8 +241,8 @@ export default function AttendanceLocationScreen() {
           <Text style={styles.sessionTitle}>{session.title}</Text>
           <Text style={styles.sessionSubtitle}>Phiên #{session.id} · Bán kính {session.radius} m</Text>
           <InfoLine icon="calendar-clock" label="Thời gian" value={`${formatDateTime(session.openAt)} – ${new Date(session.closeAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false })}`} />
-          <InfoLine icon="map-marker" label="Vị trí lớp học" value={`${session.latitude.toFixed(6)}, ${session.longitude.toFixed(6)}`} />
-          <InfoLine icon="crosshairs-gps" label="Vị trí của bạn" value={location ? `${location.coords.latitude.toFixed(6)}, ${location.coords.longitude.toFixed(6)}` : 'Chưa xác định'} />
+          <InfoLine icon="map-marker" label="Vị trí lớp học" value={`${session.latitude.toFixed(6)}, ${session.longitude.toFixed(6)}`} monospace />
+          <InfoLine icon="crosshairs-gps" label="Vị trí của bạn" value={location ? `${location.coords.latitude.toFixed(6)}, ${location.coords.longitude.toFixed(6)}` : 'Chưa xác định'} monospace={Boolean(location)} />
           <InfoLine icon="cellphone" label="Thiết bị" value={deviceName} />
         </Card>
 
@@ -301,6 +311,7 @@ const styles = StyleSheet.create({
   infoLabel: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   infoLabelText: { color: '#5D7063', fontSize: 11 },
   infoValue: { flex: 1, color: '#18382A', fontSize: 11, fontWeight: '600', textAlign: 'right' },
+  monoValue: { fontFamily: Fonts.mono },
   resultCard: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 14, borderWidth: 1, backgroundColor: '#FFFFFF' },
   resultIcon: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
   resultCopy: { flex: 1 },

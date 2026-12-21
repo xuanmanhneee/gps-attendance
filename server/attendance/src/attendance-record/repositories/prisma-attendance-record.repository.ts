@@ -12,6 +12,17 @@ import {
 } from '../attendance-record.repository';
 
 const ATTENDANCE_RECORD_BATCH_SIZE = 500;
+const sessionHistoryRelations = {
+  building: { select: { id: true, code: true, name: true } },
+  room: { select: { id: true, code: true, name: true, floor: true } },
+  courseSection: {
+    select: {
+      id: true,
+      code: true,
+      course: { select: { code: true, name: true } },
+    },
+  },
+} as const;
 
 @Injectable()
 export class PrismaAttendanceRecordRepository
@@ -323,7 +334,7 @@ export class PrismaAttendanceRecordRepository
     const records = await this.prisma.attendanceRecord.findMany({
       where: { userId },
       include: {
-        session: true,
+        session: { include: sessionHistoryRelations },
       },
       orderBy: {
         session: {
@@ -367,6 +378,11 @@ export class PrismaAttendanceRecordRepository
         id: record.id,
         sessionId: record.sessionId,
         sessionTitle: record.session.title,
+        courseSection: record.session.courseSection ?? null,
+        location: {
+          building: record.session.building ?? null,
+          room: record.session.room ?? null,
+        },
         sessionStatus,
         openAt: record.session.openAt.toISOString(),
         closeAt: record.session.closeAt.toISOString(),
@@ -449,7 +465,7 @@ export class PrismaAttendanceRecordRepository
     const record = await this.prisma.attendanceRecord.findUnique({
       where: { id },
       include: {
-        session: true,
+        session: { include: sessionHistoryRelations },
       },
     });
 
@@ -471,6 +487,11 @@ export class PrismaAttendanceRecordRepository
       id: record.id,
       sessionId: record.sessionId,
       sessionTitle: record.session.title,
+      courseSection: record.session.courseSection ?? null,
+      location: {
+        building: record.session.building ?? null,
+        room: record.session.room ?? null,
+      },
       sessionStatus,
       openAt: record.session.openAt.toISOString(),
       closeAt: record.session.closeAt.toISOString(),

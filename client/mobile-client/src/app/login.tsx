@@ -8,9 +8,9 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
+import { Text } from '@/components/ui/app-text';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import * as AuthSession from 'expo-auth-session';
@@ -23,7 +23,7 @@ import { Input } from '../components/ui/input';
 import { CampusFooter } from '../components/campus-footer';
 import { COLORS } from '../constants/theme';
 
-const logoSource = require('../../assets/images/logo-dlu.png');
+const logoSource = require('../../assets/images/dlu-system-logo.png');
 const lecturerWebUrl =
   process.env.EXPO_PUBLIC_LECTURER_WEB_URL?.trim() ||
   'http://localhost:5173/dashboard';
@@ -184,8 +184,13 @@ export default function LoginScreen() {
     }
 
     try {
-      await login(username.trim(), password, isLecturer, rememberMe);
-      router.replace('/(tabs)');
+      const mustChangePassword = await login(
+        username.trim(),
+        password,
+        isLecturer,
+        rememberMe,
+      );
+      router.replace(mustChangePassword ? '/change-password' : '/(tabs)');
       if (isLecturer && Platform.OS !== 'web') {
         try {
           await Linking.openURL(lecturerWebUrl);

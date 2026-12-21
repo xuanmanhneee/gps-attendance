@@ -20,8 +20,14 @@ import type {
 export interface AuthContextValue {
   user: UserProfileResponse | null;
   isLoading: boolean;
-  login: (request: LoginRequest, rememberMe?: boolean) => Promise<void>;
-  googleLogin: (request: GoogleLoginRequest) => Promise<void>;
+  login: (
+    request: LoginRequest,
+    rememberMe?: boolean,
+  ) => Promise<UserProfileResponse>;
+  reloadUser: () => Promise<void>;
+  googleLogin: (
+    request: GoogleLoginRequest,
+  ) => Promise<UserProfileResponse>;
   updateProfile: (request: UpdateMyProfileRequest) => Promise<void>;
   requestEmailChange: (request: RequestMyEmailChangeRequest) => Promise<void>;
   getEmailChangeStatus: () => Promise<MyEmailChangeStatusResponse>;

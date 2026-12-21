@@ -25,6 +25,11 @@ import { GoogleLoginDto } from '../dto/google-login.dto';
 import { Throttle } from '@nestjs/throttler';
 import { DeviceRateLimitGuard } from '../../common/guards/device-rate-limit.guard';
 import { RefreshTokenDto } from '../dto/refresh-token.dto';
+import { ChangePasswordDto } from '../dto/change-password.dto';
+import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../decorators/roles.decorator';
+import { AllowMustChangePassword } from '../decorators/allow-must-change-password.decorator';
 
 @ApiTags('user-auth')
 @Controller('v0/user/auth')
@@ -78,6 +83,22 @@ export class UserAuthController {
       success: true,
       data: await this.authService.refresh(body.refreshToken, ['participant']),
     };
+  }
+
+  @Post('password/change')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('participant')
+  @AllowMustChangePassword()
+  async changePassword(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: ChangePasswordDto,
+  ): Promise<ApiResponse<{ mustChangePassword: false }>> {
+    const data = await this.authService.changePassword(
+      user,
+      body.currentPassword,
+      body.newPassword,
+    );
+    return { success: true, data };
   }
 
   @ApiOperation({

@@ -1,9 +1,10 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Text } from '@/components/ui/app-text';
 
 import type { CheckInContext } from '@/hooks/use-check-in-context';
 
-import { colors } from '../constants/theme';
+import { colors, Fonts } from '../constants/theme';
 
 // Card chỉ để hiển thị: dữ liệu do màn hình cha truyền vào, còn refresh/reset
 // nằm ở các nút của màn hình cha (trang Dev) để tránh 2 nguồn state.
@@ -31,6 +32,7 @@ export default function DebugDeviceCard({ context }: Props) {
         label="Vị trí"
         value={coords}
         valueType={location ? 'normal' : 'muted'}
+        monospace={Boolean(location)}
       />
 
       <InfoRow
@@ -43,6 +45,7 @@ export default function DebugDeviceCard({ context }: Props) {
         label="Device ID"
         value={device?.deviceId ?? 'Đang tải...'}
         valueType={device ? 'normal' : 'muted'}
+        monospace
       />
 
       <InfoRow
@@ -59,7 +62,12 @@ export default function DebugDeviceCard({ context }: Props) {
         }
       />
 
-      <InfoRow label="Integrity token" value={token} valueType="muted" />
+      <InfoRow
+        label="Integrity token"
+        value={token}
+        valueType="muted"
+        monospace
+      />
     </View>
   );
 }
@@ -68,9 +76,10 @@ type InfoRowProps = {
   label: string;
   value: string;
   valueType?: 'normal' | 'success' | 'muted' | 'danger';
+  monospace?: boolean;
 };
 
-function InfoRow({ label, value, valueType = 'normal' }: InfoRowProps) {
+function InfoRow({ label, value, valueType = 'normal', monospace = false }: InfoRowProps) {
   return (
     <View style={styles.row}>
       <Text style={styles.label}>{label}</Text>
@@ -81,6 +90,7 @@ function InfoRow({ label, value, valueType = 'normal' }: InfoRowProps) {
           valueType === 'success' && styles.successValue,
           valueType === 'muted' && styles.mutedValue,
           valueType === 'danger' && styles.dangerValue,
+          monospace && styles.monoValue,
         ]}
         numberOfLines={2}
       >
@@ -140,6 +150,9 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.text,
     textAlign: 'right',
+  },
+  monoValue: {
+    fontFamily: Fonts.mono,
   },
 
   successValue: {

@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   DeviceBindingRequestStatus,
@@ -17,6 +18,8 @@ import type {
 } from '@gps-attendance/shared';
 import { PrismaService } from '../common/database/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { ScopeService } from '../course-scope/scope.service';
+import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import {
   DEVICE_TRUST_CACHE_TTL_SECONDS,
   deviceBindingCacheKey,
@@ -28,7 +31,27 @@ export class DeviceBindingRequestService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redisService: RedisService,
+    @Optional() private readonly scopeService?: ScopeService,
   ) {}
+
+  private async authorizeSectionRequest(
+    sectionId: number,
+    requestId: number,
+    actor: AuthenticatedUser,
+  ): Promise<{ userId: number; termId: number }> {
+    if (!this.scopeService) {
+      throw new Error('Course scope service is not configured');
+    }
+    const section = await this.scopeService.assertCanManageSectionDeviceTrust(
+      actor,
+      sectionId,
+    );
+    const request = await this.scopeService.assertBindingRequestInSection(
+      sectionId,
+      requestId,
+    );
+    return { userId: request.userId, termId: section.termId };
+  }
 
   async getLatestForUser(
     userId: number,
@@ -149,7 +172,29 @@ export class DeviceBindingRequestService {
   async approve(
     requestId: number,
     reviewerUserId: number,
+    sectionContext?: {
+      sectionId: number;
+      actor: AuthenticatedUser;
+      note?: string;
+    },
   ): Promise<DeviceBindingRequestResponse> {
+    const target = sectionContext
+      ? await this.authorizeSectionRequest(
+          sectionContext.sectionId,
+          requestId,
+          sectionContext.actor,
+        )
+      : undefined;
+    const note = sectionContext?.note?.trim();
+    if (
+      sectionContext?.actor.role === 'organizer' &&
+      (note?.length ?? 0) < 5
+    ) {
+      throw new BadRequestException({
+        code: DeviceTrustErrorCode.NOTE_REQUIRED,
+        message: 'A reason of at least 5 characters is required',
+      });
+    }
     const requestToApprove = await this.prisma.deviceBindingRequest.findUnique({
       where: { id: requestId },
       select: { userId: true, deviceId: true, status: true },
@@ -158,6 +203,12 @@ export class DeviceBindingRequestService {
       throw new NotFoundException({
         code: DeviceTrustErrorCode.BINDING_REQUEST_NOT_FOUND,
         message: 'Không tìm thấy yêu cầu gắn thiết bị',
+      });
+    }
+    if (target && requestToApprove.userId !== target.userId) {
+      throw new ConflictException({
+        code: DeviceTrustErrorCode.BINDING_REQUEST_ALREADY_RESOLVED,
+        message: 'The request no longer belongs to the authorized student',
       });
     }
     if (requestToApprove.status !== DeviceBindingRequestStatus.PENDING) {
@@ -188,6 +239,12 @@ export class DeviceBindingRequestService {
               message: 'Không tìm thấy yêu cầu gắn thiết bị',
             });
           }
+          if (target && request.userId !== target.userId) {
+            throw new ConflictException({
+              code: DeviceTrustErrorCode.BINDING_REQUEST_ALREADY_RESOLVED,
+              message: 'The request no longer belongs to the authorized student',
+            });
+          }
           if (request.status !== DeviceBindingRequestStatus.PENDING) {
             throw this.alreadyResolvedException();
           }
@@ -207,6 +264,18 @@ export class DeviceBindingRequestService {
           const activeDevice = await transaction.registeredDevice.findFirst({
             where: { userId: request.userId, isActive: true },
           });
+          if (
+            sectionContext?.actor.role === 'organizer' &&
+            activeDevice &&
+            activeDevice.deviceId !== request.deviceId &&
+            target
+          ) {
+            await this.assertOrganizerChangeLimit(
+              transaction,
+              target.userId,
+              target.termId,
+            );
+          }
           const trustedPermanentlyAt = new Date();
           let linkedDevice: { id: number; trustStatus: DeviceTrustStatus };
 
@@ -297,7 +366,7 @@ export class DeviceBindingRequestService {
                 status: DeviceBindingRequestStatus.APPROVED,
                 reviewerUserId,
                 reviewedAt,
-                reviewerNote: null,
+                reviewerNote: note ?? null,
                 pendingUserId: null,
                 pendingDeviceId: null,
               },
@@ -324,6 +393,15 @@ export class DeviceBindingRequestService {
                 trustStatus: linkedDevice.trustStatus,
                 trustedPermanentlyAt: trustedPermanentlyAt.toISOString(),
                 reason: request.reason,
+                actorRole: sectionContext?.actor.role ?? 'admin',
+                sectionId: sectionContext?.sectionId ?? null,
+                targetUserId: request.userId,
+                isDeviceReplacement:
+                  activeDevice !== null &&
+                  activeDevice.deviceId !== request.deviceId,
+                previousStatus: DeviceBindingRequestStatus.PENDING,
+                nextStatus: DeviceBindingRequestStatus.APPROVED,
+                note: note ?? null,
               },
             },
           });
@@ -333,7 +411,7 @@ export class DeviceBindingRequestService {
             status: DeviceBindingRequestStatus.APPROVED,
             reviewerUserId,
             reviewedAt,
-            reviewerNote: null,
+            reviewerNote: note ?? null,
           };
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
@@ -371,7 +449,24 @@ export class DeviceBindingRequestService {
     requestId: number,
     reviewerUserId: number,
     note?: string,
+    sectionContext?: { sectionId: number; actor: AuthenticatedUser },
   ): Promise<DeviceBindingRequestResponse> {
+    const target = sectionContext
+      ? await this.authorizeSectionRequest(
+          sectionContext.sectionId,
+          requestId,
+          sectionContext.actor,
+        )
+      : undefined;
+    if (
+      sectionContext?.actor.role === 'organizer' &&
+      (note?.trim().length ?? 0) < 5
+    ) {
+      throw new BadRequestException({
+        code: DeviceTrustErrorCode.NOTE_REQUIRED,
+        message: 'A reason of at least 5 characters is required',
+      });
+    }
     return this.prisma.$transaction(async (transaction) => {
       const request = await transaction.deviceBindingRequest.findUnique({
         where: { id: requestId },
@@ -380,6 +475,12 @@ export class DeviceBindingRequestService {
         throw new NotFoundException({
           code: DeviceTrustErrorCode.BINDING_REQUEST_NOT_FOUND,
           message: 'Không tìm thấy yêu cầu gắn thiết bị',
+        });
+      }
+      if (target && request.userId !== target.userId) {
+        throw new ConflictException({
+          code: DeviceTrustErrorCode.BINDING_REQUEST_ALREADY_RESOLVED,
+          message: 'The request no longer belongs to the authorized student',
         });
       }
       if (request.status !== DeviceBindingRequestStatus.PENDING) {
@@ -416,6 +517,12 @@ export class DeviceBindingRequestService {
             deviceId: request.deviceId,
             reason: request.reason,
             reviewerNote: note?.trim() || null,
+            actorRole: sectionContext?.actor.role ?? 'admin',
+            sectionId: sectionContext?.sectionId ?? null,
+            targetUserId: request.userId,
+            previousStatus: DeviceBindingRequestStatus.PENDING,
+            nextStatus: DeviceBindingRequestStatus.REJECTED,
+            note: note?.trim() || null,
           },
         },
       });
@@ -451,6 +558,55 @@ export class DeviceBindingRequestService {
       reviewedAt: request.reviewedAt?.toISOString() ?? null,
       reviewerNote: request.reviewerNote,
     };
+  }
+
+  private async assertOrganizerChangeLimit(
+    transaction: Prisma.TransactionClient,
+    targetUserId: number,
+    termId: number,
+  ): Promise<void> {
+    const term = await transaction.academicTerm.findUnique({
+      where: { id: termId },
+      select: { startDate: true, endDate: true },
+    });
+    if (!term) {
+      throw new NotFoundException('Academic term was not found');
+    }
+    const endExclusive = new Date(term.endDate);
+    endExclusive.setDate(endExclusive.getDate() + 1);
+    const logs = await transaction.auditLog.findMany({
+      where: {
+        action: {
+          in: [
+            'DEVICE_RESET_ALLOWED_CHANGE',
+            'DEVICE_REPLACED_FOR_STUDENT',
+            'DEVICE_BINDING_REQUEST_APPROVED',
+          ],
+        },
+        createdAt: { gte: term.startDate, lt: endExclusive },
+      },
+      select: { action: true, metadata: true },
+    });
+    const usedChanges = logs.filter(({ action, metadata }) => {
+      if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+        return false;
+      }
+      return (
+        metadata.targetUserId === targetUserId &&
+        metadata.actorRole === 'organizer' &&
+        (action === 'DEVICE_RESET_ALLOWED_CHANGE' ||
+          action === 'DEVICE_REPLACED_FOR_STUDENT' ||
+          (action === 'DEVICE_BINDING_REQUEST_APPROVED' &&
+            metadata.isDeviceReplacement === true))
+      );
+    }).length;
+    if (usedChanges >= 2) {
+      throw new ConflictException({
+        code: DeviceTrustErrorCode.SEMESTER_CHANGE_LIMIT_REACHED,
+        message:
+          'Đã đạt giới hạn 2 lần reset/thay thiết bị cho sinh viên trong học kỳ; vui lòng chuyển Admin xử lý.',
+      });
+    }
   }
 
   private alreadyResolvedException(): ConflictException {

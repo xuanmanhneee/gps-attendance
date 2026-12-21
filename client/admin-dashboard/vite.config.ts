@@ -16,6 +16,10 @@ export default defineConfig(({ mode }) => {
           target: apiProxyTarget,
           changeOrigin: true,
         },
+        '/units': {
+          target: apiProxyTarget,
+          changeOrigin: true,
+        },
       },
     },
     resolve: {
@@ -35,7 +39,9 @@ export default defineConfig(({ mode }) => {
         output: {
           manualChunks(id) {
             const normalizedId = id.replace(/\\/g, '/');
-            if (/\/node_modules\/(leaflet|react-leaflet)\//.test(normalizedId)) {
+            if (
+              /\/node_modules\/(leaflet|react-leaflet)\//.test(normalizedId)
+            ) {
               return 'vendor-map';
             }
             if (/\/node_modules\/xlsx\//.test(normalizedId)) {
@@ -48,7 +54,7 @@ export default defineConfig(({ mode }) => {
             ) {
               return 'vendor-react';
             }
-          }
+          },
         },
       },
     },

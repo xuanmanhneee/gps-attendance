@@ -8,10 +8,10 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
+import { Text } from '@/components/ui/app-text';
+import { TextInput } from '@/components/ui/app-text-input';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -59,6 +59,26 @@ const profileToForm = (data: UserProfileResponse): EditableProfile => ({
   studyMode: data.studyMode ?? '',
   workStartDate: formatDateForInput(data.workStartDate ?? ''),
 });
+
+function ReadOnlyRow({
+  label,
+  value,
+}: {
+  label: string;
+  value: string;
+}) {
+  return (
+    <View style={styles.detailRow}>
+      <Text style={styles.detailLabel}>{label}</Text>
+      <View style={styles.readOnlyValue}>
+        <Text style={styles.detailValue} numberOfLines={1}>
+          {value || NOT_UPDATED}
+        </Text>
+        <MaterialCommunityIcons name="lock-outline" size={14} color="#9CA3AF" />
+      </View>
+    </View>
+  );
+}
 
 const formatDateForInput = (value: string): string => {
   const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -110,18 +130,23 @@ function DetailRow({
   return (
     <View style={styles.detailRow}>
       <Text style={styles.detailLabel}>{label}</Text>
-      <TextInput
-        accessibilityLabel={label}
-        value={value}
-        onChangeText={onChangeText}
-        editable={Boolean(onChangeText)}
-        placeholder={placeholder ?? NOT_UPDATED}
-        placeholderTextColor="#7C8D81"
-        keyboardType={keyboardType}
-        style={styles.detailInput}
-        numberOfLines={1}
-        autoCapitalize={label === 'Email' ? 'none' : 'sentences'}
-      />
+      <View style={styles.editableValue}>
+        <TextInput
+          accessibilityLabel={label}
+          value={value}
+          onChangeText={onChangeText}
+          editable={Boolean(onChangeText)}
+          placeholder={placeholder ?? NOT_UPDATED}
+          placeholderTextColor={value ? '#34443A' : '#9CA3AF'}
+          keyboardType={keyboardType}
+          style={styles.detailInput}
+          numberOfLines={1}
+          autoCapitalize={label === 'Email' ? 'none' : 'sentences'}
+        />
+        {onChangeText ? (
+          <MaterialCommunityIcons name="pencil-outline" size={14} color="#9CA3AF" />
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -216,6 +241,7 @@ export default function PersonalInformationScreen() {
   const { user, setUser } = useAuth();
   const [profile, setProfile] = useState<UserProfileResponse | null>(null);
   const [form, setForm] = useState<EditableProfile>(EMPTY_PROFILE);
+  const [initialForm, setInitialForm] = useState<EditableProfile>(EMPTY_PROFILE);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -236,7 +262,9 @@ export default function PersonalInformationScreen() {
     try {
       const data = await userApi.getProfile();
       setProfile(data);
-      setForm(profileToForm(data));
+      const nextForm = profileToForm(data);
+      setForm(nextForm);
+      setInitialForm(nextForm);
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : 'Vui lòng thử lại sau.');
     } finally {
@@ -305,6 +333,8 @@ export default function PersonalInformationScreen() {
   const updateField = (field: keyof EditableProfile, value: string) => {
     setForm((current) => ({ ...current, [field]: value }));
   };
+  const hasChanges =
+    JSON.stringify(form) !== JSON.stringify(initialForm);
 
   const openEmailModal = async () => {
     setIsEmailModalOpen(true);
@@ -375,7 +405,9 @@ export default function PersonalInformationScreen() {
     try {
       const updatedProfile = await userApi.confirmEmailChange({ code: emailCode });
       setProfile(updatedProfile);
-      setForm(profileToForm(updatedProfile));
+      const nextForm = profileToForm(updatedProfile);
+      setForm(nextForm);
+      setInitialForm(nextForm);
       setPendingEmail(null);
       setNewEmail('');
       setEmailCode('');
@@ -430,7 +462,9 @@ export default function PersonalInformationScreen() {
     try {
       const updated = await userApi.updateProfile(payload);
       setProfile(updated);
-      setForm(profileToForm(updated));
+      const nextForm = profileToForm(updated);
+      setForm(nextForm);
+      setInitialForm(nextForm);
       if (user) setUser({ ...user, name: updated.fullname, code: updated.code });
       Alert.alert('Đã cập nhật', 'Thông tin cá nhân của bạn đã được lưu.');
     } catch (error) {
@@ -446,9 +480,10 @@ export default function PersonalInformationScreen() {
   return (
     <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView
+        style={styles.scrollView}
         contentContainerStyle={[
           styles.content,
-          { paddingTop: Math.max(insets.top, 10), paddingBottom: Math.max(insets.bottom, 12) + 14 },
+          { paddingTop: Math.max(insets.top, 10), paddingBottom: 14 },
         ]}
         showsVerticalScrollIndicator={false}
       >
@@ -463,7 +498,7 @@ export default function PersonalInformationScreen() {
           </Pressable>
           <View style={styles.headerTitleGroup}>
             <DluLogo size={28} />
-            <Text style={styles.headerTitle}>Thông tin cá nhân</Text>
+            <Text style={styles.headerTitle}>THÔNG TIN CÁ NHÂN</Text>
           </View>
           <View style={styles.headerSpacer} />
         </View>
@@ -485,16 +520,23 @@ export default function PersonalInformationScreen() {
             <View style={styles.identityCard}>
               <View style={styles.avatar}>
                 <Text style={styles.avatarText}>{fullName.trim().charAt(0).toLocaleUpperCase()}</Text>
+                <View style={styles.avatarCamera}>
+                  <MaterialCommunityIcons name="camera-outline" size={13} color="#FFFFFF" />
+                </View>
               </View>
               <View style={styles.identityText}>
                 <Text style={styles.fullName} numberOfLines={1}>{fullName}</Text>
                 <Text style={styles.identityLine}>MSSV: {studentCode}</Text>
-                <Text style={styles.identityLine}>Vai trò: {roleText}</Text>
+                <View style={styles.identityMetaRow}>
+                  <Text style={styles.identityLine}>Lớp: {form.cohort || NOT_UPDATED}</Text>
+                  <View style={styles.roleBadge}>
+                    <Text style={styles.roleBadgeText}>{roleText}</Text>
+                  </View>
+                </View>
               </View>
             </View>
 
-            <Text style={styles.sectionTitle}>Thông tin cá nhân</Text>
-            <Text style={styles.helpText}>Chạm vào email để xem trạng thái hoặc cập nhật sau khi xác minh. Chỉnh sửa thông tin còn lại bên dưới rồi nhấn “Cập nhật thông tin” để lưu.</Text>
+            <Text style={styles.sectionTitle}>THÔNG TIN LIÊN HỆ &amp; CÁ NHÂN</Text>
             <View style={styles.infoCard}>
               <Pressable
                 accessibilityRole="button"
@@ -510,6 +552,11 @@ export default function PersonalInformationScreen() {
                   >
                     {profile?.email || NOT_UPDATED}
                   </Text>
+                  <View style={[styles.emailInlineBadge, emailStatus.badgeStyle]}>
+                    <Text style={[styles.emailInlineBadgeText, emailStatus.badgeTextStyle]}>
+                      {profile?.emailVerified ? '✓ Đã xác minh' : '! Chưa xác minh'}
+                    </Text>
+                  </View>
                   <MaterialCommunityIcons name="chevron-right" size={17} color="#5D7063" />
                 </View>
               </Pressable>
@@ -525,38 +572,28 @@ export default function PersonalInformationScreen() {
             </View>
 
             <Text style={styles.sectionTitle}>
-              {isStaff ? 'Thông tin đào tạo và công tác' : 'Thông tin học tập'}
+              {isStaff ? 'THÔNG TIN ĐÀO TẠO &amp; CÔNG TÁC' : 'THÔNG TIN HỌC TẬP'}
             </Text>
             <View style={styles.infoCard}>
-              <DetailRow label="Chương trình" value={form.programName} onChangeText={(value) => updateField('programName', value)} />
               {isStaff ? (
-                <DetailRow
-                  label="Năm vào công tác"
-                  value={form.workStartDate}
-                  onChangeText={(value) => updateField('workStartDate', formatDateInput(value))}
-                  placeholder="dd/mm/yyyy"
-                  keyboardType="numbers-and-punctuation"
-                />
+                <>
+                  <ReadOnlyRow label="Chức vụ / đơn vị" value={form.programName} />
+                  <DetailRow
+                    label="Năm vào công tác"
+                    value={form.workStartDate}
+                    onChangeText={(value) => updateField('workStartDate', formatDateInput(value))}
+                    placeholder="dd/mm/yyyy"
+                    keyboardType="numbers-and-punctuation"
+                  />
+                </>
               ) : (
-                <DetailRow label="Khóa học" value={form.cohort} onChangeText={(value) => updateField('cohort', value)} />
+                <>
+                  <ReadOnlyRow label="Niên khóa" value={form.programName} />
+                  <ReadOnlyRow label="Lớp sinh hoạt" value={form.cohort} />
+                  <ReadOnlyRow label="Hình thức đào tạo" value={form.studyMode === 'Chính Quy' ? 'Chính quy' : form.studyMode} />
+                </>
               )}
-              <SelectRow
-                label="Hình thức đào tạo"
-                value={form.studyMode}
-                options={['Chính Quy', 'Không chính quy', 'Hợp đồng']}
-                onChange={(value) => updateField('studyMode', value)}
-              />
             </View>
-
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => void handleSave()}
-              disabled={isSaving}
-              style={({ pressed }) => [styles.updateButton, pressed && styles.updateButtonPressed, isSaving && styles.updateButtonDisabled]}
-            >
-              {isSaving ? <ActivityIndicator size="small" color="#FFFFFF" /> : <MaterialCommunityIcons name="account-edit-outline" size={17} color="#FFFFFF" />}
-              <Text style={styles.updateButtonText}>{isSaving ? 'Đang lưu...' : 'Cập nhật thông tin'}</Text>
-            </Pressable>
 
             <Modal
               visible={isEmailModalOpen}
@@ -774,16 +811,54 @@ export default function PersonalInformationScreen() {
           </>
         )}
       </ScrollView>
+      {!isLoading && !loadError ? (
+        <View
+          style={[
+            styles.stickyFooter,
+            { paddingBottom: Math.max(insets.bottom, 10) + 4 },
+          ]}
+        >
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => void handleSave()}
+            disabled={isSaving || !hasChanges}
+            style={({ pressed }) => [
+              styles.updateButton,
+              pressed && hasChanges && styles.updateButtonPressed,
+              (isSaving || !hasChanges) && styles.updateButtonDisabled,
+            ]}
+          >
+            {isSaving ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <MaterialCommunityIcons
+                name="account-edit-outline"
+                size={17}
+                color={hasChanges ? '#FFFFFF' : '#9CA3AF'}
+              />
+            )}
+            <Text
+              style={[
+                styles.updateButtonText,
+                !hasChanges && styles.updateButtonDisabledText,
+              ]}
+            >
+              {isSaving ? 'Đang lưu...' : 'Cập nhật thông tin'}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#F6FAF7' },
+  scrollView: { flex: 1 },
   content: { paddingHorizontal: 14, gap: 7 },
   header: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 3 },
   backButton: { width: 36, height: 36, alignItems: 'flex-start', justifyContent: 'center' },
-  headerTitle: { color: '#18382A', fontSize: 15, fontWeight: '800' },
+  headerTitle: { color: '#18382A', fontSize: 15, fontWeight: '800', letterSpacing: 0.5 },
   headerTitleGroup: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   headerSpacer: { width: 36 },
   loadingBox: { minHeight: 180, alignItems: 'center', justifyContent: 'center', gap: 9 },
@@ -792,21 +867,28 @@ const styles = StyleSheet.create({
   retryText: { color: COLORS.primary, fontSize: 12, fontWeight: '800' },
   identityCard: { minHeight: 92, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 11, borderRadius: 14, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#DDE9E0', marginBottom: 4 },
   avatar: { width: 66, height: 66, borderRadius: 33, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E9F4ED', borderWidth: 2, borderColor: '#E9F4ED' },
+  avatarCamera: { position: 'absolute', right: -1, bottom: -1, width: 23, height: 23, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#176B45', borderWidth: 2, borderColor: '#FFFFFF' },
   avatarText: { color: COLORS.primary, fontSize: 26, fontWeight: '800' },
   identityText: { flex: 1, gap: 4 },
   fullName: { color: '#18382A', fontSize: 13, fontWeight: '800' },
   identityLine: { color: '#5D7063', fontSize: 9 },
-  sectionTitle: { marginTop: 5, marginBottom: 1, color: '#18382A', fontSize: 11, fontWeight: '800' },
-  helpText: { marginBottom: 4, color: '#5D7063', fontSize: 9, lineHeight: 14 },
+  identityMetaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  roleBadge: { borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3, backgroundColor: '#E9F4ED' },
+  roleBadgeText: { color: '#176B45', fontSize: 9, fontWeight: '700' },
+  sectionTitle: { marginTop: 7, marginBottom: 2, color: '#657169', fontSize: 12, fontWeight: '600', letterSpacing: 0.6, textTransform: 'uppercase' },
   infoCard: { paddingHorizontal: 11, borderRadius: 12, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#DDE9E0' },
   detailRow: { minHeight: 33, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#DDE9E0' },
-  detailLabel: { color: '#5D7063', fontSize: 9 },
-  detailValue: { flex: 1, color: '#34443A', fontSize: 9, fontWeight: '600', textAlign: 'right' },
+  detailLabel: { color: '#5D7063', fontSize: 10 },
+  detailValue: { flex: 1, color: '#34443A', fontSize: 10, fontWeight: '600', textAlign: 'right', fontVariant: ['tabular-nums'] },
   selectValue: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4 },
-  emailValue: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4 },
+  emailValue: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 5 },
+  emailInlineBadge: { borderRadius: 10, paddingHorizontal: 6, paddingVertical: 3 },
+  emailInlineBadgeText: { fontSize: 8, fontWeight: '700' },
   emailRowPressed: { backgroundColor: '#F6FAF7' },
   placeholderValue: { color: '#7C8D81', fontWeight: '400' },
-  detailInput: { flex: 1, minHeight: 32, color: '#34443A', fontSize: 9, fontWeight: '600', textAlign: 'right', paddingVertical: 4, paddingHorizontal: 0 },
+  editableValue: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 5 },
+  readOnlyValue: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 5 },
+  detailInput: { flex: 1, minHeight: 32, color: '#34443A', fontSize: 10, fontWeight: '600', textAlign: 'right', paddingVertical: 4, paddingHorizontal: 0, fontVariant: ['tabular-nums'] },
   modalBackdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 18, backgroundColor: 'rgba(0, 0, 0, 0.35)' },
   modalSheet: { width: '100%', maxWidth: 420, paddingHorizontal: 15, paddingTop: 16, borderRadius: 16, backgroundColor: '#FFFFFF' },
   emailModalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0, 0, 0, 0.4)' },
@@ -850,8 +932,16 @@ const styles = StyleSheet.create({
   modalOptionSelected: { color: COLORS.primary, fontWeight: '800' },
   clearOption: { minHeight: 42, justifyContent: 'center', alignItems: 'center' },
   clearOptionText: { color: '#5D7063', fontSize: 12, fontWeight: '700' },
-  updateButton: { minHeight: 42, marginTop: 7, borderRadius: 9, backgroundColor: COLORS.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  stickyFooter: {
+    paddingHorizontal: 14,
+    paddingTop: 8,
+    backgroundColor: '#F6FAF7',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#DDE9E0',
+  },
+  updateButton: { minHeight: 42, borderRadius: 9, backgroundColor: COLORS.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   updateButtonPressed: { opacity: 0.8 },
-  updateButtonDisabled: { opacity: 0.65 },
+  updateButtonDisabled: { backgroundColor: '#E5E7EB' },
   updateButtonText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+  updateButtonDisabledText: { color: '#9CA3AF' },
 });

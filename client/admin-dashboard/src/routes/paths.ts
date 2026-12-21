@@ -14,6 +14,7 @@ export const ROUTE_PATHS = {
   attendanceSessionCreate: '/sessions/new',
   attendanceSessionDetail: '/sessions/:id',
   attendanceSessionEdit: '/sessions/:id/edit',
+  locationRegistry: '/locations',
   attendanceRecords: '/attendance-records',
   absenceStatistics: '/absence-statistics',
   statistics: '/statistics',

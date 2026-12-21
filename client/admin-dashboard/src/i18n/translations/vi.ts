@@ -172,6 +172,9 @@ export const vi = {
   'sessions.table.actions': 'Thao tác',
   'sessions.radiusValue': '{value} m',
   'sessions.empty': 'Chưa có phiên điểm danh nào.',
+  'sessions.emptyDescription':
+    'Tạo phiên đầu tiên để sinh viên có thể tham gia điểm danh.',
+  'sessions.emptyCreateAction': 'Tạo phiên điểm danh đầu tiên',
   'sessions.loadError': 'Không thể tải danh sách phiên điểm danh.',
   'sessions.status.open': 'Đang mở',
   'sessions.status.pending': 'Sắp diễn ra',
@@ -284,11 +287,11 @@ export const vi = {
   'sessions.form.cancel': 'Hủy',
 
   // ---- Wizard tạo phiên (trang `/sessions/new`) ----
-  'sessions.form.step.details.title': 'Thông tin phiên',
-  'sessions.form.step.details.description': 'Tên, vị trí và thời gian',
-  'sessions.form.step.participants.title': 'Người tham gia',
+  'sessions.form.step.details.title': 'Thông tin, địa điểm & thời gian',
+  'sessions.form.step.details.description': 'Lớp học phần, GPS và thời gian',
+  'sessions.form.step.participants.title': 'Đối tượng sinh viên',
   'sessions.form.step.participants.description':
-    'Danh sách mã người tham gia được điểm danh',
+    'Chọn lớp hành chính, đơn vị, tag hoặc mã sinh viên',
   'sessions.form.next': 'Tiếp tục',
   'sessions.form.back': 'Quay lại',
   'sessions.form.locationModeLabel': 'Cách chọn vị trí',
@@ -300,15 +303,90 @@ export const vi = {
   'sessions.form.mapHint':
     'Kéo điểm xanh để đổi tâm, kéo điểm ở rìa vòng tròn để đổi bán kính.',
   'sessions.form.participantsStepNote':
-    'Chọn theo đơn vị, tag hoặc mã. Có thể kết hợp điều kiện bao gồm và loại trừ.',
+    'Chọn theo lớp hành chính, đơn vị, tag hoặc mã sinh viên; có thể kết hợp điều kiện Bao gồm và Loại trừ.',
   'sessions.form.participantHeading': 'Ai được phép điểm danh?',
   'sessions.form.editDetails': 'Sửa thông tin phiên',
   'sessions.form.draftSummary': 'Tóm tắt phiên',
   'sessions.form.draftSummaryHint': 'Cập nhật theo dữ liệu đang nhập',
   'sessions.form.participantsNextHint':
-    'Ở bước tiếp theo, bạn sẽ chọn người tham gia theo đơn vị, tag hoặc mã.',
+    'Ở bước tiếp theo, chọn sinh viên theo lớp hành chính, đơn vị, tag hoặc mã.',
+  'sessions.form.rosterSource':
+    'Nguồn mặc định: Roster lớp học phần ({count} SV active)',
+  'sessions.form.cohortReplacesRoster':
+    'Nếu chọn Bao gồm lớp hành chính, danh sách lớp đó sẽ thay thế roster mặc định của lớp học phần.',
+  'sessions.form.continueToParticipants': 'Tiếp tục: Chọn sinh viên',
+  'sessions.form.backToStepOne': 'Quay lại Bước 1',
+  'sessions.form.breadcrumbOverview': 'Tổng quan điểm danh',
+  'sessions.form.breadcrumbCreate': 'Tạo phiên mới',
+  'sessions.form.basicInfo': 'Thông tin cơ bản',
+  'sessions.form.slotSetupTitle': 'Thiết lập buổi học',
+  'sessions.form.slotSetupDescription':
+    'Tạo lịch lặp hằng tuần hoặc một buổi theo ngày cụ thể; giờ và phòng được cấu hình riêng cho từng ca.',
+  'sessions.form.slotShow': 'Thêm ca học',
+  'sessions.form.slotHide': 'Ẩn biểu mẫu',
+  'sessions.form.slotScheduleMode': 'Kiểu lịch học',
+  'sessions.form.slotWeekly': 'Lặp hằng tuần theo Thứ',
+  'sessions.form.slotSpecific': 'Một buổi theo ngày cụ thể',
+  'sessions.form.slotDay': 'Thứ',
+  'sessions.form.slotDate': 'Ngày học cụ thể',
+  'sessions.form.slotRoom': 'Phòng học',
+  'sessions.form.slotDefaultRoom': 'Dùng phòng mặc định của lớp',
+  'sessions.form.slotStart': 'Bắt đầu',
+  'sessions.form.slotEnd': 'Kết thúc',
+  'sessions.form.slotAdd': 'Thêm ca học',
+  'sessions.form.slotAdding': 'Đang thêm…',
+  'sessions.form.slotTimeInvalid': 'Giờ kết thúc phải sau giờ bắt đầu.',
+  'sessions.form.slotDateInvalid':
+    'Ngày học cụ thể phải nằm trong khoảng ngày của học kỳ.',
+  'sessions.form.slotAdded': 'Đã thêm ca học vào thời khóa biểu.',
+  'sessions.form.slotAddError': 'Không thể thêm ca học.',
+  'sessions.form.slotRefreshError':
+    'Ca học đã được thêm nhưng chưa tải lại được danh sách. Hãy thử tải lại lớp học phần trước khi tiếp tục.',
+  'sessions.form.roomsLoadError':
+    'Không tải được danh sách phòng. Bạn vẫn có thể dùng phòng mặc định của lớp.',
+  'sessions.form.noActiveRooms':
+    'Không có phòng đang hoạt động để chọn. Có thể dùng phòng mặc định của lớp nếu đã được cấu hình.',
+  'sessions.form.slotMonday': 'Thứ 2',
+  'sessions.form.slotTuesday': 'Thứ 3',
+  'sessions.form.slotWednesday': 'Thứ 4',
+  'sessions.form.slotThursday': 'Thứ 5',
+  'sessions.form.slotFriday': 'Thứ 6',
+  'sessions.form.slotSaturday': 'Thứ 7',
+  'sessions.form.slotSunday': 'Chủ nhật',
+  'sessions.form.sectionsLoadError':
+    'Không tải được danh sách lớp học phần được phân công. Vui lòng kiểm tra kết nối và thử lại.',
+  'sessions.form.retrySections': 'Thử tải lại',
+  'sessions.form.noAssignedSections':
+    'Bạn chưa được phân công lớp học phần đang hoạt động nên chưa thể tạo phiên điểm danh. Vui lòng liên hệ quản trị viên để được phân công lớp và thiết lập thời khóa biểu.',
+  'sessions.form.noAssignedTimetable':
+    'Lớp chưa có ca học. Hãy thêm buổi học vào thời khóa biểu bằng biểu mẫu bên dưới.',
+  'sessions.form.startDateTime': 'Bắt đầu',
+  'sessions.form.endDateTime': 'Kết thúc',
+  'sessions.form.mapReadOnly': 'Bản đồ địa điểm (chỉ xem)',
+  'sessions.form.locationMapUnavailable':
+    'Chọn ca học có phòng thuộc tòa nhà đang hoạt động và đã xác minh GPS.',
+  'sessions.form.configurationSummary': 'Tóm tắt cấu hình',
+  'sessions.form.rosterSummary':
+    'Sinh viên tham gia được lấy từ enrollment active của lớp học phần ({count} SV).',
+  'sessions.form.rosterDefault':
+    'Roster lớp học phần là nguồn sinh viên mặc định.',
+  'sessions.form.gpsSnapshotSummary':
+    'GPS dùng tâm và bán kính đã xác minh của tòa nhà.',
   'sessions.form.notSet': 'Chưa thiết lập',
   'sessions.form.untitled': 'Phiên chưa đặt tên',
+  'sessions.form.locationRegistryLink': 'Sửa tại Location Registry ↗',
+  'sessions.form.readiness.heading': 'Kiểm tra trước khi tiếp tục',
+  'sessions.form.readiness.title': 'Đã nhập tên phiên',
+  'sessions.form.readiness.section': 'Đã chọn lớp học phần và ca học',
+  'sessions.form.readiness.room': 'Phòng ACTIVE',
+  'sessions.form.readiness.building': 'Tòa nhà ACTIVE',
+  'sessions.form.readiness.gpsVerified': 'Tòa đã xác minh GPS',
+  'sessions.form.readiness.accuracy': 'Sai số GPS tối đa',
+  'sessions.form.readiness.geofence': 'Bán kính geofence',
+  'sessions.form.readiness.duration': 'Thời lượng',
+  'sessions.form.readiness.floor': 'Tầng hợp lệ cho BLE bắt buộc',
+  'sessions.form.readiness.floorOptional': 'Tầng (không bắt buộc)',
+  'sessions.form.createWarningsHeading': 'Kiểm tra trước khi tạo phiên:',
 
   'sessions.form.pickLocationTitle': 'Chọn vị trí trên bản đồ',
   'sessions.form.confirmLocation': 'Xác nhận',

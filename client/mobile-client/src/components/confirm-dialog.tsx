@@ -1,5 +1,6 @@
 import React from 'react';
-import { Modal, StyleSheet, Text, View } from 'react-native';
+import { Modal, StyleSheet, View } from 'react-native';
+import { Text } from '@/components/ui/app-text';
 import { COLORS } from '../constants/theme';
 import { Button } from './ui/button';
 

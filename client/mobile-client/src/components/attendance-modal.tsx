@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Modal, ScrollView, StyleSheet, Text } from 'react-native';
+import { View, Modal, ScrollView, StyleSheet } from 'react-native';
+import { Text } from '@/components/ui/app-text';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Card } from './ui/card';
 import { Button } from './ui/button';

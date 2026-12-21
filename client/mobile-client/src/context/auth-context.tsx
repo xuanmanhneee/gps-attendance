@@ -24,6 +24,7 @@ export interface User {
   role: 'participant' | 'organizer' | 'admin';
   name: string;
   accountId: number;
+  mustChangePassword: boolean;
 }
 
 const decodeTokenPayload = (token: string): Partial<User> => {
@@ -37,6 +38,7 @@ const decodeTokenPayload = (token: string): Partial<User> => {
       code: decoded.username,
       name: decoded.username,
       role: decoded.role,
+      mustChangePassword: decoded.mustChangePassword === true,
     };
   } catch {
     return {};
@@ -65,7 +67,7 @@ interface AuthContextType {
     password: string,
     isLecturer?: boolean,
     rememberLogin?: boolean,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   googleLogin: (
     idToken: string,
     isLecturer?: boolean,
@@ -166,7 +168,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     nextRefreshToken: string,
     rememberLogin: boolean,
     fallbackUsername: string,
-  ) => {
+    mustChangePassword = false,
+  ): Promise<User> => {
     const loginAt = new Date().toISOString();
     const payload = decodeTokenPayload(accessToken);
     const userData: User = {
@@ -175,6 +178,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       code: payload.code ?? fallbackUsername,
       name: payload.name ?? fallbackUsername,
       role: (payload.role as 'participant' | 'organizer' | 'admin') ?? 'participant',
+      mustChangePassword:
+        mustChangePassword || payload.mustChangePassword === true,
     };
 
     setUser(userData);
@@ -189,6 +194,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       loginAt,
       rememberLogin,
     );
+    return userData;
   };
 
   const login = async (
@@ -196,18 +202,20 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     password: string,
     isLecturer = false,
     rememberLogin = false,
-  ) => {
+  ): Promise<boolean> => {
     try {
       setIsLoading(true);
       const response = await AuthAPI.login(username, password, isLecturer);
 
       if (response.success && response.data) {
-        await saveAuthenticatedSession(
+        const userData = await saveAuthenticatedSession(
           response.data.accessToken,
           response.data.refreshToken,
           rememberLogin,
           username,
+          response.data.mustChangePassword,
         );
+        return userData.mustChangePassword;
       } else {
         throw new Error((!response.success && response.message) || 'Login failed');
       }

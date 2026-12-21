@@ -33,7 +33,7 @@ export class AdminDeviceBindingRequestController {
   @ApiOperation({
     summary: 'Lấy danh sách yêu cầu gắn thiết bị đang chờ duyệt',
   })
-  @Roles('admin', 'organizer')
+  @Roles('admin')
   @Get()
   async listPending(): Promise<
     ApiResponse<AdminDeviceBindingRequestResponse[]>
@@ -43,7 +43,7 @@ export class AdminDeviceBindingRequestController {
   }
 
   @ApiOperation({ summary: 'Duyệt yêu cầu gắn thiết bị' })
-  @Roles('admin', 'organizer')
+  @Roles('admin')
   @Post(':id/approve')
   async approve(
     @Param('id', ParseIntPipe) id: number,
@@ -57,7 +57,7 @@ export class AdminDeviceBindingRequestController {
   }
 
   @ApiOperation({ summary: 'Từ chối yêu cầu gắn thiết bị' })
-  @Roles('admin', 'organizer')
+  @Roles('admin')
   @Post(':id/reject')
   async reject(
     @Param('id', ParseIntPipe) id: number,

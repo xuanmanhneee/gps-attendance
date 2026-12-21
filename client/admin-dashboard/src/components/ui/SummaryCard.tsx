@@ -31,7 +31,7 @@ export const SummaryCard = ({
   return (
     <article className="rounded-xl border border-line bg-surface px-[19px] pt-[18px] pb-4 shadow-panel">
       <div className="flex items-center justify-between gap-3">
-        <span className="text-xs font-semibold text-muted">{label}</span>
+        <span className="ui-uppercase-label">{label}</span>
 
         <span
           className={`grid h-7 w-7 shrink-0 place-items-center rounded-md ${toneClass[tone]}`}
@@ -41,7 +41,7 @@ export const SummaryCard = ({
       </div>
 
       <div className="mt-3 flex items-baseline gap-2">
-        <strong className="font-display text-[27px] font-extrabold tracking-[-0.05em] text-ink">
+        <strong className="ui-kpi-value font-display text-ink">
           {displayValue}
         </strong>
       </div>

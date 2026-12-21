@@ -12,6 +12,7 @@ import 'react-toastify/dist/ReactToastify.css';
 import { useAuth } from './hooks/useAuth';
 import { ROUTE_PATHS } from './routes/paths';
 import DashboardSidebar from './components/DashboardSidebar';
+import { DashboardLayout } from './components/layout/DashboardLayout';
 
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
@@ -19,9 +20,18 @@ const AbsenceStatisticsPage = lazy(
   () => import('./pages/AbsenceStatisticsPage'),
 );
 const SessionDetailPage = lazy(() => import('./pages/SessionDetailPage'));
+const SessionsPage = lazy(() => import('./pages/SessionsPage'));
+const SessionCreatePage = lazy(() => import('./pages/SessionCreatePage'));
+const SessionEditPage = lazy(() => import('./pages/SessionEditPage'));
 const LocationRegistryPage = lazy(() => import('./pages/LocationRegistryPage'));
 const CourseSectionsPage = lazy(() => import('./pages/CourseSectionsPage'));
 const DevicesPage = lazy(() => import('./pages/DevicesPage'));
+const UsersPage = lazy(() => import('./pages/UsersPage'));
+const MyCoursesPage = lazy(() => import('./pages/MyCoursesPage'));
+const ChangePasswordPage = lazy(() => import('./pages/ChangePasswordPage'));
+const OrganizerAbsenceStatisticsPage = lazy(
+  () => import('./pages/OrganizerAbsenceStatisticsPage'),
+);
 const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 
 function PageLoadingState() {
@@ -32,7 +42,13 @@ function PageLoadingState() {
   );
 }
 
-function ProtectedRoute({ children }: { children: ReactNode }) {
+function ProtectedRoute({
+  children,
+  allowMustChangePassword = false,
+}: {
+  children: ReactNode;
+  allowMustChangePassword?: boolean;
+}) {
   const { user, isLoading } = useAuth();
 
   if (isLoading) {
@@ -41,6 +57,12 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
 
   if (!user) {
     return <Navigate to="/login" replace />;
+  }
+  if (user.mustChangePassword && !allowMustChangePassword) {
+    return <Navigate to="/change-password" replace />;
+  }
+  if (!user.mustChangePassword && allowMustChangePassword) {
+    return <Navigate to="/dashboard" replace />;
   }
 
   return children;
@@ -56,9 +78,33 @@ function AdminOnlyRoute({ children }: { children: ReactNode }) {
   return children;
 }
 
+function OrganizerOnlyRoute({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+
+  if (user?.role !== 'organizer') {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  return children;
+}
+
+function StaffOnlyRoute({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+
+  if (user?.role !== 'admin' && user?.role !== 'organizer') {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  return children;
+}
+
 function AbsenceStatisticsRoute() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
+  const StatisticsPage =
+    user?.role === 'organizer'
+      ? OrganizerAbsenceStatisticsPage
+      : AbsenceStatisticsPage;
 
   const handleLogout = () => {
     logout();
@@ -69,7 +115,7 @@ function AbsenceStatisticsRoute() {
     <div className="flex h-dvh overflow-hidden">
       <DashboardSidebar user={user} onLogout={handleLogout} />
       <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
-        <AbsenceStatisticsPage />
+        <StatisticsPage />
       </main>
     </div>
   );
@@ -84,6 +130,14 @@ function App() {
         <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route
+          path="/change-password"
+          element={
+            <ProtectedRoute allowMustChangePassword>
+              <ChangePasswordPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="/dashboard"
           element={
             <ProtectedRoute>
@@ -95,22 +149,74 @@ function App() {
           path={ROUTE_PATHS.absenceStatistics}
           element={
             <ProtectedRoute>
-              <AdminOnlyRoute>
+              <StaffOnlyRoute>
                 <AbsenceStatisticsRoute />
-              </AdminOnlyRoute>
+              </StaffOnlyRoute>
             </ProtectedRoute>
           }
         />
         <Route
-          path="/sessions/:id"
+          path="/my-courses"
           element={
             <ProtectedRoute>
-              <SessionDetailPage />
+              <OrganizerOnlyRoute>
+                <MyCoursesPage />
+              </OrganizerOnlyRoute>
             </ProtectedRoute>
           }
         />
         <Route
-          path="/locations"
+          path="/my-courses/:sectionId"
+          element={
+            <ProtectedRoute>
+              <OrganizerOnlyRoute>
+                <MyCoursesPage />
+              </OrganizerOnlyRoute>
+            </ProtectedRoute>
+          }
+        />
+        <Route element={<DashboardLayout />}>
+          <Route
+            path={ROUTE_PATHS.attendanceSessions}
+            element={
+              <ProtectedRoute>
+                <StaffOnlyRoute>
+                  <SessionsPage />
+                </StaffOnlyRoute>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path={ROUTE_PATHS.attendanceSessionDetail}
+            element={
+              <ProtectedRoute>
+                <SessionDetailPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path={ROUTE_PATHS.attendanceSessionCreate}
+            element={
+              <ProtectedRoute>
+                <OrganizerOnlyRoute>
+                  <SessionCreatePage />
+                </OrganizerOnlyRoute>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path={ROUTE_PATHS.attendanceSessionEdit}
+            element={
+              <ProtectedRoute>
+                <OrganizerOnlyRoute>
+                  <SessionEditPage />
+                </OrganizerOnlyRoute>
+              </ProtectedRoute>
+            }
+          />
+        </Route>
+        <Route
+          path={ROUTE_PATHS.locationRegistry}
           element={
             <ProtectedRoute>
               <LocationRegistryPage />
@@ -126,10 +232,22 @@ function App() {
           }
         />
         <Route
+          path="/users"
+          element={
+            <ProtectedRoute>
+              <AdminOnlyRoute>
+                <UsersPage />
+              </AdminOnlyRoute>
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="/devices"
           element={
             <ProtectedRoute>
-              <DevicesPage />
+              <AdminOnlyRoute>
+                <DevicesPage />
+              </AdminOnlyRoute>
             </ProtectedRoute>
           }
         />

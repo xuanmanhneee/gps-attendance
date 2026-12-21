@@ -16,6 +16,7 @@ export function toAttendanceSessionResponse(
     buildingId: session.buildingId ?? null,
     roomId: session.roomId ?? null,
     timetableSlotId: session.timetableSlotId ?? null,
+    courseSectionId: session.courseSectionId ?? null,
     locationSource: session.locationSource ?? 'MANUAL',
     bleVerificationMode: session.bleVerificationMode ?? 'OPTIONAL',
     bleRssiThreshold: session.bleRssiThreshold ?? -75,
@@ -23,8 +24,10 @@ export function toAttendanceSessionResponse(
       building: session.building ?? null,
       room: session.room ?? null,
     },
+    courseSection: session.courseSection ?? null,
     openAt: session.openAt.toISOString(),
     closeAt: session.closeAt.toISOString(),
+    createdAt: session.createdAt.toISOString(),
     status: session.status,
   };
 }

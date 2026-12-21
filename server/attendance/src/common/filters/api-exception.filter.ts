@@ -9,6 +9,7 @@ import {
   AttendanceCheckInErrorCode,
   AttendanceRecordErrorCode,
   AttendanceSessionErrorCode,
+  AccountErrorCode,
   AuthErrorCode,
   CommonErrorCode,
   IntegrationErrorCode,
@@ -105,6 +106,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
   private isValidErrorCode(code: string): boolean {
     const validCodes: readonly string[] = [
       ...Object.values(CommonErrorCode),
+      ...Object.values(AccountErrorCode),
       ...Object.values(AuthErrorCode),
       ...Object.values(AttendanceSessionErrorCode),
       ...Object.values(UserErrorCode),

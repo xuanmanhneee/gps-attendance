@@ -69,7 +69,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     tokenService.set(session.accessToken, rememberMe);
     csrfTokenService.set(session.csrfToken);
     clearGetCache();
-    setUser(await usersApi.getMe());
+    const currentUser = await usersApi.getMe();
+    setUser(currentUser);
+    return currentUser;
   };
 
   const login = async (request: LoginRequest, rememberMe = false) => {
@@ -77,7 +79,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     try {
       const response = await authApi.login(request, rememberMe);
-      await establishSession(response, rememberMe);
+      return await establishSession(response, rememberMe);
     } catch (error) {
       tokenService.remove();
       csrfTokenService.clear();
@@ -94,7 +96,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     try {
       const response = await authApi.googleLogin(request);
-      await establishSession(response);
+      return await establishSession(response);
     } catch (error) {
       tokenService.remove();
       csrfTokenService.clear();
@@ -109,6 +111,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const updateProfile = async (request: UpdateMyProfileRequest) => {
     const updatedUser = await usersApi.updateMe(request);
     clearGetCache();
+    setUser(updatedUser);
+  };
+
+  const reloadUser = async () => {
+    const updatedUser = await usersApi.getMe();
     setUser(updatedUser);
   };
 
@@ -149,6 +156,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         user,
         isLoading,
         login,
+        reloadUser,
         googleLogin,
         updateProfile,
         requestEmailChange,

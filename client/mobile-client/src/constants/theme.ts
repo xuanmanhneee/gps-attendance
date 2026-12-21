@@ -41,8 +41,8 @@ export const COLORS_LIGHT = {
   error: '#EF4444',
 
   // Neutral
-  background: '#FFFFFF',
-  card: '#F6FAF7',
+  background: '#F6FAF7',
+  card: '#FFFFFF',
   border: '#DDE9E0',
 
   // Text
@@ -153,10 +153,16 @@ export const Typography = {
 export type ThemeColor = keyof typeof Colors.light;
 
 export const Fonts = Platform.select({
-  ios: { sans: 'system-ui', serif: 'ui-serif', rounded: 'ui-rounded', mono: 'ui-monospace' },
-  default: { sans: 'normal', serif: 'serif', rounded: 'normal', mono: 'monospace' },
-  web: { sans: 'var(--font-display)', serif: 'var(--font-serif)', rounded: 'var(--font-rounded)', mono: 'var(--font-mono)' },
-});
+  ios: { sans: 'Be Vietnam Pro', serif: 'ui-serif', rounded: 'ui-rounded', mono: 'monospace' },
+  android: { sans: 'Be Vietnam Pro', serif: 'serif', rounded: 'sans-serif', mono: 'monospace' },
+  default: { sans: 'Be Vietnam Pro', serif: 'serif', rounded: 'sans-serif', mono: 'monospace' },
+  web: {
+    sans: '"Be Vietnam Pro", Inter, system-ui, sans-serif',
+    serif: 'var(--font-serif)',
+    rounded: 'var(--font-rounded)',
+    mono: '"JetBrains Mono", ui-monospace, monospace',
+  },
+})!;
 
 export const BottomTabInset = Platform.select({ ios: 50, android: 80 }) ?? 0;
 export const MaxContentWidth = 800;

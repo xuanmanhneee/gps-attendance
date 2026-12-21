@@ -109,6 +109,87 @@ describe('AbsenceAlertService.sendManualWarnings', () => {
     ).toBe(true);
   });
 
+  it('sends section feedback only for students with at least three absences', async () => {
+    const unverifiedUser = {
+      ...eligibleUser,
+      id: 3,
+      code: 'SV003',
+      email: 'unverified@example.edu.vn',
+      emailVerified: false,
+    };
+    users.findByIds.mockResolvedValue([eligibleUser, unverifiedUser]);
+
+    const result = await service.sendSectionWarnings(
+      { id: 14, code: 'CT1101-A1', courseName: 'Nhập môn CNTT' },
+      [
+        { id: eligibleUser.id, absentCount: 3 },
+        { id: 2, absentCount: 2 },
+        { id: unverifiedUser.id, absentCount: 4 },
+        { id: 4, absentCount: 5 },
+      ],
+      [eligibleUser.id, unverifiedUser.id],
+    );
+
+    expect(result).toEqual({
+      selectedStudentCount: 2,
+      eligibleStudentCount: 2,
+      sentStudentEmailCount: 1,
+      sentAdminEmailCount: 0,
+      skippedStudentEmailCount: 1,
+      skippedStudentCount: 0,
+      alreadySentCount: 0,
+      failedDeliveryCount: 0,
+    });
+    expect(users.findByIds).toHaveBeenCalledWith([eligibleUser.id, 3]);
+    expect(emailSender.sendAbsenceWarning).toHaveBeenCalledTimes(1);
+    expect(emailSender.sendAbsenceWarning).toHaveBeenCalledWith(
+      eligibleUser.email,
+      expect.objectContaining({
+        recipientType: 'student',
+        absenceCount: 3,
+        courseName: 'Nhập môn CNTT',
+        sectionCode: 'CT1101-A1',
+      }),
+    );
+  });
+
+  it('lists section candidates with verified-email eligibility', async () => {
+    users.findByIds.mockResolvedValue([
+      eligibleUser,
+      {
+        id: 2,
+        role: 'participant',
+        code: 'SV002',
+        fullname: 'Sinh viên B',
+        email: null,
+        emailVerified: false,
+      },
+    ]);
+
+    await expect(
+      service.listSectionWarningCandidates([
+        { id: eligibleUser.id, absentCount: 3 },
+        { id: 2, absentCount: 4 },
+        { id: 3, absentCount: 2 },
+      ]),
+    ).resolves.toEqual([
+      {
+        userId: eligibleUser.id,
+        studentCode: eligibleUser.code,
+        fullname: eligibleUser.fullname,
+        absentCount: 3,
+        hasVerifiedEmail: true,
+      },
+      {
+        userId: 2,
+        studentCode: 'SV002',
+        fullname: 'Sinh viên B',
+        absentCount: 4,
+        hasVerifiedEmail: false,
+      },
+    ]);
+  });
+
   it('sends admin notice but skips a student whose email is unverified', async () => {
     users.findByIds.mockResolvedValue([
       { ...eligibleUser, emailVerified: false },

@@ -125,6 +125,7 @@ model Account {
   passwordHash String?       @map("password_hash") @db.VarChar(255)
   googleId     String?       @unique @map("google_id") @db.VarChar(255)
   status       AccountStatus @default(active) @map("status")
+  mustChangePassword Boolean  @default(false) @map("must_change_password")
   createdAt    DateTime      @default(now()) @map("created_at")
   updatedAt    DateTime      @updatedAt @map("updated_at")
 
@@ -210,6 +211,7 @@ model User {
   address       String?  @db.VarChar(255)
   programName   String?  @map("program_name") @db.VarChar(150)
   cohort        String?  @db.VarChar(50)
+  homeroomClass String?  @map("homeroom_class") @db.VarChar(150)
   studyMode     String?  @map("study_mode") @db.VarChar(50)
   workStartDate String?  @map("work_start_date") @db.VarChar(10)
   createdAt     DateTime @default(now()) @map("created_at")
@@ -218,6 +220,7 @@ model User {
   unit                          Unit?                          @relation(fields: [unitId], references: [id], onDelete: Restrict)
   account                       Account?
   taughtSections                CourseSection[]                @relation("SectionLecturer")
+  assignedSections              CourseSectionLecturer[]
   classEnrollments              ClassEnrollment[]
   notificationsCreated          Notification[]                 @relation("NotificationCreator")
   notificationStates            UserNotificationState[]
@@ -547,12 +550,14 @@ model CourseSection {
   lecturerId Int?     @map("lecturer_id")
   roomId     Int?     @map("room_id")
   capacity   Int?
+  allowOrganizerDeviceTrust Boolean @default(false) @map("allow_organizer_device_trust")
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
 
   course             Course              @relation(fields: [courseId], references: [id], onDelete: Restrict)
   term               AcademicTerm        @relation(fields: [termId], references: [id], onDelete: Restrict)
   lecturer           User?               @relation("SectionLecturer", fields: [lecturerId], references: [id], onDelete: SetNull)
+  lecturers          CourseSectionLecturer[]
   room               Room?               @relation(fields: [roomId], references: [id], onDelete: SetNull)
   enrollments        ClassEnrollment[]
   timetable          TimetableSlot[]
@@ -563,6 +568,19 @@ model CourseSection {
   @@index([lecturerId])
   @@index([roomId])
   @@map("course_sections")
+}
+
+model CourseSectionLecturer {
+  courseSectionId Int      @map("course_section_id")
+  userId          Int      @map("user_id")
+  assignedAt      DateTime @default(now()) @map("assigned_at")
+
+  courseSection CourseSection @relation(fields: [courseSectionId], references: [id], onDelete: Cascade)
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([courseSectionId, userId])
+  @@index([userId])
+  @@map("course_section_lecturers")
 }
 
 model ClassEnrollment {

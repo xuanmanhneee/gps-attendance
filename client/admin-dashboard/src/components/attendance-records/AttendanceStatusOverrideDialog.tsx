@@ -111,7 +111,7 @@ export const AttendanceStatusOverrideDialog = ({
           <button
             type="submit"
             disabled={isSubmitting || reason.trim().length < 5}
-            className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+            className="rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isSubmitting ? 'Đang lưu…' : 'Lưu thay đổi'}
           </button>

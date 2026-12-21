@@ -12,8 +12,9 @@ import { toast } from 'react-toastify';
 import { ApiError, AuthErrorCode } from '@gps-attendance/shared';
 import type { LoginRequest } from '@gps-attendance/shared';
 import { useAuth } from '../hooks/useAuth';
+import { getHomePath } from '../routes/paths';
 import campusBackground from '../../../mobile-client/assets/images/dlu-bg.jpg';
-import campusLogo from '../../../mobile-client/assets/images/logo-dlu.png';
+import campusLogo from '../../../mobile-client/assets/images/dlu-system-logo.png';
 
 const LoginPage = () => {
   const navigate = useNavigate();
@@ -34,11 +35,11 @@ const LoginPage = () => {
     setLoginError(null);
 
     try {
-      await login(data, rememberMe);
+      const currentUser = await login(data, rememberMe);
 
       toast.success('Đăng nhập thành công!');
 
-      navigate('/dashboard', { replace: true });
+      navigate(getHomePath(currentUser.role), { replace: true });
     } catch (error) {
       console.error('LOGIN ERROR:', error);
       console.error('instanceof ApiError:', error instanceof ApiError);
@@ -82,9 +83,11 @@ const LoginPage = () => {
 
     setLoginError(null);
     try {
-      await googleLogin({ idToken: response.credential });
+      const currentUser = await googleLogin({
+        idToken: response.credential,
+      });
       toast.success('Đăng nhập thành công!');
-      navigate('/dashboard', { replace: true });
+      navigate(getHomePath(currentUser.role), { replace: true });
     } catch (error) {
       const message =
         error instanceof ApiError

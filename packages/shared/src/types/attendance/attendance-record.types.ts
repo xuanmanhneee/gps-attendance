@@ -47,6 +47,20 @@ export interface StudentAttendanceHistoryItemDto {
   id: number;
   sessionId: number;
   sessionTitle: string;
+  courseSection?: {
+    id: number;
+    code: string;
+    course: { code: string; name: string };
+  } | null;
+  location?: {
+    building: { id: number; code: string; name: string } | null;
+    room: {
+      id: number;
+      code: string;
+      name: string;
+      floor: string | null;
+    } | null;
+  } | null;
   sessionStatus: 'open' | 'pending' | 'closed' | 'cancelled';
   openAt: string;
   closeAt: string;
@@ -79,6 +93,14 @@ export interface StudentAttendanceSummary {
 
 export interface SendAbsenceAlertsRequest {
   userIds: number[];
+}
+
+export interface SectionAbsenceAlertCandidate {
+  userId: number;
+  studentCode: string;
+  fullname: string;
+  absentCount: number;
+  hasVerifiedEmail: boolean;
 }
 
 export interface SendAbsenceAlertsResult {

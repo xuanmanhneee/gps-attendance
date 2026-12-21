@@ -32,6 +32,11 @@ import {
   setAdminAuthCookies,
   setCsrfCookie,
 } from '../admin-auth-cookie';
+import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../decorators/roles.decorator';
+import { AllowMustChangePassword } from '../decorators/allow-must-change-password.decorator';
+import { ChangePasswordDto } from '../dto/change-password.dto';
 
 @ApiTags('admin-auth')
 @Controller('v0/admin/auth')
@@ -136,6 +141,23 @@ export class AdminAuthController {
       tokens.accessToken,
       isAdminAuthRememberMe(cookieHeader),
     );
+  }
+
+  @ApiOperation({ summary: 'Admin/giảng viên đổi mật khẩu tạm' })
+  @Post('password/change')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'organizer')
+  @AllowMustChangePassword()
+  async changePassword(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: ChangePasswordDto,
+  ): Promise<ApiResponse<{ mustChangePassword: false }>> {
+    const data = await this.authService.changePassword(
+      user,
+      body.currentPassword,
+      body.newPassword,
+    );
+    return { success: true, data };
   }
 
   @ApiOperation({

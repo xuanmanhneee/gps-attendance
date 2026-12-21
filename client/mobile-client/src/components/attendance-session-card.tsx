@@ -1,4 +1,5 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '@/components/ui/app-text';
 import type { MyAttendanceSessionResponse } from '@gps-attendance/shared';
 
 type StudentSessionStatus =

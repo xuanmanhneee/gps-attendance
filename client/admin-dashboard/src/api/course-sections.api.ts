@@ -1,5 +1,10 @@
 import { httpClient } from './http';
 import type { TeachingSectionOption } from './attendance-sessions.api';
+import type {
+  SectionAbsenceAlertCandidate,
+  SendAbsenceAlertsRequest,
+  SendAbsenceAlertsResult,
+} from '@gps-attendance/shared';
 
 export interface CourseSectionStudent {
   id: number;
@@ -17,26 +22,102 @@ export interface CourseSectionRoster {
     id: number;
     code: string;
     capacity: number | null;
+    lecturer: {
+      id: number;
+      code: string;
+      fullname: string;
+      homeroomClass: string | null;
+    } | null;
+    lecturers: Array<{
+      id: number;
+      code: string;
+      fullname: string;
+      homeroomClass: string | null;
+    }>;
     course: { code: string; name: string };
     term: { name: string; academicYear: string; semester: number };
   };
   students: CourseSectionStudent[];
 }
 
+export interface CourseSectionLecturerAssignment {
+  id: number;
+  lecturerIds: number[];
+  lecturers: Array<{ id: number; code: string; fullname: string }>;
+}
+
+export interface CourseSectionAttendanceOverview {
+  section: {
+    id: number;
+    code: string;
+    lecturerId: number | null;
+    course: { code: string; name: string };
+    term: {
+      name: string;
+      academicYear: string;
+      semester: number;
+      startDate: string;
+      endDate: string;
+    };
+    allowOrganizerDeviceTrust: boolean;
+  };
+  taughtSessionCount: number;
+  sessions: Array<{
+    id: number;
+    title: string;
+    status: string;
+    openAt: string;
+    closeAt: string;
+    isCompleted: boolean;
+    presentCount: number;
+    lateCount: number;
+    absentCount: number;
+    excusedCount: number;
+    totalRecords: number;
+  }>;
+  students: Array<{
+    id: number;
+    code: string;
+    fullname: string;
+    email: string | null;
+    enrolledAt: string;
+    presentCount: number;
+    lateCount: number;
+    absentCount: number;
+    excusedCount: number;
+    totalRecords: number;
+    attendanceRate: number;
+    absenceRate: number;
+  }>;
+}
+
 export interface RosterImportResult {
+  totalRows: number;
+  studentsEnrolled: number;
+  lecturersAssigned: number;
+  createdAccounts: number;
+  updatedAccounts: number;
+  errors: Array<{ row: number; code: string; reason: string }>;
   importedCodes: string[];
   alreadyEnrolledCodes: string[];
   unknownCodes: string[];
   duplicateCodes: string[];
   capacityExceededCodes: string[];
   createdAccountCodes: string[];
+  oneTimeCredentials: Array<{
+    studentCode: string;
+    username: string;
+    temporaryPassword: string;
+  }>;
   usernameConflictCodes: string[];
   missingAccountDataCodes: string[];
   conflictingCodes: string[];
 }
 
 export interface ImportSectionStudent {
+  row?: number;
   studentCode: string;
+  role?: string;
   username?: string;
   password?: string;
   fullname?: string;
@@ -141,6 +222,32 @@ export const courseSectionsApi = {
     );
   },
 
+  setLecturers(sectionId: number, lecturerIds: number[]) {
+    return httpClient.patch<CourseSectionLecturerAssignment>(
+      `/v0/attendance-sessions/sections/${sectionId}/lecturers`,
+      { lecturerIds },
+    );
+  },
+
+  getAttendanceOverview(sectionId: number) {
+    return httpClient.get<CourseSectionAttendanceOverview>(
+      `/v0/attendance-sessions/sections/${sectionId}/overview`,
+    );
+  },
+
+  listAbsenceFeedbackRecipients(sectionId: number) {
+    return httpClient.get<SectionAbsenceAlertCandidate[]>(
+      `/v0/attendance-sessions/sections/${sectionId}/absence-alerts/recipients`,
+    );
+  },
+
+  sendAbsenceFeedback(sectionId: number, userIds: number[]) {
+    return httpClient.post<SendAbsenceAlertsResult>(
+      `/v0/attendance-sessions/sections/${sectionId}/absence-alerts/send`,
+      { userIds } satisfies SendAbsenceAlertsRequest,
+    );
+  },
+
   importRoster(sectionId: number, students: ImportSectionStudent[]) {
     return httpClient.post<RosterImportResult>(
       `/v0/attendance-sessions/sections/${sectionId}/roster/import`,
@@ -148,9 +255,46 @@ export const courseSectionsApi = {
     );
   },
 
-  expandCapacity(sectionId: number) {
+  setCapacity(sectionId: number, capacity: number) {
     return httpClient.patch<{ id: number; capacity: number }>(
       `/v0/attendance-sessions/sections/${sectionId}/capacity`,
+      { capacity },
+    );
+  },
+
+  updateStudent(
+    sectionId: number,
+    studentId: number,
+    profile: Pick<
+      CourseSectionStudent,
+      'fullname' | 'dateOfBirth' | 'gender' | 'cohort' | 'email'
+    >,
+  ) {
+    return httpClient.patch<CourseSectionStudent>(
+      `/v0/attendance-sessions/sections/${sectionId}/roster/${studentId}`,
+      profile,
+    );
+  },
+
+  removeStudent(sectionId: number, studentId: number) {
+    return httpClient.delete<{ courseSectionId: number; userId: number; status: string }>(
+      `/v0/attendance-sessions/sections/${sectionId}/roster/${studentId}`,
+    );
+  },
+
+  setDeviceTrustDelegation(
+    sectionId: number,
+    allowOrganizerDeviceTrust: boolean,
+  ) {
+    return httpClient.patch<{
+      id: number;
+      code: string;
+      allowOrganizerDeviceTrust: boolean;
+    }>(
+      `/v0/attendance-sessions/sections/${sectionId}/device-trust-delegation`,
+      {
+        allowOrganizerDeviceTrust,
+      },
     );
   },
 
@@ -175,7 +319,7 @@ export const courseSectionsApi = {
   },
 
   createTimetableSlot(sectionId: number, input: TimetableSlotInput) {
-    return httpClient.post(
+    return httpClient.post<{ id: number }>(
       `/v0/attendance-sessions/sections/${sectionId}/timetable`,
       input,
     );

@@ -1,6 +1,7 @@
-import { Platform, StyleSheet, Text, type TextProps } from 'react-native';
+import { Platform, StyleSheet, type TextProps } from 'react-native';
 
-import { Fonts, ThemeColor } from '@/constants/theme';
+import { AppText } from '@/components/ui/app-text';
+import { Fonts, ThemeColor, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 export type ThemedTextProps = TextProps & {
@@ -25,7 +26,7 @@ export function ThemedText({
   const theme = useTheme();
 
   return (
-    <Text
+    <AppText
       style={[
         { color: theme[themeColor ?? 'text'] },
         type === 'default' && styles.default,
@@ -46,29 +47,29 @@ export function ThemedText({
 
 const styles = StyleSheet.create({
   small: {
-    fontSize: 14,
-    lineHeight: 20,
-    fontWeight: 500,
+    fontSize: Typography.fontSizes.sm,
+    lineHeight: 18,
+    fontWeight: '400',
   },
   smallBold: {
-    fontSize: 14,
-    lineHeight: 20,
-    fontWeight: 700,
+    fontSize: Typography.fontSizes.sm,
+    lineHeight: 18,
+    fontWeight: '600',
   },
   default: {
-    fontSize: 16,
-    lineHeight: 24,
-    fontWeight: 500,
+    fontSize: Typography.fontSizes.base,
+    lineHeight: 21,
+    fontWeight: '400',
   },
   title: {
-    fontSize: 48,
-    fontWeight: 600,
-    lineHeight: 52,
+    fontSize: Typography.fontSizes['3xl'],
+    fontWeight: '700',
+    lineHeight: 30,
   },
   subtitle: {
-    fontSize: 32,
-    lineHeight: 44,
-    fontWeight: 600,
+    fontSize: Typography.fontSizes.lg,
+    lineHeight: 22,
+    fontWeight: '600',
   },
   link: {
     lineHeight: 30,

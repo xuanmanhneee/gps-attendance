@@ -32,6 +32,12 @@ export interface AttendanceSession {
   dualAnchorEnabled?: boolean;
   building?: { id: number; code: string; name: string } | null;
   room?: { id: number; code: string; name: string; floor: string | null } | null;
+  courseSection?: {
+    id: number;
+    code: string;
+    course: { code: string; name: string };
+    lecturer?: { id: number; fullname: string } | null;
+  } | null;
   openAt: Date;
   closeAt: Date;
   status: SessionStatus;

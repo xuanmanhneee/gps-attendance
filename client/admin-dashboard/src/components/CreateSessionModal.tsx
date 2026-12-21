@@ -34,6 +34,7 @@ interface CreateSessionFormValues {
 interface CreateSessionModalProps {
   isOpen: boolean;
   onClose: () => void;
+  initialCourseSectionId?: number;
   onSubmitSuccess?: (
     data: CreateSessionFormData,
     lecturerGps?: LecturerGpsEvidence,
@@ -68,6 +69,7 @@ const getWeekdayLabel = (dayOfWeek: number): string =>
 export const CreateSessionModal = ({
   isOpen,
   onClose,
+  initialCourseSectionId,
   onSubmitSuccess,
 }: CreateSessionModalProps) => {
   const [sections, setSections] = useState<TeachingSectionOption[]>([]);
@@ -107,7 +109,14 @@ export const CreateSessionModal = ({
     attendanceSessionsApi
       .getTeachingSections()
       .then((data) => {
-        if (active) setSections(data);
+        if (!active) return;
+        setSections(data);
+        if (
+          initialCourseSectionId &&
+          data.some(({ id }) => id === initialCourseSectionId)
+        ) {
+          setValue('courseSectionId', initialCourseSectionId);
+        }
       })
       .catch((error: unknown) => {
         if (active) toast.error(error instanceof Error ? error.message : 'Không tải được danh sách lớp học phần');
@@ -118,7 +127,7 @@ export const CreateSessionModal = ({
     return () => {
       active = false;
     };
-  }, [isOpen]);
+  }, [initialCourseSectionId, isOpen, setValue]);
 
   const courseSectionId = useWatch({
     control,
@@ -539,8 +548,9 @@ export const CreateSessionModal = ({
           </div>
 
           <CohortSelector
-            value={selectedCohorts}
-            onChange={setSelectedCohorts}
+            value={{ include: selectedCohorts, exclude: [] }}
+            onChange={({ include }) => setSelectedCohorts(include)}
+            allowExclude={false}
           />
 
           {/* Section 3: Thời gian */}

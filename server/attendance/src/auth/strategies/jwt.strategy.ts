@@ -5,6 +5,7 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import { AuthenticatedUser } from '../types/authenticated-user.type';
 import { AuthErrorCode, Role } from '@gps-attendance/shared';
 import { RedisService } from '../../redis/redis.service';
+import { AccountService } from '../../account/account.service';
 
 export interface JwtPayload {
   sub: number;
@@ -14,6 +15,7 @@ export interface JwtPayload {
   iss?: string;
   aud?: string;
   iat?: number;
+  mustChangePassword?: boolean;
 }
 
 @Injectable()
@@ -21,6 +23,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(
     configService: ConfigService,
     private readonly redisService: RedisService,
+    private readonly accountService: AccountService,
   ) {
     const issuer = configService.get<string>('JWT_ISSUER') ?? 'gps-attendance';
     const audience = configService.get<string>('JWT_AUDIENCE') ?? 'gps-attendance-app';
@@ -61,10 +64,19 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       });
     }
 
+    const account = await this.accountService.findByUserId(payload.sub);
+    if (!account || account.status !== 'active') {
+      throw new UnauthorizedException({
+        code: AuthErrorCode.INVALID_TOKEN,
+        message: 'Account is disabled or locked',
+      });
+    }
+
     return {
       userId: payload.sub,
       username: payload.username,
       role: payload.role,
+      mustChangePassword: account.mustChangePassword,
     };
   }
 }

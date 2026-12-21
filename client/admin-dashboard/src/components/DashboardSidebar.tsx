@@ -7,8 +7,10 @@ import {
   MdInsights,
   MdLocationOn,
   MdLogout,
+  MdManageAccounts,
   MdSchool,
 } from 'react-icons/md';
+import { Brand } from './layout/Brand';
 
 interface DashboardSidebarProps {
   user: UserProfileDto | null;
@@ -88,20 +90,19 @@ const DashboardSidebar = ({
         isCollapsed ? 'w-16' : 'w-16 md:w-60'
       }`}
     >
-      <div className={`flex min-h-10 items-center gap-2 px-2 pb-6 text-[15px] font-semibold ${
-        isCollapsed ? 'justify-center' : 'justify-center md:justify-start'
-      }`}>
-        {isCollapsed ? 'GPS' : (
-          <>
-            <span className="md:hidden">GPS</span>
-            <span className="hidden md:inline">GPS Attendance</span>
-          </>
-        )}
-      </div>
+      <Brand isCollapsed={isCollapsed} />
 
       <nav className="flex flex-col gap-1.5" aria-label="Điều hướng chính">
-        <NavItem label="Phiên điểm danh" to="/dashboard" isCollapsed={isCollapsed} Icon={MdEventNote} />
-        {user?.role === 'admin' && (
+        <NavItem label="Tổng quan điểm danh" to="/dashboard" isCollapsed={isCollapsed} Icon={MdEventNote} />
+        {user?.role === 'organizer' && (
+          <NavItem
+            label="Lớp tôi phụ trách"
+            to="/my-courses"
+            isCollapsed={isCollapsed}
+            Icon={MdSchool}
+          />
+        )}
+        {(user?.role === 'admin' || user?.role === 'organizer') && (
           <NavItem
             label="Thống kê vắng học"
             to="/absence-statistics"
@@ -112,7 +113,22 @@ const DashboardSidebar = ({
         {user?.role === 'admin' && (
           <NavItem label="Lớp học phần" to="/course-sections" isCollapsed={isCollapsed} Icon={MdSchool} />
         )}
-        <NavItem label="Quản lý thiết bị" to="/devices" isCollapsed={isCollapsed} Icon={MdDevices} />
+        {user?.role === 'admin' && (
+          <NavItem
+            label="Quản lý tài khoản"
+            to="/users"
+            isCollapsed={isCollapsed}
+            Icon={MdManageAccounts}
+          />
+        )}
+        {user?.role === 'admin' && (
+          <NavItem
+            label="Quản lý thiết bị"
+            to="/devices"
+            isCollapsed={isCollapsed}
+            Icon={MdDevices}
+          />
+        )}
         <NavItem label="Location Registry" to="/locations" isCollapsed={isCollapsed} Icon={MdLocationOn} />
       </nav>
 

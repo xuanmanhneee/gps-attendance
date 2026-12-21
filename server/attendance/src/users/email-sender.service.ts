@@ -17,6 +17,8 @@ export interface AbsenceWarningEmail {
   studentName: string;
   studentCode: string;
   absenceCount: number;
+  courseName?: string;
+  sectionCode?: string;
 }
 
 @Injectable()
@@ -80,10 +82,14 @@ export class EmailSenderService {
     warning: AbsenceWarningEmail,
   ): Promise<void> {
     const transporter = this.getTransporter();
-    const subject = `Cảnh báo vắng học: ${warning.studentCode}`;
+    const subject = warning.sectionCode
+      ? `Cảnh báo vắng học: ${warning.studentCode} · ${warning.sectionCode}`
+      : `Cảnh báo vắng học: ${warning.studentCode}`;
     const text =
       warning.recipientType === 'student'
-        ? `Chào ${warning.studentName},\n\nHệ thống ghi nhận bạn đã vắng ${warning.absenceCount} buổi học.\n\nNếu thông tin chưa chính xác, vui lòng liên hệ quản trị viên.`
+        ? warning.courseName && warning.sectionCode
+          ? `Chào ${warning.studentName},\n\nHệ thống ghi nhận bạn đã vắng ${warning.absenceCount} buổi học trong lớp học phần ${warning.courseName} (${warning.sectionCode}).\n\nNếu thông tin chưa chính xác, vui lòng liên hệ giảng viên phụ trách để được kiểm tra.`
+          : `Chào ${warning.studentName},\n\nHệ thống ghi nhận bạn đã vắng ${warning.absenceCount} buổi học.\n\nNếu thông tin chưa chính xác, vui lòng liên hệ quản trị viên.`
         : `Cảnh báo vắng học\n\nSinh viên: ${warning.studentName} (${warning.studentCode})\nTổng số buổi vắng đã ghi nhận: ${warning.absenceCount}.`;
 
     try {

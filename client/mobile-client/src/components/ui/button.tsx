@@ -1,12 +1,12 @@
 import React from 'react';
 import {
   TouchableOpacity,
-  Text,
   StyleSheet,
   ViewStyle,
   ActivityIndicator,
   Platform,
 } from 'react-native';
+import { Text } from '@/components/ui/app-text';
 import { colors } from '../../constants/theme';
 
 interface ButtonProps {

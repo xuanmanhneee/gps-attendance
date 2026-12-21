@@ -6,6 +6,7 @@ import { AttendanceCheckInErrorCode } from './attendance-check-in-error.codes';
 import { DeviceTrustErrorCode } from './device-trust-error.codes';
 import { AttendanceRecordErrorCode } from './attendance-record-error.codes';
 import { IntegrationErrorCode } from './integration-error.codes';
+import { CourseScopeErrorCode } from './course-scope-error.codes';
 
 export type ApiErrorCode =
   | (typeof CommonErrorCode)[keyof typeof CommonErrorCode]
@@ -15,4 +16,5 @@ export type ApiErrorCode =
   | (typeof AttendanceCheckInErrorCode)[keyof typeof AttendanceCheckInErrorCode]
   | (typeof DeviceTrustErrorCode)[keyof typeof DeviceTrustErrorCode]
   | (typeof AttendanceRecordErrorCode)[keyof typeof AttendanceRecordErrorCode]
-  | IntegrationErrorCode;
+  | IntegrationErrorCode
+  | CourseScopeErrorCode;

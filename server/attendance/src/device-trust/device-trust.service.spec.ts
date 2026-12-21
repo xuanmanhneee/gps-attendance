@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { DeviceTrustStatus } from '@prisma/client';
 import { DeviceTrustService } from './device-trust.service';
 
@@ -110,6 +110,87 @@ describe('DeviceTrustService device bindings', () => {
     await expect(service.approvePermanently(101, 3)).rejects.toBeInstanceOf(
       ConflictException,
     );
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('requires an organizer note before blocking a scoped student device', async () => {
+    const scopeService = {
+      assertCanManageSectionDeviceTrust: jest
+        .fn()
+        .mockResolvedValue({ id: 8, termId: 3 }),
+      assertDeviceInSection: jest.fn().mockResolvedValue({ userId: 12 }),
+    };
+    const prisma = {
+      registeredDevice: {
+        findUnique: jest.fn().mockResolvedValue(activeDevice),
+      },
+    };
+    const service = new DeviceTrustService(
+      prisma as never,
+      {} as never,
+      scopeService as never,
+    );
+
+    await expect(
+      service.updateTrust(
+        101,
+        99,
+        { trustStatus: DeviceTrustStatus.BLOCKED, note: '  ' },
+        'organizer',
+        8,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(scopeService.assertDeviceInSection).toHaveBeenCalledWith(8, 101);
+  });
+
+  it('blocks organizer replacements after the two-change semester limit', async () => {
+    const scopeService = {
+      assertCanManageSectionDeviceTrust: jest
+        .fn()
+        .mockResolvedValue({ id: 8, termId: 3 }),
+      assertDeviceInSection: jest.fn().mockResolvedValue({ userId: 12 }),
+    };
+    const prisma = {
+      registeredDevice: {
+        findUnique: jest.fn().mockResolvedValue(activeDevice),
+      },
+      academicTerm: {
+        findUnique: jest.fn().mockResolvedValue({
+          startDate: new Date('2026-09-01T00:00:00.000Z'),
+          endDate: new Date('2027-01-31T00:00:00.000Z'),
+        }),
+      },
+      auditLog: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            metadata: { targetUserId: 12, actorRole: 'organizer' },
+          },
+          {
+            metadata: { targetUserId: 12, actorRole: 'organizer' },
+          },
+        ]),
+      },
+      $transaction: jest.fn(),
+    };
+    const service = new DeviceTrustService(
+      prisma as never,
+      {} as never,
+      scopeService as never,
+    );
+
+    await expect(
+      service.replaceDevice(
+        101,
+        99,
+        { newDeviceId: 'new-device', note: 'Student replacement request' },
+        'organizer',
+        8,
+      ),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({
+        code: 'DEVICE_TRUST_SEMESTER_CHANGE_LIMIT_REACHED',
+      }),
+    });
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 

@@ -12,6 +12,14 @@ import type { UserFilterCriteria } from '@gps-attendance/shared';
 const sessionLocationInclude = {
   building: { select: { id: true, code: true, name: true } },
   room: { select: { id: true, code: true, name: true, floor: true } },
+  courseSection: {
+    select: {
+      id: true,
+      code: true,
+      course: { select: { code: true, name: true } },
+      lecturer: { select: { id: true, fullname: true } },
+    },
+  },
 } as const;
 
 @Injectable()
@@ -64,7 +72,7 @@ export class PrismaAttendanceSessionRepository implements IAttendanceSessionRepo
             sessionId: createdSession.id,
             userId,
             actorId: input.createdBy,
-            eventType: 'SESSION_CREATED' as const,
+            eventType: 'SESSION_ASSIGNED' as const,
             status: 'absent' as const,
             reasons: [],
           })),
@@ -203,6 +211,12 @@ export class PrismaAttendanceSessionRepository implements IAttendanceSessionRepo
     bleRssiThreshold?: number;
     building?: { id: number; code: string; name: string } | null;
     room?: { id: number; code: string; name: string; floor: string | null } | null;
+    courseSection?: {
+      id: number;
+      code: string;
+      course: { code: string; name: string };
+      lecturer?: { id: number; fullname: string } | null;
+    } | null;
     openAt: Date;
     closeAt: Date;
     status: string;

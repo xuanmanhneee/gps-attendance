@@ -17,7 +17,7 @@ export function DluLogo({ size = 36, containerStyle }: DluLogoProps) {
       ]}
     >
       <Image
-        source={require('../../assets/images/logo-dlu.png')}
+        source={require('../../assets/images/dlu-system-logo.png')}
         style={{ width: size, height: size }}
         resizeMode="cover"
         accessibilityIgnoresInvertColors

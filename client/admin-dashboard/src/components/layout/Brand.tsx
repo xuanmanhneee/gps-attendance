@@ -1,5 +1,4 @@
 import { useTranslation } from '../../hooks/useTranslation';
-import { LogoMark } from './LogoMark';
 
 interface BrandProps {
   isCollapsed?: boolean;
@@ -14,20 +13,19 @@ export const Brand = ({ isCollapsed = false }: BrandProps) => {
         isCollapsed ? '' : 'md:justify-start md:px-2.5'
       }`}
     >
-      <span
-        aria-hidden="true"
-        className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[10px] bg-ink text-canvas"
-      >
-        <LogoMark className="h-[25px] w-[25px]" />
-      </span>
+      <img
+        src="/dlu-system-logo.png"
+        alt="Logo Trường Đại học Đà Lạt"
+        className="h-[34px] w-[34px] shrink-0 rounded-full bg-white object-cover"
+      />
 
       <span
-        className={`font-display hidden text-[16px] font-extrabold tracking-[-0.04em] text-ink ${
+        className={`font-display hidden text-[16px] font-extrabold tracking-[-0.04em] text-green-100 ${
           isCollapsed ? '' : 'md:inline'
         }`}
       >
         {t('app.brandPrimary')}{' '}
-        <span className="text-accent-strong">{t('app.brandSecondary')}</span>
+        <span className="text-green-200">{t('app.brandSecondary')}</span>
       </span>
     </div>
   );

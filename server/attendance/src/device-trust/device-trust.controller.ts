@@ -34,6 +34,18 @@ import { DeviceTrustService } from './device-trust.service';
 export class DeviceTrustController {
   constructor(private readonly deviceTrustService: DeviceTrustService) {}
 
+  @ApiOperation({
+    summary: 'Lấy danh sách lớp sinh hoạt của sinh viên có thiết bị',
+  })
+  @Roles('admin')
+  @Get('classes')
+  async listClasses(): Promise<ApiResponse<string[]>> {
+    return {
+      success: true,
+      data: await this.deviceTrustService.listClasses(),
+    };
+  }
+
   @ApiOperation({ summary: 'Lấy danh sách thiết bị sinh viên đã đăng ký' })
   @ApiQuery({
     name: 'search',
@@ -43,13 +55,16 @@ export class DeviceTrustController {
   @ApiQuery({ name: 'trustStatus', required: false, enum: DeviceTrustStatus })
   @ApiQuery({ name: 'page', required: false })
   @ApiQuery({ name: 'limit', required: false })
-  @Roles('admin', 'organizer')
+  @Roles('admin')
   @Get()
   async listDevices(
     @Query('search') search?: string,
     @Query('trustStatus') trustStatus?: DeviceTrustStatus,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @Query('className') className?: string,
+    @Query('scope') scope?: 'active' | 'history',
+    @Query('includeHistory') includeHistory?: string,
   ): Promise<
     ApiResponse<Awaited<ReturnType<DeviceTrustService['listDevices']>>>
   > {
@@ -58,12 +73,15 @@ export class DeviceTrustController {
       trustStatus,
       page: page ? parseInt(page, 10) : undefined,
       limit: limit ? parseInt(limit, 10) : undefined,
+      className,
+      scope,
+      includeHistory: includeHistory === 'true',
     });
     return { success: true, data };
   }
 
   @ApiOperation({ summary: 'Duyệt, chặn hoặc gỡ chặn thiết bị' })
-  @Roles('admin', 'organizer')
+  @Roles('admin')
   @Patch(':id/trust')
   async updateTrust(
     @Param('id', ParseIntPipe) id: number,
@@ -82,15 +100,13 @@ export class DeviceTrustController {
   }
 
   @ApiOperation({ summary: 'Duyệt thiết bị và cấp tin cậy lâu dài' })
-  @Roles('admin', 'organizer')
+  @Roles('admin')
   @Post(':id/approve')
   async approvePermanently(
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<
-    ApiResponse<
-      Awaited<ReturnType<DeviceTrustService['approvePermanently']>>
-    >
+    ApiResponse<Awaited<ReturnType<DeviceTrustService['approvePermanently']>>>
   > {
     const data = await this.deviceTrustService.approvePermanently(
       id,
@@ -102,7 +118,7 @@ export class DeviceTrustController {
   @ApiOperation({
     summary: 'Cập nhật/thay thế thiết bị khi sinh viên đổi điện thoại mới',
   })
-  @Roles('admin', 'organizer')
+  @Roles('admin')
   @Post(':id/replace')
   async replaceDevice(
     @Param('id', ParseIntPipe) id: number,
@@ -122,7 +138,7 @@ export class DeviceTrustController {
   @ApiOperation({
     summary: 'Đặt lại (reset/xóa) thiết bị để sinh viên liên kết máy mới',
   })
-  @Roles('admin', 'organizer')
+  @Roles('admin')
   @Delete(':id')
   async resetDevice(
     @Param('id', ParseIntPipe) id: number,

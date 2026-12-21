@@ -1,16 +1,23 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
 import { useAuth } from '../hooks/useAuth';
 import DashboardSidebar from '../components/DashboardSidebar';
 import { Pagination } from '../components/Pagination';
+import {
+  attendanceSessionsApi,
+  type TeachingSectionOption,
+} from '../api/attendance-sessions.api';
+import { courseSectionsApi } from '../api/course-sections.api';
 import {
   deviceTrustApi,
   type RegisteredDeviceItem,
   type ReplaceDevicePayload,
 } from '../api/device-trust.api';
 import type { AdminDeviceBindingRequestResponse } from '@gps-attendance/shared';
+import { ReasonModal } from '../components/ReasonModal';
 
-type FilterStatus = 'ALL' | 'UNVERIFIED' | 'TRUSTED' | 'BLOCKED';
+type FilterStatus = 'ALL' | 'UNVERIFIED' | 'TRUSTED' | 'BLOCKED' | 'HISTORY';
+const PAGE_SIZE = 10;
 
 export default function DevicesPage() {
   const { user, logout } = useAuth();
@@ -19,19 +26,44 @@ export default function DevicesPage() {
   const [bindingRequests, setBindingRequests] = useState<
     AdminDeviceBindingRequestResponse[]
   >([]);
-  const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const [pageSize] = useState(15);
+  const [totalDevices, setTotalDevices] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
+  const [bindingRequestPage, setBindingRequestPage] = useState(1);
+  const [delegationPage, setDelegationPage] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingBindingRequests, setIsLoadingBindingRequests] =
     useState(false);
+  const [sections, setSections] = useState<TeachingSectionOption[]>([]);
+  const [updatingDelegationId, setUpdatingDelegationId] = useState<
+    number | null
+  >(null);
   const [reviewingRequestId, setReviewingRequestId] = useState<number | null>(
     null,
   );
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<FilterStatus>('ALL');
+  const [classFilter, setClassFilter] = useState('');
+  const [classes, setClasses] = useState<string[]>([]);
+  const [groupByClass, setGroupByClass] = useState(false);
+  const [isDelegationExpanded, setIsDelegationExpanded] = useState(false);
+  const [delegationSearch, setDelegationSearch] = useState('');
+  const [isBindingBannerExpanded, setIsBindingBannerExpanded] = useState(false);
+  const [globalStats, setGlobalStats] = useState({
+    activeTotal: 0,
+    trusted: 0,
+    unverified: 0,
+    blocked: 0,
+    historyTotal: 0,
+  });
+  const [reasonAction, setReasonAction] = useState<{
+    title: string;
+    description: string;
+    submitLabel: string;
+    minimumLength: number;
+    onSubmit: (note: string) => Promise<boolean>;
+  } | null>(null);
 
   // Action states
   const [updatingId, setUpdatingId] = useState<number | null>(null);
@@ -51,20 +83,29 @@ export default function DevicesPage() {
       setIsLoading(true);
       const res = await deviceTrustApi.list({
         search: search.trim() || undefined,
-        trustStatus: statusFilter === 'ALL' ? undefined : statusFilter,
+        trustStatus:
+          statusFilter === 'ALL' || statusFilter === 'HISTORY'
+            ? undefined
+            : statusFilter,
         page,
-        limit: pageSize,
+        limit: PAGE_SIZE,
+        className: classFilter || undefined,
+        scope: statusFilter === 'HISTORY' ? 'history' : 'active',
       });
       setDevices(res.items);
-      setTotal(res.total);
-      setTotalPages(res.totalPages);
+      setTotalDevices(res.total);
+      const nextTotalPages = Math.max(1, res.totalPages);
+      setTotalPages(nextTotalPages);
+      setPage((currentPage) => Math.min(currentPage, nextTotalPages));
+      setGlobalStats(res.stats);
+      setClasses(res.classes);
     } catch (err) {
       console.error('Lỗi khi tải danh sách thiết bị:', err);
       toast.error('Không thể tải danh sách thiết bị.');
     } finally {
       setIsLoading(false);
     }
-  }, [page, pageSize, search, statusFilter]);
+  }, [page, search, statusFilter, classFilter]);
 
   const loadBindingRequests = useCallback(async () => {
     try {
@@ -78,6 +119,14 @@ export default function DevicesPage() {
     }
   }, []);
 
+  const loadClasses = useCallback(async () => {
+    try {
+      setClasses(await deviceTrustApi.listClasses());
+    } catch (err) {
+      console.error('Lỗi khi tải danh sách lớp sinh hoạt:', err);
+    }
+  }, []);
+
   useEffect(() => {
     void loadDevices();
   }, [loadDevices]);
@@ -86,11 +135,56 @@ export default function DevicesPage() {
     void loadBindingRequests();
   }, [loadBindingRequests]);
 
+  useEffect(() => {
+    void loadClasses();
+  }, [loadClasses]);
+
+  useEffect(() => {
+    void attendanceSessionsApi
+      .getTeachingSections()
+      .then(setSections)
+      .catch((err: unknown) => {
+        console.error('Lỗi khi tải danh sách lớp học phần:', err);
+        toast.error('Không tải được cấu hình ủy quyền thiết bị theo lớp.');
+      });
+  }, []);
+
+  const toggleSectionDelegation = async (section: TeachingSectionOption) => {
+    if (updatingDelegationId !== null) return;
+    const nextValue = !section.allowOrganizerDeviceTrust;
+    setUpdatingDelegationId(section.id);
+    try {
+      const updated = await courseSectionsApi.setDeviceTrustDelegation(
+        section.id,
+        nextValue,
+      );
+      setSections((current) =>
+        current.map((item) =>
+          item.id === updated.id
+            ? {
+                ...item,
+                allowOrganizerDeviceTrust: updated.allowOrganizerDeviceTrust,
+              }
+            : item,
+        ),
+      );
+      toast.success(
+        nextValue
+          ? `Đã ủy quyền quản lý thiết bị cho lớp ${section.code}.`
+          : `Đã tắt ủy quyền quản lý thiết bị cho lớp ${section.code}.`,
+      );
+    } catch (err) {
+      console.error('Lỗi cập nhật ủy quyền thiết bị:', err);
+      toast.error('Không cập nhật được quyền quản lý thiết bị của lớp.');
+    } finally {
+      setUpdatingDelegationId(null);
+    }
+  };
+
   const handleReviewBindingRequest = async (
     request: AdminDeviceBindingRequestResponse,
     action: 'approve' | 'reject',
   ) => {
-    let note: string | undefined;
     if (action === 'approve') {
       if (
         !window.confirm(
@@ -100,25 +194,36 @@ export default function DevicesPage() {
         return;
       }
     } else {
-      const input = window.prompt(
-        `Nhập ghi chú từ chối yêu cầu của ${request.userFullname} (không bắt buộc):`,
-        '',
-      );
-      if (input === null) return;
-      note = input.trim() || undefined;
+      setReasonAction({
+        title: 'Từ chối yêu cầu gắn thiết bị',
+        description: `Nhập lý do từ chối yêu cầu của ${request.userFullname}.`,
+        submitLabel: 'Từ chối yêu cầu',
+        minimumLength: 5,
+        onSubmit: async (reason) => {
+          try {
+            setReviewingRequestId(request.id);
+            await deviceTrustApi.rejectBindingRequest(request.id, reason);
+            toast.success(`Đã từ chối yêu cầu của ${request.userFullname}.`);
+            await Promise.all([loadBindingRequests(), loadDevices()]);
+            return true;
+          } catch (err) {
+            console.error('Lỗi khi từ chối yêu cầu gắn thiết bị:', err);
+            toast.error('Không thể xử lý yêu cầu gắn thiết bị.');
+            return false;
+          } finally {
+            setReviewingRequestId(null);
+          }
+        },
+      });
+      return;
     }
 
     try {
       setReviewingRequestId(request.id);
-      if (action === 'approve') {
-        await deviceTrustApi.approveBindingRequest(request.id);
-        toast.success(
-          `Đã duyệt yêu cầu của ${request.userFullname}; thiết bị đã TRUSTED.`,
-        );
-      } else {
-        await deviceTrustApi.rejectBindingRequest(request.id, note);
-        toast.success(`Đã từ chối yêu cầu của ${request.userFullname}.`);
-      }
+      await deviceTrustApi.approveBindingRequest(request.id);
+      toast.success(
+        `Đã duyệt yêu cầu của ${request.userFullname}; thiết bị đã TRUSTED.`,
+      );
       await Promise.all([loadBindingRequests(), loadDevices()]);
     } catch (err) {
       console.error('Lỗi khi duyệt yêu cầu gắn thiết bị:', err);
@@ -130,50 +235,63 @@ export default function DevicesPage() {
     }
   };
 
-  // Thống kê nhanh
-  const stats = useMemo(() => {
-    let unverified = 0;
-    let trusted = 0;
-    let blocked = 0;
-    for (const d of devices) {
-      if (!d.isActive) continue;
-      if (d.trustStatus === 'UNVERIFIED') unverified++;
-      else if (d.trustStatus === 'TRUSTED') trusted++;
-      else if (d.trustStatus === 'BLOCKED') blocked++;
-    }
-    return { unverified, trusted, blocked };
-  }, [devices]);
-
   const handleTrustChange = async (
     deviceId: number,
     newStatus: 'BLOCKED' | 'UNVERIFIED',
   ) => {
-    const promptMsg =
-      newStatus === 'BLOCKED'
-        ? 'Xác nhận CHẶN thiết bị này? Nhập lý do chặn:'
-        : 'Xác nhận GỠ CHẶN thiết bị này? Thiết bị sẽ chuyển về UNVERIFIED, không được tin cậy tự động và vẫn cần xác minh. Nhập ghi chú nếu có:';
-    const noteInput = window.prompt(promptMsg, '');
-    if (noteInput === null) return;
-
-    try {
-      setUpdatingId(deviceId);
-      await deviceTrustApi.updateTrust(
-        deviceId,
-        newStatus,
-        noteInput.trim() || undefined,
-      );
-      toast.success(
-        newStatus === 'BLOCKED'
-          ? 'Đã chặn thiết bị thành công!'
-          : 'Đã gỡ chặn thiết bị. Thiết bị chuyển sang trạng thái Chờ xác minh.',
-      );
-      void loadDevices();
-    } catch (err) {
-      console.error('Lỗi cập nhật device trust:', err);
-      toast.error('Không thể cập nhật trạng thái thiết bị.');
-    } finally {
-      setUpdatingId(null);
+    if (newStatus === 'UNVERIFIED') {
+      setReasonAction({
+        title: 'Gỡ chặn thiết bị',
+        description:
+          'Nhập ghi chú khi gỡ chặn. Thiết bị sẽ chuyển về UNVERIFIED.',
+        submitLabel: 'Gỡ chặn',
+        minimumLength: 0,
+        onSubmit: async (reason) => {
+          try {
+            setUpdatingId(deviceId);
+            await deviceTrustApi.updateTrust(
+              deviceId,
+              'UNVERIFIED',
+              reason.trim() || undefined,
+            );
+            toast.success(
+              'Đã gỡ chặn thiết bị. Thiết bị chuyển sang trạng thái Chờ xác minh.',
+            );
+            await loadDevices();
+            return true;
+          } catch (err) {
+            console.error('Lỗi cập nhật device trust:', err);
+            toast.error('Không thể cập nhật trạng thái thiết bị.');
+            return false;
+          } finally {
+            setUpdatingId(null);
+          }
+        },
+      });
+      return;
     }
+
+    setReasonAction({
+      title: 'Chặn thiết bị',
+      description: 'Nhập lý do chặn thiết bị trước khi xác nhận.',
+      submitLabel: 'Chặn thiết bị',
+      minimumLength: 5,
+      onSubmit: async (reason) => {
+        try {
+          setUpdatingId(deviceId);
+          await deviceTrustApi.updateTrust(deviceId, 'BLOCKED', reason);
+          toast.success('Đã chặn thiết bị thành công!');
+          await loadDevices();
+          return true;
+        } catch (err) {
+          console.error('Lỗi cập nhật device trust:', err);
+          toast.error('Không thể cập nhật trạng thái thiết bị.');
+          return false;
+        } finally {
+          setUpdatingId(null);
+        }
+      },
+    });
   };
 
   const handleApproveDevice = async (device: RegisteredDeviceItem) => {
@@ -194,7 +312,9 @@ export default function DevicesPage() {
       await loadDevices();
     } catch (err) {
       console.error('Lỗi khi duyệt thiết bị:', err);
-      toast.error('Không thể duyệt thiết bị. Hãy tải lại danh sách và thử lại.');
+      toast.error(
+        'Không thể duyệt thiết bị. Hãy tải lại danh sách và thử lại.',
+      );
     } finally {
       setUpdatingId(null);
     }
@@ -259,6 +379,42 @@ export default function DevicesPage() {
     toast.info('Đã sao chép mã thiết bị!');
   };
 
+  const delegationQuery = delegationSearch.trim().toLowerCase();
+  const filteredSections = sections.filter((section) => {
+    if (!delegationQuery) return true;
+    return [
+      section.code,
+      section.course.code,
+      section.course.name,
+      section.lecturerName,
+      section.lecturerCode,
+      ...(section.lecturers?.map(
+        (lecturer) => `${lecturer.fullname} ${lecturer.code}`,
+      ) ?? []),
+    ].some((value) => value?.toLowerCase().includes(delegationQuery));
+  });
+  const delegationPageCount = Math.max(
+    1,
+    Math.ceil(filteredSections.length / PAGE_SIZE),
+  );
+  const currentDelegationPage = Math.min(delegationPage, delegationPageCount);
+  const visibleSections = filteredSections.slice(
+    (currentDelegationPage - 1) * PAGE_SIZE,
+    currentDelegationPage * PAGE_SIZE,
+  );
+  const bindingRequestPageCount = Math.max(
+    1,
+    Math.ceil(bindingRequests.length / PAGE_SIZE),
+  );
+  const currentBindingRequestPage = Math.min(
+    bindingRequestPage,
+    bindingRequestPageCount,
+  );
+  const visibleBindingRequests = bindingRequests.slice(
+    (currentBindingRequestPage - 1) * PAGE_SIZE,
+    currentBindingRequestPage * PAGE_SIZE,
+  );
+
   return (
     <div className="flex h-screen bg-[#f6faf7] text-slate-900 font-sans">
       <DashboardSidebar user={user} onLogout={logout} />
@@ -276,14 +432,6 @@ export default function DevicesPage() {
               cập nhật khi sinh viên đổi điện thoại.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void loadDevices()}
-            disabled={isLoading}
-            className="self-start md:self-auto inline-flex items-center gap-2 rounded-lg bg-gray-800 hover:bg-gray-700 px-4 py-2 text-sm font-medium text-gray-200 transition-colors border border-gray-700"
-          >
-            🔄 {isLoading ? 'Đang tải...' : 'Làm mới'}
-          </button>
         </div>
 
         {/* Stats Row */}
@@ -293,7 +441,10 @@ export default function DevicesPage() {
               Tổng thiết bị ghi nhận
             </span>
             <div className="mt-2 text-2xl font-bold text-slate-900">
-              {total}
+              {globalStats.activeTotal}
+              <p className="mt-1 text-xs font-normal text-slate-500">
+                Lịch sử đã gỡ: {globalStats.historyTotal}
+              </p>
             </div>
           </div>
           <div className="bg-white border border-gray-800 rounded-xl p-4">
@@ -301,7 +452,7 @@ export default function DevicesPage() {
               Thiết bị TRUSTED / ngoại lệ
             </span>
             <div className="mt-2 text-2xl font-bold text-emerald-700">
-              {stats.trusted}
+              {globalStats.trusted}
             </div>
           </div>
           <div className="bg-white border border-gray-800 rounded-xl p-4">
@@ -309,7 +460,7 @@ export default function DevicesPage() {
               Chờ phê duyệt (UNVERIFIED)
             </span>
             <div className="mt-2 text-2xl font-bold text-amber-700">
-              {stats.unverified}
+              {globalStats.unverified}
             </div>
           </div>
           <div className="bg-white border border-gray-800 rounded-xl p-4">
@@ -317,10 +468,131 @@ export default function DevicesPage() {
               Bị chặn (BLOCKED)
             </span>
             <div className="mt-2 text-2xl font-bold text-rose-700">
-              {stats.blocked}
+              {globalStats.blocked}
             </div>
           </div>
         </div>
+
+        <section className="bg-white border border-gray-800 rounded-xl p-4 mb-6">
+          <button
+            type="button"
+            onClick={() => setIsDelegationExpanded((value) => !value)}
+            className="flex w-full items-center justify-between text-left"
+          >
+            <span>
+              <span className="text-sm font-bold text-slate-900">
+                Ủy quyền quản lý thiết bị theo lớp
+              </span>
+              <span className="ml-2 text-xs font-medium text-slate-500">
+                (
+                {
+                  sections.filter(
+                    (section) => section.allowOrganizerDeviceTrust,
+                  ).length
+                }
+                /{sections.length} lớp đang bật)
+              </span>
+            </span>
+            <span className="text-slate-500">
+              {isDelegationExpanded ? '▴' : '▾'}
+            </span>
+          </button>
+          {isDelegationExpanded && (
+            <div className="mt-3">
+              <p className="mb-2 text-xs text-slate-600">
+                Khi bật, giảng viên phụ trách lớp có thể duyệt, khóa, thay thế
+                và reset thiết bị của sinh viên đã ghi danh trong lớp đó.
+              </p>
+              <input
+                value={delegationSearch}
+                onChange={(event) => {
+                  setDelegationSearch(event.target.value);
+                  setDelegationPage(1);
+                }}
+                placeholder="Tìm mã lớp, tên môn hoặc tên giảng viên..."
+                className="mb-2 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+              {sections.length === 0 ? (
+                <p className="py-3 text-xs text-slate-500">
+                  Chưa có lớp học phần để cấu hình.
+                </p>
+              ) : (
+                <>
+                  <div className="max-h-72 space-y-2 overflow-y-auto overscroll-contain pr-2">
+                    {visibleSections.length === 0 ? (
+                      <p className="py-3 text-xs text-slate-500">
+                        Không tìm thấy lớp phù hợp.
+                      </p>
+                    ) : (
+                      visibleSections.map((section) => (
+                        <div
+                          key={section.id}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3"
+                        >
+                          <div className="text-xs">
+                            <p className="font-semibold text-slate-900">
+                              {section.course.code} · {section.code}
+                            </p>
+                            <p className="text-slate-500">
+                              {section.course.name} · {section.term.name}
+                            </p>
+                            <p className="mt-1 text-slate-700">
+                              Giảng viên:{' '}
+                              {[
+                                section.lecturerName && section.lecturerCode
+                                  ? `${section.lecturerName} (${section.lecturerCode})`
+                                  : section.lecturerName,
+                                ...(section.lecturers?.map(
+                                  (lecturer) =>
+                                    `${lecturer.fullname} (${lecturer.code})`,
+                                ) ?? []),
+                              ]
+                                .filter(
+                                  (value, index, values) =>
+                                    Boolean(value) &&
+                                    values.indexOf(value) === index,
+                                )
+                                .join(', ') || 'Chưa phân công'}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={section.allowOrganizerDeviceTrust}
+                            disabled={updatingDelegationId !== null}
+                            onClick={() =>
+                              void toggleSectionDelegation(section)
+                            }
+                            className={`rounded-full px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${
+                              section.allowOrganizerDeviceTrust
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {updatingDelegationId === section.id
+                              ? 'Đang lưu…'
+                              : section.allowOrganizerDeviceTrust
+                                ? 'Đang bật'
+                                : 'Đang tắt'}
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  {filteredSections.length > PAGE_SIZE && (
+                    <Pagination
+                      currentPage={currentDelegationPage}
+                      totalPages={delegationPageCount}
+                      totalItems={filteredSections.length}
+                      pageSize={PAGE_SIZE}
+                      onPageChange={setDelegationPage}
+                    />
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </section>
 
         <section className="bg-white border border-gray-800 rounded-xl p-4 mb-6">
           <div className="flex items-center justify-between gap-3 mb-3">
@@ -333,99 +605,154 @@ export default function DevicesPage() {
                 và các kiểm tra bảo mật khác vẫn được yêu cầu khi điểm danh.
               </p>
             </div>
+          </div>
+          {bindingRequests.length === 0 && !isLoadingBindingRequests ? (
             <button
               type="button"
-              onClick={() => void loadBindingRequests()}
-              disabled={isLoadingBindingRequests}
-              className="rounded-lg border border-gray-700 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-[#edf4ef] disabled:opacity-50"
+              onClick={() => setIsBindingBannerExpanded((value) => !value)}
+              className="flex w-full items-center gap-2 py-2 text-left text-xs text-slate-600"
             >
-              {isLoadingBindingRequests ? 'Đang tải...' : 'Làm mới'}
+              <span aria-hidden="true">ⓘ</span>
+              Yêu cầu gắn thiết bị từ Mobile: không có yêu cầu đang chờ duyệt.
+              <span className="ml-auto">
+                {isBindingBannerExpanded ? '▴' : '▾'}
+              </span>
             </button>
-          </div>
-          {bindingRequests.length === 0 ? (
+          ) : isLoadingBindingRequests ? (
             <p className="py-4 text-center text-xs text-slate-500">
-              {isLoadingBindingRequests
-                ? 'Đang tải yêu cầu...'
-                : 'Không có yêu cầu nào đang chờ duyệt.'}
+              Đang tải yêu cầu...
             </p>
           ) : (
-            <div className="space-y-3">
-              {bindingRequests.map((request) => (
-                <article
-                  key={request.id}
-                  className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-[#f8fbf9] p-3 lg:flex-row lg:items-center lg:justify-between"
-                >
-                  <div className="min-w-0 space-y-1 text-xs">
-                    <div className="font-semibold text-slate-900">
-                      {request.userFullname} ({request.userCode})
-                      {request.userEmail ? ` · ${request.userEmail}` : ''}
+            <>
+              <div className="max-h-[640px] space-y-3 overflow-y-auto overscroll-contain pr-2">
+                {visibleBindingRequests.map((request) => (
+                  <article
+                    key={request.id}
+                    className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-[#f8fbf9] p-3 lg:flex-row lg:items-center lg:justify-between"
+                  >
+                    <div className="min-w-0 space-y-1 text-xs">
+                      <div className="font-semibold text-slate-900">
+                        {request.userFullname} ({request.userCode})
+                        {request.userEmail ? ` · ${request.userEmail}` : ''}
+                      </div>
+                      <div className="text-slate-700">
+                        {request.model || 'Thiết bị chưa rõ model'} ·{' '}
+                        {request.platform.toUpperCase()}
+                      </div>
+                      <div className="break-all font-mono text-slate-600">
+                        {request.deviceId}
+                      </div>
+                      <div className="text-slate-700">
+                        Lý do: {request.reason}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Gửi lúc{' '}
+                        {new Date(request.requestedAt).toLocaleString('vi-VN')}
+                      </div>
                     </div>
-                    <div className="text-slate-700">
-                      {request.model || 'Thiết bị chưa rõ model'} ·{' '}
-                      {request.platform.toUpperCase()}
+                    <div className="flex shrink-0 gap-2">
+                      <button
+                        type="button"
+                        disabled={reviewingRequestId === request.id}
+                        onClick={() =>
+                          void handleReviewBindingRequest(request, 'approve')
+                        }
+                        className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                      >
+                        Duyệt
+                      </button>
+                      <button
+                        type="button"
+                        disabled={reviewingRequestId === request.id}
+                        onClick={() =>
+                          void handleReviewBindingRequest(request, 'reject')
+                        }
+                        className="rounded-lg bg-rose-700 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
+                      >
+                        Từ chối
+                      </button>
                     </div>
-                    <div className="break-all font-mono text-slate-600">
-                      {request.deviceId}
-                    </div>
-                    <div className="text-slate-700">
-                      Lý do: {request.reason}
-                    </div>
-                    <div className="text-[11px] text-slate-500">
-                      Gửi lúc{' '}
-                      {new Date(request.requestedAt).toLocaleString('vi-VN')}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 gap-2">
-                    <button
-                      type="button"
-                      disabled={reviewingRequestId === request.id}
-                      onClick={() =>
-                        void handleReviewBindingRequest(request, 'approve')
-                      }
-                      className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-                    >
-                      Duyệt
-                    </button>
-                    <button
-                      type="button"
-                      disabled={reviewingRequestId === request.id}
-                      onClick={() =>
-                        void handleReviewBindingRequest(request, 'reject')
-                      }
-                      className="rounded-lg bg-rose-700 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
-                    >
-                      Từ chối
-                    </button>
-                  </div>
-                </article>
-              ))}
-            </div>
+                  </article>
+                ))}
+              </div>
+              {bindingRequests.length > PAGE_SIZE && (
+                <div className="mt-3 border-t border-slate-200 pt-2">
+                  <Pagination
+                    currentPage={currentBindingRequestPage}
+                    totalPages={bindingRequestPageCount}
+                    totalItems={bindingRequests.length}
+                    pageSize={PAGE_SIZE}
+                    onPageChange={setBindingRequestPage}
+                  />
+                </div>
+              )}
+            </>
           )}
         </section>
 
         {/* Filter and Search Bar */}
-        <div className="bg-white border border-gray-800 rounded-xl p-4 mb-6 flex flex-col md:flex-row gap-4 justify-between items-center">
-          <div className="relative w-full md:w-96">
-            <input
-              type="text"
-              placeholder="🔍 Tìm theo MSSV, tên SV, model máy, mã thiết bị..."
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
+        <div className="bg-white border border-gray-800 rounded-xl p-4 mb-6 flex flex-col md:flex-row gap-4 items-center">
+          <div className="flex w-full min-w-0 flex-1 items-center gap-2">
+            <div className="relative min-w-[240px] flex-1 md:max-w-96">
+              <input
+                type="text"
+                placeholder="🔍 Tìm MSSV, tên SV, lớp (CTK47B), model, Device ID..."
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full rounded-lg bg-[#f6faf7] border border-gray-700 px-3.5 py-2 text-sm text-slate-900 placeholder-gray-500 focus:outline-none focus:border-blue-500"
+              />
+            </div>
+
+            <select
+              value={classFilter}
+              onChange={(event) => {
+                setClassFilter(event.target.value);
                 setPage(1);
               }}
-              className="w-full rounded-lg bg-[#f6faf7] border border-gray-700 px-3.5 py-2 text-sm text-slate-900 placeholder-gray-500 focus:outline-none focus:border-blue-500"
-            />
+              className="h-10 rounded-lg border border-gray-700 bg-[#f6faf7] px-3 text-xs text-slate-700"
+            >
+              <option value="">Lớp: Tất cả lớp</option>
+              {classes.map((className) => (
+                <option key={className} value={className}>
+                  {className}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              aria-pressed={groupByClass}
+              onClick={() => setGroupByClass((value) => !value)}
+              className={`h-10 rounded-lg border px-3 text-xs font-semibold ${
+                groupByClass
+                  ? 'border-blue-600 bg-blue-50 text-blue-700'
+                  : 'border-gray-700 text-slate-600'
+              }`}
+            >
+              {groupByClass ? '▦ Bỏ gom theo lớp' : '▦ Gom theo lớp'}
+            </button>
           </div>
 
           {/* Filter Status Tabs */}
           <div className="flex flex-wrap gap-1.5 w-full md:w-auto">
             {(
               [
-                { key: 'ALL', label: 'Tất cả' },
-                { key: 'UNVERIFIED', label: 'Chờ duyệt' },
-                { key: 'TRUSTED', label: 'Đã tin cậy' },
-                { key: 'BLOCKED', label: 'Bị chặn' },
+                { key: 'ALL', label: `Tất cả (${globalStats.activeTotal})` },
+                {
+                  key: 'UNVERIFIED',
+                  label: `Chờ duyệt (${globalStats.unverified})`,
+                },
+                {
+                  key: 'TRUSTED',
+                  label: `Đã tin cậy (${globalStats.trusted})`,
+                },
+                { key: 'BLOCKED', label: `Bị chặn (${globalStats.blocked})` },
+                {
+                  key: 'HISTORY',
+                  label: `Lịch sử (${globalStats.historyTotal})`,
+                },
               ] as const
             ).map((item) => (
               <button
@@ -448,20 +775,57 @@ export default function DevicesPage() {
         </div>
 
         {/* Device Table */}
+        {groupByClass && (
+          <div className="mb-4 grid max-h-[320px] gap-3 overflow-y-auto overscroll-contain md:grid-cols-3">
+            {[
+              ...new Set(
+                devices.map((device) => device.className).filter(Boolean),
+              ),
+            ]
+              .sort((left, right) => String(left).localeCompare(String(right)))
+              .map((className) => {
+                const classDevices = devices.filter(
+                  (device) => device.className === className,
+                );
+                return (
+                  <div
+                    key={className}
+                    className="rounded-xl border border-slate-200 bg-white p-3 text-xs"
+                  >
+                    <p className="font-semibold text-slate-900">{className}</p>
+                    <p className="mt-1 text-slate-600">
+                      Tin cậy:{' '}
+                      {
+                        classDevices.filter(
+                          (device) => device.trustStatus === 'TRUSTED',
+                        ).length
+                      }
+                      {' · '}Chờ duyệt:{' '}
+                      {
+                        classDevices.filter(
+                          (device) => device.trustStatus === 'UNVERIFIED',
+                        ).length
+                      }
+                    </p>
+                  </div>
+                );
+              })}
+          </div>
+        )}
         <div className="bg-white border border-gray-800 rounded-xl overflow-hidden shadow-lg">
-          <div className="overflow-x-auto">
+          <div className="max-h-[640px] overflow-auto overscroll-contain">
             <table className="w-full text-left border-collapse text-xs md:text-sm">
               <thead>
                 <tr className="border-b border-gray-800 bg-[#edf4ef] text-gray-600 font-semibold uppercase text-[11px] tracking-wider">
-                  <th className="py-3 px-4">Sinh viên</th>
+                  <th className="py-3 px-4">Sinh viên &amp; Lớp</th>
                   <th className="py-3 px-4">Thiết bị & Nền tảng</th>
                   <th className="py-3 px-4">Mã thiết bị (Device ID)</th>
                   <th className="py-3 px-4 text-center">Trạng thái</th>
                   <th className="py-3 px-4">Lần cuối thấy</th>
                   <th className="py-3 px-4 text-right">Thao tác</th>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-800/60">
+                </thead>
+                <tbody className="divide-y divide-gray-800/60">
                 {isLoading ? (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-gray-500">
@@ -496,6 +860,11 @@ export default function DevicesPage() {
                           <div className="text-[11px] text-slate-600">
                             {device.userEmail}
                           </div>
+                          {device.className && (
+                            <span className="mt-1 inline-flex rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
+                              {device.className}
+                            </span>
+                          )}
                         </td>
 
                         {/* Model & Platform */}
@@ -534,13 +903,28 @@ export default function DevicesPage() {
                               📋
                             </button>
                           </div>
+                          {device.wasUsedByAnotherAccount && (
+                            <span className="mt-1 inline-flex rounded bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                              ⚠ Từng gắn ở TK khác
+                            </span>
+                          )}
                         </td>
 
                         {/* Status Badge */}
                         <td className="py-3 px-4 text-center">
                           {!device.isActive ? (
-                            <span className="mb-1 inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-600">
-                              Lịch sử (đã gỡ khỏi tài khoản)
+                            <span
+                              className={`mb-1 inline-flex items-center rounded-full px-2.5 py-1 text-[10px] font-semibold ${
+                                device.historyStatus === 'RESET'
+                                  ? 'bg-slate-100 text-slate-700'
+                                  : 'bg-rose-50 text-rose-700'
+                              }`}
+                            >
+                              {device.historyStatus === 'RESET'
+                                ? 'Đã gỡ / Reset'
+                                : device.historyStatus === 'BLOCKED'
+                                  ? 'Đã chặn'
+                                  : 'Lịch sử thiết bị'}
                             </span>
                           ) : (
                             <>
@@ -610,9 +994,17 @@ export default function DevicesPage() {
                         <td className="py-3 px-4 text-right">
                           <div className="inline-flex items-center gap-1.5 justify-end">
                             {!device.isActive ? (
-                              <span className="text-xs text-slate-500">
-                                Chỉ xem lịch sử
-                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  toast.info(
+                                    `AuditLog: thiết bị ${device.deviceId} · sinh viên ${device.userCode}`,
+                                  )
+                                }
+                                className="rounded border border-slate-300 px-2.5 py-1 text-xs font-semibold text-slate-700"
+                              >
+                                Xem Audit Log
+                              </button>
                             ) : (
                               <>
                                 {isUnverified && (
@@ -677,8 +1069,8 @@ export default function DevicesPage() {
                     );
                   })
                 )}
-              </tbody>
-            </table>
+                </tbody>
+              </table>
           </div>
 
           {/* Pagination */}
@@ -687,6 +1079,8 @@ export default function DevicesPage() {
               <Pagination
                 currentPage={page}
                 totalPages={totalPages}
+                totalItems={totalDevices}
+                pageSize={PAGE_SIZE}
                 onPageChange={setPage}
               />
             </div>
@@ -869,6 +1263,17 @@ export default function DevicesPage() {
           </div>
         </div>
       )}
+      <ReasonModal
+        isOpen={reasonAction !== null}
+        title={reasonAction?.title ?? ''}
+        description={reasonAction?.description ?? ''}
+        minimumLength={reasonAction?.minimumLength ?? 5}
+        submitLabel={reasonAction?.submitLabel ?? 'Xác nhận'}
+        onClose={() => setReasonAction(null)}
+        onSubmit={(note) =>
+          reasonAction ? reasonAction.onSubmit(note) : Promise.resolve(false)
+        }
+      />
     </div>
   );
 }

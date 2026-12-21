@@ -18,6 +18,12 @@ export const authApi = {
   refresh() {
     return httpClient.post<WebAuthResponse>('/v0/admin/auth/refresh');
   },
+  changePassword(request: { currentPassword: string; newPassword: string }) {
+    return httpClient.post<{ mustChangePassword: false }>(
+      '/v0/admin/auth/password/change',
+      request,
+    );
+  },
   logout() {
     return httpClient.post<null>('/v0/admin/auth/logout');
   },

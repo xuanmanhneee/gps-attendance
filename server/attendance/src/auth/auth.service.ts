@@ -115,6 +115,7 @@ export class AuthService {
       userId: user.id,
       username: account.username,
       role: user.role,
+      mustChangePassword: account.mustChangePassword,
     };
   }
 
@@ -213,6 +214,13 @@ export class AuthService {
       });
     }
 
+    if (account.mustChangePassword) {
+      throw new UnauthorizedException({
+        code: AuthErrorCode.PASSWORD_CHANGE_REQUIRED,
+        message: 'Sign in with the temporary password before using Google login',
+      });
+    }
+
     if (
       user.email?.trim().toLowerCase() === email &&
       user.emailVerified !== true
@@ -233,6 +241,7 @@ export class AuthService {
       userId: user.id,
       username: account.username,
       role: user.role,
+      mustChangePassword: account.mustChangePassword,
     });
   }
 
@@ -334,6 +343,7 @@ export class AuthService {
       userId: user.id,
       username: account.username,
       role: user.role,
+      mustChangePassword: account.mustChangePassword,
     };
     const issued = this.issueTokens(identity);
     const result = await this.unitOfWork.runInTransaction(async (ctx) => {
@@ -345,6 +355,7 @@ export class AuthService {
           nextJti: issued.refreshJti,
           nextExpiresAt: issued.refreshExpiresAt,
         },
+
         ctx,
       );
       if (
@@ -389,6 +400,50 @@ export class AuthService {
       'jti',
     );
     return issued.response;
+  }
+
+  async changePassword(
+    user: AuthenticatedUser,
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<{ mustChangePassword: false }> {
+    const account = await this.accountService.findByUserId(user.userId);
+    if (
+      !account ||
+      account.status !== 'active' ||
+      !account.passwordHash ||
+      !(await bcrypt.compare(currentPassword, account.passwordHash))
+    ) {
+      throw new UnauthorizedException({
+        code: AuthErrorCode.INVALID_CREDENTIALS,
+        message: 'Current password is incorrect',
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    await this.unitOfWork.runInTransaction(async (ctx) => {
+      const updated = await this.accountService.updatePassword(
+        account.id,
+        passwordHash,
+        false,
+        ctx,
+      );
+      if (!updated) {
+        throw this.invalidToken('Account is unavailable');
+      }
+
+      await this.auditLogService.record(
+        {
+          actorUserId: user.userId,
+          action: 'ACCOUNT_PASSWORD_CHANGED',
+          entityType: 'Account',
+          entityId: String(account.id),
+        },
+        ctx,
+      );
+    });
+
+    return { mustChangePassword: false };
   }
 
   async logout(accessToken?: string, refreshToken?: string): Promise<void> {
@@ -469,6 +524,7 @@ export class AuthService {
       role: user.role,
       jti: randomUUID(),
       iat: Math.floor(Date.now() / 1000),
+      mustChangePassword: user.mustChangePassword ?? false,
     };
     const refreshJti = randomUUID();
     const refreshTokenPayload: JwtPayload = {
@@ -510,6 +566,7 @@ export class AuthService {
           accessTokenOptions,
         ),
         refreshToken,
+        mustChangePassword: user.mustChangePassword ?? false,
       },
       refreshJti,
       familyId: randomUUID(),

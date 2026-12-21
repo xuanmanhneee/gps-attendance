@@ -1,17 +1,22 @@
 import { useEffect, useState } from 'react';
 import {
-  MdRefresh,
+  MdClose,
   MdLockClock,
   MdCancel,
   MdDeleteForever,
   MdFileDownload,
+  MdMoreVert,
   MdQrCode2,
+  MdSearch,
 } from 'react-icons/md';
 import { useNavigate, useParams } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 
+import { ApiError } from '@gps-attendance/shared';
 import type {
   AttendanceParticipantResponse,
+  AttendanceAttemptDto,
+  AttendanceHistoryEventDto,
   AttendanceReviewReason,
   AttendanceSessionDetailResponse,
   AttendanceStatus,
@@ -19,6 +24,7 @@ import type {
 
 import { attendanceSessionsApi } from '../api/attendance-sessions.api';
 import { deviceTrustApi } from '../api/device-trust.api';
+import { SectionDevicesPanel } from '../components/SectionDevicesPanel';
 import { toast } from 'react-toastify';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { AttendanceStatusOverrideDialog } from '../components/attendance-records/AttendanceStatusOverrideDialog';
@@ -26,7 +32,9 @@ import { Pagination } from '../components/Pagination';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorFallback } from '../components/ErrorFallback';
+import { ReasonModal } from '../components/ReasonModal';
 import { useAuth } from '../hooks/useAuth';
+import { ROUTE_PATHS } from '../routes/paths';
 import { exportSessionRecordsToExcel } from '../utils/export-session-records-to-excel';
 
 const PARTICIPANTS_PAGE_SIZE = 10;
@@ -67,6 +75,14 @@ const reviewReasonLabels: Record<AttendanceReviewReason, string> = {
   DEVICE_ISSUE: 'Vấn đề thiết bị',
   OTHER: 'Lý do khác',
 };
+const reviewReasonOptions = Object.entries(reviewReasonLabels).map(
+  ([value, label]) => ({ value, label }),
+);
+const isAttendanceReviewReason = (
+  value: string | undefined,
+): value is AttendanceReviewReason =>
+  value !== undefined &&
+  Object.prototype.hasOwnProperty.call(reviewReasonLabels, value);
 
 const auditEventLabels: Record<string, string> = {
   SESSION_CREATED: 'Tạo phiên',
@@ -77,11 +93,37 @@ const auditEventLabels: Record<string, string> = {
   GPS_REJECTED: 'GPS bị từ chối',
   DEVICE_REJECTED: 'Thiết bị bị từ chối',
   ATTEMPT_REJECTED: 'Từ chối do giới hạn lượt thử',
+  ATTEMPT_INCOMPLETE: 'Lượt thử chưa hoàn tất xử lý',
   REVIEW_DECISION: 'Quyết định giảng viên',
   RECORD_UPDATED: 'Cập nhật bản ghi',
 };
 
 const formatReason = (reason: string) => reasonLabels[reason] ?? reason;
+
+const formatServerTimestamp = (iso: string) => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(iso));
+  const value = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value ?? '';
+
+  return `${value('hour')}:${value('minute')}:${value('second')} ${value('day')}/${value('month')}/${value('year')} UTC+7`;
+};
+
+const formatSessionDate = (iso: string) =>
+  new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(new Date(iso));
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -136,16 +178,29 @@ const SessionDetailPage = () => {
     useState<AttendanceSessionDetailResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [reviewSubmittingId, setReviewSubmittingId] = useState<number | null>(
     null,
   );
+  const [reviewAction, setReviewAction] = useState<{
+    attemptId: number;
+    decision: 'APPROVED' | 'REJECTED';
+  } | null>(null);
   const [deviceUpdatingId, setDeviceUpdatingId] = useState<number | null>(null);
   const [statusOverrideParticipant, setStatusOverrideParticipant] =
     useState<AttendanceParticipantResponse | null>(null);
   const [isStatusOverrideSubmitting, setIsStatusOverrideSubmitting] =
     useState(false);
+  const [activeTab, setActiveTab] = useState<
+    'participants' | 'attempts' | 'timeline'
+  >('participants');
+  const [participantSearch, setParticipantSearch] = useState('');
+  const [participantStatusFilter, setParticipantStatusFilter] = useState<
+    'all' | 'present' | 'absent' | 'issues'
+  >('all');
+  const [reconciliationAttempt, setReconciliationAttempt] =
+    useState<AttendanceAttemptDto | null>(null);
+  const [isActionsMenuOpen, setIsActionsMenuOpen] = useState(false);
   const [showDynamicQr, setShowDynamicQr] = useState(false);
   const [dynamicQr, setDynamicQr] = useState<{
     token: string;
@@ -184,8 +239,14 @@ const SessionDetailPage = () => {
       setError(null);
       const data = await attendanceSessionsApi.getDetail(sessionId, true);
       setSession(normalizeSessionDetail(data));
-    } catch {
-      setError('Không thể tải thông tin phiên điểm danh. Vui lòng thử lại.');
+    } catch (loadError: unknown) {
+      setError(
+        loadError instanceof ApiError && loadError.status === 403
+          ? 'Bạn không có quyền truy cập phiên này. Hãy kiểm tra tài khoản đã được phân công vào lớp học phần.'
+          : loadError instanceof Error
+            ? loadError.message
+            : 'Không thể tải thông tin phiên điểm danh. Vui lòng thử lại.',
+      );
     } finally {
       setIsLoading(false);
     }
@@ -311,56 +372,13 @@ const SessionDetailPage = () => {
     };
   }, [session?.id, session?.status]);
 
-  const handleRefreshSession = async () => {
-    if (!session || isRefreshing) return;
-
-    setIsRefreshing(true);
-    setRefreshError(null);
-
-    try {
-      const data = normalizeSessionDetail(
-        await attendanceSessionsApi.getDetail(session.id, true),
-      );
-      setSession((current) => (current?.id === data.id ? data : current));
-    } catch {
-      setRefreshError(
-        'Không thể tải lại dữ liệu phiên điểm danh. Vui lòng thử lại.',
-      );
-    } finally {
-      setIsRefreshing(false);
-    }
-  };
-
   const handleReviewAttempt = async (
     attemptId: number,
     decision: 'APPROVED' | 'REJECTED',
-  ) => {
-    if (!session || reviewSubmittingId !== null) return;
-    let reviewReason: AttendanceReviewReason | undefined;
-    if (decision === 'REJECTED') {
-      const reason = window.prompt(
-        `Chọn mã lý do từ chối:\n${Object.entries(reviewReasonLabels)
-          .map(([code, label]) => `${code}: ${label}`)
-          .join('\n')}`,
-        'OTHER',
-      );
-      if (reason === null) return;
-      if (!(reason in reviewReasonLabels)) {
-        window.alert('Mã lý do không hợp lệ.');
-        return;
-      }
-      reviewReason = reason as AttendanceReviewReason;
-    }
-    const note = window.prompt(
-      decision === 'APPROVED'
-        ? 'Ghi chú lý do duyệt điểm danh:'
-        : 'Ghi chú lý do từ chối điểm danh:',
-    );
-    if (note === null) return;
-    if (note.trim().length < 3) {
-      window.alert('Ghi chú cần có ít nhất 3 ký tự để lưu nhật ký xử lý.');
-      return;
-    }
+    note: string,
+    reviewReason?: AttendanceReviewReason,
+  ): Promise<boolean> => {
+    if (!session || reviewSubmittingId !== null) return false;
 
     try {
       setReviewSubmittingId(attemptId);
@@ -368,18 +386,20 @@ const SessionDetailPage = () => {
         session.id,
         attemptId,
         decision,
-        note.trim(),
+        note,
         reviewReason,
       );
       const updated = normalizeSessionDetail(
         await attendanceSessionsApi.getDetail(session.id),
       );
       setSession(updated);
+      return true;
     } catch (reviewError) {
       console.error('Không thể xử lý lượt điểm danh:', reviewError);
-      window.alert(
+      toast.error(
         'Không thể lưu quyết định. Vui lòng tải lại phiên và thử lại.',
       );
+      return false;
     } finally {
       setReviewSubmittingId(null);
     }
@@ -396,18 +416,31 @@ const SessionDetailPage = () => {
       '',
     );
     if (note === null) return;
-    if (trustStatus === 'TRUSTED' && note.trim().length < 3) {
-      window.alert('Vui lòng nhập lý do tối thiểu 3 ký tự.');
+    if (trustStatus === 'TRUSTED' && note.trim().length < 5) {
+      window.alert('Vui lòng nhập lý do tối thiểu 5 ký tự.');
       return;
     }
     try {
       setDeviceUpdatingId(registeredDeviceId);
-      await attendanceSessionsApi.updateDeviceTrust(
-        registeredDeviceId,
-        trustStatus,
-        note.trim() || undefined,
-        trustStatus === 'TRUSTED' ? Number(id) : undefined,
-      );
+      if (session?.courseSectionId) {
+        await deviceTrustApi.updateSectionDeviceTrust(
+          session.courseSectionId,
+          registeredDeviceId,
+          trustStatus,
+          note.trim() || undefined,
+          trustStatus === 'TRUSTED' ? Number(id) : undefined,
+        );
+      } else if (user?.role === 'admin') {
+        await attendanceSessionsApi.updateDeviceTrust(
+          registeredDeviceId,
+          trustStatus,
+          note.trim() || undefined,
+          trustStatus === 'TRUSTED' ? Number(id) : undefined,
+        );
+      } else {
+        toast.error('Chỉ Admin có thể quản lý thiết bị ngoài lớp học phần.');
+        return;
+      }
       setSession(
         normalizeSessionDetail(
           await attendanceSessionsApi.getDetail(Number(id)),
@@ -426,16 +459,28 @@ const SessionDetailPage = () => {
     userCode: string,
   ) => {
     const note = window.prompt(
-      `Xác nhận gỡ thiết bị cũ cho sinh viên (${userCode}) để sinh viên liên kết điện thoại mới? Nhập ghi chú nếu có:`,
+      `Xác nhận gỡ thiết bị cũ cho sinh viên (${userCode}) để sinh viên liên kết điện thoại mới? Nhập lý do tối thiểu 5 ký tự:`,
       'Sinh viên đổi điện thoại',
     );
     if (note === null) return;
+    if (note.trim().length < 5) {
+      toast.error('Lý do cần có ít nhất 5 ký tự.');
+      return;
+    }
     try {
       setDeviceUpdatingId(registeredDeviceId);
-      await deviceTrustApi.resetDevice(
-        registeredDeviceId,
-        note.trim() || undefined,
-      );
+      if (session?.courseSectionId) {
+        await deviceTrustApi.resetSectionDevice(
+          session.courseSectionId,
+          registeredDeviceId,
+          note.trim(),
+        );
+      } else if (user?.role === 'admin') {
+        await deviceTrustApi.resetDevice(registeredDeviceId, note.trim());
+      } else {
+        toast.error('Chỉ Admin có thể quản lý thiết bị ngoài lớp học phần.');
+        return;
+      }
       toast.success(
         `Đã gỡ thiết bị cũ cho sinh viên (${userCode}). Sinh viên có thể dùng điện thoại mới điểm danh lại ngay!`,
       );
@@ -530,24 +575,24 @@ const SessionDetailPage = () => {
 
   if (isLoading) {
     return (
-      <main className="min-h-screen bg-slate-50 p-4 md:p-6">
+      <div className="h-full min-h-0 overflow-y-auto bg-slate-50 p-4 md:p-6">
         <LoadingSkeleton type="detail" />
-      </main>
+      </div>
     );
   }
 
   if (error || !session) {
     return (
-      <main className="min-h-screen bg-slate-50 p-4 md:p-8 flex items-center justify-center">
+      <div className="flex h-full min-h-0 items-center justify-center overflow-y-auto bg-slate-50 p-4 md:p-8">
         <div className="w-full max-w-lg">
           <ErrorFallback
             title="Lỗi tải phiên điểm danh"
             message={error ?? 'Không tìm thấy dữ liệu phiên điểm danh này.'}
             onRetry={loadSession}
-            onBack={() => navigate('/dashboard')}
+            onBack={() => navigate(ROUTE_PATHS.attendanceSessions)}
           />
         </div>
-      </main>
+      </div>
     );
   }
 
@@ -565,27 +610,13 @@ const SessionDetailPage = () => {
     cancelled: '⛔ Đã hủy',
   };
 
-  // Pagination computations
   const participants = Array.isArray(session.participants)
     ? session.participants
     : [];
-  const totalParticipantPages = Math.ceil(
-    participants.length / PARTICIPANTS_PAGE_SIZE,
-  );
-  const pagedParticipants = participants.slice(
-    (participantPage - 1) * PARTICIPANTS_PAGE_SIZE,
-    participantPage * PARTICIPANTS_PAGE_SIZE,
-  );
-
   const attemptsList = session.attempts ?? [];
+  const historyEvents = session.historyEvents ?? [];
   const canDeleteSession = user?.role === 'admin' || user?.role === 'organizer';
-  const totalAttemptPages = Math.ceil(attemptsList.length / ATTEMPTS_PAGE_SIZE);
-  const pagedAttempts = attemptsList.slice(
-    (attemptPage - 1) * ATTEMPTS_PAGE_SIZE,
-    attemptPage * ATTEMPTS_PAGE_SIZE,
-  );
 
-  // Map student code to latest attempt for showing rejection/review reasons
   const studentAttemptMap = new Map<string, (typeof attemptsList)[0]>();
   const attemptCountByStudent = new Map<string, number>();
   for (const attempt of attemptsList) {
@@ -597,20 +628,176 @@ const SessionDetailPage = () => {
       (attemptCountByStudent.get(attempt.userCode) ?? 0) + 1,
     );
   }
+  const getParticipantCategory = (participant: AttendanceParticipantResponse) => {
+    const attempt = studentAttemptMap.get(participant.user.code);
+    if (
+      attempt?.result === 'REVIEW' ||
+      (participant.status !== 'present' && attempt?.result === 'REJECTED')
+    ) {
+      return 'issues';
+    }
+    return participant.status === 'absent' ? 'absent' : 'present';
+  };
+  const participantCounts = {
+    all: participants.length,
+    present: participants.filter(
+      (participant) => getParticipantCategory(participant) === 'present',
+    ).length,
+    absent: participants.filter(
+      (participant) => getParticipantCategory(participant) === 'absent',
+    ).length,
+    issues: participants.filter(
+      (participant) => getParticipantCategory(participant) === 'issues',
+    ).length,
+  };
+  const normalizedParticipantSearch = participantSearch
+    .trim()
+    .toLocaleLowerCase('vi');
+  const filteredParticipants = participants.filter((participant) => {
+    const matchesStatus =
+      participantStatusFilter === 'all' ||
+      getParticipantCategory(participant) === participantStatusFilter;
+    const matchesSearch =
+      !normalizedParticipantSearch ||
+      [participant.user.fullname, participant.user.code]
+        .some((value) =>
+          value.toLocaleLowerCase('vi').includes(normalizedParticipantSearch),
+        );
+    return matchesStatus && matchesSearch;
+  });
+  const totalParticipantPages = Math.ceil(
+    filteredParticipants.length / PARTICIPANTS_PAGE_SIZE,
+  );
+  const safeParticipantPage = Math.min(
+    participantPage,
+    Math.max(totalParticipantPages, 1),
+  );
+  const pagedParticipants = filteredParticipants.slice(
+    (safeParticipantPage - 1) * PARTICIPANTS_PAGE_SIZE,
+    safeParticipantPage * PARTICIPANTS_PAGE_SIZE,
+  );
+
+  const totalAttemptPages = Math.ceil(attemptsList.length / ATTEMPTS_PAGE_SIZE);
+  const safeAttemptPage = Math.min(attemptPage, Math.max(totalAttemptPages, 1));
+  const pagedAttempts = attemptsList.slice(
+    (safeAttemptPage - 1) * ATTEMPTS_PAGE_SIZE,
+    safeAttemptPage * ATTEMPTS_PAGE_SIZE,
+  );
+  const attemptsById = new Map(attemptsList.map((attempt) => [attempt.id, attempt]));
+  const timelineItems: Array<{
+    key: string;
+    event: AttendanceHistoryEventDto | null;
+    title: string;
+    timestamp: string;
+    actorName: string | null;
+    groupedCount: number;
+  }> = [];
+  const groupedTimelineItems = new Map<
+    string,
+    (typeof timelineItems)[number]
+  >();
+
+  for (const event of historyEvents) {
+    const attempt = event.attemptId
+      ? attemptsById.get(event.attemptId)
+      : undefined;
+    const timestamp =
+      attempt && event.eventType !== 'REVIEW_DECISION'
+        ? attempt.serverTimestamp
+        : event.createdAt;
+    if (
+      event.eventType === 'SESSION_CREATED' ||
+      event.eventType === 'SESSION_ASSIGNED'
+    ) {
+      const key = [
+        event.eventType,
+        event.sessionId,
+        event.actorName ?? '',
+        event.createdAt,
+      ].join(':');
+      const existing = groupedTimelineItems.get(key);
+      if (existing) {
+        existing.groupedCount += 1;
+      } else {
+        const item = {
+          key,
+          event,
+          title: auditEventLabels[event.eventType] ?? event.eventType,
+          timestamp,
+          actorName: event.actorName,
+          groupedCount: 1,
+        };
+        groupedTimelineItems.set(key, item);
+        timelineItems.push(item);
+      }
+      continue;
+    }
+
+    timelineItems.push({
+      key: `event-${event.id}`,
+      event,
+      title: auditEventLabels[event.eventType] ?? event.eventType,
+      timestamp,
+      actorName: event.actorName,
+      groupedCount: 1,
+    });
+  }
+
+  if (
+    !historyEvents.some((event) => event.eventType === 'SESSION_CREATED') &&
+    session.createdAt
+  ) {
+    timelineItems.push({
+      key: `session-created-${session.id}`,
+      event: null,
+      title: 'Tạo phiên',
+      timestamp: session.createdAt,
+      actorName: session.lecturerName ?? null,
+      groupedCount: 1,
+    });
+  }
+  timelineItems.sort(
+    (left, right) => Date.parse(right.timestamp) - Date.parse(left.timestamp),
+  );
+  const getAttemptEvidenceSummary = (attempt: AttendanceAttemptDto) => {
+    const ble = getBleEvidenceSummary(attempt.metadata);
+    const evidence = [
+      `Cách tâm ${attempt.distanceToCenter}m`,
+      `Sai số ±${attempt.accuracy}m`,
+    ];
+    if (
+      ble?.label === 'Không phát hiện' ||
+      attempt.reasons.includes('BLE_NOT_DETECTED')
+    ) {
+      evidence.push('Thiếu BLE');
+    } else if (ble && ble.label !== 'Tắt') {
+      evidence.push(`BLE ${ble.label}`);
+    }
+    const trustStatus = attempt.deviceTrustStatus ?? 'UNVERIFIED';
+    if (trustStatus !== 'TRUSTED') {
+      evidence.push(`Thiết bị ${trustStatus}`);
+    }
+    return evidence.join(' · ');
+  };
 
   return (
-    <main className="min-h-screen bg-slate-50 p-4 md:p-6">
-      <div className="mx-auto max-w-5xl space-y-5">
+    <div className="h-full min-h-0 overflow-y-auto overflow-x-hidden bg-slate-50 p-4 md:p-6">
+      <div className="mx-auto w-full min-w-0 max-w-[1600px] space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => navigate('/dashboard')}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 transition hover:text-blue-600"
-          >
-            ← Quay lại danh sách
-          </button>
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-slate-900">
+              Chi tiết phiên điểm danh
+            </h1>
+            <button
+              type="button"
+              onClick={() => navigate(ROUTE_PATHS.attendanceSessions)}
+              className="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 transition hover:text-emerald-700"
+            >
+              ← Quay lại danh sách
+            </button>
+          </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {session.status === 'open' && (
               <button
                 type="button"
@@ -627,66 +814,92 @@ const SessionDetailPage = () => {
               </button>
             )}
 
-            {session.status === 'open' && (
+            <div className="relative">
               <button
                 type="button"
-                onClick={() =>
-                  setModalState({
-                    isOpen: true,
-                    type: 'close',
-                    isSubmitting: false,
-                  })
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                aria-expanded={isActionsMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => setIsActionsMenuOpen((open) => !open)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
               >
-                <MdLockClock className="h-4 w-4" />
-                Đóng phiên ngay
+                <MdMoreVert className="h-4 w-4" />
+                Thao tác
               </button>
-            )}
-
-            {(session.status === 'pending' || session.status === 'open') && (
-              <button
-                type="button"
-                onClick={() =>
-                  setModalState({
-                    isOpen: true,
-                    type: 'cancel',
-                    isSubmitting: false,
-                  })
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
-              >
-                <MdCancel className="h-4 w-4" />
-                Hủy phiên
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={handleExportExcel}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 cursor-pointer"
-            >
-              <MdFileDownload className="h-4 w-4" />
-              Xuất Excel
-            </button>
-
-            {canDeleteSession && (
-              <button
-                type="button"
-                title="Xóa phiên và dữ liệu điểm danh liên quan vĩnh viễn"
-                onClick={() =>
-                  setModalState({
-                    isOpen: true,
-                    type: 'delete',
-                    isSubmitting: false,
-                  })
-                }
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
-              >
-                <MdDeleteForever className="h-4 w-4" />
-                Xóa phiên
-              </button>
-            )}
+              {isActionsMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-full z-30 mt-1 min-w-44 rounded-lg border border-slate-200 bg-white p-1 shadow-lg"
+                >
+                  {session.status === 'open' && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsActionsMenuOpen(false);
+                        setModalState({
+                          isOpen: true,
+                          type: 'close',
+                          isSubmitting: false,
+                        });
+                      }}
+                      className="flex w-full items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-xs font-semibold text-amber-800 transition hover:bg-amber-50"
+                    >
+                      <MdLockClock className="h-4 w-4" />
+                      Đóng phiên ngay
+                    </button>
+                  )}
+                  {(session.status === 'pending' ||
+                    session.status === 'open') && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsActionsMenuOpen(false);
+                        setModalState({
+                          isOpen: true,
+                          type: 'cancel',
+                          isSubmitting: false,
+                        });
+                      }}
+                      className="flex w-full items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-xs font-semibold text-rose-700 transition hover:bg-rose-50"
+                    >
+                      <MdCancel className="h-4 w-4" />
+                      Hủy phiên
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsActionsMenuOpen(false);
+                      handleExportExcel();
+                    }}
+                    className="flex w-full items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-xs font-semibold text-emerald-800 transition hover:bg-emerald-50"
+                  >
+                    <MdFileDownload className="h-4 w-4" />
+                    Xuất Excel
+                  </button>
+                  {canDeleteSession && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsActionsMenuOpen(false);
+                        setModalState({
+                          isOpen: true,
+                          type: 'delete',
+                          isSubmitting: false,
+                        });
+                      }}
+                      className="flex w-full items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-xs font-semibold text-rose-700 transition hover:bg-rose-50"
+                    >
+                      <MdDeleteForever className="h-4 w-4" />
+                      Xóa phiên…
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -736,15 +949,32 @@ const SessionDetailPage = () => {
           </section>
         )}
 
+        {session.courseSectionId &&
+          (user?.role === 'admin' || user?.role === 'organizer') && (
+            <SectionDevicesPanel
+              sectionId={session.courseSectionId}
+              sessionId={session.id}
+              sessionOpen={session.status === 'open'}
+              actorRole={user.role}
+            />
+          )}
+
         {/* Section: Session Information Card */}
         <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-          <div className="bg-linear-to-r from-blue-600 to-indigo-600 px-5 py-5 text-white md:px-6">
+          <div className="bg-linear-to-r from-emerald-800 to-emerald-700 px-5 py-5 text-white md:px-6">
             <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
               <div>
-                <div className="flex items-center gap-3">
-                  <h1 className="text-xl font-bold">{session.title}</h1>
-                  <span className="text-sm text-blue-100">#{session.id}</span>
-                </div>
+                <h2 className="text-xl font-bold">
+                  {formatSessionDate(session.openAt)} · Phiên #{session.id}
+                </h2>
+                <p className="mt-1 text-sm text-emerald-100">
+                  {session.courseSection
+                    ? `${session.courseSection.course.code} · ${session.courseSection.course.name} — Lớp ${session.courseSection.code}`
+                    : session.title}
+                  {session.lecturerName
+                    ? ` · Người tạo: ${session.lecturerName}`
+                    : ''}
+                </p>
               </div>
 
               <span
@@ -755,11 +985,11 @@ const SessionDetailPage = () => {
             </div>
           </div>
 
-          <div className="grid gap-3 p-4 sm:grid-cols-2 md:grid-cols-5 md:p-5">
+          <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5 md:p-5">
             <div className="rounded-lg bg-slate-50 px-4 py-3">
               <p className="text-xs text-slate-500 font-medium">Thời gian mở</p>
               <p className="mt-1 text-sm font-semibold text-slate-900">
-                {new Date(session.openAt).toLocaleString('vi-VN')}
+                {formatServerTimestamp(session.openAt)}
               </p>
             </div>
 
@@ -768,7 +998,7 @@ const SessionDetailPage = () => {
                 Thời gian đóng
               </p>
               <p className="mt-1 text-sm font-semibold text-slate-900">
-                {new Date(session.closeAt).toLocaleString('vi-VN')}
+                {formatServerTimestamp(session.closeAt)}
               </p>
             </div>
 
@@ -793,26 +1023,107 @@ const SessionDetailPage = () => {
               <p className="text-xs text-slate-500 font-medium">
                 Tâm session (snapshot)
               </p>
-              <p className="mt-1 text-sm font-semibold text-slate-900 font-mono">
-                {session.latitude}, {session.longitude}
+              <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold text-slate-900 font-mono">
+                <span>{session.latitude}, {session.longitude}</span>
+                <a
+                  href={`https://www.google.com/maps?q=${session.latitude},${session.longitude}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-sans text-xs font-semibold text-emerald-800 underline decoration-emerald-300 underline-offset-2 hover:text-emerald-950"
+                >
+                  Google Maps
+                </a>
               </p>
             </div>
           </div>
-
-          <div className="border-t border-slate-200 px-5 py-3 md:px-6">
-            <a
-              href={`https://www.google.com/maps?q=${session.latitude},${session.longitude}`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-blue-700"
-            >
-              Mở vị trí trên Google Maps
-            </a>
-          </div>
         </section>
 
-        {/* Section: Người tham gia & Chi tiết kết quả điểm danh */}
-        <section className="rounded-xl border border-slate-200 bg-white shadow-xs">
+        <section
+          aria-label="Tóm tắt kết quả phiên"
+          className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+        >
+          {[
+            {
+              label: 'Sĩ số',
+              value: participantCounts.all,
+              detail: 'Sinh viên trong lớp',
+              tone: 'text-slate-900',
+            },
+            {
+              label: 'Có mặt',
+              value: participantCounts.present,
+              detail: 'Đã điểm danh / có phép',
+              tone: 'text-emerald-700',
+            },
+            {
+              label: 'Vắng',
+              value: participantCounts.absent,
+              detail: 'Chưa có lượt hợp lệ',
+              tone: 'text-rose-700',
+            },
+            {
+              label: 'Thất bại / Cần xem xét',
+              value: participantCounts.issues,
+              detail: 'Có lần thử chưa đạt / đang review',
+              tone: 'text-amber-700',
+            },
+          ].map((item) => (
+            <article
+              key={item.label}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-xs"
+            >
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                {item.label}
+              </p>
+              <p className={`mt-1 text-2xl font-bold tabular-nums ${item.tone}`}>
+                {item.value}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-500">{item.detail}</p>
+            </article>
+          ))}
+        </section>
+
+        <div
+          role="tablist"
+          aria-label="Nội dung chi tiết phiên điểm danh"
+          className="flex flex-wrap gap-1 border-b border-slate-200"
+        >
+          {[
+            {
+              id: 'participants' as const,
+              label: `Danh sách sinh viên (${participants.length})`,
+            },
+            {
+              id: 'attempts' as const,
+              label: `Nhật ký & Chống gian lận (${attemptsList.length})`,
+            },
+            {
+              id: 'timeline' as const,
+              label: `Audit timeline (${timelineItems.length})`,
+            },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`border-b-2 px-4 py-2.5 text-sm font-semibold transition ${
+                activeTab === tab.id
+                  ? 'border-emerald-700 text-emerald-800'
+                  : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {activeTab === 'participants' && (
+        <section
+          role="tabpanel"
+          className="rounded-xl border border-slate-200 bg-white shadow-xs"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3 md:px-6">
             <div>
               <h2 className="text-base font-bold text-slate-900">
@@ -822,23 +1133,10 @@ const SessionDetailPage = () => {
                 Xem trạng thái điểm danh và lý do bị từ chối nếu không hợp lệ
               </p>
             </div>
-            <div className="flex items-center gap-3">
+            <div>
               <span className="text-xs font-medium text-slate-500">
-                {participants.length} sinh viên
+                Sĩ số: <strong className="text-slate-800">{participants.length}</strong>
               </span>
-              <button
-                type="button"
-                onClick={handleRefreshSession}
-                disabled={isRefreshing}
-                aria-label="Tải lại dữ liệu phiên điểm danh"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-600 transition hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <MdRefresh
-                  aria-hidden="true"
-                  className={`text-base ${isRefreshing ? 'animate-spin' : ''}`}
-                />
-                <span>Làm mới</span>
-              </button>
             </div>
           </div>
 
@@ -851,6 +1149,60 @@ const SessionDetailPage = () => {
             </p>
           )}
 
+          <div className="flex flex-col gap-3 border-b border-slate-100 p-4 lg:flex-row lg:items-center lg:justify-between">
+            <label className="relative w-full lg:max-w-sm">
+              <span className="sr-only">Tìm theo tên hoặc mã sinh viên</span>
+              <MdSearch
+                aria-hidden="true"
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-lg text-slate-400"
+              />
+              <input
+                type="search"
+                value={participantSearch}
+                onChange={(event) => {
+                  setParticipantSearch(event.target.value);
+                  setParticipantPage(1);
+                }}
+                placeholder="Tìm tên hoặc MSSV…"
+                className="h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
+              />
+            </label>
+            <div
+              role="tablist"
+              aria-label="Lọc sinh viên theo trạng thái"
+              className="flex flex-wrap gap-1.5"
+            >
+              {[
+                { id: 'all' as const, label: 'Tất cả', count: participantCounts.all },
+                { id: 'present' as const, label: 'Có mặt', count: participantCounts.present },
+                { id: 'absent' as const, label: 'Vắng', count: participantCounts.absent },
+                {
+                  id: 'issues' as const,
+                  label: 'Thất bại / Cần xem xét',
+                  count: participantCounts.issues,
+                },
+              ].map((filter) => (
+                <button
+                  key={filter.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={participantStatusFilter === filter.id}
+                  onClick={() => {
+                    setParticipantStatusFilter(filter.id);
+                    setParticipantPage(1);
+                  }}
+                  className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                    participantStatusFilter === filter.id
+                      ? 'border-emerald-800 bg-emerald-800 text-white'
+                      : 'border-slate-200 bg-white text-slate-600 hover:border-emerald-300 hover:text-emerald-800'
+                  }`}
+                >
+                  {filter.label} ({filter.count})
+                </button>
+              ))}
+            </div>
+          </div>
+
           {participants.length === 0 ? (
             <div className="p-6">
               <EmptyState
@@ -858,13 +1210,16 @@ const SessionDetailPage = () => {
                 description="Không có sinh viên nào được gán vào danh sách lớp của phiên điểm danh này."
               />
             </div>
+          ) : filteredParticipants.length === 0 ? (
+            <p className="px-5 py-10 text-center text-sm text-slate-500">
+              Không tìm thấy sinh viên phù hợp với bộ lọc.
+            </p>
           ) : (
             <>
               <div
                 role="region"
-                aria-label="Danh sách sinh viên trong lớp, cuộn dọc"
-                tabIndex={0}
-                className="max-h-[560px] divide-y divide-slate-100 overflow-y-auto"
+                aria-label="Danh sách sinh viên trong lớp"
+                className="divide-y divide-slate-100"
               >
                 {pagedParticipants.map((participant) => {
                   const studentAttempt = studentAttemptMap.get(
@@ -919,20 +1274,29 @@ const SessionDetailPage = () => {
 
                         {/* Lý do từ chối check-in chi tiết */}
                         {isRejected && (
-                          <div className="mt-1.5 inline-flex flex-wrap items-center gap-1.5 rounded-md bg-rose-50 px-2.5 py-1 text-xs text-rose-700 border border-rose-200">
-                            <span className="font-bold">❌ Bị từ chối:</span>
-                            <span>
-                              {studentAttempt.reasons &&
-                              studentAttempt.reasons.length > 0
-                                ? studentAttempt.reasons
-                                    .map(formatReason)
-                                    .join(', ')
-                                : 'Vị trí hoặc thiết bị không hợp lệ'}
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                            <span className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs text-rose-700">
+                              <span className="font-bold">Bị từ chối:</span>
+                              <span>
+                                {studentAttempt.reasons.length > 0
+                                  ? studentAttempt.reasons
+                                      .map(formatReason)
+                                      .join(', ')
+                                  : 'Vị trí hoặc thiết bị không hợp lệ'}
+                              </span>
+                              <span className="text-rose-600">
+                                · {getAttemptEvidenceSummary(studentAttempt)}
+                              </span>
                             </span>
-                            <span className="text-rose-500 font-mono">
-                              (Cách lớp {studentAttempt.distanceToCenter}m, sai
-                              số ±{studentAttempt.accuracy}m)
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setReconciliationAttempt(studentAttempt)
+                              }
+                              className="rounded-md border border-emerald-700 bg-white px-2.5 py-1 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                            >
+                              Xem đối soát
+                            </button>
                           </div>
                         )}
 
@@ -990,11 +1354,18 @@ const SessionDetailPage = () => {
                               <button
                                 type="button"
                                 onClick={() =>
-                                  handleReviewAttempt(
-                                    studentAttempt.id,
-                                    'APPROVED',
-                                  )
+                                  setReconciliationAttempt(studentAttempt)
                                 }
+                                className="rounded-md border border-emerald-700 bg-white px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50"
+                              >
+                                Xem đối soát
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setReviewAction({
+                                  attemptId: studentAttempt.id,
+                                  decision: 'APPROVED',
+                                })}
                                 disabled={reviewSubmittingId !== null}
                                 className="rounded-md bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                               >
@@ -1004,12 +1375,10 @@ const SessionDetailPage = () => {
                               </button>
                               <button
                                 type="button"
-                                onClick={() =>
-                                  handleReviewAttempt(
-                                    studentAttempt.id,
-                                    'REJECTED',
-                                  )
-                                }
+                                onClick={() => setReviewAction({
+                                  attemptId: studentAttempt.id,
+                                  decision: 'REJECTED',
+                                })}
                                 disabled={reviewSubmittingId !== null}
                                 className="rounded-md border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
                               >
@@ -1054,9 +1423,9 @@ const SessionDetailPage = () => {
 
               <div className="px-4 border-t border-slate-100">
                 <Pagination
-                  currentPage={participantPage}
+                  currentPage={safeParticipantPage}
                   totalPages={totalParticipantPages}
-                  totalItems={participants.length}
+                  totalItems={filteredParticipants.length}
                   pageSize={PARTICIPANTS_PAGE_SIZE}
                   onPageChange={(page) => setParticipantPage(page)}
                 />
@@ -1064,8 +1433,10 @@ const SessionDetailPage = () => {
             </>
           )}
         </section>
+        )}
 
         {/* Section: Audit Log / Nhật ký kiểm toán phục vụ khiếu nại */}
+        {activeTab === 'attempts' && (
         <section className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3 md:px-6 bg-slate-50">
             <div>
@@ -1078,14 +1449,6 @@ const SessionDetailPage = () => {
               </p>
             </div>
             <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={handleRefreshSession}
-                disabled={isRefreshing}
-                className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-              >
-                {isRefreshing ? 'Đang tải...' : 'Làm mới nhật ký'}
-              </button>
               <span className="text-xs font-semibold text-slate-600">
                 {attemptsList.length} lượt nỗ lực
               </span>
@@ -1103,23 +1466,22 @@ const SessionDetailPage = () => {
             <>
               <div
                 role="region"
-                aria-label="Nhật ký kiểm toán, cuộn dọc"
-                tabIndex={0}
-                className="h-[560px] overflow-x-auto overflow-y-scroll"
+                aria-label="Nhật ký kiểm toán"
+                className="overflow-x-auto"
               >
-                <table className="w-full text-left text-sm text-slate-600">
+                <table className="w-full table-fixed text-left text-xs text-slate-600">
                   <thead className="sticky top-0 z-10 bg-slate-100/70 text-xs uppercase text-slate-500 font-semibold">
                     <tr>
-                      <th className="px-4 py-3">Thời gian server</th>
-                      <th className="px-4 py-3">Sinh viên</th>
-                      <th className="px-4 py-3">Kết quả</th>
-                      <th className="px-4 py-3">Khoảng cách / Sai số</th>
-                      <th className="px-4 py-3">Mock GPS</th>
-                      <th className="px-4 py-3">BLE / Tầng</th>
-                      <th className="px-4 py-3">Thiết bị (Device ID)</th>
-                      <th className="px-4 py-3">Trust</th>
-                      <th className="px-4 py-3">Lần thử</th>
-                      <th className="px-4 py-3">Lý do từ chối</th>
+                      <th className="w-[12%] px-2 py-3">Thời gian server (UTC+7)</th>
+                      <th className="w-[12%] px-2 py-3">Sinh viên</th>
+                      <th className="w-[9%] px-2 py-3">Kết quả</th>
+                      <th className="w-[11%] px-2 py-3">Khoảng cách / Sai số</th>
+                      <th className="w-[6%] px-2 py-3">Mock GPS</th>
+                      <th className="w-[11%] px-2 py-3">BLE / Tầng</th>
+                      <th className="w-[11%] px-2 py-3">Thiết bị (Device ID)</th>
+                      <th className="w-[8%] px-2 py-3">Trust</th>
+                      <th className="w-[5%] px-2 py-3">Lần thử</th>
+                      <th className="w-[15%] px-2 py-3">Lý do từ chối</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1128,12 +1490,10 @@ const SessionDetailPage = () => {
                         key={attempt.id}
                         className="hover:bg-slate-50/80 transition"
                       >
-                        <td className="px-4 py-2.5 text-xs font-mono whitespace-nowrap text-slate-500">
-                          {new Date(attempt.serverTimestamp).toLocaleString(
-                            'vi-VN',
-                          )}
+                        <td className="break-words px-2 py-2.5 font-mono text-[11px] leading-4 text-slate-500">
+                          {formatServerTimestamp(attempt.serverTimestamp)}
                         </td>
-                        <td className="px-4 py-2.5">
+                        <td className="break-words px-2 py-2.5">
                           <p className="font-semibold text-slate-900 text-xs">
                             {attempt.userFullname}
                           </p>
@@ -1141,7 +1501,7 @@ const SessionDetailPage = () => {
                             {attempt.userCode}
                           </p>
                         </td>
-                        <td className="px-4 py-2.5">
+                        <td className="break-words px-2 py-2.5">
                           <span
                             className={`rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ${
                               attempt.result === 'APPROVED'
@@ -1160,9 +1520,7 @@ const SessionDetailPage = () => {
                           {attempt.reviewedAt && (
                             <p className="mt-1 max-w-48 text-[11px] text-slate-500">
                               Đã xử lý{' '}
-                              {new Date(attempt.reviewedAt).toLocaleString(
-                                'vi-VN',
-                              )}
+                              {formatServerTimestamp(attempt.reviewedAt)}
                               {attempt.reviewedBy
                                 ? ` · GV #${attempt.reviewedBy}`
                                 : ''}
@@ -1180,7 +1538,7 @@ const SessionDetailPage = () => {
                             </p>
                           )}
                         </td>
-                        <td className="px-4 py-2.5 text-xs">
+                        <td className="break-words px-2 py-2.5">
                           <span className="font-semibold text-slate-800">
                             {attempt.distanceToCenter}m
                           </span>
@@ -1189,7 +1547,7 @@ const SessionDetailPage = () => {
                             (bán kính {session.radius}m, ±{attempt.accuracy}m)
                           </span>
                         </td>
-                        <td className="px-4 py-2.5 text-xs">
+                        <td className="break-words px-2 py-2.5">
                           {attempt.isMockLocation ? (
                             <span className="font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
                               🚨 Mocked
@@ -1200,7 +1558,7 @@ const SessionDetailPage = () => {
                             </span>
                           )}
                         </td>
-                        <td className="px-4 py-2.5 text-xs">
+                        <td className="break-words px-2 py-2.5">
                           {(() => {
                             const ble = getBleEvidenceSummary(attempt.metadata);
                             return ble ? (
@@ -1225,12 +1583,12 @@ const SessionDetailPage = () => {
                           })()}
                         </td>
                         <td
-                          className="px-4 py-2.5 text-xs font-mono text-slate-600 truncate max-w-[140px]"
+                          className="break-all px-2 py-2.5 font-mono text-[11px] leading-4 text-slate-600"
                           title={attempt.deviceId}
                         >
                           {attempt.deviceId}
                         </td>
-                        <td className="px-4 py-2.5 text-xs text-amber-700">
+                        <td className="break-words px-2 py-2.5 text-[11px] text-amber-700">
                           <span
                             className={
                               attempt.deviceTrustStatus === 'TRUSTED'
@@ -1242,8 +1600,7 @@ const SessionDetailPage = () => {
                           >
                             {attempt.deviceTrustStatus ?? 'UNVERIFIED'}
                           </span>
-                          {(user?.role === 'admin' ||
-                            user?.role === 'organizer') &&
+                          {user?.role === 'admin' &&
                             attempt.registeredDeviceId && (
                               <div className="mt-1 flex flex-wrap gap-1">
                                 {attempt.deviceTrustStatus !== 'TRUSTED' && (
@@ -1304,10 +1661,10 @@ const SessionDetailPage = () => {
                               </div>
                             )}
                         </td>
-                        <td className="px-4 py-2.5 text-xs text-slate-700">
+                        <td className="break-words px-2 py-2.5 text-slate-700">
                           {attemptCountByStudent.get(attempt.userCode) ?? 1}
                         </td>
-                        <td className="px-4 py-2.5 text-xs text-rose-600 font-medium">
+                        <td className="break-words px-2 py-2.5 font-medium text-rose-600">
                           {attempt.reasons && attempt.reasons.length > 0
                             ? attempt.reasons.map(formatReason).join(', ')
                             : '-'}
@@ -1320,7 +1677,7 @@ const SessionDetailPage = () => {
 
               <div className="px-4 border-t border-slate-100">
                 <Pagination
-                  currentPage={attemptPage}
+                  currentPage={safeAttemptPage}
                   totalPages={totalAttemptPages}
                   totalItems={attemptsList.length}
                   pageSize={ATTEMPTS_PAGE_SIZE}
@@ -1330,7 +1687,9 @@ const SessionDetailPage = () => {
             </>
           )}
         </section>
+        )}
 
+        {activeTab === 'timeline' && (
         <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
           <div className="border-b border-slate-200 bg-slate-50 px-5 py-3 md:px-6">
             <h2 className="text-base font-bold text-slate-900">
@@ -1341,43 +1700,46 @@ const SessionDetailPage = () => {
               review.
             </p>
           </div>
-          {(session.historyEvents ?? []).length === 0 ? (
+          {timelineItems.length === 0 ? (
             <p className="p-5 text-sm text-slate-500">Chưa có history event.</p>
           ) : (
             <div
               role="region"
-              aria-label="Audit timeline, cuộn dọc"
-              tabIndex={0}
-              className="max-h-[420px] overflow-y-auto"
+              aria-label="Audit timeline"
             >
               <ol className="divide-y divide-slate-100">
-                {(session.historyEvents ?? []).map((event) => (
+                {timelineItems.map((item) => (
                   <li
-                    key={event.id}
+                    key={item.key}
                     className="flex flex-wrap items-start justify-between gap-3 px-5 py-3"
                   >
                     <div>
                       <p className="text-sm font-semibold text-slate-800">
-                        {auditEventLabels[event.eventType] ?? event.eventType}
-                        {event.attemptId
-                          ? ` · Attempt #${event.attemptId}`
+                        {item.title}
+                        {item.event?.attemptId
+                          ? ` · Attempt #${item.event.attemptId}`
                           : ''}
+                        {item.groupedCount > 1 && (
+                          <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                            {item.groupedCount} bản ghi gộp
+                          </span>
+                        )}
                       </p>
                       <p className="mt-0.5 text-xs text-slate-600">
-                        {event.reasons.map(formatReason).join(', ')}
-                        {event.reviewReason
-                          ? ` · Lý do review: ${reviewReasonLabels[event.reviewReason as AttendanceReviewReason] ?? event.reviewReason}`
+                        {item.event?.reasons.map(formatReason).join(', ')}
+                        {item.event?.reviewReason
+                          ? ` · Lý do review: ${reviewReasonLabels[item.event.reviewReason as AttendanceReviewReason] ?? item.event.reviewReason}`
                           : ''}
                       </p>
-                      {event.note && (
+                      {item.event?.note && (
                         <p className="mt-1 text-xs text-slate-500">
-                          {event.note}
+                          {item.event.note}
                         </p>
                       )}
                     </div>
                     <div className="text-right text-[11px] text-slate-500">
-                      <p>{new Date(event.createdAt).toLocaleString('vi-VN')}</p>
-                      <p>{event.actorName ?? 'System'}</p>
+                      <p>{formatServerTimestamp(item.timestamp)}</p>
+                      <p>{item.actorName ?? 'System'}</p>
                     </div>
                   </li>
                 ))}
@@ -1385,6 +1747,178 @@ const SessionDetailPage = () => {
             </div>
           )}
         </section>
+        )}
+
+        {reconciliationAttempt && (
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="attempt-reconciliation-title"
+            onClick={() => setReconciliationAttempt(null)}
+          >
+            <section
+              className="my-auto max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white shadow-2xl"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <header className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4">
+                <div>
+                  <h2
+                    id="attempt-reconciliation-title"
+                    className="text-lg font-bold text-slate-900"
+                  >
+                    Đối soát lượt điểm danh
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-600">
+                    {reconciliationAttempt.userFullname} ·{' '}
+                    {reconciliationAttempt.userCode} · Attempt #
+                    {reconciliationAttempt.id}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Server time:{' '}
+                    {formatServerTimestamp(
+                      reconciliationAttempt.serverTimestamp,
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReconciliationAttempt(null)}
+                  aria-label="Đóng đối soát"
+                  className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                >
+                  <MdClose aria-hidden="true" className="text-xl" />
+                </button>
+              </header>
+
+              <div className="space-y-4 p-5">
+                <div className="rounded-xl border border-rose-200 bg-rose-50 p-4">
+                  <p className="font-semibold text-rose-900">
+                    {reconciliationAttempt.result ?? 'Chưa có kết quả'}
+                    {reconciliationAttempt.reasons.length > 0
+                      ? ` · ${reconciliationAttempt.reasons.map(formatReason).join(', ')}`
+                      : ''}
+                  </p>
+                  {reconciliationAttempt.reasons.includes(
+                    'ATTEMPT_INCOMPLETE',
+                  ) && (
+                    <p className="mt-1 text-sm text-rose-800">
+                      Hệ thống không nhận được kết quả xử lý hoàn chỉnh trước
+                      khi lượt thử hết thời gian chờ. Đây là trạng thái xử lý
+                      của attempt; các bằng chứng bên dưới giúp đối chiếu thêm
+                      và không tự kết luận riêng nguyên nhân GPS.
+                    </p>
+                  )}
+                </div>
+
+                <div className="grid gap-3 md:grid-cols-2">
+                  <article className="rounded-xl border border-slate-200 p-4">
+                    <h3 className="font-semibold text-slate-900">
+                      1. Vị trí và GPS
+                    </h3>
+                    <dl className="mt-3 space-y-2 text-sm">
+                      <div className="flex justify-between gap-3">
+                        <dt className="text-slate-500">Khoảng cách / bán kính</dt>
+                        <dd className="text-right font-medium text-slate-800">
+                          {reconciliationAttempt.distanceToCenter}m / {session.radius}m
+                        </dd>
+                      </div>
+                      <div className="flex justify-between gap-3">
+                        <dt className="text-slate-500">Sai số GPS</dt>
+                        <dd className="text-right font-medium text-slate-800">
+                          ±{reconciliationAttempt.accuracy}m
+                          {session.gpsAccuracyThreshold != null
+                            ? ` · ngưỡng ${session.gpsAccuracyThreshold}m`
+                            : ' · chưa cấu hình ngưỡng riêng'}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between gap-3">
+                        <dt className="text-slate-500">Mock GPS</dt>
+                        <dd
+                          className={`font-semibold ${
+                            reconciliationAttempt.isMockLocation
+                              ? 'text-rose-700'
+                              : 'text-emerald-700'
+                          }`}
+                        >
+                          {reconciliationAttempt.isMockLocation
+                            ? 'Có dấu hiệu'
+                            : 'Không phát hiện'}
+                        </dd>
+                      </div>
+                      <div className="break-all text-xs text-slate-500">
+                        Tọa độ: {reconciliationAttempt.latitude},{' '}
+                        {reconciliationAttempt.longitude}
+                      </div>
+                    </dl>
+                  </article>
+
+                  <article className="rounded-xl border border-slate-200 p-4">
+                    <h3 className="font-semibold text-slate-900">
+                      2. BLE / tầng
+                    </h3>
+                    <p className="mt-2 text-sm text-slate-600">
+                      Chính sách phiên:{' '}
+                      <strong>{session.bleVerificationMode}</strong>
+                    </p>
+                    {(() => {
+                      const ble = getBleEvidenceSummary(
+                        reconciliationAttempt.metadata,
+                      );
+                      return ble ? (
+                        <div className="mt-2 rounded-lg bg-slate-50 p-3 text-sm">
+                          <p className="font-semibold text-slate-800">
+                            {ble.label}
+                          </p>
+                          {ble.details && (
+                            <p className="mt-1 text-xs text-slate-600">
+                              {ble.details}
+                            </p>
+                          )}
+                          {ble.reason && (
+                            <p className="mt-1 text-xs text-rose-700">
+                              {ble.reason}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="mt-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-500">
+                          Không có bằng chứng BLE trong metadata của lượt thử.
+                        </p>
+                      );
+                    })()}
+                  </article>
+
+                  <article className="rounded-xl border border-slate-200 p-4 md:col-span-2">
+                    <h3 className="font-semibold text-slate-900">
+                      3. Thiết bị và trust
+                    </h3>
+                    <div className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
+                      <p className="break-all text-slate-700">
+                        Device ID: <strong>{reconciliationAttempt.deviceId}</strong>
+                      </p>
+                      <p className="text-slate-700">
+                        Trạng thái liên kết hiện tại:{' '}
+                        <strong>
+                          {reconciliationAttempt.deviceTrustStatus ??
+                            'UNVERIFIED'}
+                        </strong>
+                      </p>
+                    </div>
+                    <p className="mt-2 text-xs text-slate-500">
+                      Trạng thái trust lấy từ thiết bị đang liên kết hiện tại;
+                      không phải snapshot lịch sử tại thời điểm attempt.
+                    </p>
+                  </article>
+                </div>
+
+                <p className="text-xs text-slate-500">
+                  Tóm tắt bằng chứng: {getAttemptEvidenceSummary(reconciliationAttempt)}
+                </p>
+              </div>
+            </section>
+          </div>
+        )}
 
         {statusOverrideParticipant && (
           <AttendanceStatusOverrideDialog
@@ -1394,6 +1928,49 @@ const SessionDetailPage = () => {
             onSubmit={handleStatusOverride}
           />
         )}
+
+        <ReasonModal
+          isOpen={reviewAction !== null}
+          title={
+            reviewAction?.decision === 'APPROVED'
+              ? 'Duyệt lượt điểm danh'
+              : 'Từ chối lượt điểm danh'
+          }
+          description="Nhập lý do để lưu vào lịch sử xử lý điểm danh."
+          minimumLength={3}
+          submitLabel={
+            reviewAction?.decision === 'APPROVED' ? 'Duyệt có mặt' : 'Từ chối'
+          }
+          choiceLabel="Mã lý do từ chối"
+          choices={
+            reviewAction?.decision === 'REJECTED'
+              ? reviewReasonOptions
+              : undefined
+          }
+          defaultChoice="OTHER"
+          onClose={() => setReviewAction(null)}
+          onSubmit={(note, choice) => {
+            if (!reviewAction) return Promise.resolve(false);
+            const reviewReason = isAttendanceReviewReason(choice)
+              ? choice
+              : undefined;
+            if (
+              reviewAction.decision === 'REJECTED' &&
+              !reviewReason
+            ) {
+              toast.error('Vui lòng chọn mã lý do hợp lệ.');
+              return Promise.resolve(false);
+            }
+            return handleReviewAttempt(
+              reviewAction.attemptId,
+              reviewAction.decision,
+              note,
+              reviewAction.decision === 'REJECTED'
+                ? reviewReason
+                : undefined,
+            );
+          }}
+        />
 
         {/* Modal xác nhận Đóng / Hủy / Xóa Session */}
         <ConfirmModal
@@ -1407,7 +1984,7 @@ const SessionDetailPage = () => {
           }
           message={
             modalState.type === 'delete'
-              ? `Bạn có chắc chắn muốn xóa phiên "${session.title}"? Các bản ghi điểm danh, lượt thử, lịch sử phiên và webhook delivery liên quan sẽ bị xóa vĩnh viễn. Nhật ký audit hệ thống được giữ lại.`
+              ? `Xóa phiên "${session.title}" sẽ xóa vĩnh viễn ${participants.length} bản ghi điểm danh, ${attemptsList.length} lượt thử và ${historyEvents.length} sự kiện lịch sử. Webhook delivery liên quan cũng bị xóa; AuditLog hệ thống được giữ lại. Thao tác này không thể khôi phục.`
               : modalState.type === 'cancel'
                 ? `Bạn có chắc chắn muốn hủy phiên "${session.title}"? Phiên sẽ không thể tiếp tục nhận điểm danh.`
                 : `Bạn có chắc chắn muốn đóng phiên "${session.title}" ngay bây giờ? Sinh viên sẽ không thể tiếp tục gửi yêu cầu điểm danh cho phiên này.`
@@ -1429,7 +2006,7 @@ const SessionDetailPage = () => {
           }
         />
       </div>
-    </main>
+    </div>
   );
 };
 

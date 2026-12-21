@@ -13,6 +13,8 @@ không chỉ file này — file này chỉ là mục lục.
 | `docs/conventions/auth-guards.md` | Cách `JwtAuthGuard` hoạt động, `User` vs `Account` id |
 | `docs/conventions/naming.md` | Quy ước đặt tên file/class/const, quy ước branch |
 | `docs/conventions/roles.md` | Role trung tính và ranh giới ánh xạ với hệ thống bên ngoài |
+| `docs/conventions/ui-theme.md` | Theme xanh lá/trắng, màu bề mặt và màu trạng thái |
+| `docs/conventions/typography.md` | Font, thang chữ, số liệu, chữ in hoa và quy tắc nhấn mạnh |
 
 ## Nguyên tắc chung
 

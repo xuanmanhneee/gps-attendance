@@ -14,6 +14,7 @@ export interface User {
   address?: string | null;
   programName?: string | null;
   cohort?: string | null;
+  homeroomClass?: string | null;
   studyMode?: string | null;
   workStartDate?: string | null;
 

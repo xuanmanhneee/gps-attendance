@@ -34,16 +34,18 @@ describe('EmailSenderService.sendAbsenceWarning', () => {
       recipientType: 'student',
       studentName: 'Sinh viên A',
       studentCode: 'SV001',
-      absenceCount: 2,
+      absenceCount: 3,
+      courseName: 'Nhập môn CNTT',
+      sectionCode: 'CT1101-A1',
     });
 
     expect(sentMessage).toMatchObject({
       from: 'sender@example.edu.vn',
       to: 'student@example.edu.vn',
-      subject: 'Cảnh báo vắng học: SV001',
+      subject: 'Cảnh báo vắng học: SV001 · CT1101-A1',
     });
     expect(sentMessage?.text).toContain(
-      'Hệ thống ghi nhận bạn đã vắng 2 buổi học.',
+      'Hệ thống ghi nhận bạn đã vắng 3 buổi học trong lớp học phần Nhập môn CNTT (CT1101-A1).',
     );
   });
 });

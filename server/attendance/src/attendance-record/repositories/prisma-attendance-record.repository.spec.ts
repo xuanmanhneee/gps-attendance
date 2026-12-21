@@ -23,6 +23,13 @@ describe('PrismaAttendanceRecordRepository.findDetailedHistoryByUser', () => {
               radius: { toNumber: () => 70 },
               latitude: { toNumber: () => 10.1 },
               longitude: { toNumber: () => 106.1 },
+              building: { id: 3, code: 'A3', name: 'Tòa A3' },
+              room: { id: 8, code: 'A3.2', name: 'Phòng A3.2', floor: '2' },
+              courseSection: {
+                id: 19,
+                code: 'CT1101-A1',
+                course: { code: 'CT1101', name: 'Nhập môn CNTT' },
+              },
             },
           },
         ]),
@@ -61,6 +68,15 @@ describe('PrismaAttendanceRecordRepository.findDetailedHistoryByUser', () => {
     expect(history[0]).toMatchObject({
       id: 19,
       sessionTitle: 'Lập trình di động',
+      courseSection: {
+        id: 19,
+        code: 'CT1101-A1',
+        course: { code: 'CT1101', name: 'Nhập môn CNTT' },
+      },
+      location: {
+        building: { id: 3, code: 'A3', name: 'Tòa A3' },
+        room: { id: 8, code: 'A3.2', name: 'Phòng A3.2', floor: '2' },
+      },
       status: 'absent',
       attemptResult: 'REJECTED',
       attemptReasons: ['OUT_OF_RANGE', 'LOW_LOCATION_ACCURACY'],

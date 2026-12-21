@@ -6,12 +6,13 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
+import { Text } from '@/components/ui/app-text';
 import { useFocusEffect } from '@react-navigation/native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { AttendanceAPI, type AttendanceSession } from '../../api/attendance.api';
+import { DluWatermarkBackground } from '../../components/dlu-watermark-background';
 import { COLORS } from '../../constants/theme';
 import { useAuth } from '../../context/auth-context';
 import {
@@ -205,7 +206,8 @@ export default function BleBroadcastScreen() {
   };
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
+    <DluWatermarkBackground>
+      <ScrollView style={styles.scrollView} contentContainerStyle={styles.container}>
       <View style={styles.header}>
         <Text style={styles.title}>Phát tín hiệu BLE</Text>
         <Text style={styles.subtitle}>
@@ -323,17 +325,19 @@ export default function BleBroadcastScreen() {
           )}
         </>
       )}
-    </ScrollView>
+      </ScrollView>
+    </DluWatermarkBackground>
   );
 }
 
 const styles = StyleSheet.create({
+  scrollView: { flex: 1 },
   container: {
     flexGrow: 1,
     gap: 12,
     padding: 18,
     paddingTop: 32,
-    backgroundColor: '#F6FAF7',
+    backgroundColor: 'transparent',
   },
   header: { gap: 5, marginBottom: 4 },
   title: { color: COLORS.text.primary, fontSize: 22, fontWeight: '800' },

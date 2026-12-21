@@ -177,6 +177,9 @@ export const en: Record<TranslationKey, string> = {
   'sessions.table.actions': 'Actions',
   'sessions.radiusValue': '{value} m',
   'sessions.empty': 'No attendance session yet.',
+  'sessions.emptyDescription':
+    'Create your first session so students can check in.',
+  'sessions.emptyCreateAction': 'Create your first session',
   'sessions.loadError': 'Unable to load the attendance session list.',
   'sessions.status.open': 'Open',
   'sessions.status.pending': 'Upcoming',
@@ -284,11 +287,11 @@ export const en: Record<TranslationKey, string> = {
   'sessions.form.cancel': 'Cancel',
 
   // ---- Create-session wizard (`/sessions/new` page) ----
-  'sessions.form.step.details.title': 'Session details',
-  'sessions.form.step.details.description': 'Title, location and time',
-  'sessions.form.step.participants.title': 'Participants',
+  'sessions.form.step.details.title': 'Details, location & time',
+  'sessions.form.step.details.description': 'Course section, GPS and timing',
+  'sessions.form.step.participants.title': 'Student participants',
   'sessions.form.step.participants.description':
-    'Participant codes allowed to check in',
+    'Select cohorts, units, tags or student codes',
   'sessions.form.next': 'Continue',
   'sessions.form.back': 'Back',
   'sessions.form.locationModeLabel': 'Location entry mode',
@@ -300,15 +303,90 @@ export const en: Record<TranslationKey, string> = {
   'sessions.form.mapHint':
     'Drag the blue dot to move the center, drag the dot on the circle edge to resize the radius.',
   'sessions.form.participantsStepNote':
-    'Select by unit, tag or code. Include and exclude rules can be combined.',
+    'Select by cohort, unit, tag or student code; include and exclude rules can be combined.',
   'sessions.form.participantHeading': 'Who can check in?',
   'sessions.form.editDetails': 'Edit session details',
   'sessions.form.draftSummary': 'Session summary',
   'sessions.form.draftSummaryHint': 'Updates as you type',
   'sessions.form.participantsNextHint':
-    'Next, choose participants by unit, tag or individual code.',
+    'Next, choose students by cohort, unit, tag or student code.',
+  'sessions.form.rosterSource':
+    'Default source: Course-section roster ({count} active students)',
+  'sessions.form.cohortReplacesRoster':
+    'Selecting included homeroom cohorts replaces the course-section roster.',
+  'sessions.form.continueToParticipants': 'Continue: Select students',
+  'sessions.form.backToStepOne': 'Back to Step 1',
+  'sessions.form.breadcrumbOverview': 'Attendance overview',
+  'sessions.form.breadcrumbCreate': 'Create session',
+  'sessions.form.basicInfo': 'Basic information',
+  'sessions.form.slotSetupTitle': 'Set up class meetings',
+  'sessions.form.slotSetupDescription':
+    'Create a weekly recurring slot or a one-time date; configure the time and room for each slot.',
+  'sessions.form.slotShow': 'Add a timetable slot',
+  'sessions.form.slotHide': 'Hide form',
+  'sessions.form.slotScheduleMode': 'Schedule type',
+  'sessions.form.slotWeekly': 'Repeat weekly by weekday',
+  'sessions.form.slotSpecific': 'One meeting on a specific date',
+  'sessions.form.slotDay': 'Weekday',
+  'sessions.form.slotDate': 'Specific class date',
+  'sessions.form.slotRoom': 'Classroom',
+  'sessions.form.slotDefaultRoom': 'Use the course section default room',
+  'sessions.form.slotStart': 'Start',
+  'sessions.form.slotEnd': 'End',
+  'sessions.form.slotAdd': 'Add timetable slot',
+  'sessions.form.slotAdding': 'Adding…',
+  'sessions.form.slotTimeInvalid': 'End time must be after start time.',
+  'sessions.form.slotDateInvalid':
+    'The class date must be within the academic term.',
+  'sessions.form.slotAdded': 'Timetable slot added.',
+  'sessions.form.slotAddError': 'Could not add the timetable slot.',
+  'sessions.form.slotRefreshError':
+    'The slot was added, but the section list could not be refreshed. Reload the course section before continuing.',
+  'sessions.form.roomsLoadError':
+    'Could not load classrooms. You can still use the course section default room.',
+  'sessions.form.noActiveRooms':
+    'No active classrooms are available. You can use the course section default room if configured.',
+  'sessions.form.slotMonday': 'Monday',
+  'sessions.form.slotTuesday': 'Tuesday',
+  'sessions.form.slotWednesday': 'Wednesday',
+  'sessions.form.slotThursday': 'Thursday',
+  'sessions.form.slotFriday': 'Friday',
+  'sessions.form.slotSaturday': 'Saturday',
+  'sessions.form.slotSunday': 'Sunday',
+  'sessions.form.sectionsLoadError':
+    'Could not load your assigned course sections. Check your connection and try again.',
+  'sessions.form.retrySections': 'Retry',
+  'sessions.form.noAssignedSections':
+    'You have no active course sections assigned, so you cannot create an attendance session yet. Contact an administrator to be assigned a section and timetable.',
+  'sessions.form.noAssignedTimetable':
+    'This course section has no timetable slots. Add one using the form below.',
+  'sessions.form.startDateTime': 'Start',
+  'sessions.form.endDateTime': 'End',
+  'sessions.form.mapReadOnly': 'Location map (read-only)',
+  'sessions.form.locationMapUnavailable':
+    'Select a timetable slot with a room in an active building with verified GPS.',
+  'sessions.form.configurationSummary': 'Configuration summary',
+  'sessions.form.rosterSummary':
+    'Participants use the active course-section enrollment roster ({count} students).',
+  'sessions.form.rosterDefault':
+    'The course-section roster is the default participant source.',
+  'sessions.form.gpsSnapshotSummary':
+    'GPS uses the verified building center and radius.',
   'sessions.form.notSet': 'Not set',
   'sessions.form.untitled': 'Untitled session',
+  'sessions.form.locationRegistryLink': 'Edit in Location Registry ↗',
+  'sessions.form.readiness.heading': 'Checks before continuing',
+  'sessions.form.readiness.title': 'Session title entered',
+  'sessions.form.readiness.section': 'Course section and timetable slot selected',
+  'sessions.form.readiness.room': 'ACTIVE room',
+  'sessions.form.readiness.building': 'ACTIVE building',
+  'sessions.form.readiness.gpsVerified': 'Building GPS verified',
+  'sessions.form.readiness.accuracy': 'Maximum GPS accuracy',
+  'sessions.form.readiness.geofence': 'Geofence radius',
+  'sessions.form.readiness.duration': 'Duration',
+  'sessions.form.readiness.floor': 'Valid floor for required BLE',
+  'sessions.form.readiness.floorOptional': 'Floor (not required)',
+  'sessions.form.createWarningsHeading': 'Check before creating the session:',
 
   'sessions.form.pickLocationTitle': 'Pick location on map',
   'sessions.form.confirmLocation': 'Confirm',

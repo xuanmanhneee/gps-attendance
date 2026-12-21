@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
+import * as XLSX from 'xlsx';
+import {
+  MdEventNote,
+  MdFileDownload,
+  MdGroups,
+  MdPersonOff,
+} from 'react-icons/md';
 import type {
   AttendanceAbsenceFacultyStatistics,
   AttendanceAbsenceStatisticsResponse,
@@ -13,18 +20,18 @@ type BarItem = {
   label: string;
   value: number;
   detail?: string;
+  color?: string;
 };
 
 const CHART_COLORS = [
-  '#176b45',
-  '#2f8056',
-  '#4b9468',
-  '#68a77f',
-  '#86b795',
-  '#a2c8ab',
-  '#347553',
-  '#5f8768',
+  '#0f766e',
+  '#059669',
+  '#2563eb',
+  '#f59e0b',
+  '#e11d48',
+  '#7c3aed',
 ] as const;
+const OTHER_CHART_COLOR = '#94a3b8';
 
 const formatEventDate = (value: string) =>
   new Intl.DateTimeFormat('vi-VN', {
@@ -37,6 +44,18 @@ const dateAtLocalStart = (value: string) =>
 
 const dateAtLocalEnd = (value: string) =>
   new Date(`${value}T23:59:59.999`).toISOString();
+
+const toDateInputValue = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate(),
+  ).padStart(2, '0')}`;
+
+const formatMinute = (minute: number | null) =>
+  minute === null
+    ? ''
+    : `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(
+        minute % 60,
+      ).padStart(2, '0')}`;
 
 const VerticalBarChart = ({
   items,
@@ -54,12 +73,12 @@ const VerticalBarChart = ({
     );
   }
 
-  const width = Math.max(560, chartItems.length * 84);
+  const width = Math.max(560, chartItems.length * 60);
   const height = 280;
   const left = 44;
   const right = 16;
   const top = 20;
-  const bottom = 64;
+  const bottom = 54;
   const plotHeight = height - top - bottom;
   const plotWidth = width - left - right;
   const slotWidth = plotWidth / chartItems.length;
@@ -67,13 +86,13 @@ const VerticalBarChart = ({
   const maximum = Math.max(...chartItems.map((item) => item.value));
 
   return (
-    <div className="overflow-x-auto">
+    <div className="min-w-0">
       <svg
         role="img"
         aria-label="Biểu đồ cột lượt vắng theo tiết"
         viewBox={`0 0 ${width} ${height}`}
-        className="block h-auto"
-        style={{ width: `${width}px`, maxWidth: 'none' }}
+        className="block h-auto w-full"
+        preserveAspectRatio="xMidYMid meet"
       >
         <title>Biểu đồ cột lượt vắng theo tiết</title>
         {[0, 0.25, 0.5, 0.75, 1].map((fraction) => {
@@ -106,10 +125,11 @@ const VerticalBarChart = ({
           const x = left + slotWidth * index + (slotWidth - barWidth) / 2;
           const y = top + plotHeight - barHeight;
           const center = left + slotWidth * index + slotWidth / 2;
-          const label =
-            item.label.length > 14
-              ? `${item.label.slice(0, 13)}…`
-              : item.label;
+          const [firstLine, secondLine = ''] = item.label.includes('–')
+            ? item.label.split('–').map((part) => part.trim())
+            : item.label === 'Không gắn tiết học'
+              ? ['Không gắn', 'tiết học']
+              : [item.label, ''];
 
           return (
             <g key={`${item.label}:${index}`}>
@@ -134,12 +154,17 @@ const VerticalBarChart = ({
               </text>
               <text
                 x={center}
-                y={height - bottom + 20}
+                y={height - bottom + 14}
                 textAnchor="middle"
                 fill="#405b49"
-                fontSize="10"
+                fontSize="9"
               >
-                {label}
+                <tspan x={center}>{firstLine}</tspan>
+                {secondLine && (
+                  <tspan x={center} dy="11">
+                    {secondLine}
+                  </tspan>
+                )}
               </text>
             </g>
           );
@@ -183,14 +208,16 @@ const PieChart = ({
     );
   }
 
-  let accumulated = 0;
   const slices = chartItems.map((item, index) => {
-    const startAngle = -90 + (accumulated / total) * 360;
-    accumulated += item.value;
-    const endAngle = -90 + (accumulated / total) * 360;
+    const previousTotal = chartItems
+      .slice(0, index)
+      .reduce((sum, previous) => sum + previous.value, 0);
+    const nextTotal = previousTotal + item.value;
+    const startAngle = -90 + (previousTotal / total) * 360;
+    const endAngle = -90 + (nextTotal / total) * 360;
     return {
       item,
-      color: CHART_COLORS[index % CHART_COLORS.length],
+      color: item.color ?? CHART_COLORS[index % CHART_COLORS.length],
       startAngle,
       endAngle,
       percentage: (item.value / total) * 100,
@@ -202,11 +229,11 @@ const PieChart = ({
     <div className="grid items-center gap-5 sm:grid-cols-[minmax(180px,240px)_1fr]">
       <svg
         role="img"
-        aria-label="Biểu đồ tròn lượt vắng theo sự kiện"
+        aria-label={`Biểu đồ donut lượt vắng theo sự kiện, tổng ${total} lượt`}
         viewBox="0 0 220 220"
         className="mx-auto w-full max-w-[240px]"
       >
-        <title>Biểu đồ tròn lượt vắng theo sự kiện</title>
+        <title>{`Biểu đồ donut lượt vắng theo sự kiện, tổng ${total} lượt`}</title>
         {singleSlice ? (
           <circle cx="110" cy="110" r="96" fill={singleSlice.color}>
             <title>{`${singleSlice.item.label}: ${singleSlice.item.value} lượt vắng (100%)`}</title>
@@ -222,6 +249,26 @@ const PieChart = ({
             </path>
           ))
         )}
+        <circle cx="110" cy="110" r="52" fill="white" />
+        <text
+          x="110"
+          y="107"
+          textAnchor="middle"
+          fill="#0f172a"
+          fontSize="23"
+          fontWeight="700"
+        >
+          {total}
+        </text>
+        <text
+          x="110"
+          y="126"
+          textAnchor="middle"
+          fill="#64748b"
+          fontSize="10"
+        >
+          lượt vắng
+        </text>
       </svg>
       <div className="min-w-0">
         <ul className="space-y-2">
@@ -286,10 +333,18 @@ const FacultyAbsenceList = ({
         <details
           key={faculty.facultyCode ?? 'unassigned'}
           open={faculties.length === 1}
-          className="overflow-hidden rounded-lg border border-slate-200"
+          className="group overflow-hidden rounded-lg border border-slate-200"
         >
           <summary className="flex cursor-pointer list-none items-center justify-between gap-3 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-800">
-            <span>{faculty.name}</span>
+            <span className="flex min-w-0 items-center">
+              <span
+                aria-hidden="true"
+                className="mr-2 inline-block w-3 shrink-0 text-slate-500 transition-transform group-open:rotate-90"
+              >
+                ›
+              </span>
+              <span className="truncate">{faculty.name}</span>
+            </span>
             <span className="shrink-0 text-xs tabular-nums text-slate-600">
               {faculty.absenceCount} lượt vắng · {faculty.classes.length} lớp
             </span>
@@ -298,27 +353,46 @@ const FacultyAbsenceList = ({
             {faculty.classes.map((classGroup) => (
               <details
                 key={getClassKey(faculty.facultyCode, classGroup.cohort)}
-                className="overflow-hidden rounded-lg border border-slate-100"
+                className="group overflow-hidden rounded-lg border border-slate-100"
               >
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2.5 text-sm font-medium text-slate-700">
-                  <span>{classGroup.name}</span>
+                  <span className="flex min-w-0 items-center">
+                    <span
+                      aria-hidden="true"
+                      className="mr-2 inline-block w-3 shrink-0 text-slate-500 transition-transform group-open:rotate-90"
+                    >
+                      ›
+                    </span>
+                    <span className="truncate">{classGroup.name}</span>
+                  </span>
                   <span className="shrink-0 text-xs tabular-nums text-slate-500">
                     {classGroup.absenceCount} lượt vắng · {classGroup.students.length} sinh viên
                   </span>
                 </summary>
                 <div className="divide-y divide-slate-100 border-t border-slate-100">
                   {classGroup.students.map((student) => (
-                    <details key={student.userId} className="px-3 py-2.5">
+                    <details
+                      key={student.userId}
+                      className="group px-3 py-2.5"
+                    >
                       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm">
-                        <span className="min-w-0">
-                          <span className="block truncate font-medium text-slate-800">
-                            {student.fullname}
+                        <span className="flex min-w-0 items-center">
+                          <span
+                            aria-hidden="true"
+                            className="mr-2 inline-block w-3 shrink-0 text-slate-500 transition-transform group-open:rotate-90"
+                          >
+                            ›
                           </span>
-                          <span className="font-mono text-xs text-slate-500">
-                            {student.userCode}
+                          <span className="min-w-0">
+                            <span className="block truncate font-medium text-slate-800">
+                              {student.fullname}
+                            </span>
+                            <span className="font-mono text-xs text-slate-500">
+                              {student.userCode}
+                            </span>
                           </span>
                         </span>
-                        <span className="shrink-0 rounded-full bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700">
+                        <span className="shrink-0 rounded-full border border-rose-200 bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-800">
                           {student.absenceCount} buổi vắng
                         </span>
                       </summary>
@@ -407,6 +481,9 @@ const AbsenceStatisticsPage = () => {
     from?: string;
     to?: string;
   }>({});
+  const [selectedQuickRange, setSelectedQuickRange] = useState<
+    '7days' | '30days' | 'all' | 'custom'
+  >('all');
   const [facultyFilter, setFacultyFilter] = useState('');
   const [classFilter, setClassFilter] = useState('');
   const [studentSearch, setStudentSearch] = useState('');
@@ -437,16 +514,135 @@ const AbsenceStatisticsPage = () => {
     void loadStatistics();
   }, [loadStatistics]);
 
+  const dateRangeError =
+    fromDay && toDay && fromDay > toDay
+      ? 'Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.'
+      : null;
+
   const applyDateFilter = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (fromDay && toDay && fromDay > toDay) {
-      setError('Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.');
-      return;
-    }
+    if (dateRangeError) return;
+    setSelectedQuickRange('custom');
     void loadStatistics({
       ...(fromDay ? { from: dateAtLocalStart(fromDay) } : {}),
       ...(toDay ? { to: dateAtLocalEnd(toDay) } : {}),
     });
+  };
+
+  const applyQuickRange = (days: 7 | 30 | null) => {
+    if (days === null) {
+      setFromDay('');
+      setToDay('');
+      setSelectedQuickRange('all');
+      void loadStatistics();
+      return;
+    }
+
+    const end = new Date();
+    const start = new Date(end);
+    start.setDate(start.getDate() - days + 1);
+    const nextFromDay = toDateInputValue(start);
+    const nextToDay = toDateInputValue(end);
+    setFromDay(nextFromDay);
+    setToDay(nextToDay);
+    setSelectedQuickRange(days === 7 ? '7days' : '30days');
+    void loadStatistics({
+      from: dateAtLocalStart(nextFromDay),
+      to: dateAtLocalEnd(nextToDay),
+    });
+  };
+
+  const exportExcel = () => {
+    if (!statistics) return;
+
+    const detailRows = statistics.faculties.flatMap((faculty) =>
+      faculty.classes.flatMap((classGroup) =>
+        classGroup.students.flatMap((student) =>
+          student.events.map((event) => [
+            faculty.name,
+            classGroup.name,
+            student.userCode,
+            student.fullname,
+            student.absenceCount,
+            event.title,
+            formatEventDate(event.openAt),
+            event.periodLabel ?? 'Không gắn tiết học',
+          ]),
+        ),
+      ),
+    );
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(
+      workbook,
+      XLSX.utils.aoa_to_sheet([
+        ['Chỉ số', 'Giá trị'],
+        [
+          'Từ ngày',
+          appliedRange.from
+            ? new Date(appliedRange.from).toLocaleDateString('vi-VN')
+            : 'Tất cả',
+        ],
+        [
+          'Đến ngày',
+          appliedRange.to
+            ? new Date(appliedRange.to).toLocaleDateString('vi-VN')
+            : 'Tất cả',
+        ],
+        ['Tổng lượt vắng', statistics.totalAbsences],
+        ['Sinh viên có vắng', statistics.affectedStudentCount],
+        ['Sự kiện có vắng', statistics.affectedSessionCount],
+      ]),
+      'Tong quan',
+    );
+    XLSX.utils.book_append_sheet(
+      workbook,
+      XLSX.utils.aoa_to_sheet([
+        ['Tiết học', 'Bắt đầu', 'Kết thúc', 'Lượt vắng'],
+        ...statistics.byPeriod.map((period) => [
+          period.label,
+          formatMinute(period.startMinute),
+          formatMinute(period.endMinute),
+          period.absenceCount,
+        ]),
+      ]),
+      'Theo tiet',
+    );
+    XLSX.utils.book_append_sheet(
+      workbook,
+      XLSX.utils.aoa_to_sheet([
+        ['Mã phiên', 'Sự kiện', 'Thời gian mở', 'Tiết học', 'Lượt vắng'],
+        ...statistics.byEvent.map((event) => [
+          event.sessionId,
+          event.title,
+          formatEventDate(event.openAt),
+          event.periodLabel ?? 'Không gắn tiết học',
+          event.absenceCount,
+        ]),
+      ]),
+      'Theo su kien',
+    );
+    XLSX.utils.book_append_sheet(
+      workbook,
+      XLSX.utils.aoa_to_sheet([
+        ['Khoa', 'Lớp / khóa', 'MSSV', 'Họ và tên', 'Tổng buổi vắng', 'Sự kiện', 'Thời gian mở', 'Tiết học'],
+        ...detailRows,
+      ]),
+      'Chi tiet vang',
+    );
+
+    const rangeLabel =
+      appliedRange.from || appliedRange.to
+        ? `${
+            appliedRange.from
+              ? toDateInputValue(new Date(appliedRange.from))
+              : 'dau'
+          }-${
+            appliedRange.to
+              ? toDateInputValue(new Date(appliedRange.to))
+              : 'nay'
+          }`
+        : 'tat-ca';
+    XLSX.writeFile(workbook, `thong-ke-vang-hoc-${rangeLabel}.xlsx`);
   };
 
   const classOptions = useMemo(
@@ -487,14 +683,15 @@ const AbsenceStatisticsPage = () => {
   );
   const eventPieChart = useMemo(() => {
     const events = statistics?.byEvent ?? [];
-    const items = events.slice(0, 7).map((event) => ({
+    const items: BarItem[] = events.slice(0, 6).map((event, index) => ({
       label: event.title,
       value: event.absenceCount,
+      color: CHART_COLORS[index % CHART_COLORS.length],
       detail: `${formatEventDate(event.openAt)} · ${
         event.periodLabel ?? 'Không gắn tiết học'
       }`,
     }));
-    const remainingEvents = events.slice(7);
+    const remainingEvents = events.slice(6);
     const remainingAbsences = remainingEvents.reduce(
       (total, event) => total + event.absenceCount,
       0,
@@ -503,6 +700,7 @@ const AbsenceStatisticsPage = () => {
       items.push({
         label: 'Khác',
         value: remainingAbsences,
+        color: OTHER_CHART_COLOR,
         detail: `${remainingEvents.length} sự kiện`,
       });
     }
@@ -530,14 +728,50 @@ const AbsenceStatisticsPage = () => {
             onSubmit={applyDateFilter}
             className="flex flex-wrap items-end gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm"
           >
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-slate-600">
+                Khoảng nhanh
+              </span>
+              <div className="flex h-10 items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                {[
+                  { label: '7 ngày', value: '7days', days: 7 as const },
+                  { label: '30 ngày', value: '30days', days: 30 as const },
+                  { label: 'Tất cả', value: 'all', days: null },
+                ].map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    disabled={isLoading}
+                    aria-pressed={selectedQuickRange === option.value}
+                    onClick={() => applyQuickRange(option.days)}
+                    className={`h-9 rounded-md px-2.5 text-xs font-semibold transition disabled:cursor-wait disabled:opacity-50 ${
+                      selectedQuickRange === option.value
+                        ? 'bg-emerald-700 text-white shadow-sm'
+                        : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <label className="text-xs font-medium text-slate-600">
               Từ ngày
               <input
                 type="date"
                 value={fromDay}
                 max={toDay || undefined}
-                onChange={(event) => setFromDay(event.target.value)}
-                className="mt-1 block rounded-lg border border-slate-300 px-2.5 py-2 text-sm text-slate-800"
+                aria-invalid={Boolean(dateRangeError)}
+                aria-describedby={
+                  dateRangeError ? 'date-range-error' : undefined
+                }
+                onChange={(event) => {
+                  setFromDay(event.target.value);
+                  setSelectedQuickRange('custom');
+                }}
+                className={`mt-1 block rounded-lg border px-2.5 py-2 text-sm text-slate-800 ${
+                  dateRangeError ? 'border-rose-400' : 'border-slate-300'
+                }`}
               />
             </label>
             <label className="text-xs font-medium text-slate-600">
@@ -546,33 +780,56 @@ const AbsenceStatisticsPage = () => {
                 type="date"
                 value={toDay}
                 min={fromDay || undefined}
-                onChange={(event) => setToDay(event.target.value)}
-                className="mt-1 block rounded-lg border border-slate-300 px-2.5 py-2 text-sm text-slate-800"
+                aria-invalid={Boolean(dateRangeError)}
+                aria-describedby={
+                  dateRangeError ? 'date-range-error' : undefined
+                }
+                onChange={(event) => {
+                  setToDay(event.target.value);
+                  setSelectedQuickRange('custom');
+                }}
+                className={`mt-1 block rounded-lg border px-2.5 py-2 text-sm text-slate-800 ${
+                  dateRangeError ? 'border-rose-400' : 'border-slate-300'
+                }`}
               />
             </label>
+            {dateRangeError && (
+              <p
+                id="date-range-error"
+                role="alert"
+                className="basis-full text-xs font-medium text-rose-700"
+              >
+                {dateRangeError}
+              </p>
+            )}
             <button
               type="submit"
-              disabled={isLoading}
+              disabled={isLoading || Boolean(dateRangeError)}
               className="h-10 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-wait disabled:opacity-50"
             >
               Áp dụng
             </button>
             <button
               type="button"
-              disabled={isLoading || (!appliedRange.from && !appliedRange.to)}
-              onClick={() => {
-                setFromDay('');
-                setToDay('');
-                void loadStatistics();
-              }}
+              disabled={isLoading || (!fromDay && !toDay)}
+              onClick={() => applyQuickRange(null)}
               className="h-10 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Xóa lọc
             </button>
+            <button
+              type="button"
+              disabled={!statistics || isLoading}
+              onClick={exportExcel}
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <MdFileDownload aria-hidden="true" className="h-4 w-4" />
+              Xuất Excel
+            </button>
           </form>
         </header>
 
-        {error && (
+        {error && statistics && (
           <div
             role="alert"
             className="flex items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
@@ -592,6 +849,24 @@ const AbsenceStatisticsPage = () => {
           <div className="rounded-xl border border-slate-200 bg-white">
             <DataState variant="loading" title="Đang tải thống kê vắng học…" />
           </div>
+        ) : error && !statistics ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-rose-200 bg-rose-50 p-5 text-rose-900 shadow-sm"
+          >
+            <div>
+              <h2 className="font-semibold">Không tải được thống kê</h2>
+              <p className="mt-1 text-sm">{error}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadStatistics(appliedRange)}
+              disabled={isLoading}
+              className="rounded-lg border border-rose-300 bg-white px-4 py-2 text-sm font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
+            >
+              Thử lại
+            </button>
+          </div>
         ) : statistics ? (
           <>
             <section
@@ -599,24 +874,64 @@ const AbsenceStatisticsPage = () => {
               className="grid gap-3 sm:grid-cols-3"
             >
               {[
-                { label: 'Tổng lượt vắng', value: statistics.totalAbsences },
+                {
+                  label: 'Tổng lượt vắng',
+                  value: statistics.totalAbsences,
+                  description: 'Bản ghi trạng thái absent',
+                  Icon: MdPersonOff,
+                  cardStyle: 'border-l-4 border-l-rose-500',
+                  iconStyle: 'text-rose-600',
+                  valueStyle: 'text-rose-700',
+                },
                 {
                   label: 'Sinh viên có vắng',
                   value: statistics.affectedStudentCount,
+                  description: `Trung bình ${
+                    statistics.affectedStudentCount
+                      ? (
+                          statistics.totalAbsences /
+                          statistics.affectedStudentCount
+                        ).toFixed(1)
+                      : '0.0'
+                  } lượt/SV`,
+                  Icon: MdGroups,
+                  cardStyle: 'border-l-4 border-l-amber-500',
+                  iconStyle: 'text-amber-600',
+                  valueStyle: 'text-amber-700',
                 },
                 {
                   label: 'Sự kiện có vắng',
                   value: statistics.affectedSessionCount,
+                  description: 'Phiên đã kết thúc',
+                  Icon: MdEventNote,
+                  cardStyle: 'border-l-4 border-l-emerald-600',
+                  iconStyle: 'text-emerald-700',
+                  valueStyle: 'text-emerald-800',
                 },
               ].map((item) => (
                 <article
                   key={item.label}
-                  className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+                  className={`rounded-xl border border-slate-200 bg-white p-3 shadow-sm ${item.cardStyle}`}
                 >
-                  <p className="text-sm text-slate-500">{item.label}</p>
-                  <p className="mt-1 text-3xl font-bold tabular-nums text-slate-950">
-                    {item.value}
-                  </p>
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="ui-uppercase-label">
+                        {item.label}
+                      </p>
+                      <p
+                        className={`ui-kpi-value mt-0.5 ${item.valueStyle}`}
+                      >
+                        {item.value}
+                      </p>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {item.description}
+                      </p>
+                    </div>
+                    <item.Icon
+                      aria-hidden="true"
+                      className={`mt-1 h-5 w-5 shrink-0 ${item.iconStyle}`}
+                    />
+                  </div>
                 </article>
               ))}
             </section>
@@ -659,9 +974,14 @@ const AbsenceStatisticsPage = () => {
               <header className="border-b border-slate-200 p-4">
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <div>
-                    <h2 className="text-base font-semibold text-slate-900">
-                      Danh sách sinh viên vắng theo khoa và lớp
-                    </h2>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-base font-semibold text-slate-900">
+                        Danh sách sinh viên vắng theo khoa và lớp
+                      </h2>
+                      <span className="rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">
+                        Chỉ lọc danh sách bên dưới
+                      </span>
+                    </div>
                     <p className="mt-1 text-xs text-slate-500">
                       Khoa xác định theo mã đầu của trường Khóa; lớp theo toàn bộ
                       giá trị như CTK47B. Mở khoa/lớp hoặc sinh viên để xem sự kiện.

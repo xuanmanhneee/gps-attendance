@@ -20,6 +20,7 @@ export interface AttendanceSessionResponse {
   buildingId?: number | null;
   roomId?: number | null;
   timetableSlotId?: number | null;
+  courseSectionId?: number | null;
   locationSource?: 'MANUAL' | 'BUILDING_REGISTRY';
   bleVerificationMode: BleVerificationMode;
   bleRssiThreshold: number;
@@ -32,8 +33,14 @@ export interface AttendanceSessionResponse {
       floor: string | null;
     } | null;
   };
+  courseSection?: {
+    id: number;
+    code: string;
+    course: { code: string; name: string };
+  } | null;
   openAt: string;
   closeAt: string;
+  createdAt?: string;
   status: SessionStatus;
 }
 
@@ -87,6 +94,7 @@ export interface LecturerAttendanceAnalytics {
     userId: number;
     userCode: string;
     fullname: string;
+    cohort: string | null;
     absentCount: number;
     closedAbsentCount: number;
     totalSessions: number;
@@ -168,6 +176,7 @@ export interface AttendanceSessionLiveSnapshot {
 }
 
 export interface MyAttendanceSessionResponse extends AttendanceSessionResponse {
+  lecturerName?: string | null;
   myAttendance: {
     status: AttendanceStatus;
     checkedInAt: string | null; // null nếu absent

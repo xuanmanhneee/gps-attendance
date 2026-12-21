@@ -5,9 +5,10 @@ import {
   Pressable,
   RefreshControl,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
+import { Text } from '@/components/ui/app-text';
+import { TextInput } from '@/components/ui/app-text-input';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -148,6 +149,8 @@ export default function NotificationsScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [searchVisible, setSearchVisible] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
 
   const storageKey = `${READ_IDS_PREFIX}${user?.id ?? 'current'}`;
 
@@ -211,13 +214,30 @@ export default function NotificationsScreen() {
   }, [loadNotifications]);
 
   const unreadCount = notifications.filter((notification) => !readIds.has(notification.id)).length;
-  const visibleNotifications = useMemo(
-    () => notifications.filter((notification) => {
+  const visibleNotifications = useMemo(() => {
+    const normalizedQuery = searchQuery
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLocaleLowerCase('vi-VN')
+      .trim();
+    return notifications.filter((notification) => {
       const isRead = readIds.has(notification.id);
-      return filter === 'all' || (filter === 'read' ? isRead : !isRead);
-    }),
-    [filter, notifications, readIds],
-  );
+      const matchesFilter =
+        filter === 'all' || (filter === 'read' ? isRead : !isRead);
+      const searchableText = [
+        notification.subject,
+        notification.title,
+        notification.message,
+      ].join(' ')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLocaleLowerCase('vi-VN');
+      return (
+        matchesFilter &&
+        (!normalizedQuery || searchableText.includes(normalizedQuery))
+      );
+    });
+  }, [filter, notifications, readIds, searchQuery]);
 
   const persistReadIds = async (ids: Set<string>) => {
     setReadIds(ids);
@@ -266,15 +286,44 @@ export default function NotificationsScreen() {
           <DluLogo size={28} />
           <Text style={styles.headerTitle}>Thông báo</Text>
         </View>
-        <View style={styles.bellBadge}>
-          <MaterialCommunityIcons name="bell-outline" size={20} color="#18382A" />
-          {unreadCount > 0 && (
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
-            </View>
-          )}
-        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={searchVisible ? 'Đóng tìm kiếm thông báo' : 'Tìm kiếm thông báo'}
+          accessibilityState={{ expanded: searchVisible }}
+          onPress={() => setSearchVisible((visible) => !visible)}
+          style={[styles.searchButton, searchVisible && styles.searchButtonActive]}
+        >
+          <MaterialCommunityIcons
+            name="magnify"
+            size={21}
+            color={searchVisible ? COLORS.primary : '#18382A'}
+          />
+        </Pressable>
       </View>
+
+      {searchVisible ? (
+        <View style={styles.searchRow}>
+          <MaterialCommunityIcons name="magnify" size={19} color="#7C8D81" />
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Tìm thông báo..."
+            placeholderTextColor="#9CA3AF"
+            style={styles.searchInput}
+            autoFocus
+            returnKeyType="search"
+          />
+          {searchQuery ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Xóa nội dung tìm kiếm"
+              onPress={() => setSearchQuery('')}
+            >
+              <MaterialCommunityIcons name="close-circle-outline" size={19} color="#7C8D81" />
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
 
       <View style={styles.filterTabs}>
         {filterTabs.map((tab) => (
@@ -350,7 +399,12 @@ export default function NotificationsScreen() {
         accessibilityRole="button"
         onPress={() => void markAllRead()}
         disabled={unreadCount === 0}
-        style={({ pressed }) => [styles.markAllButton, unreadCount === 0 && styles.markAllDisabled, pressed && unreadCount > 0 && styles.rowPressed, { marginBottom: Math.max(insets.bottom, 8) }]}
+        style={({ pressed }) => [
+          styles.markAllButton,
+          unreadCount === 0 && styles.markAllDisabled,
+          pressed && unreadCount > 0 && styles.rowPressed,
+          { marginBottom: Math.max(insets.bottom, 10) + 2 },
+        ]}
       >
         <MaterialCommunityIcons name="check-all" size={17} color={unreadCount === 0 ? '#7C8D81' : COLORS.primary} />
         <Text style={[styles.markAllText, unreadCount === 0 && styles.markAllTextDisabled]}>Đánh dấu tất cả đã đọc</Text>
@@ -367,9 +421,10 @@ const styles = StyleSheet.create({
   backButton: { width: 34, height: 34, justifyContent: 'center' },
   headerTitle: { color: '#18382A', fontSize: 16, fontWeight: '800' },
   headerTitleGroup: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
-  bellBadge: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', position: 'relative' },
-  badge: { position: 'absolute', top: 0, right: 0, minWidth: 15, height: 15, paddingHorizontal: 3, borderRadius: 8, backgroundColor: '#E5484D', alignItems: 'center', justifyContent: 'center' },
-  badgeText: { color: '#FFFFFF', fontSize: 8, fontWeight: '800' },
+  searchButton: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 17, borderWidth: 1, borderColor: '#DDE9E0', backgroundColor: '#FFFFFF' },
+  searchButtonActive: { backgroundColor: '#E9F4ED', borderColor: '#A8D5BA' },
+  searchRow: { height: 40, marginHorizontal: 12, marginBottom: 8, paddingHorizontal: 10, borderRadius: 9, borderWidth: 1, borderColor: '#DDE9E0', backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', gap: 7 },
+  searchInput: { flex: 1, color: '#18382A', fontSize: 12, paddingVertical: 6 },
   filterTabs: { paddingHorizontal: 12, paddingVertical: 9, flexDirection: 'row', gap: 7 },
   filterTab: { flex: 1, height: 32, borderRadius: 8, borderWidth: 1, borderColor: '#DDE9E0', alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
   filterTabActive: { borderColor: COLORS.primary, backgroundColor: COLORS.primary },
@@ -394,7 +449,7 @@ const styles = StyleSheet.create({
   emptyState: { alignItems: 'center', paddingHorizontal: 24, paddingVertical: 48 },
   emptyTitle: { marginTop: 12, color: '#34443A', fontSize: 13, fontWeight: '700' },
   emptyMessage: { marginTop: 5, color: '#5D7063', fontSize: 10, lineHeight: 15, textAlign: 'center' },
-  markAllButton: { minHeight: 42, marginHorizontal: 12, marginTop: 5, borderRadius: 9, borderWidth: 1, borderColor: '#A8D5BA', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: '#FFFFFF' },
+  markAllButton: { minHeight: 42, marginHorizontal: 12, marginTop: 7, borderRadius: 9, borderWidth: 1, borderColor: '#A8D5BA', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: '#FFFFFF' },
   markAllDisabled: { borderColor: '#DDE9E0', backgroundColor: '#F6FAF7' },
   markAllText: { color: COLORS.primary, fontSize: 10, fontWeight: '800' },
   markAllTextDisabled: { color: '#7C8D81' },

@@ -6,9 +6,9 @@ import {
   Pressable,
   RefreshControl,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
+import { Text } from '@/components/ui/app-text';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import type { AttendanceStatus } from '@gps-attendance/shared';
@@ -17,18 +17,29 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiRequestError } from '../../api/api';
 import { AttendanceAPI, type AttendanceHistoryItem } from '../../api/attendance.api';
 import { DluLogo } from '../../components/dlu-logo';
+import { DluWatermarkBackground } from '../../components/dlu-watermark-background';
 import { COLORS } from '../../constants/theme';
 import { useAuth } from '../../context/auth-context';
 
-type StatusFilter = 'all' | AttendanceStatus;
+type StatusFilter = 'all' | 'cancelled' | AttendanceStatus;
 
 const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
   { key: 'all', label: 'Tất cả trạng thái' },
+  { key: 'cancelled', label: 'Đã hủy phiên' },
   { key: 'present', label: 'Đã điểm danh' },
   { key: 'late', label: 'Đi muộn' },
   { key: 'absent', label: 'Vắng' },
   { key: 'excused', label: 'Nghỉ phép' },
 ];
+
+const HISTORY_PAGE_SIZE = 10;
+
+type RecordStatusPresentation = {
+  label: string;
+  color: string;
+  background: string;
+  icon: React.ComponentProps<typeof MaterialCommunityIcons>['name'];
+};
 
 function validDate(value: string): Date | null {
   const date = new Date(value);
@@ -57,35 +68,70 @@ function formatTime(value: string | null, fallback: string): string {
 
 function semesterForDate(value: string): { key: string; label: string; sort: number } {
   const date = validDate(value) ?? new Date();
-  const semester = date.getMonth() < 6 ? 1 : 2;
+  const month = date.getMonth();
+  const semester = month >= 8 || month === 0 ? 1 : month <= 5 ? 2 : 3;
+  const startYear = month >= 8 ? date.getFullYear() : date.getFullYear() - 1;
+  const endYear = startYear + 1;
   return {
-    key: `${date.getFullYear()}-${semester}`,
-    label: `Học kỳ ${semester} - ${date.getFullYear()}`,
-    sort: date.getFullYear() * 10 + semester,
+    key: `${startYear}-${semester}`,
+    label: `Học kỳ ${semester} — Năm học ${startYear}-${endYear}`,
+    sort: startYear * 10 + semester,
   };
 }
 
-function statusForRecord(record: AttendanceHistoryItem): {
-  label: string;
-  color: string;
-  background: string;
-} {
+function statusForRecord(record: AttendanceHistoryItem): RecordStatusPresentation {
   if (record.sessionStatus === 'cancelled') {
-    return { label: 'Đã hủy', color: '#5D7063', background: '#EDF4EF' };
+    return {
+      label: 'Đã hủy phiên',
+      color: '#5D7063',
+      background: '#EDF4EF',
+      icon: 'close-circle',
+    };
   }
   if (record.status === 'absent' && record.sessionStatus !== 'closed') {
-    return { label: 'Chờ điểm danh', color: '#A56A00', background: '#FFF4DB' };
+    return {
+      label: 'Chờ điểm danh',
+      color: '#A56A00',
+      background: '#FFF4DB',
+      icon: 'clock-outline',
+    };
   }
   switch (record.status) {
     case 'present':
-      return { label: 'Đã điểm danh', color: '#176B45', background: '#E9F4ED' };
+      return { label: 'Đã điểm danh', color: '#176B45', background: '#E9F4ED', icon: 'check' };
     case 'late':
-      return { label: 'Đi muộn', color: '#A56A00', background: '#FFF4DB' };
+      return { label: 'Đi muộn', color: '#A56A00', background: '#FFF4DB', icon: 'clock-outline' };
     case 'absent':
-      return { label: 'Vắng', color: '#C2413A', background: '#FDEAE8' };
+      return { label: 'Vắng học', color: '#C2413A', background: '#FDEAE8', icon: 'close' };
     case 'excused':
-      return { label: 'Nghỉ phép', color: '#A56A00', background: '#FFF4DB' };
+      return { label: 'Nghỉ phép', color: '#24784B', background: '#E9F4ED', icon: 'check' };
   }
+}
+
+function getHistoryTitle(record: AttendanceHistoryItem): string {
+  const course = record.courseSection?.course;
+  if (course) return `${course.code} · ${course.name}`;
+  if (record.courseSection?.code) return record.courseSection.code;
+  const title = record.sessionTitle.trim();
+  if (
+    title.length < 2 ||
+    /^\d{1,2}[/-]\d{1,2}[/-]/.test(title)
+  ) {
+    return 'Buổi học';
+  }
+  return title;
+}
+
+function getHistorySubtitle(
+  record: AttendanceHistoryItem,
+  sessionNumber: number | undefined,
+): string {
+  const room = record.location?.room?.code
+    ? `Phòng ${record.location.room.code}`
+    : 'Chưa rõ phòng';
+  const parts = [room];
+  if (sessionNumber !== undefined) parts.push(`Buổi ${sessionNumber}`);
+  return parts.join(' · ');
 }
 
 export default function HistoryScreen() {
@@ -98,6 +144,8 @@ export default function HistoryScreen() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedSemester, setSelectedSemester] = useState(semesterForDate(new Date().toISOString()).key);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [actionMenuVisible, setActionMenuVisible] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(HISTORY_PAGE_SIZE);
   const [semesterMenuVisible, setSemesterMenuVisible] = useState(false);
   const [filterMenuVisible, setFilterMenuVisible] = useState(false);
 
@@ -154,44 +202,85 @@ export default function HistoryScreen() {
     }
   }, [selectedSemester, semesterOptions]);
 
-  const visibleRecords = useMemo(
+  const semesterRecords = useMemo(
+    () => records.filter((record) => semesterForDate(record.openAt).key === selectedSemester),
+    [records, selectedSemester],
+  );
+  const sessionNumberByRecordId = useMemo(() => {
+    const recordsBySection = new Map<number, AttendanceHistoryItem[]>();
+    for (const record of records) {
+      const sectionId = record.courseSection?.id;
+      if (sectionId === undefined) continue;
+      const sectionRecords = recordsBySection.get(sectionId) ?? [];
+      sectionRecords.push(record);
+      recordsBySection.set(sectionId, sectionRecords);
+    }
+
+    const numbers = new Map<number, number>();
+    for (const sectionRecords of recordsBySection.values()) {
+      sectionRecords
+        .sort((left, right) => (validDate(left.openAt)?.getTime() ?? 0) - (validDate(right.openAt)?.getTime() ?? 0))
+        .forEach((record, index) => numbers.set(record.id, index + 1));
+    }
+    return numbers;
+  }, [records]);
+  const filteredRecords = useMemo(
     () =>
-      records
-        .filter((record) => semesterForDate(record.openAt).key === selectedSemester)
-        .filter((record) => statusFilter === 'all' || record.status === statusFilter)
+      semesterRecords
+        .filter((record) => {
+          if (statusFilter === 'all') return true;
+          if (statusFilter === 'cancelled') return record.sessionStatus === 'cancelled';
+          return record.status === statusFilter;
+        })
         .sort((left, right) => {
           const leftTime = validDate(left.openAt)?.getTime() ?? 0;
           const rightTime = validDate(right.openAt)?.getTime() ?? 0;
           return rightTime - leftTime;
         }),
-    [records, selectedSemester, statusFilter],
+    [semesterRecords, statusFilter],
   );
+  const visibleRecords = filteredRecords.slice(0, visibleCount);
 
-  const selectedSemesterLabel = semesterOptions.find((option) => option.key === selectedSemester)?.label
-    ?? semesterOptions[0]?.label
-    ?? 'Chọn học kỳ';
-  const selectedStatusLabel = STATUS_FILTERS.find((filter) => filter.key === statusFilter)?.label ?? 'Lọc';
+  useEffect(() => {
+    setVisibleCount(HISTORY_PAGE_SIZE);
+  }, [selectedSemester, statusFilter]);
 
   const renderRecord = ({ item }: { item: AttendanceHistoryItem }) => {
     const status = statusForRecord(item);
     const time = formatTime(item.checkedInAt, item.openAt);
+    const title = getHistoryTitle(item);
     return (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Xem chi tiết điểm danh ${item.sessionTitle}, ${formatDate(item.openAt)}, ${status.label}`}
+        accessibilityLabel={`Xem chi tiết điểm danh ${title}, ${formatDate(item.openAt)}, ${status.label}`}
         onPress={() => router.push({
           pathname: '/attendance/[id]',
           params: { id: String(item.sessionId) },
         })}
-        style={({ pressed }) => [styles.recordRow, pressed && styles.recordRowPressed]}
+        style={({ pressed }) => [
+          styles.recordCard,
+          { borderLeftColor: status.color },
+          pressed && styles.recordCardPressed,
+        ]}
       >
         <View style={styles.recordDateTime}>
           <Text style={styles.recordDate}>{formatDate(item.openAt)}</Text>
           <Text style={styles.recordTime}>{time}</Text>
         </View>
-        <Text style={styles.recordSubject} numberOfLines={1}>{item.sessionTitle}</Text>
-        <View style={[styles.statusBadge, { backgroundColor: status.background }]}>
-          <Text style={[styles.statusText, { color: status.color }]} numberOfLines={1}>{status.label}</Text>
+        <View style={styles.recordContent}>
+          <Text style={styles.recordSubject} numberOfLines={2}>{title}</Text>
+          <Text style={styles.recordSubtitle} numberOfLines={1}>
+            {getHistorySubtitle(item, sessionNumberByRecordId.get(item.id))}
+          </Text>
+        </View>
+        <View style={styles.recordTrailing}>
+          <View style={[styles.statusBadge, { backgroundColor: status.background }]}>
+            <MaterialCommunityIcons name={status.icon} size={13} color={status.color} />
+            <Text style={[styles.statusText, { color: status.color }]} numberOfLines={1}>
+              {status.label}
+            </Text>
+          </View>
+          <MaterialCommunityIcons name="chevron-right" size={20} color="#7C8D81" />
         </View>
       </Pressable>
     );
@@ -199,15 +288,15 @@ export default function HistoryScreen() {
 
   if (isLoading) {
     return (
-      <View style={[styles.loadingScreen, { paddingTop: insets.top }]}>
+      <DluWatermarkBackground style={[styles.loadingScreen, { paddingTop: insets.top }]}>
         <ActivityIndicator size="large" color={COLORS.primary} />
         <Text style={styles.loadingText}>Đang tải lịch sử điểm danh...</Text>
-      </View>
+      </DluWatermarkBackground>
     );
   }
 
   return (
-    <View style={styles.screen}>
+    <DluWatermarkBackground style={styles.screen}>
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 10) }]}>
         <Pressable
           accessibilityRole="button"
@@ -219,29 +308,19 @@ export default function HistoryScreen() {
         </Pressable>
         <View style={styles.headerTitleGroup}>
           <DluLogo size={28} />
-          <Text style={styles.headerTitle}>Lịch sử điểm danh</Text>
+          <Text style={styles.headerTitle}>LỊCH SỬ ĐIỂM DANH</Text>
         </View>
-        <View style={styles.headerSpacer} />
-      </View>
-
-      <View style={styles.controlsRow}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Chọn học kỳ. Đang chọn ${selectedSemesterLabel}`}
-          onPress={() => setSemesterMenuVisible(true)}
-          style={styles.semesterButton}
-        >
-          <Text style={styles.semesterButtonText}>{selectedSemesterLabel}</Text>
-          <MaterialCommunityIcons name="chevron-down" size={17} color="#5D7063" />
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Lọc trạng thái. ${selectedStatusLabel}`}
-          onPress={() => setFilterMenuVisible(true)}
-          style={[styles.filterButton, statusFilter !== 'all' && styles.filterButtonActive]}
-        >
-          <MaterialCommunityIcons name="filter-outline" size={19} color={statusFilter === 'all' ? '#5D7063' : COLORS.primary} />
-        </Pressable>
+        <View style={styles.headerActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Mở menu chức năng lịch sử"
+            accessibilityState={{ expanded: actionMenuVisible }}
+            onPress={() => setActionMenuVisible(true)}
+            style={styles.hamburgerButton}
+          >
+            <MaterialCommunityIcons name="menu" size={22} color="#18382A" />
+          </Pressable>
+        </View>
       </View>
 
       {semesterMenuVisible && (
@@ -278,6 +357,12 @@ export default function HistoryScreen() {
         data={visibleRecords}
         keyExtractor={(item) => String(item.id)}
         renderItem={renderRecord}
+        onEndReached={() =>
+          setVisibleCount((count) =>
+            Math.min(count + HISTORY_PAGE_SIZE, filteredRecords.length),
+          )
+        }
+        onEndReachedThreshold={0.4}
         contentContainerStyle={[
           styles.listContent,
           { paddingBottom: Math.max(insets.bottom, 12) + 12 },
@@ -300,6 +385,14 @@ export default function HistoryScreen() {
               Không tìm thấy buổi học phù hợp với học kỳ và bộ lọc đã chọn.
             </Text>
           </View>
+        }
+        ListFooterComponent={
+          filteredRecords.length > 0 ? (
+            <Text style={styles.paginationHint}>
+              Hiển thị {visibleRecords.length} trên {filteredRecords.length} buổi
+              {visibleRecords.length < filteredRecords.length ? ' · Vuốt để xem thêm' : ''}
+            </Text>
+          ) : null
         }
       />
 
@@ -338,7 +431,52 @@ export default function HistoryScreen() {
           </View>
         </View>
       </Modal>
-    </View>
+
+      <Modal
+        visible={actionMenuVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setActionMenuVisible(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Đóng menu chức năng"
+            style={StyleSheet.absoluteFill}
+            onPress={() => setActionMenuVisible(false)}
+          />
+          <View style={[styles.filterSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+            <View style={styles.sheetHandle} />
+            <Text style={styles.sheetTitle}>Chức năng lịch sử</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setActionMenuVisible(false);
+                setSemesterMenuVisible(true);
+              }}
+              style={styles.actionMenuOption}
+            >
+              <MaterialCommunityIcons name="book-open-page-variant-outline" size={20} color={COLORS.primary} />
+              <Text style={styles.actionMenuOptionText}>Chọn học kỳ</Text>
+              <MaterialCommunityIcons name="chevron-right" size={19} color="#7C8D81" />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setActionMenuVisible(false);
+                setFilterMenuVisible(true);
+              }}
+              style={styles.actionMenuOption}
+            >
+              <MaterialCommunityIcons name="filter-outline" size={20} color={COLORS.primary} />
+              <Text style={styles.actionMenuOptionText}>Lọc trạng thái</Text>
+              <MaterialCommunityIcons name="chevron-right" size={19} color="#7C8D81" />
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+    </DluWatermarkBackground>
   );
 }
 
@@ -357,34 +495,19 @@ const styles = StyleSheet.create({
     borderBottomColor: '#DDE9E0',
   },
   backButton: { width: 36, height: 36, alignItems: 'flex-start', justifyContent: 'center' },
-  headerTitle: { color: '#18382A', fontSize: 16, fontWeight: '800' },
+  headerTitle: { color: '#18382A', fontSize: 16, fontWeight: '800', letterSpacing: 0.5 },
   headerTitleGroup: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
-  headerSpacer: { width: 36 },
-  controlsRow: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 14, paddingVertical: 10 },
-  semesterButton: {
-    flex: 1,
-    height: 37,
-    paddingHorizontal: 11,
-    borderRadius: 9,
-    borderWidth: 1,
-    borderColor: '#DDE9E0',
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  semesterButtonText: { color: '#34443A', fontSize: 12, fontWeight: '600' },
-  filterButton: {
-    width: 38,
-    height: 37,
-    borderRadius: 9,
-    borderWidth: 1,
-    borderColor: '#DDE9E0',
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  hamburgerButton: {
+    width: 34,
+    height: 34,
     alignItems: 'center',
     justifyContent: 'center',
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: '#DDE9E0',
     backgroundColor: '#FFFFFF',
   },
-  filterButtonActive: { borderColor: '#A8D5BA', backgroundColor: '#E9F4ED' },
   semesterMenu: {
     marginHorizontal: 14,
     marginBottom: 6,
@@ -407,15 +530,44 @@ const styles = StyleSheet.create({
   retryText: { color: COLORS.primary, fontSize: 11, fontWeight: '700', marginLeft: 10 },
   listContent: { paddingHorizontal: 14, flexGrow: 1 },
   emptyList: { flexGrow: 1 },
-  recordRow: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 7, paddingVertical: 5 },
-  recordRowPressed: { opacity: 0.62 },
-  recordDateTime: { width: 76 },
-  recordDate: { color: '#34443A', fontSize: 9, fontWeight: '600' },
-  recordTime: { marginTop: 2, color: '#5D7063', fontSize: 9 },
-  recordSubject: { flex: 1, color: '#18382A', fontSize: 10, fontWeight: '600' },
-  statusBadge: { maxWidth: 83, borderRadius: 5, paddingHorizontal: 6, paddingVertical: 4 },
-  statusText: { fontSize: 8, fontWeight: '700', textAlign: 'center' },
-  separator: { height: StyleSheet.hairlineWidth, backgroundColor: '#DDE9E0' },
+  recordCard: {
+    minHeight: 82,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#DDE9E0',
+    borderLeftWidth: 4,
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#183B2A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 5,
+    elevation: 2,
+  },
+  recordCardPressed: { opacity: 0.78, transform: [{ scale: 0.99 }] },
+  recordDateTime: { width: 72 },
+  recordDate: { color: '#34443A', fontSize: 12, fontWeight: '700' },
+  recordTime: { marginTop: 3, color: '#5D7063', fontSize: 11 },
+  recordContent: { flex: 1, minWidth: 0, gap: 5 },
+  recordSubject: { color: '#18382A', fontSize: 13, fontWeight: '700' },
+  recordSubtitle: { color: '#5D7063', fontSize: 11 },
+  recordTrailing: { alignItems: 'flex-end', justifyContent: 'space-between', alignSelf: 'stretch', gap: 5 },
+  statusBadge: {
+    maxWidth: 112,
+    borderRadius: 12,
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  statusText: { flexShrink: 1, fontSize: 10, fontWeight: '700', textAlign: 'right' },
+  separator: { height: 8 },
+  paginationHint: { paddingVertical: 14, color: '#7C8D81', fontSize: 11, textAlign: 'center' },
   emptyState: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 70 },
   emptyTitle: { marginTop: 12, color: '#34443A', fontSize: 14, fontWeight: '700' },
   emptyDescription: { marginTop: 6, color: '#5D7063', fontSize: 11, lineHeight: 16, textAlign: 'center' },
@@ -425,4 +577,18 @@ const styles = StyleSheet.create({
   sheetTitle: { marginBottom: 8, color: '#18382A', fontSize: 15, fontWeight: '800' },
   filterOption: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#DDE9E0' },
   filterOptionText: { color: '#5D7063', fontSize: 12 },
+  actionMenuOption: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#DDE9E0',
+  },
+  actionMenuOptionText: {
+    flex: 1,
+    color: '#34443A',
+    fontSize: 13,
+    fontWeight: '600',
+  },
 });

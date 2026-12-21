@@ -7,6 +7,8 @@ import { RedisModule } from '../redis/redis.module';
 import { DeviceBindingRequestController } from './device-binding-request.controller';
 import { AdminDeviceBindingRequestController } from './admin-device-binding-request.controller';
 import { DeviceBindingRequestService } from './device-binding-request.service';
+import { SectionDeviceTrustController } from './section-device-trust.controller';
+import { OrganizerDeviceSummaryController } from './organizer-device-summary.controller';
 
 @Module({
   imports: [RedisModule],
@@ -15,6 +17,8 @@ import { DeviceBindingRequestService } from './device-binding-request.service';
     MyDeviceController,
     DeviceBindingRequestController,
     AdminDeviceBindingRequestController,
+    SectionDeviceTrustController,
+    OrganizerDeviceSummaryController,
   ],
   providers: [
     DeviceBindingService,

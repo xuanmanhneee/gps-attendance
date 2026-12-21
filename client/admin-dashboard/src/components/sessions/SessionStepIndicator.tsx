@@ -21,7 +21,7 @@ export const SessionStepIndicator = ({
   steps,
   currentStep,
 }: SessionStepIndicatorProps) => (
-  <ol className="mb-5 flex flex-wrap gap-3">
+  <ol className="mb-5 flex items-center rounded-xl border border-line bg-surface px-4 py-3">
     {steps.map((step, index) => {
       const isActive = index === currentStep;
       const isCompleted = index < currentStep;
@@ -31,15 +31,11 @@ export const SessionStepIndicator = ({
         <li
           key={step.title}
           aria-current={isActive ? 'step' : undefined}
-          className={`flex flex-1 items-start gap-3 rounded-xl border px-4 py-3 transition-colors ${
-            isActive
-              ? 'border-accent-strong bg-accent-soft'
-              : 'border-line bg-surface'
-          }`}
+          className="flex min-w-0 flex-1 items-center gap-2"
         >
           <span
             aria-hidden="true"
-            className={`grid size-6 shrink-0 place-items-center rounded-full text-[11px] font-bold ${
+            className={`grid size-5 shrink-0 place-items-center rounded-full text-[10px] font-bold ${
               isHighlighted
                 ? 'bg-accent-strong text-white'
                 : 'bg-surface-subtle text-muted'
@@ -48,14 +44,23 @@ export const SessionStepIndicator = ({
             {isCompleted ? <MdCheck className="text-[13px]" /> : index + 1}
           </span>
 
-          <span className="min-w-0">
-            <span className="block text-[12px] font-bold text-ink">
-              {step.title}
-            </span>
-            <span className="mt-0.5 block text-[11px] text-muted">
-              {step.description}
-            </span>
+          <span
+            className={`min-w-0 truncate text-xs ${
+              isActive ? 'font-bold text-ink' : 'font-medium text-muted'
+            }`}
+            title={step.title}
+          >
+            {step.title}
           </span>
+
+          {index < steps.length - 1 && (
+            <span
+              aria-hidden="true"
+              className={`mx-1 h-0.5 min-w-4 flex-1 ${
+                isCompleted ? 'bg-accent-strong' : 'bg-line'
+              }`}
+            />
+          )}
         </li>
       );
     })}

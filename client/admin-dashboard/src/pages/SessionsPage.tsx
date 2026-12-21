@@ -6,6 +6,7 @@ import { SessionDaySection } from '../components/sessions/SessionDaySection';
 import { SessionStatusFilter } from '../components/sessions/SessionStatusFilter';
 import { PageActionBarPortal } from '../components/layout/page-action-bar';
 import { ScrollArea } from '../components/layout/ScrollArea';
+import { EmptyState } from '../components/EmptyState';
 import { PageContainer } from '../components/ui/PageContainer';
 import { Panel } from '../components/ui/Panel';
 import { PrimaryButton } from '../components/ui/PrimaryButton';
@@ -67,7 +68,9 @@ const OrganizerSessionsView = () => {
   const { anchorRef, anchorIndex } = useScrollToAnchor(groups, isReady);
 
   const hasCancelled = sessions.some((s) => s.status === 'cancelled');
-  const showFilteredEmpty = isReady && filteredSessions.length === 0;
+  const hasNoSessions = isReady && sessions.length === 0;
+  const showFilteredEmpty =
+    isReady && sessions.length > 0 && filteredSessions.length === 0;
 
   return (
     <>
@@ -101,7 +104,15 @@ const OrganizerSessionsView = () => {
 
       <Panel>
       <ScrollArea>
-        {showFilteredEmpty ? (
+        {hasNoSessions ? (
+          <EmptyState
+            title={t('sessions.empty')}
+            description={t('sessions.emptyDescription')}
+            actionLabel={t('sessions.emptyCreateAction')}
+            onAction={() => navigate(ROUTE_PATHS.attendanceSessionCreate)}
+            className="mx-auto my-6 max-w-2xl"
+          />
+        ) : showFilteredEmpty ? (
           <p className="px-5 py-8 text-center text-[12px] text-muted">
             {hasCancelled && !includeCancelled
               ? t('sessions.emptyMaybeHiddenCancelled')

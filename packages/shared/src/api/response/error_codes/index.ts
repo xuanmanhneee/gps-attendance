@@ -6,5 +6,7 @@ export * from './attendance-check-in-error.codes';
 export * from './device-trust-error.codes';
 export * from './attendance-record-error.codes';
 export * from './integration-error.codes';
+export * from './course-scope-error.codes';
 export * from './units.codes';
 export * from './api-error.codes';
+export * from './account-error.codes';

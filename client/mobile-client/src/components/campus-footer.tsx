@@ -5,10 +5,10 @@ import {
   Animated,
   ImageBackground,
   StyleSheet,
-  Text,
   View,
   useWindowDimensions,
 } from 'react-native';
+import { Text } from '@/components/ui/app-text';
 import Svg, { Path } from 'react-native-svg';
 
 const campusBackground = require('../../assets/images/dlu-bg.jpg');

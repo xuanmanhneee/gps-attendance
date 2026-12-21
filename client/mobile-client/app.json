@@ -4,7 +4,7 @@
     "slug": "gps-attendance",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/dlu-system-icon.png",
     "newArchEnabled": true,
     "scheme": [
       "gpsattendance",
@@ -13,7 +13,7 @@
     "userInterfaceStyle": "light",
     "ios": {
       "bundleIdentifier": "com.beemax05.mobileclient",
-      "icon": "./assets/expo.icon",
+      "icon": "./assets/images/dlu-system-icon.png",
       "infoPlist": {
         "UIStatusBarHidden": true,
         "UIViewControllerBasedStatusBarAppearance": false,
@@ -28,10 +28,8 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E9F4ED",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+        "backgroundColor": "#F6FAF7",
+        "foregroundImage": "./assets/images/dlu-system-foreground.png"
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [
@@ -50,16 +48,16 @@
     },
     "web": {
       "output": "static",
-      "favicon": "./assets/images/favicon.png"
+      "favicon": "./assets/images/dlu-system-icon.png"
     },
     "plugins": [
       "expo-router",
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#105236",
-          "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "backgroundColor": "#F6FAF7",
+          "image": "./assets/images/dlu-system-foreground.png",
+          "imageWidth": 128
         }
       ],
       "expo-font",

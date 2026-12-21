@@ -18,6 +18,7 @@ describe('AttendanceSessionsService Redis cache', () => {
   const prisma = {
     registeredDevice: { findMany: jest.fn().mockResolvedValue([]) },
     lecturerLocationVerification: { findFirst: jest.fn().mockResolvedValue(null) },
+    courseSection: { findUnique: jest.fn().mockResolvedValue(null) },
   };
   const redis = {
     get: jest.fn(),
@@ -48,6 +49,7 @@ describe('AttendanceSessionsService Redis cache', () => {
     repository.findById.mockResolvedValue(session);
     prisma.registeredDevice.findMany.mockResolvedValue([]);
     prisma.lecturerLocationVerification.findFirst.mockResolvedValue(null);
+    prisma.courseSection.findUnique.mockResolvedValue(null);
     redis.set.mockResolvedValue('OK');
     redis.setMany.mockResolvedValue(undefined);
   });
@@ -179,6 +181,56 @@ describe('AttendanceSessionsService Redis cache', () => {
     ).resolves.toMatchObject({ id: session.id });
 
     expect(repository.findById).not.toHaveBeenCalled();
+  });
+
+  it('allows an assigned organizer to access a session created by another lecturer', async () => {
+    const assignedSession = {
+      ...session,
+      courseSectionId: 31,
+      createdBy: 8,
+    };
+    repository.findById.mockResolvedValue(assignedSession);
+    redis.get.mockResolvedValue(null);
+    prisma.courseSection.findUnique.mockResolvedValue({
+      lecturerId: 7,
+      lecturers: [{ userId: 22 }],
+    });
+
+    await expect(
+      createService().findByIdForUser(assignedSession.id, {
+        userId: 22,
+        role: 'organizer',
+      }),
+    ).resolves.toMatchObject({ id: assignedSession.id });
+
+    expect(prisma.courseSection.findUnique).toHaveBeenCalledWith({
+      where: { id: 31 },
+      select: {
+        lecturerId: true,
+        lecturers: { select: { userId: true } },
+      },
+    });
+  });
+
+  it('denies an organizer who is neither the creator nor assigned to the session section', async () => {
+    const assignedSession = {
+      ...session,
+      courseSectionId: 31,
+      createdBy: 8,
+    };
+    repository.findById.mockResolvedValue(assignedSession);
+    redis.get.mockResolvedValue(null);
+    prisma.courseSection.findUnique.mockResolvedValue({
+      lecturerId: 7,
+      lecturers: [{ userId: 9 }],
+    });
+
+    await expect(
+      createService().findByIdForUser(assignedSession.id, {
+        userId: 22,
+        role: 'organizer',
+      }),
+    ).rejects.toThrow('Bạn không có quyền truy cập phiên điểm danh này');
   });
 
   it('fails closed on a live-session cache miss without querying PostgreSQL', async () => {

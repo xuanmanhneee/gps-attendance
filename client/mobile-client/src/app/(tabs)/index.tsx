@@ -2,13 +2,13 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AppState,
   ActivityIndicator,
-  FlatList,
+  SectionList,
   Pressable,
   RefreshControl,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
+import { Text } from '@/components/ui/app-text';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import type { MyAttendanceSessionResponse } from '@gps-attendance/shared';
@@ -16,20 +16,43 @@ import type { MyAttendanceSessionResponse } from '@gps-attendance/shared';
 import { AttendanceAPI } from '../../api/attendance.api';
 import { ApiRequestError } from '../../api/api';
 import { DluLogo } from '../../components/dlu-logo';
+import { DluWatermarkBackground } from '../../components/dlu-watermark-background';
 import { Card } from '../../components/ui/card';
 import { COLORS } from '../../constants/theme';
 import { useAuth } from '../../context/auth-context';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { appAlert } from '../../utils/app-alert';
 
-function formatDate(value: string): string {
+function formatUpcomingDate(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return 'Ngày chưa xác định';
-  return date.toLocaleDateString('vi-VN', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  });
+  return `${formatVietnameseWeekday(date)}, ${formatDayMonth(date)}`;
+}
+
+const VIETNAMESE_WEEKDAYS = [
+  'Chủ nhật',
+  'Thứ hai',
+  'Thứ ba',
+  'Thứ tư',
+  'Thứ năm',
+  'Thứ sáu',
+  'Thứ bảy',
+] as const;
+
+function formatVietnameseWeekday(date: Date): string {
+  return VIETNAMESE_WEEKDAYS[date.getDay()] ?? 'Ngày';
+}
+
+function formatDayMonth(date: Date): string {
+  const day = String(date.getDate()).padStart(2, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  return `${day}/${month}`;
+}
+
+function formatVietnameseDate(date: Date): string {
+  const day = String(date.getDate()).padStart(2, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  return `${formatVietnameseWeekday(date)}, ${day}/${month}/${date.getFullYear()}`;
 }
 
 function localDateKey(value: string | Date): string {
@@ -78,6 +101,59 @@ function getAttendanceStatus(session: MyAttendanceSessionResponse): {
   }
 }
 
+type AttendanceSessionSection = {
+  key: 'today' | 'upcoming' | 'pending';
+  title: string;
+  data: MyAttendanceSessionResponse[];
+};
+
+type SessionFilter = 'today' | 'pending';
+
+function getSessionTitle(session: MyAttendanceSessionResponse): string {
+  const course = session.courseSection?.course;
+  if (course) return `${course.code} · ${course.name}`;
+  return session.courseSection?.code ?? session.title;
+}
+
+function getLocationLabel(session: MyAttendanceSessionResponse): string {
+  const parts = [
+    session.location?.room?.code
+      ? `Phòng ${session.location.room.code}`
+      : null,
+    session.location?.building?.code
+      ? `Tòa ${session.location.building.code}`
+      : null,
+  ].filter((part): part is string => part !== null);
+
+  return parts.length > 0 ? parts.join(' · ') : 'Chưa có thông tin phòng học';
+}
+
+function getRecordSummary(session: MyAttendanceSessionResponse): string {
+  if (session.myAttendance.checkedInAt) {
+    return `Đã ghi nhận lúc ${formatTime(session.myAttendance.checkedInAt)}`;
+  }
+  if (
+    session.myAttendance.status === 'present' ||
+    session.myAttendance.status === 'late'
+  ) {
+    return 'Đã điểm danh';
+  }
+  if (session.myAttendance.status === 'excused') {
+    return 'Đã được miễn điểm danh';
+  }
+
+  switch (session.status) {
+    case 'pending':
+      return `Dự kiến mở lúc ${formatTime(session.openAt)}`;
+    case 'open':
+      return 'Đang chờ bạn điểm danh';
+    case 'closed':
+      return 'Chưa ghi nhận điểm danh';
+    case 'cancelled':
+      return 'Phiên đã hủy';
+  }
+}
+
 export default function AttendanceOverviewScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -86,6 +162,7 @@ export default function AttendanceOverviewScreen() {
   const [today, setToday] = useState(() => new Date());
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [activeFilter, setActiveFilter] = useState<SessionFilter | null>(null);
 
   useEffect(() => {
     const refreshToday = () => {
@@ -163,8 +240,43 @@ export default function AttendanceOverviewScreen() {
         .sort((left, right) => new Date(left.openAt).getTime() - new Date(right.openAt).getTime()),
     [sessions, todayKey],
   );
-  const visibleSessions =
-    sessionsForToday.length > 0 ? sessionsForToday : upcomingSessions;
+  const notOpenedSessions = useMemo(
+    () =>
+      sessions
+        .filter((session) => session.status === 'pending')
+        .sort((left, right) => new Date(left.openAt).getTime() - new Date(right.openAt).getTime()),
+    [sessions],
+  );
+  const sections = useMemo<AttendanceSessionSection[]>(() => {
+    if (activeFilter === 'today') {
+      return sessionsForToday.length > 0
+        ? [{ key: 'today', title: 'PHIÊN HÔM NAY', data: sessionsForToday }]
+        : [];
+    }
+    if (activeFilter === 'pending') {
+      return notOpenedSessions.length > 0
+        ? [{ key: 'pending', title: 'CHƯA MỞ', data: notOpenedSessions }]
+        : [];
+    }
+
+    const result: AttendanceSessionSection[] = [];
+    if (sessionsForToday.length > 0) {
+      result.push({
+        key: 'today',
+        title: 'PHIÊN HÔM NAY',
+        data: sessionsForToday,
+      });
+    }
+    if (upcomingSessions.length > 0) {
+      result.push({
+        key: 'upcoming',
+        title: 'SẮP TỚI',
+        data: upcomingSessions,
+      });
+    }
+    return result;
+  }, [activeFilter, notOpenedSessions, sessionsForToday, upcomingSessions]);
+  const notOpenedSessionCount = notOpenedSessions.length;
 
   const openDetail = (sessionId: number) => {
     router.push({ pathname: '/attendance/[id]', params: { id: String(sessionId) } });
@@ -180,15 +292,16 @@ export default function AttendanceOverviewScreen() {
   }
 
   return (
-    <View style={styles.screen}>
-      <FlatList
-        data={visibleSessions}
+    <DluWatermarkBackground style={styles.screen}>
+      <SectionList
+        sections={sections}
         keyExtractor={(item) => String(item.id)}
         contentContainerStyle={[
           styles.listContent,
           { paddingTop: Math.max(insets.top, 18), paddingBottom: 24 + insets.bottom },
-          visibleSessions.length === 0 && styles.emptyListContent,
+          sections.length === 0 && styles.emptyListContent,
         ]}
+        ItemSeparatorComponent={() => <View style={styles.itemSeparator} />}
         refreshControl={
           <RefreshControl
             refreshing={isRefreshing}
@@ -198,59 +311,123 @@ export default function AttendanceOverviewScreen() {
           />
         }
         ListHeaderComponent={
-          <>
+          <View style={styles.listHeader}>
             <View style={styles.header}>
               <DluLogo size={48} containerStyle={{ marginRight: 12 }} />
               <View style={styles.headerText}>
-                <Text style={styles.title}>Điểm danh</Text>
+                <Text style={styles.title}>ĐIỂM DANH</Text>
                 <Text style={styles.subtitle}>
-                  Hôm nay · {today.toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })}
+                  {formatVietnameseDate(today)}
                 </Text>
-              </View>
-              <View style={styles.countBadge}>
-                <Text style={styles.countText}>{visibleSessions.length}</Text>
               </View>
             </View>
-            {sessionsForToday.length === 0 && upcomingSessions.length > 0 && (
-              <View style={styles.upcomingHeading}>
-                <Text style={styles.upcomingTitle}>Phiên sắp tới</Text>
-                <Text style={styles.upcomingDescription}>
-                  Chưa có phiên hôm nay; bên dưới là các phiên điểm danh tiếp theo.
-                </Text>
-              </View>
-            )}
-          </>
+            <View style={styles.summaryRow}>
+              {[
+                { filter: 'today' as const, label: 'Hôm nay', value: sessionsForToday.length },
+                { filter: 'pending' as const, label: 'Chưa mở', value: notOpenedSessionCount },
+              ].map((item) => (
+                <Pressable
+                  key={item.filter}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: activeFilter === item.filter }}
+                  accessibilityLabel={`${item.label}: ${item.value}`}
+                  onPress={() =>
+                    setActiveFilter((current) =>
+                      current === item.filter ? null : item.filter,
+                    )
+                  }
+                  style={({ pressed }) => [
+                    styles.summaryCard,
+                    activeFilter === item.filter && styles.summaryCardSelected,
+                    pressed && styles.summaryCardPressed,
+                  ]}
+                >
+                  <Text style={styles.summaryLabel}>{item.label}</Text>
+                  <Text style={styles.summaryValue}>{item.value}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
         }
-        renderItem={({ item }) => {
+        renderSectionHeader={({ section }) => (
+          <View
+            style={[
+              styles.sectionHeader,
+              section.key === 'upcoming' && styles.upcomingSectionHeader,
+            ]}
+          >
+            <Text style={styles.sectionTitle}>{section.title}</Text>
+          </View>
+        )}
+        renderItem={({ item, section }) => {
           const status = getAttendanceStatus(item);
+          const title = getSessionTitle(item);
+          const checkedIn =
+            Boolean(item.myAttendance.checkedInAt) ||
+            item.myAttendance.status === 'present' ||
+            item.myAttendance.status === 'late' ||
+            item.myAttendance.status === 'excused';
           return (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Mở chi tiết điểm danh lớp ${item.title}`}
+              accessibilityLabel={`Mở chi tiết điểm danh lớp ${title}, ${status.label}`}
               onPress={() => openDetail(item.id)}
               style={({ pressed }) => [styles.sessionCard, pressed && styles.sessionCardPressed]}
             >
-              <View style={styles.sessionIcon}>
-                <MaterialCommunityIcons name="school-outline" size={22} color={COLORS.primary} />
-              </View>
-              <View style={styles.sessionInfo}>
-                <View style={styles.sessionTitleRow}>
-                  <Text style={styles.sessionTitle} numberOfLines={2}>{item.title}</Text>
-                  <View style={[styles.statusBadge, { backgroundColor: status.background }]}>
-                    <Text style={[styles.statusText, { color: status.color }]}>{status.label}</Text>
+              <View style={styles.sessionMain}>
+                <View style={styles.sessionIcon}>
+                  <MaterialCommunityIcons name="school-outline" size={22} color={COLORS.primary} />
+                </View>
+                <View style={styles.sessionInfo}>
+                  <View style={styles.sessionTitleRow}>
+                    <Text style={styles.sessionTitle} numberOfLines={1} ellipsizeMode="tail">
+                      {title}
+                    </Text>
+                  </View>
+                  <View style={styles.sessionMetaRow}>
+                    <MaterialCommunityIcons name="map-marker-outline" size={14} color="#5D7063" />
+                    <Text style={styles.sessionMetaText} numberOfLines={1}>
+                      {getLocationLabel(item)}
+                    </Text>
+                  </View>
+                  <View style={styles.sessionMetaRow}>
+                    <MaterialCommunityIcons name="clock-outline" size={14} color="#5D7063" />
+                    {section.key !== 'today' && (
+                      <>
+                        <Text style={styles.sessionMetaText}>{formatUpcomingDate(item.openAt)}</Text>
+                        <Text style={styles.metaSeparator}>·</Text>
+                      </>
+                    )}
+                    <Text style={styles.sessionMetaText}>
+                      {formatTime(item.openAt)} – {formatTime(item.closeAt)}
+                    </Text>
+                    <Text style={styles.metaSeparator}>·</Text>
+                    <Text style={styles.sessionMetaText}>Bán kính {item.radius}m</Text>
                   </View>
                 </View>
-                <Text style={styles.sessionDate}>{formatDate(item.openAt)}</Text>
-                <View style={styles.sessionMetaRow}>
-                  <MaterialCommunityIcons name="clock-outline" size={14} color="#5D7063" />
-                  <Text style={styles.sessionMetaText}>
-                    {formatTime(item.openAt)} – {formatTime(item.closeAt)}
+              </View>
+              <View style={styles.sessionFooter}>
+                <View style={styles.recordSummary}>
+                  <MaterialCommunityIcons
+                    name={checkedIn ? 'check-circle-outline' : 'information-outline'}
+                    size={16}
+                    color={checkedIn ? COLORS.primary : '#5D7063'}
+                  />
+                  <Text
+                    style={[
+                      styles.recordSummaryText,
+                      checkedIn && styles.recordSummaryTextComplete,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {getRecordSummary(item)}
                   </Text>
-                  <Text style={styles.metaSeparator}>·</Text>
-                  <Text style={styles.sessionMetaText}>Bán kính {item.radius} m</Text>
+                </View>
+                <View style={styles.detailLink}>
+                  <Text style={styles.detailLinkText}>Xem chi tiết</Text>
+                  <MaterialCommunityIcons name="chevron-right" size={18} color={COLORS.primary} />
                 </View>
               </View>
-              <MaterialCommunityIcons name="chevron-right" size={22} color="#7C8D81" />
             </Pressable>
           );
         }}
@@ -259,17 +436,23 @@ export default function AttendanceOverviewScreen() {
             <View style={styles.emptyIcon}>
               <MaterialCommunityIcons name="check-all" size={30} color={COLORS.primary} />
             </View>
-            <Text style={styles.emptyTitle}>Hôm nay chưa có phiên điểm danh</Text>
-            <Text style={styles.emptyText}>
-              Các phiên trong ngày {today.toLocaleDateString('vi-VN')} hoặc phiên sắp tới sẽ hiển thị ở đây, dù bạn đã điểm danh hay chưa.
+            <Text style={styles.emptyTitle}>
+              {activeFilter === 'pending'
+                ? 'Chưa có phiên chưa mở'
+                : 'Hôm nay chưa có phiên điểm danh'}
             </Text>
-            <Pressable onPress={() => void loadSessions(true)} style={styles.retryButton}>
-              <Text style={styles.retryText}>Làm mới</Text>
-            </Pressable>
+            <Text style={styles.emptyText}>
+              {activeFilter === 'pending'
+                ? 'Các phiên chưa đến thời gian điểm danh sẽ hiển thị tại đây.'
+                : 'Khi được phân công, các phiên hôm nay và sắp tới sẽ hiển thị tại đây.'}
+            </Text>
           </Card>
         }
+        ListFooterComponent={
+          <Text style={styles.pullHint}>↓ Kéo xuống để cập nhật danh sách</Text>
+        }
       />
-    </View>
+    </DluWatermarkBackground>
   );
 }
 
@@ -277,63 +460,117 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#F6FAF7' },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F6FAF7' },
   loadingText: { marginTop: 12, color: '#5D7063', fontSize: 14 },
-  listContent: { flexGrow: 1, paddingHorizontal: 16, gap: 12 },
+  listContent: { flexGrow: 1, paddingHorizontal: 12 },
   emptyListContent: { justifyContent: 'flex-start' },
+  listHeader: { gap: 10, marginBottom: 8 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 8,
-    paddingVertical: 12,
+    paddingVertical: 4,
   },
   headerText: { flex: 1 },
-  upcomingHeading: { marginBottom: 4, gap: 3 },
-  upcomingTitle: { color: '#18382A', fontSize: 17, fontWeight: '700' },
-  upcomingDescription: { color: '#5D7063', fontSize: 13, lineHeight: 18 },
-  title: { fontSize: 24, fontWeight: '800', color: '#18382A' },
+  title: { fontSize: 24, fontWeight: '700', letterSpacing: 0.6, color: '#18382A' },
   subtitle: { marginTop: 3, fontSize: 13, color: '#5D7063' },
-  countBadge: {
-    minWidth: 32,
-    height: 32,
-    borderRadius: 16,
-    paddingHorizontal: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#E9F4ED',
-  },
-  countText: { color: COLORS.primary, fontSize: 14, fontWeight: '800' },
-  sessionCard: {
+  summaryRow: { flexDirection: 'row', gap: 8 },
+  summaryCard: {
+    flex: 1,
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 14,
+    justifyContent: 'center',
+    gap: 5,
+    borderRadius: 11,
     borderWidth: 1,
     borderColor: '#DDE9E0',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 5,
+  },
+  summaryCardSelected: {
+    backgroundColor: '#E9F4ED',
+    borderColor: '#73B98A',
+  },
+  summaryCardPressed: { opacity: 0.75, transform: [{ scale: 0.98 }] },
+  summaryLabel: { color: '#5D7063', fontSize: 11, fontWeight: '500' },
+  summaryValue: { color: '#18382A', fontSize: 14, fontWeight: '700' },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+    marginBottom: 8,
+  },
+  upcomingSectionHeader: { marginTop: 16 },
+  sectionTitle: {
+    color: '#5D7063',
+    fontSize: 12,
+    fontWeight: '600',
+    letterSpacing: 0.6,
+  },
+  itemSeparator: { height: 10 },
+  sessionCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#DDE9E0',
+    borderLeftWidth: 4,
+    borderLeftColor: '#25804F',
+    overflow: 'hidden',
     shadowColor: '#183B2A',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 2,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 5,
+    elevation: 1,
   },
   sessionCardPressed: { opacity: 0.78, transform: [{ scale: 0.99 }] },
+  sessionMain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+  },
   sessionIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#E9F4ED',
-    marginRight: 12,
+    marginRight: 10,
   },
-  sessionInfo: { flex: 1, gap: 6 },
-  sessionTitleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  sessionTitle: { flex: 1, color: '#18382A', fontSize: 15, fontWeight: '700' },
-  statusBadge: { borderRadius: 20, paddingHorizontal: 8, paddingVertical: 4 },
-  statusText: { fontSize: 9, fontWeight: '700' },
-  sessionDate: { color: '#5D7063', fontSize: 12, fontWeight: '600' },
+  sessionInfo: { flex: 1, gap: 5 },
+  sessionTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  sessionTitle: {
+    flex: 1,
+    color: '#18382A',
+    fontSize: 13,
+    fontWeight: '700',
+  },
   sessionMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  sessionMetaText: { color: '#5D7063', fontSize: 11 },
+  sessionMetaText: { flexShrink: 1, color: '#5D7063', fontSize: 12 },
   metaSeparator: { color: '#7C8D81', fontSize: 12 },
+  sessionFooter: {
+    minHeight: 38,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#DDE9E0',
+    backgroundColor: '#F8FBF8',
+  },
+  recordSummary: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  recordSummaryText: { flexShrink: 1, color: '#5D7063', fontSize: 11 },
+  recordSummaryTextComplete: { color: COLORS.primary, fontWeight: '600' },
+  detailLink: { flexDirection: 'row', alignItems: 'center', gap: 1 },
+  detailLinkText: { color: COLORS.primary, fontSize: 11, fontWeight: '600' },
+  pullHint: {
+    paddingVertical: 16,
+    color: '#7C8D81',
+    fontSize: 12,
+    textAlign: 'center',
+  },
   emptyCard: { marginTop: 20, alignItems: 'center', paddingVertical: 28, paddingHorizontal: 22 },
   emptyIcon: {
     width: 58,
@@ -346,6 +583,4 @@ const styles = StyleSheet.create({
   },
   emptyTitle: { color: '#18382A', fontSize: 16, fontWeight: '700', textAlign: 'center' },
   emptyText: { marginTop: 7, color: '#717A74', fontSize: 13, lineHeight: 19, textAlign: 'center' },
-  retryButton: { marginTop: 18, paddingHorizontal: 22, paddingVertical: 10, borderRadius: 10, backgroundColor: '#E9F4ED' },
-  retryText: { color: COLORS.primary, fontSize: 13, fontWeight: '700' },
 });

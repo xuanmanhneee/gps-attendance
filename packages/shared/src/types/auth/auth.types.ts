@@ -14,6 +14,7 @@ export interface GoogleLoginRequest {
 export interface LoginResponse {
   accessToken: string;
   refreshToken: string;
+  mustChangePassword?: boolean;
 }
 
 export interface RefreshRequest {

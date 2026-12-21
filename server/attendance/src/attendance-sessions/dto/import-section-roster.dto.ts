@@ -4,11 +4,12 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
-  IsDateString,
-  IsEmail,
+  IsInt,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
+  Min,
   ValidateNested,
 } from 'class-validator';
 
@@ -43,12 +44,13 @@ export class ImportSectionStudentDto {
   firstName?: string;
 
   @IsOptional()
-  @IsEmail()
+  @IsString()
   @MaxLength(254)
   email?: string;
 
   @IsOptional()
-  @IsDateString({ strict: true })
+  @IsString()
+  @MaxLength(100)
   dateOfBirth?: string;
 
   @IsOptional()
@@ -60,6 +62,18 @@ export class ImportSectionStudentDto {
   @IsString()
   @MaxLength(50)
   cohort?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  role?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(2)
+  @Max(2002)
+  row?: number;
 }
 
 export class ImportSectionRosterDto {
@@ -80,7 +94,8 @@ export class ImportSectionRosterDto {
   @ApiProperty({
     type: [ImportSectionStudentDto],
     required: false,
-    description: 'Hồ sơ roster; mật khẩu tài khoản sinh viên được đặt theo mã sinh viên',
+    description:
+      'Hồ sơ thành viên roster; vai trò được suy luận từ tiền tố mã nếu không truyền',
   })
   @IsOptional()
   @IsArray()
