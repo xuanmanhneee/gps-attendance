@@ -52,8 +52,9 @@ internal sealed class AttendanceApiClient : IDisposable
     public async Task<IReadOnlyList<AttendanceSession>> GetOpenBleSessionsAsync(
         CancellationToken cancellationToken)
     {
+        // Admin nhận toàn bộ phiên đang mở; organizer chỉ nhận phiên mình tạo.
         var sessions = await GetAuthenticatedAsync<List<AttendanceSession>>(
-            "v0/attendance-sessions/created-by-me",
+            "v0/attendance-sessions",
             cancellationToken);
         return sessions
             .Where(session =>

@@ -16,6 +16,10 @@ import type {
   SectionRoster,
   TeachingSectionOption,
 } from '../api/attendance-sessions.api';
+import {
+  toVietnamDateTimeInput,
+  toVietnamIsoString,
+} from '../utils/attendance-sessions/session-form';
 
 export type CreateSessionFormData = CreateAttendanceSessionRequest;
 
@@ -41,25 +45,18 @@ interface CreateSessionModalProps {
   ) => Promise<void> | void;
 }
 
-// Hàm chuyển đổi Date sang chuỗi YYYY-MM-DDTHH:mm theo giờ local (tránh bị lệch múi giờ UTC)
-const formatDateTimeLocal = (date: Date): string => {
-  const pad = (n: number) => n.toString().padStart(2, '0');
-  const year = date.getFullYear();
-  const month = pad(date.getMonth() + 1);
-  const day = pad(date.getDate());
-  const hours = pad(date.getHours());
-  const minutes = pad(date.getMinutes());
-  return `${year}-${month}-${day}T${hours}:${minutes}`;
-};
+// Dùng múi giờ Việt Nam (UTC+7) nhất quán với backend và màn hình chi tiết.
+const formatDateTimeLocal = (date: Date): string =>
+  toVietnamDateTimeInput(date);
 
 const shiftDate = (dateValue: string, days: number): string => {
-  const date = new Date(`${dateValue}T12:00:00`);
+  const date = new Date(`${dateValue}T12:00:00+07:00`);
   date.setDate(date.getDate() + days);
   return formatDateTimeLocal(date).split('T')[0];
 };
 
 const getDateWeekday = (dateValue: string): number => {
-  const day = new Date(`${dateValue}T12:00:00`).getDay();
+  const day = new Date(`${dateValue}T12:00:00+07:00`).getDay();
   return day === 0 ? 7 : day;
 };
 
@@ -199,10 +196,16 @@ export const CreateSessionModal = ({
 
   const handleFormSubmit = async (values: CreateSessionFormValues) => {
     try {
-      const openDateObj = new Date(`${values.openDate}T${values.openTime}`);
-      const closeDateObj = new Date(`${values.closeDate}T${values.closeTime}`);
+      const openAtIso = toVietnamIsoString(values.openDate, values.openTime);
+      const closeAtIso = toVietnamIsoString(values.closeDate, values.closeTime);
+      const openDateObj = new Date(openAtIso);
+      const closeDateObj = new Date(closeAtIso);
 
-      if (closeDateObj <= openDateObj) {
+      if (
+        !openAtIso ||
+        !closeAtIso ||
+        closeDateObj <= openDateObj
+      ) {
         toast.error('Thời gian kết thúc phải sau thời gian bắt đầu');
         return;
       }
@@ -236,8 +239,8 @@ export const CreateSessionModal = ({
 
       const data: CreateSessionFormData = {
         title: values.title,
-        openAt: openDateObj.toISOString(),
-        closeAt: closeDateObj.toISOString(),
+        openAt: openAtIso,
+        closeAt: closeAtIso,
         bleVerificationMode: values.bleVerificationMode,
         bleRssiThreshold: values.bleRssiThreshold,
         courseSectionId: selectedSection.id,

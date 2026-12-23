@@ -7,6 +7,10 @@
     "node": ">=20"
   },
   "scripts": {
+    "start": "docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d",
+    "stop": "docker compose -f docker-compose.yml -f docker-compose.dev.yml stop",
+    "status": "docker compose -f docker-compose.yml -f docker-compose.dev.yml ps",
+    "logs": "docker compose -f docker-compose.yml -f docker-compose.dev.yml logs -f",
     "predev:attendance": "pnpm build:shared",
     "dev:attendance": "powershell -ExecutionPolicy Bypass -NoProfile -Command \"& { ./scripts/start-ngrok.ps1; pnpm --filter @gps-attendance/attendance dev }\"",
     "dev:ngrok": "powershell -ExecutionPolicy Bypass -File scripts/start-ngrok.ps1",

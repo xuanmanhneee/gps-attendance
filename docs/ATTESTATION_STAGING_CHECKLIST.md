@@ -17,7 +17,9 @@ Checklist này xác nhận cấu hình provider và luồng attestation thật t
 - Tạo service account tối thiểu quyền cần thiết để gọi API decode token; cấp quyền cho project/ứng dụng theo quy trình Google Play.
 - Cấu hình backend:
   - `GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME`: package ID của bản staging.
-  - `GOOGLE_APPLICATION_CREDENTIALS_JSON`: JSON service-account được cấp qua secret manager.
+  - `GOOGLE_APPLICATION_CREDENTIALS_JSON`: JSON service-account inline (tương thích cũ).
+  - Hoặc `GOOGLE_APPLICATION_CREDENTIALS`: đường dẫn file JSON. Khi chạy Docker Compose, đặt thư mục credential dưới `./secrets/`, mount read-only tại `/app/secrets/`, ví dụ `/app/secrets/google-service-account.json`.
+  - Không commit service-account JSON hoặc private key; thư mục `secrets/` đã được Git ignore.
 - Cấu hình `EXPO_PUBLIC_GOOGLE_CLOUD_PROJECT_NUMBER` trong môi trường build mobile bằng **project number** của cùng Google Cloud project. Đây là giá trị public, không phải secret; không nhầm với project ID.
 - Xác nhận package ID, chữ ký ứng dụng, Cloud project và Play Console app đều trỏ tới cùng ứng dụng staging.
 

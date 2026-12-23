@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("windows-ble-broadcaster")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+11eed732e48834d6abb56aa3d28df289600e481b")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+a42ad6ce5691dfd31c4144406d67bdf1b4dc0bf5")]
 [assembly: System.Reflection.AssemblyProductAttribute("windows-ble-broadcaster")]
 [assembly: System.Reflection.AssemblyTitleAttribute("windows-ble-broadcaster")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

@@ -12,6 +12,8 @@ import {
   parseParticipantCodes,
   resolveGeolocationErrorKey,
   snapRadius,
+  toVietnamDateTimeInput,
+  toVietnamIsoString,
   validateSessionForm,
   type SessionFormValues,
 } from './session-form.ts';
@@ -203,8 +205,8 @@ describe('buildCreateSessionRequest', () => {
       latitude: 21.0278,
       longitude: 105.8342,
       radius: 50,
-      openAt: '2026-09-20T08:00',
-      closeAt: '2026-09-20T10:00',
+      openAt: '2026-09-20T01:00:00.000Z',
+      closeAt: '2026-09-20T03:00:00.000Z',
       bleVerificationMode: 'OPTIONAL',
       bleRssiThreshold: -75,
       participantCriteria: {
@@ -244,7 +246,7 @@ describe('buildUpdateSessionRequest', () => {
       {
         title: 'Tên mới',
         radius: 80,
-        closeAt: '2026-09-20T10:00',
+        closeAt: '2026-09-20T03:00:00.000Z',
       },
     );
   });
@@ -256,7 +258,7 @@ describe('buildUpdateSessionRequest', () => {
         { title: true, latitude: true, openTime: true, closeTime: true },
         'open',
       ),
-      { closeAt: '2026-09-20T10:00' },
+      { closeAt: '2026-09-20T03:00:00.000Z' },
     );
   });
 
@@ -331,5 +333,24 @@ describe('combineLocalDateTime', () => {
     );
     assert.equal(combineLocalDateTime('', '08:00'), '');
     assert.equal(combineLocalDateTime('2026-09-20', ''), '');
+  });
+});
+
+describe('Vietnam timezone conversion (UTC+7)', () => {
+  it('converts 18:00 Vietnam time to 11:00Z and formats back to 18:00', () => {
+    const iso = toVietnamIsoString('2026-12-22', '18:00');
+    assert.equal(iso, '2026-12-22T11:00:00.000Z');
+    assert.equal(toVietnamDateTimeInput(new Date(iso)), '2026-12-22T18:00');
+  });
+
+  it('compares UTC ISO openAt against naive Vietnam closeAt accurately', () => {
+    assert.equal(
+      isCloseAfterOpen('2026-12-22T11:00:00.000Z', '2026-12-22T19:00'),
+      true,
+    );
+    assert.equal(
+      isCloseAfterOpen('2026-12-22T11:00:00.000Z', '2026-12-22T17:59'),
+      false,
+    );
   });
 });

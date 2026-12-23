@@ -1,4 +1,5 @@
 import { createPrivateKey, X509Certificate } from 'node:crypto';
+import { resolveGoogleCredentials } from './google-credentials';
 
 export function validateAttestationEnvironment(
   environment: NodeJS.ProcessEnv,
@@ -21,18 +22,19 @@ function validateGooglePlayIntegrity(
     errors.push('GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME is missing or invalid');
   }
 
-  const credentialsJson =
-    environment.GOOGLE_APPLICATION_CREDENTIALS_JSON?.trim();
-  if (!credentialsJson) {
-    errors.push('GOOGLE_APPLICATION_CREDENTIALS_JSON is missing');
+  const credentialsResolution = resolveGoogleCredentials(environment);
+  if (!credentialsResolution.ok) {
+    errors.push(
+      'Google service-account credentials are missing or unreadable',
+    );
     return;
   }
 
   let credentials: unknown;
   try {
-    credentials = JSON.parse(credentialsJson);
+    credentials = JSON.parse(credentialsResolution.credentialsJson);
   } catch {
-    errors.push('GOOGLE_APPLICATION_CREDENTIALS_JSON is not valid JSON');
+    errors.push('Google service-account credentials JSON is not valid');
     return;
   }
   if (

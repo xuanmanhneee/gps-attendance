@@ -7,6 +7,7 @@ import { SessionCard } from './SessionCard';
 
 const formatDay = (date: Date): string =>
   new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
     weekday: 'long',
     day: '2-digit',
     month: '2-digit',

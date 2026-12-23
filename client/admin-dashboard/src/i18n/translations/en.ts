@@ -225,7 +225,7 @@ export const en: Record<TranslationKey, string> = {
   'sessions.edit.submit': 'Save changes',
   'sessions.edit.submitting': 'Saving...',
   'sessions.edit.timeHelp':
-    'The closing time must be after the opening time and still in the future.',
+    'Times use Vietnam timezone (UTC+7). The closing time must be after the opening time and still in the future.',
   'sessions.edit.openLockedTitle': 'This session is open',
   'sessions.edit.openLockedDescription':
     'The title, opening time and location are locked. Only the closing time can be changed.',

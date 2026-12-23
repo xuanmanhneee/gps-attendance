@@ -152,8 +152,9 @@ export const AttendanceAPI = {
   async getCreatedSessions(
     token: string,
   ): Promise<ApiResponse<AttendanceSession[]>> {
+    // Admin nhận toàn bộ phiên đang mở; organizer nhận phiên do chính mình tạo.
     return http.get<ApiResponse<AttendanceSession[]>>(
-      '/v0/attendance-sessions/created-by-me',
+      '/v0/attendance-sessions',
       token,
     );
   },

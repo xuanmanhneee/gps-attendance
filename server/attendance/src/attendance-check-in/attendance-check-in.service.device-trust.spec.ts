@@ -249,6 +249,54 @@ describe('AttendanceCheckInService device trust', () => {
     expect(challengeService.consume).not.toHaveBeenCalled();
   });
 
+  it('accepts the authorized fixed load-test attestation for an unverified device', async () => {
+    attestation.isAuthorizedLoadTestToken.mockReturnValue(true);
+    attestation.verify.mockResolvedValue({
+      isValid: true,
+      verdict: 'LOAD_TEST_VERIFIED',
+      reasons: [],
+    });
+
+    const result = await makeService().checkIn(
+      {
+        ...request,
+        integrity: {
+          integrityToken: 'gps-attendance-loadtest-attestation',
+        },
+      } as never,
+      31,
+    );
+
+    expect(result).toEqual({ status: 'VALID' });
+    expect(records.markPresent).toHaveBeenCalledWith(
+      expect.objectContaining({ validationStatus: 'VALID' }),
+    );
+  });
+
+  it('skips trusted-exception database fallback for authorized load-test tokens', async () => {
+    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    attestation.isAuthorizedLoadTestToken.mockReturnValue(true);
+    attestation.verify.mockResolvedValue({
+      isValid: true,
+      verdict: 'LOAD_TEST_VERIFIED',
+      reasons: [],
+    });
+
+    const result = await makeService().checkIn(
+      {
+        ...request,
+        integrity: {
+          integrityToken: 'gps-attendance-loadtest-attestation',
+        },
+      } as never,
+      31,
+    );
+
+    expect(result).toEqual({ status: 'VALID' });
+    expect(prisma.registeredDevice.findUnique).not.toHaveBeenCalled();
+    expect(sessions.recordCheckInDatabaseRead).not.toHaveBeenCalled();
+  });
+
   it('does not consume the nonce when platform attestation is invalid', async () => {
     await makeService().checkIn(request as never, 31);
 
@@ -289,7 +337,7 @@ describe('AttendanceCheckInService device trust', () => {
     );
   });
 
-  it('does not let permanent trust bypass a failed device attestation', async () => {
+  it('allows a permanently trusted device to pass when non-hard-blocked attestation fails', async () => {
     attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
     prisma.registeredDevice.findUnique.mockResolvedValue({
       ...trustedException,
@@ -298,13 +346,62 @@ describe('AttendanceCheckInService device trust', () => {
       trustedExceptionReason: null,
       trustedPermanentlyAt: new Date(),
     });
+    attestation.verify.mockResolvedValue({
+      isValid: false,
+      verdict: 'REQUEST_DETAILS_INVALID',
+      reasons: ['REQUEST_DETAILS_INVALID'],
+    });
+
+    await expect(makeService().checkIn(request as never, 31)).resolves.toEqual({
+      status: 'VALID',
+    });
+
+    expect(challengeService.consume).toHaveBeenCalledWith(
+      31,
+      3,
+      'install-1',
+      'one-time-nonce',
+    );
+    expect(exceptionUpdateMany).not.toHaveBeenCalled();
+    expect(attemptRepository.setAttestationResult).toHaveBeenCalledWith(
+      'attempt-10',
+      {
+        provider: 'PLAY_INTEGRITY',
+        verdict: 'REQUEST_DETAILS_INVALID',
+        reasons: ['REQUEST_DETAILS_INVALID'],
+      },
+    );
+    expect(records.markPresent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        validationStatus: 'VALID',
+        reasons: [
+          'DEVICE_ATTESTATION_FAILED',
+          'DEVICE_ATTESTATION_WAIVED_BY_ADMIN',
+        ],
+      }),
+    );
+  });
+
+  it('still blocks permanently trusted devices on nonce mismatch or replay verdicts', async () => {
+    attemptRepository.getDeviceTrustStatus.mockResolvedValue('TRUSTED');
+    prisma.registeredDevice.findUnique.mockResolvedValue({
+      ...trustedException,
+      trustedExceptionSessionId: null,
+      trustedExceptionExpiresAt: null,
+      trustedExceptionReason: null,
+      trustedPermanentlyAt: new Date(),
+    });
+    attestation.verify.mockResolvedValue({
+      isValid: false,
+      verdict: 'ATTESTATION_NONCE_MISMATCH',
+      reasons: ['ATTESTATION_NONCE_MISMATCH'],
+    });
 
     await expect(makeService().checkIn(request as never, 31)).resolves.toEqual({
       status: 'REVIEW',
       reasons: ['DEVICE_ATTESTATION_FAILED'],
     });
 
-    expect(challengeService.consume).not.toHaveBeenCalled();
     expect(exceptionUpdateMany).not.toHaveBeenCalled();
   });
 

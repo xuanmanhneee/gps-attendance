@@ -224,7 +224,7 @@ export const vi = {
   'sessions.edit.submit': 'Lưu thay đổi',
   'sessions.edit.submitting': 'Đang lưu...',
   'sessions.edit.timeHelp':
-    'Thời gian đóng phải sau thời gian mở và chưa xảy ra.',
+    'Thời gian tính theo giờ Việt Nam (UTC+7). Thời gian đóng phải sau thời gian mở và chưa xảy ra.',
   'sessions.edit.openLockedTitle': 'Phiên đang mở',
   'sessions.edit.openLockedDescription':
     'Tên, giờ mở và vị trí đã được khóa. Bạn chỉ có thể điều chỉnh giờ đóng.',

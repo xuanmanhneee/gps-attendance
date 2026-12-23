@@ -41,7 +41,6 @@ import {
   parseSessionId,
 } from '../types/attendance-session';
 import {
-  combineLocalDateTime,
   buildUpdateSessionRequest,
   createDefaultSessionFormValues,
   isCloseAfterOpen,
@@ -52,7 +51,8 @@ import {
   resolveGeolocationErrorKey,
   RADIUS_MIN,
   snapRadius,
-  toLocalDateTimeInput,
+  toVietnamDateTimeInput,
+  toVietnamIsoString,
   type SessionFormValues,
 } from '../utils/attendance-sessions/session-form';
 import { MessagePage } from './MessagePage';
@@ -63,10 +63,10 @@ const INPUT_CLASS =
 const toFormValues = (
   session: AttendanceSessionDetailResponse,
 ): SessionFormValues => {
-  const [openDate, openTime] = toLocalDateTimeInput(
+  const [openDate, openTime] = toVietnamDateTimeInput(
     new Date(session.openAt),
   ).split('T');
-  const [closeDate, closeTime] = toLocalDateTimeInput(
+  const [closeDate, closeTime] = toVietnamDateTimeInput(
     new Date(session.closeAt),
   ).split('T');
 
@@ -207,8 +207,8 @@ const SessionEditPage = () => {
     const openAt =
       session.status === 'open'
         ? session.openAt
-        : combineLocalDateTime(values.openDate, values.openTime);
-    const closeAt = combineLocalDateTime(values.closeDate, values.closeTime);
+        : toVietnamIsoString(values.openDate, values.openTime);
+    const closeAt = toVietnamIsoString(values.closeDate, values.closeTime);
     if (!isCloseAfterOpen(openAt, closeAt)) {
       setError('closeTime', {
         type: 'validate',

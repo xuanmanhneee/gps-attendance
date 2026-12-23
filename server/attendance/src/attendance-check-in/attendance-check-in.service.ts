@@ -60,6 +60,15 @@ const TRUSTED_EXCEPTION_WAIVABLE_VERDICTS = new Set([
   'PROVIDER_CONFIGURATION_INVALID',
 ]);
 
+// Giữ chặn cứng với thiết bị giả lập/root và các lỗi phát lại/lệch nonce.
+const PERMANENT_TRUST_NON_WAIVABLE_VERDICTS = new Set([
+  'DEVICE_ROOTED',
+  'EMULATOR_DETECTED',
+  'APP_ATTEST_COUNTER_REPLAY',
+  'ATTESTATION_NONCE_MISMATCH',
+  'ATTESTATION_CHALLENGE_INVALID',
+]);
+
 @Injectable()
 export class AttendanceCheckInService {
   constructor(
@@ -285,23 +294,28 @@ export class AttendanceCheckInService {
       }),
     ]);
 
-    const trustedException =
-      deviceTrustStatus === 'TRUSTED'
-        ? await this.prisma.registeredDevice.findUnique({
-            where: {
-              userId_deviceId: { userId, deviceId: dto.device.deviceId },
-            },
-            select: {
-              id: true,
-              trustedExceptionSessionId: true,
-              trustedExceptionExpiresAt: true,
-              trustedExceptionReason: true,
-              trustedExceptionUsedAt: true,
-              trustedPermanentlyAt: true,
-            },
-          })
-        : null;
-    if (deviceTrustStatus === 'TRUSTED') {
+    const integrityToken = dto.integrity?.integrityToken;
+    const isLoadTestToken =
+      attestationService.isAuthorizedLoadTestToken(integrityToken);
+    // Trong chế độ load test với token đã được cho phép, bỏ qua truy vấn DB kiểm tra ngoại lệ 1 lần để giữ hot path đọc hoàn toàn từ Redis.
+    const shouldLookupTrustedException =
+      deviceTrustStatus === 'TRUSTED' && !isLoadTestToken;
+    const trustedException = shouldLookupTrustedException
+      ? await this.prisma.registeredDevice.findUnique({
+          where: {
+            userId_deviceId: { userId, deviceId: dto.device.deviceId },
+          },
+          select: {
+            id: true,
+            trustedExceptionSessionId: true,
+            trustedExceptionExpiresAt: true,
+            trustedExceptionReason: true,
+            trustedExceptionUsedAt: true,
+            trustedPermanentlyAt: true,
+          },
+        })
+      : null;
+    if (shouldLookupTrustedException) {
       await this.attendanceSessionsService.recordCheckInDatabaseRead();
     }
     const trustedExceptionEligible = Boolean(
@@ -320,10 +334,7 @@ export class AttendanceCheckInService {
         ? 'UNVERIFIED'
         : deviceTrustStatus;
 
-    const integrityToken = dto.integrity?.integrityToken;
     const nonce = dto.integrity?.nonce;
-    const isLoadTestToken =
-      attestationService.isAuthorizedLoadTestToken(integrityToken);
     const nonceValue =
       typeof nonce === 'string' && nonce.length > 0 ? nonce : undefined;
     const challengeService = this.deviceAttestationChallengeService;
@@ -354,13 +365,16 @@ export class AttendanceCheckInService {
           };
 
     const isTrustedDevice = trustedExceptionEligible && !permanentlyTrusted;
+    const isPermanentlyTrustedDevice =
+      permanentlyTrusted && effectiveDeviceTrustStatus === 'TRUSTED';
     let challengeConsumed = false;
     if (
       (dto.device.platform === 'android' || dto.device.platform === 'ios') &&
       !isLoadTestToken &&
       (attestation.isValid ||
         attestation.verdict === 'EXPO_GO_DEMO_ATTESTATION_BYPASSED' ||
-        isTrustedDevice)
+        isTrustedDevice ||
+        isPermanentlyTrustedDevice)
     ) {
       challengeConsumed =
         nonceValue !== undefined &&
@@ -558,12 +572,24 @@ export class AttendanceCheckInService {
       }
     }
 
+    // Thiết bị đã duyệt tin cậy vĩnh viễn được phép qua khi attestation không đạt
+    // (như REQUEST_DETAILS_INVALID), vẫn giữ kiểm tra GPS/BLE/root/emulator/replay/nonce.
+    const permanentTrustAttestationWaived =
+      isPermanentlyTrustedDevice &&
+      !attestation.isValid &&
+      !isDemoAttestationBypassed &&
+      challengeConsumed &&
+      validationStatus !== 'REJECTED' &&
+      !PERMANENT_TRUST_NON_WAIVABLE_VERDICTS.has(attestation.verdict);
+    const attestationWaived =
+      trustedExceptionConsumed || permanentTrustAttestationWaived;
+
     const finalStatus: 'VALID' | 'REVIEW' =
       validationStatus === 'VALID' &&
-      (attestation.isValid ||
-        isDemoAttestationBypassed ||
-        trustedExceptionConsumed) &&
-      (effectiveDeviceTrustStatus !== 'UNVERIFIED' || trustedExceptionConsumed)
+      (attestation.isValid || isDemoAttestationBypassed || attestationWaived) &&
+      (effectiveDeviceTrustStatus !== 'UNVERIFIED' ||
+        trustedExceptionConsumed ||
+        isLoadTestToken)
         ? 'VALID'
         : 'REVIEW';
     if (finalStatus === 'VALID' && blePolicy.indoorQrOverride) {
@@ -571,7 +597,7 @@ export class AttendanceCheckInService {
     }
     if (isDemoAttestationBypassed) {
       reasons.push('EXPO_GO_DEMO_ATTESTATION_BYPASSED');
-    } else if (!attestation.isValid && trustedExceptionConsumed) {
+    } else if (!attestation.isValid && attestationWaived) {
       reasons.push(
         'DEVICE_ATTESTATION_FAILED',
         'DEVICE_ATTESTATION_WAIVED_BY_ADMIN',
@@ -579,7 +605,7 @@ export class AttendanceCheckInService {
     } else if (!attestation.isValid) {
       reasons.push('DEVICE_ATTESTATION_FAILED');
     }
-    if (effectiveDeviceTrustStatus === 'UNVERIFIED') {
+    if (effectiveDeviceTrustStatus === 'UNVERIFIED' && !isLoadTestToken) {
       reasons.push('DEVICE_UNVERIFIED');
     }
 

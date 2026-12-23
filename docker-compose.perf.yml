@@ -41,10 +41,14 @@ services:
       - --appendfsync
       - everysec
       - --save
-      - '300'
-      - '100'
+      - '${PERF_REDIS_SAVE_SECONDS:-1800}'
+      - '${PERF_REDIS_SAVE_CHANGES:-1000}'
       - --aof-use-rdb-preamble
       - 'yes'
+      - --auto-aof-rewrite-percentage
+      - '${PERF_REDIS_AOF_REWRITE_PERCENTAGE:-200}'
+      - --auto-aof-rewrite-min-size
+      - '${PERF_REDIS_AOF_REWRITE_MIN_SIZE:-256mb}'
       - --maxmemory
       - '${PERF_REDIS_MAXMEMORY:-384mb}'
       - --maxmemory-policy

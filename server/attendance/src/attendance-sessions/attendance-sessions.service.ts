@@ -79,6 +79,21 @@ end
 return 0
 `;
 
+const VIETNAM_UTC_OFFSET = '+07:00';
+const TIME_ZONE_SUFFIX_PATTERN = /(?:Z|[+-]\d{2}:\d{2})$/i;
+
+/**
+ * Parse chuỗi ngày giờ từ API. Nếu client gửi chuỗi thiếu offset (ví dụ
+ * `2026-12-22T18:00`), diễn giải theo giờ Việt Nam (UTC+7) thay vì UTC mặc
+ * định của container để tránh lệch +7 giờ.
+ */
+function parseSessionDateTime(value: string): Date {
+  const normalized = TIME_ZONE_SUFFIX_PATTERN.test(value)
+    ? value
+    : `${value.length === 16 ? `${value}:00` : value}${VIETNAM_UTC_OFFSET}`;
+  return new Date(normalized);
+}
+
 @Injectable()
 export class AttendanceSessionsService implements OnModuleInit {
   private readonly logger = new Logger(AttendanceSessionsService.name);
@@ -107,8 +122,8 @@ export class AttendanceSessionsService implements OnModuleInit {
     createdBy: number,
     creatorRole: string,
   ): Promise<AttendanceSession> {
-    const openAt = new Date(dto.openAt);
-    const closeAt = new Date(dto.closeAt);
+    const openAt = parseSessionDateTime(dto.openAt);
+    const closeAt = parseSessionDateTime(dto.closeAt);
     if (closeAt <= openAt) {
       throw new BadRequestException({
         code: AttendanceSessionErrorCode.INVALID_TIME_RANGE,
@@ -309,7 +324,7 @@ export class AttendanceSessionsService implements OnModuleInit {
         );
       }
       if (slot) {
-        const openAt = new Date(dto.openAt);
+        const openAt = parseSessionDateTime(dto.openAt);
         const localDateParts = new Intl.DateTimeFormat('en-US', {
           timeZone: 'Asia/Ho_Chi_Minh',
           year: 'numeric',
@@ -780,8 +795,12 @@ export class AttendanceSessionsService implements OnModuleInit {
       });
     }
 
-    const openAt = input.openAt ? new Date(input.openAt) : current.openAt;
-    const closeAt = input.closeAt ? new Date(input.closeAt) : current.closeAt;
+    const openAt = input.openAt
+      ? parseSessionDateTime(input.openAt)
+      : current.openAt;
+    const closeAt = input.closeAt
+      ? parseSessionDateTime(input.closeAt)
+      : current.closeAt;
     if (
       !Number.isFinite(openAt.getTime()) ||
       !Number.isFinite(closeAt.getTime()) ||

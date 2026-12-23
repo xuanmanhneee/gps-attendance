@@ -57,13 +57,53 @@ export type SessionFormErrors = Partial<
   Record<SessionFormField, TranslationKey>
 >;
 
-/** Định dạng `YYYY-MM-DDTHH:mm` theo giờ local (tránh lệch múi giờ UTC). */
-export const toLocalDateTimeInput = (date: Date): string => {
-  const pad = (value: number) => value.toString().padStart(2, '0');
+export const VIETNAM_TIME_ZONE = 'Asia/Ho_Chi_Minh';
+export const VIETNAM_UTC_OFFSET = '+07:00';
 
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
-    date.getDate(),
-  )}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+const TIME_ZONE_SUFFIX_PATTERN = /(?:Z|[+-]\d{2}:\d{2})$/i;
+
+/** Định dạng `YYYY-MM-DDTHH:mm` luôn theo múi giờ Việt Nam (UTC+7). */
+export const toVietnamDateTimeInput = (date: Date): string => {
+  if (Number.isNaN(date.getTime())) return '';
+
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: VIETNAM_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const value = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value ?? '';
+
+  return `${value('year')}-${value('month')}-${value('day')}T${value('hour')}:${value('minute')}`;
+};
+
+/** Giữ tên cũ để tương thích; luôn trả về theo giờ Việt Nam (UTC+7). */
+export const toLocalDateTimeInput = (date: Date): string =>
+  toVietnamDateTimeInput(date);
+
+/**
+ * Ghép ngày + giờ theo mốc Việt Nam (UTC+7) rồi đổi sang ISO UTC (`Z`) để gửi
+ * backend, tránh việc server chạy múi giờ UTC diễn giải nhầm giờ nhập tay.
+ */
+export const toVietnamIsoString = (date: string, time: string): string => {
+  if (!date || !time) return '';
+  const normalizedTime = time.length === 5 ? `${time}:00` : time;
+  const parsed = new Date(`${date}T${normalizedTime}${VIETNAM_UTC_OFFSET}`);
+
+  return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString();
+};
+
+const parseVietnamDateTime = (raw: string): number => {
+  if (!raw) return Number.NaN;
+  const normalized = TIME_ZONE_SUFFIX_PATTERN.test(raw)
+    ? raw
+    : `${raw.length === 16 ? `${raw}:00` : raw}${VIETNAM_UTC_OFFSET}`;
+
+  return Date.parse(normalized);
 };
 
 /**
@@ -112,14 +152,14 @@ export const parseParticipantCodes = (raw: string): string[] => {
   return Array.from(seen);
 };
 
-/** Ghép ngày + giờ local thành chuỗi gửi backend; rỗng khi thiếu một phần. */
+/** Ghép ngày + giờ hiển thị trên input `datetime-local`; rỗng khi thiếu một phần. */
 export const combineLocalDateTime = (date: string, time: string): string =>
   date && time ? `${date}T${time}` : '';
 
-/** `closeAt` phải sau `openAt`; so sánh trên timestamp local. */
+/** `closeAt` phải sau `openAt`; chuỗi thiếu offset được hiểu theo giờ Việt Nam (UTC+7). */
 export const isCloseAfterOpen = (openAt: string, closeAt: string): boolean => {
-  const open = Date.parse(openAt);
-  const close = Date.parse(closeAt);
+  const open = parseVietnamDateTime(openAt);
+  const close = parseVietnamDateTime(closeAt);
 
   return Number.isFinite(open) && Number.isFinite(close) && close > open;
 };
@@ -274,8 +314,8 @@ export const buildCreateSessionRequest = (
     latitude: values.latitude,
     longitude: values.longitude,
     radius: values.radius,
-    openAt: combineLocalDateTime(values.openDate, values.openTime),
-    closeAt: combineLocalDateTime(values.closeDate, values.closeTime),
+    openAt: toVietnamIsoString(values.openDate, values.openTime),
+    closeAt: toVietnamIsoString(values.closeDate, values.closeTime),
     bleVerificationMode: values.bleVerificationMode,
     bleRssiThreshold: values.bleRssiThreshold,
     ...(participantCriteria && { participantCriteria }),
@@ -307,8 +347,8 @@ export const buildUpdateSessionRequest = (
   status: SessionStatus,
 ): UpdateAttendanceSessionRequest => {
   const request: UpdateAttendanceSessionRequest = {};
-  const openAt = combineLocalDateTime(values.openDate, values.openTime);
-  const closeAt = combineLocalDateTime(values.closeDate, values.closeTime);
+  const openAt = toVietnamIsoString(values.openDate, values.openTime);
+  const closeAt = toVietnamIsoString(values.closeDate, values.closeTime);
 
   if (status === 'open') {
     if (dirtyFields.closeDate || dirtyFields.closeTime) {

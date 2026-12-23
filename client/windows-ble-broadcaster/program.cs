@@ -83,7 +83,7 @@ internal static class Program
                 AgentLog.Info("Đã đăng ký tự chạy ẩn khi user đăng nhập Windows.");
             }
 
-            AgentLog.Info("Đã đăng nhập; đang theo dõi phiên BLE của tài khoản hiện tại.");
+            AgentLog.Info("Đã đăng nhập; đang tự động theo dõi và phát BLE cho mọi phiên đủ điều kiện đang mở.");
             await WatchSessionsAsync(api, cancellation.Token);
 
             return 0;
@@ -225,7 +225,7 @@ internal static class Program
                             else if (!waitingMessageShown)
                             {
                                 AgentLog.Info(
-                                    "Đang chờ phiên BLE mở do tài khoản này tạo...");
+                                    "Đang chờ phiên BLE mở...");
                                 waitingMessageShown = true;
                             }
                         }

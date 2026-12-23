@@ -1,10 +1,5 @@
 import { createHash } from 'node:crypto';
-import {
-  Injectable,
-  Logger,
-  ServiceUnavailableException,
-} from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { Injectable, Logger } from '@nestjs/common';
 import { isEmail } from 'class-validator';
 import type {
   SectionAbsenceAlertCandidate,
@@ -15,7 +10,6 @@ import { RedisService } from '../redis/redis.service';
 import { EmailSenderService } from '../users/email-sender.service';
 import { User } from '../users/user.model';
 import { UsersService } from '../users/users.service';
-import { AttendanceSessionErrorCode } from '@gps-attendance/shared';
 
 const MINIMUM_ABSENCES_FOR_ALERT = 2;
 const MINIMUM_SECTION_ABSENCES_FOR_FEEDBACK = 3;
@@ -39,7 +33,6 @@ export class AbsenceAlertService {
     private readonly usersService: UsersService,
     private readonly emailSenderService: EmailSenderService,
     private readonly redisService: RedisService,
-    private readonly configService: ConfigService,
   ) {}
 
   async sendManualWarnings(userIds: number[]): Promise<SendAbsenceAlertsResult> {
@@ -99,7 +92,7 @@ export class AbsenceAlertService {
 
     if (warnings.length === 0) return result;
 
-    const adminRecipients = this.getAdminRecipients();
+    // Chỉ gửi email cảnh báo cho sinh viên đủ điều kiện có email đã xác minh (không gửi bản sao cho admin).
     const deliveries: AbsenceAlertDelivery[] = [];
     for (const warning of warnings) {
       if (warning.user.emailVerified && warning.user.email) {
@@ -108,9 +101,6 @@ export class AbsenceAlertService {
           email: warning.user.email,
           recipientType: 'student',
         });
-      }
-      for (const email of adminRecipients) {
-        deliveries.push({ ...warning, email, recipientType: 'admin' });
       }
     }
 
@@ -258,33 +248,6 @@ export class AbsenceAlertService {
         result.failedDeliveryCount += 1;
       }
     });
-  }
-
-  private getAdminRecipients(): string[] {
-    const configured = this.configService.get<string>(
-      'ATTENDANCE_ALERT_EMAIL_TO',
-    );
-    const recipients = [
-      ...new Set(
-        (configured ?? '')
-          .split(',')
-          .map((email) => email.trim().toLowerCase())
-          .filter(Boolean),
-      ),
-    ];
-
-    if (
-      recipients.length === 0 ||
-      recipients.some((email) => !isEmail(email))
-    ) {
-      throw new ServiceUnavailableException({
-        code: AttendanceSessionErrorCode.ABSENCE_ALERT_EMAIL_UNAVAILABLE,
-        message:
-          'Cần cấu hình ATTENDANCE_ALERT_EMAIL_TO trước khi gửi cảnh báo vắng học.',
-      });
-    }
-
-    return recipients;
   }
 
   private async sendOnce(delivery: AbsenceAlertDelivery): Promise<boolean> {

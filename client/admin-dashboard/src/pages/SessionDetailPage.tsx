@@ -1399,6 +1399,7 @@ const SessionDetailPage = () => {
                           <p className="mt-1 text-xs text-slate-500 font-mono">
                             {new Date(participant.checkinAt).toLocaleString(
                               'vi-VN',
+                              { timeZone: 'Asia/Ho_Chi_Minh' },
                             )}
                           </p>
                         )}

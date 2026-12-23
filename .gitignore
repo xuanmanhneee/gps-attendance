@@ -22,5 +22,6 @@ build/
 .perf-results/
 /runs/
 /backups/
+/secrets/
 
 server/attendance/src/prisma/generated/

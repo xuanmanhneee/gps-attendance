@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 import { PrismaClient, Role } from '@prisma/client';
 import {
   DEVICE_TRUST_CACHE_TTL_SECONDS,
+  deviceBindingCacheKey,
   deviceTrustCacheKey,
   deviceTrustWarmCacheKey,
 } from '../src/device-trust/device-trust-cache';
@@ -188,12 +189,16 @@ async function main(): Promise<void> {
       .slice(start, start + REDIS_PIPELINE_BATCH_SIZE)
       .entries()) {
       const index = start + offset;
+      const deviceId = `load-device-${String(index + 1).padStart(6, '0')}`;
       trustPipeline.set(
-        deviceTrustCacheKey(
-          student.id,
-          `load-device-${String(index + 1).padStart(6, '0')}`,
-        ),
+        deviceTrustCacheKey(student.id, deviceId),
         'TRUSTED',
+        'EX',
+        DEVICE_TRUST_CACHE_TTL_SECONDS,
+      );
+      trustPipeline.set(
+        deviceBindingCacheKey(student.id),
+        deviceId,
         'EX',
         DEVICE_TRUST_CACHE_TTL_SECONDS,
       );
@@ -227,6 +232,7 @@ async function main(): Promise<void> {
           platform: 'android',
           model: 'Performance test device',
           trustStatus: 'TRUSTED',
+          trustedPermanentlyAt: new Date(),
         })),
       skipDuplicates: true,
     });
@@ -236,7 +242,7 @@ async function main(): Promise<void> {
       where: {
         deviceId: { in: deviceIds.slice(start, start + QUERY_BATCH_SIZE) },
       },
-      data: { trustStatus: 'TRUSTED' },
+      data: { trustStatus: 'TRUSTED', trustedPermanentlyAt: new Date() },
     });
   }
 

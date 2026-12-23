@@ -1515,6 +1515,14 @@ function readMetricCount(summary, metricName) {
   return readMetric(summary, metricName, 'count') ?? 0;
 }
 
+function readCounterMetric(summary, metricName) {
+  const metric = summary?.metrics?.[metricName];
+  if (metric?.type === 'counter') {
+    return Number.isSafeInteger(metric.values?.count) ? metric.values.count : 0;
+  }
+  return readMetric(summary, metricName, 'count') ?? 0;
+}
+
 async function verifyPhase({
   caseId,
   phase,
@@ -1675,7 +1683,7 @@ async function runCase({
     }
     const sentCount = readMetric(summary, 'check_in_sent', 'count');
     const completedCount = readMetric(summary, 'check_in_completed', 'count');
-    const acceptedCount = readMetric(summary, 'check_in_accepted', 'count');
+    const acceptedCount = readCounterMetric(summary, 'check_in_accepted');
     if (
       !Number.isSafeInteger(sentCount) ||
       !Number.isSafeInteger(completedCount) ||
@@ -1981,7 +1989,7 @@ async function runCase({
         ? {
             sent: readMetric(summary, 'check_in_sent', 'count'),
             completed: readMetric(summary, 'check_in_completed', 'count'),
-            accepted: readMetric(summary, 'check_in_accepted', 'count'),
+            accepted: readCounterMetric(summary, 'check_in_accepted'),
             applicationHttpFailures: readMetricCount(
               summary,
               'check_in_application_http_failures',
@@ -2117,7 +2125,7 @@ function sentCountFor(summary) {
 }
 
 function acceptedCountFor(summary) {
-  return readMetric(summary, 'check_in_accepted', 'count');
+  return readCounterMetric(summary, 'check_in_accepted');
 }
 
 function summaryMarkdown(complete = false) {

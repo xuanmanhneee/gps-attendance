@@ -1,4 +1,3 @@
-import { ServiceUnavailableException } from '@nestjs/common';
 import { AbsenceAlertService } from './absence-alert.service';
 
 describe('AbsenceAlertService.sendManualWarnings', () => {
@@ -21,7 +20,6 @@ describe('AbsenceAlertService.sendManualWarnings', () => {
   let users: { findByIds: jest.Mock };
   let emailSender: { sendAbsenceWarning: jest.Mock };
   let redis: { get: jest.Mock; set: jest.Mock };
-  let config: { get: jest.Mock };
   let deliveredKeys: Set<string>;
 
   beforeEach(() => {
@@ -64,15 +62,11 @@ describe('AbsenceAlertService.sendManualWarnings', () => {
         return Promise.resolve('OK');
       }),
     };
-    config = {
-      get: jest.fn().mockReturnValue('admin1@example.edu.vn, admin2@example.edu.vn'),
-    };
     service = new AbsenceAlertService(
       records as never,
       users as never,
       emailSender as never,
       redis as never,
-      config as never,
     );
   });
 
@@ -83,13 +77,13 @@ describe('AbsenceAlertService.sendManualWarnings', () => {
       selectedStudentCount: 2,
       eligibleStudentCount: 1,
       sentStudentEmailCount: 1,
-      sentAdminEmailCount: 2,
+      sentAdminEmailCount: 0,
       skippedStudentEmailCount: 0,
       skippedStudentCount: 1,
       alreadySentCount: 0,
       failedDeliveryCount: 0,
     });
-    expect(emailSender.sendAbsenceWarning).toHaveBeenCalledTimes(3);
+    expect(emailSender.sendAbsenceWarning).toHaveBeenCalledTimes(1);
     expect(emailSender.sendAbsenceWarning).toHaveBeenCalledWith(
       eligibleUser.email,
       expect.objectContaining({
@@ -97,10 +91,6 @@ describe('AbsenceAlertService.sendManualWarnings', () => {
         absenceCount: 2,
         studentCode: eligibleUser.code,
       }),
-    );
-    expect(emailSender.sendAbsenceWarning).toHaveBeenCalledWith(
-      'admin1@example.edu.vn',
-      expect.objectContaining({ recipientType: 'admin', absenceCount: 2 }),
     );
     expect(
       records.findDetailedHistoryByUser.mock.calls.some(
@@ -190,7 +180,7 @@ describe('AbsenceAlertService.sendManualWarnings', () => {
     ]);
   });
 
-  it('sends admin notice but skips a student whose email is unverified', async () => {
+  it('skips a student whose email is unverified without sending admin notices', async () => {
     users.findByIds.mockResolvedValue([
       { ...eligibleUser, emailVerified: false },
     ]);
@@ -200,16 +190,13 @@ describe('AbsenceAlertService.sendManualWarnings', () => {
     expect(result).toMatchObject({
       eligibleStudentCount: 1,
       sentStudentEmailCount: 0,
-      sentAdminEmailCount: 2,
+      sentAdminEmailCount: 0,
       skippedStudentEmailCount: 1,
     });
-    expect(emailSender.sendAbsenceWarning).not.toHaveBeenCalledWith(
-      eligibleUser.email,
-      expect.anything(),
-    );
+    expect(emailSender.sendAbsenceWarning).not.toHaveBeenCalled();
   });
 
-  it('sends the student email after verification without resending admin notices', async () => {
+  it('sends the student email once verified', async () => {
     users.findByIds
       .mockResolvedValueOnce([{ ...eligibleUser, emailVerified: false }])
       .mockResolvedValueOnce([{ ...eligibleUser, emailVerified: true }]);
@@ -221,9 +208,9 @@ describe('AbsenceAlertService.sendManualWarnings', () => {
       sentStudentEmailCount: 1,
       sentAdminEmailCount: 0,
       skippedStudentEmailCount: 0,
-      alreadySentCount: 2,
+      alreadySentCount: 0,
     });
-    expect(emailSender.sendAbsenceWarning).toHaveBeenCalledTimes(3);
+    expect(emailSender.sendAbsenceWarning).toHaveBeenCalledTimes(1);
     expect(emailSender.sendAbsenceWarning).toHaveBeenLastCalledWith(
       eligibleUser.email,
       expect.objectContaining({ recipientType: 'student', absenceCount: 2 }),
@@ -234,8 +221,8 @@ describe('AbsenceAlertService.sendManualWarnings', () => {
     await service.sendManualWarnings([1]);
     const repeatedResult = await service.sendManualWarnings([1]);
 
-    expect(repeatedResult.alreadySentCount).toBe(3);
-    expect(emailSender.sendAbsenceWarning).toHaveBeenCalledTimes(3);
+    expect(repeatedResult.alreadySentCount).toBe(1);
+    expect(emailSender.sendAbsenceWarning).toHaveBeenCalledTimes(1);
   });
 
   it('reports failed deliveries without marking them as sent', async () => {
@@ -243,18 +230,9 @@ describe('AbsenceAlertService.sendManualWarnings', () => {
 
     const result = await service.sendManualWarnings([1]);
 
-    expect(result.failedDeliveryCount).toBe(3);
+    expect(result.failedDeliveryCount).toBe(1);
     expect(result.sentStudentEmailCount).toBe(0);
     expect(redis.set).not.toHaveBeenCalled();
-  });
-
-  it('requires configured admin recipients before sending an eligible batch', async () => {
-    config.get.mockReturnValue('');
-
-    await expect(service.sendManualWarnings([1])).rejects.toBeInstanceOf(
-      ServiceUnavailableException,
-    );
-    expect(emailSender.sendAbsenceWarning).not.toHaveBeenCalled();
   });
 
   it('skips non-participant accounts even if they have absence records', async () => {

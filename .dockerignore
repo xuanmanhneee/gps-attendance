@@ -12,6 +12,9 @@ client/*
 !client/admin-dashboard/**
 !client/mobile-client/
 !client/mobile-client/package.json
+!client/mobile-client/assets/
+!client/mobile-client/assets/images/
+!client/mobile-client/assets/images/**
 presentation
 docs
 *.log

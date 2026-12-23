@@ -11,13 +11,23 @@ export type SessionDayGroup = {
   sessions: AttendanceSessionResponse[];
 };
 
-const toDateKey = (d: Date): string =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-    d.getDate(),
-  ).padStart(2, '0')}`;
+const VIETNAM_TIME_ZONE = 'Asia/Ho_Chi_Minh';
 
-const startOfDay = (d: Date): Date =>
-  new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const toDateKey = (d: Date): string => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: VIETNAM_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(d);
+  const value = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value ?? '';
+
+  return `${value('year')}-${value('month')}-${value('day')}`;
+};
+
+const startOfDay = (dateKey: string): Date =>
+  new Date(`${dateKey}T00:00:00+07:00`);
 
 /**
  * Gom phiên theo ngày mở phiên (openAt). Các nhóm được sort tăng dần theo
@@ -43,7 +53,7 @@ export const groupSessionsByOpenDay = <T extends AttendanceSessionResponse>(
     if (!map.has(key)) {
       map.set(key, {
         dateKey: key,
-        date: startOfDay(open),
+        date: startOfDay(key),
         isToday: key === todayKey,
         sessions: [],
       });

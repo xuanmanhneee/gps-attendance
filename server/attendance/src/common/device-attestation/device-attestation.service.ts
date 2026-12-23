@@ -3,6 +3,7 @@ import { EXPO_GO_DEMO_ATTESTATION_TOKEN } from '@gps-attendance/shared';
 import { google } from 'googleapis';
 import { AppleAppAttestVerifier } from './apple-app-attest-verifier';
 import { isExpoGoDemoAttestationBypassEnabled } from '../../expo-go-demo-attestation.guard';
+import { resolveGoogleCredentials } from './google-credentials';
 
 export interface AppAttestProof {
   keyId?: string | null;
@@ -103,15 +104,17 @@ export class DeviceAttestationService {
     }
 
     const packageName = process.env.GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME;
-    const credentialsJson = process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON;
-    if (!packageName || !credentialsJson) {
+    const credentialsResolution = resolveGoogleCredentials(process.env);
+    if (!packageName || !credentialsResolution.ok) {
       return this.invalid(
         'PROVIDER_NOT_CONFIGURED',
         'PLATFORM_ATTESTATION_VERIFICATION_NOT_CONFIGURED',
       );
     }
 
-    const credentials = this.parseCredentials(credentialsJson);
+    const credentials = this.parseCredentials(
+      credentialsResolution.credentialsJson,
+    );
     if (!credentials) {
       return this.invalid('PROVIDER_CONFIGURATION_INVALID');
     }

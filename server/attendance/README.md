@@ -395,7 +395,7 @@ Không commit giá trị thật. `prisma/seed.ts` chỉ cho phép chạy `NODE_E
 
 `Dockerfile`: multi-stage Node 20 Alpine, build shared + `prisma generate` + `nest build`, chạy production.
 
-Compose production (root): PostgreSQL và Redis chỉ truy cập trong Docker network; API ingress `3000` và dashboard `8080` chỉ bind vào loopback để reverse proxy bên ngoài kết thúc TLS. External ingress phải ghi đè `X-Forwarded-For` bằng IP client đã xác thực, gửi `X-Forwarded-Proto: https`, và chỉ được nằm trong `TRUSTED_PROXY_CIDRS`. Mạng Compose mặc định dùng `172.28.0.0/16`; `nginx.conf` chỉ tin forwarding từ loopback và dải này. Nếu subnet xung đột, đồng bộ `DOCKER_NETWORK_SUBNET`, `TRUSTED_PROXY_CIDRS`, `nginx.conf` và cấu hình ingress. TLS/CSP được quản lý tại external ingress, không được cấu hình trong Nginx nội bộ này.
+Compose production (root): PostgreSQL và Redis chỉ truy cập trong Docker network; API ingress `3000` và dashboard `8080` chỉ bind vào loopback để reverse proxy bên ngoài kết thúc TLS. External ingress phải ghi đè `X-Forwarded-For` bằng IP client đã xác thực, gửi `X-Forwarded-Proto: https`, và chỉ được nằm trong `TRUSTED_PROXY_CIDRS`. Mạng Compose mặc định dùng `10.250.0.0/24`; `nginx.conf` chỉ tin forwarding từ loopback và dải này. Nếu subnet xung đột, đồng bộ `DOCKER_NETWORK_SUBNET`, `TRUSTED_PROXY_CIDRS`, `nginx.conf` và cấu hình ingress. TLS/CSP được quản lý tại external ingress, không được cấu hình trong Nginx nội bộ này.
 
 Local development cần mở cổng database/Redis cho tiến trình chạy trên host bằng override riêng:
 

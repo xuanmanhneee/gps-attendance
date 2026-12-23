@@ -331,9 +331,7 @@ const DashboardPage = () => {
     setIsSendingAbsenceAlerts(true);
     try {
       const result = await attendanceRecordsApi.sendAbsenceAlerts(userIds);
-      const summary =
-        `Đã gửi ${result.sentStudentEmailCount} email sinh viên và ` +
-        `${result.sentAdminEmailCount} email admin.`;
+      const summary = `Đã gửi ${result.sentStudentEmailCount} email cảnh báo tới sinh viên.`;
       if (
         result.failedDeliveryCount > 0 ||
         result.skippedStudentCount > 0 ||
