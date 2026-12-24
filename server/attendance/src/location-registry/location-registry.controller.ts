@@ -1,5 +1,6 @@
 import {
   Controller,
+  Delete,
   Get,
   Param,
   ParseIntPipe,
@@ -83,6 +84,22 @@ export class LocationRegistryController {
     return { success: true, data };
   }
 
+  @ApiOperation({ summary: 'Xóa tòa nhà chưa có phòng hoặc phiên điểm danh (admin)' })
+  @Roles('admin')
+  @Delete('buildings/:id')
+  async deleteBuilding(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<
+    ApiResponse<Awaited<ReturnType<LocationRegistryService['deleteBuilding']>>>
+  > {
+    const data = await this.locationRegistryService.deleteBuilding(
+      id,
+      user.userId,
+    );
+    return { success: true, data };
+  }
+
   @ApiOperation({ summary: 'Danh sách phòng học và Building đã liên kết' })
   @Roles('admin', 'organizer')
   @Get('rooms')
@@ -119,6 +136,19 @@ export class LocationRegistryController {
       dto,
       user.userId,
     );
+    return { success: true, data };
+  }
+
+  @ApiOperation({ summary: 'Xóa phòng học chưa được sử dụng (admin)' })
+  @Roles('admin')
+  @Delete('rooms/:id')
+  async deleteRoom(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<
+    ApiResponse<Awaited<ReturnType<LocationRegistryService['deleteRoom']>>>
+  > {
+    const data = await this.locationRegistryService.deleteRoom(id, user.userId);
     return { success: true, data };
   }
 }

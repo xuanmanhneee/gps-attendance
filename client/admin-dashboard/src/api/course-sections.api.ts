@@ -80,6 +80,7 @@ export interface CourseSectionAttendanceOverview {
     code: string;
     fullname: string;
     email: string | null;
+    cohort?: string | null;
     enrolledAt: string;
     presentCount: number;
     lateCount: number;
@@ -88,6 +89,13 @@ export interface CourseSectionAttendanceOverview {
     totalRecords: number;
     attendanceRate: number;
     absenceRate: number;
+    absentSessions?: Array<{
+      sessionId: number;
+      title: string;
+      openAt: string;
+      periodLabel: string | null;
+      note: string | null;
+    }>;
   }>;
 }
 

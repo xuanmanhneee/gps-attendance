@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import { GoogleLogin, type CredentialResponse } from '@react-oauth/google';
 //icon
@@ -12,7 +12,7 @@ import { toast } from 'react-toastify';
 import { ApiError, AuthErrorCode } from '@gps-attendance/shared';
 import type { LoginRequest } from '@gps-attendance/shared';
 import { useAuth } from '../hooks/useAuth';
-import { getHomePath } from '../routes/paths';
+import { getHomePath, ROUTE_PATHS } from '../routes/paths';
 import campusBackground from '../../../mobile-client/assets/images/dlu-bg.jpg';
 import campusLogo from '../../../mobile-client/assets/images/dlu-system-logo.png';
 
@@ -207,15 +207,23 @@ const LoginPage = () => {
             )}
           </div>
 
-          <label className="flex w-full items-center gap-2 text-sm text-slate-600">
-            <input
-              type="checkbox"
-              checked={rememberMe}
-              onChange={(event) => setRememberMe(event.target.checked)}
-              className="accent-[#006837]"
-            />
-            Ghi nhớ đăng nhập trong 14 ngày
-          </label>
+          <div className="flex w-full flex-wrap items-center justify-between gap-2 text-sm">
+            <label className="flex items-center gap-2 text-slate-600">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(event) => setRememberMe(event.target.checked)}
+                className="accent-[#006837]"
+              />
+              Ghi nhớ đăng nhập trong 14 ngày
+            </label>
+            <Link
+              to={ROUTE_PATHS.forgotPassword}
+              className="font-semibold text-[#006837] transition hover:text-[#004D25] hover:underline"
+            >
+              Quên mật khẩu?
+            </Link>
+          </div>
 
           {loginError && (
             <div

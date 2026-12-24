@@ -1016,7 +1016,13 @@ export class AttendanceSessionQueryService {
           select: {
             enrolledAt: true,
             user: {
-              select: { id: true, code: true, fullname: true, email: true },
+              select: {
+                id: true,
+                code: true,
+                fullname: true,
+                email: true,
+                cohort: true,
+              },
             },
           },
         },
@@ -1047,25 +1053,88 @@ export class AttendanceSessionQueryService {
     );
     const completedSessionIds = completedSessions.map((session) => session.id);
     const studentIds = section.enrollments.map(({ user }) => user.id);
-    const [studentStatusCounts, sessionStatusCounts] = await Promise.all([
-      completedSessionIds.length && studentIds.length
-        ? this.prisma.attendanceRecord.groupBy({
-            by: ['userId', 'status'],
-            where: {
-              sessionId: { in: completedSessionIds },
-              userId: { in: studentIds },
-            },
-            _count: { _all: true },
-          })
-        : Promise.resolve([]),
-      sectionSessionIds.length
-        ? this.prisma.attendanceRecord.groupBy({
-            by: ['sessionId', 'status'],
-            where: { sessionId: { in: sectionSessionIds } },
-            _count: { _all: true },
-          })
-        : Promise.resolve([]),
-    ]);
+    const [studentStatusCounts, sessionStatusCounts, absentRecords] =
+      await Promise.all([
+        completedSessionIds.length && studentIds.length
+          ? this.prisma.attendanceRecord.groupBy({
+              by: ['userId', 'status'],
+              where: {
+                sessionId: { in: completedSessionIds },
+                userId: { in: studentIds },
+              },
+              _count: { _all: true },
+            })
+          : Promise.resolve([]),
+        sectionSessionIds.length
+          ? this.prisma.attendanceRecord.groupBy({
+              by: ['sessionId', 'status'],
+              where: { sessionId: { in: sectionSessionIds } },
+              _count: { _all: true },
+            })
+          : Promise.resolve([]),
+        completedSessionIds.length && studentIds.length
+          ? this.prisma.attendanceRecord.findMany({
+              where: {
+                sessionId: { in: completedSessionIds },
+                userId: { in: studentIds },
+                status: 'absent',
+              },
+              select: {
+                sessionId: true,
+                userId: true,
+                session: {
+                  select: {
+                    title: true,
+                    openAt: true,
+                    timetableSlot: {
+                      select: { startMinute: true, endMinute: true },
+                    },
+                  },
+                },
+              },
+              orderBy: { session: { openAt: 'desc' } },
+            })
+          : Promise.resolve([]),
+      ]);
+
+    const noteBySessionUser = await this.loadLatestNotesBySessionUser(
+      absentRecords.map((record) => ({
+        sessionId: record.sessionId,
+        userId: record.userId,
+      })),
+    );
+    const formatPeriod = (startMinute: number, endMinute: number) => {
+      const formatTime = (minute: number) =>
+        `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(
+          minute % 60,
+        ).padStart(2, '0')}`;
+      return `${formatTime(startMinute)}–${formatTime(endMinute)}`;
+    };
+    const absentSessionsByStudent = new Map<
+      number,
+      Array<{
+        sessionId: number;
+        title: string;
+        openAt: string;
+        periodLabel: string | null;
+        note: string | null;
+      }>
+    >();
+    for (const record of absentRecords) {
+      const slot = record.session.timetableSlot;
+      const list = absentSessionsByStudent.get(record.userId) ?? [];
+      list.push({
+        sessionId: record.sessionId,
+        title: record.session.title,
+        openAt: record.session.openAt.toISOString(),
+        periodLabel: slot
+          ? formatPeriod(slot.startMinute, slot.endMinute)
+          : null,
+        note:
+          noteBySessionUser.get(`${record.sessionId}:${record.userId}`) ?? null,
+      });
+      absentSessionsByStudent.set(record.userId, list);
+    }
 
     const countsForStatuses = () => ({
       presentCount: 0,
@@ -1142,6 +1211,7 @@ export class AttendanceSessionQueryService {
           code: user.code,
           fullname: user.fullname,
           email: user.email,
+          cohort: user.cohort,
           enrolledAt: enrolledAt.toISOString(),
           ...counts,
           totalRecords,
@@ -1151,6 +1221,7 @@ export class AttendanceSessionQueryService {
           absenceRate: totalRecords
             ? Math.round((counts.absentCount / totalRecords) * 100)
             : 0,
+          absentSessions: absentSessionsByStudent.get(user.id) ?? [],
         };
       }),
     };
@@ -1681,6 +1752,109 @@ export class AttendanceSessionQueryService {
     };
   }
 
+  /**
+   * Tìm hoặc tạo cây `Unit` theo mã lớp (`cohort`):
+   * - Cấp 0: Khoa/Đơn vị cha (suy từ tiền tố lớp, VD: `CTK*` → `Khoa Công nghệ Thông tin`)
+   * - Cấp 1: Lớp hành chính (`parentId` trỏ về Khoa cha)
+   */
+  private async resolveClassUnitIds(
+    transaction: Prisma.TransactionClient,
+    rawCohorts: readonly (string | null | undefined)[],
+  ): Promise<Map<string, number>> {
+    const cohortsByKey = new Map<string, string>();
+    for (const raw of rawCohorts) {
+      const trimmed = raw?.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toUpperCase();
+      if (!cohortsByKey.has(key)) cohortsByKey.set(key, trimmed);
+    }
+
+    const result = new Map<string, number>();
+    if (cohortsByKey.size === 0) return result;
+
+    // Tạo/tìm các Khoa cha trước để lớp được gắn đúng `parentId` và `level = 1`.
+    const facultyUnitIds = new Map<string, number>();
+    for (const name of cohortsByKey.values()) {
+      const faculty = resolveFacultyFromCohort(name);
+      if (!faculty.code || facultyUnitIds.has(faculty.code)) continue;
+      const facultyUnit = await transaction.unit.upsert({
+        where: { externalCode: faculty.code },
+        update: {},
+        create: {
+          name: faculty.name,
+          externalCode: faculty.code,
+          level: 0,
+          parentId: null,
+        },
+        select: { id: true },
+      });
+      facultyUnitIds.set(faculty.code, facultyUnit.id);
+    }
+
+    const keys = [...cohortsByKey.keys()];
+    const existingUnits = await transaction.unit.findMany({
+      where: {
+        OR: [
+          { externalCode: { in: keys } },
+          { name: { in: [...cohortsByKey.values()], mode: 'insensitive' } },
+        ],
+      },
+      select: { id: true, name: true, externalCode: true, parentId: true, level: true },
+    });
+
+    const existingByKey = new Map<string, (typeof existingUnits)[number]>();
+    for (const unit of existingUnits) {
+      const codeKey = unit.externalCode?.trim().toUpperCase();
+      if (codeKey && cohortsByKey.has(codeKey) && !existingByKey.has(codeKey)) {
+        existingByKey.set(codeKey, unit);
+      }
+      const nameKey = unit.name.trim().toUpperCase();
+      if (cohortsByKey.has(nameKey) && !existingByKey.has(nameKey)) {
+        existingByKey.set(nameKey, unit);
+      }
+    }
+
+    for (const [key, name] of cohortsByKey.entries()) {
+      const faculty = resolveFacultyFromCohort(name);
+      const parentId = faculty.code
+        ? (facultyUnitIds.get(faculty.code) ?? null)
+        : null;
+      const targetLevel = parentId !== null ? 1 : 0;
+      const existingUnit = existingByKey.get(key);
+
+      if (existingUnit) {
+        if (
+          parentId !== null &&
+          existingUnit.id !== parentId &&
+          existingUnit.parentId === null &&
+          existingUnit.level === 0
+        ) {
+          await transaction.unit.update({
+            where: { id: existingUnit.id },
+            data: { parentId, level: targetLevel },
+          });
+        }
+        result.set(key, existingUnit.id);
+        continue;
+      }
+
+      const unit = await transaction.unit.upsert({
+        where: { externalCode: key },
+        update: {},
+        create: {
+          name,
+          externalCode: key,
+          level: targetLevel,
+          parentId,
+        },
+        select: { id: true },
+      });
+      result.set(key, unit.id);
+    }
+
+    return result;
+  }
+
   private async importParticipantSectionRoster(
     sectionId: number,
     rawStudents: Array<string | ImportSectionStudentDto>,
@@ -1841,9 +2015,20 @@ export class AttendanceSessionQueryService {
         const activeEnrollmentCount = await transaction.classEnrollment.count({
           where: { courseSectionId: sectionId, status: 'active' },
         });
+        const unitIdsByCohort = await this.resolveClassUnitIds(
+          transaction,
+          importableRows.map(({ student }) => student.cohort),
+        );
+        const resolveUnitId = (cohort?: string | null): number | undefined => {
+          const key = cohort?.trim().toUpperCase();
+          return key ? unitIdsByCohort.get(key) : undefined;
+        };
+
         await Promise.all(
           importableRows.map(({ student, existingUser, fullname }) => {
             if (!existingUser) return null;
+            const cohort = student.cohort?.trim();
+            const unitId = resolveUnitId(cohort);
             return transaction.user.update({
               where: { id: existingUser.id },
               data: {
@@ -1854,7 +2039,8 @@ export class AttendanceSessionQueryService {
                   ? { dateOfBirth: student.dateOfBirth }
                   : {}),
                 ...(student.gender ? { gender: student.gender.trim() } : {}),
-                ...(student.cohort ? { cohort: student.cohort.trim() } : {}),
+                ...(cohort ? { cohort } : {}),
+                ...(unitId !== undefined ? { unitId } : {}),
               },
             });
           }),
@@ -1907,6 +2093,8 @@ export class AttendanceSessionQueryService {
         const acceptedUsers = await Promise.all(
           acceptedRows.map(async (row) => {
             const { student, existingUser, fullname } = row;
+            const cohort = student.cohort?.trim();
+            const unitId = resolveUnitId(cohort);
             const profile = {
               fullname:
                 fullname || existingUser?.fullname || student.studentCode,
@@ -1916,7 +2104,8 @@ export class AttendanceSessionQueryService {
                 ? { dateOfBirth: student.dateOfBirth }
                 : {}),
               ...(student.gender ? { gender: student.gender.trim() } : {}),
-              ...(student.cohort ? { cohort: student.cohort.trim() } : {}),
+              ...(cohort ? { cohort } : {}),
+              ...(unitId !== undefined ? { unitId } : {}),
             };
             if (existingUser) {
               return { id: existingUser.id, code: existingUser.code };
@@ -2538,6 +2727,61 @@ export class AttendanceSessionQueryService {
     };
   }
 
+  /**
+   * Lấy ghi chú mới nhất theo cặp (sessionId, userId), ưu tiên ghi chú từ
+   * lịch sử cập nhật/duyệt (`attendance_history_events`), sau đó đến `review_note`.
+   */
+  private async loadLatestNotesBySessionUser(
+    pairs: ReadonlyArray<{ sessionId: number; userId: number }>,
+  ): Promise<Map<string, string>> {
+    const notes = new Map<string, string>();
+    if (pairs.length === 0) return notes;
+
+    const targetKeys = new Set(
+      pairs.map((pair) => `${pair.sessionId}:${pair.userId}`),
+    );
+    const sessionIds = [...new Set(pairs.map((pair) => pair.sessionId))];
+    const userIds = [...new Set(pairs.map((pair) => pair.userId))];
+
+    const [historyNotes, attemptNotes] = await Promise.all([
+      this.prisma.attendanceHistoryEvent.findMany({
+        where: {
+          sessionId: { in: sessionIds },
+          userId: { in: userIds },
+          note: { not: null },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { sessionId: true, userId: true, note: true },
+      }),
+      this.prisma.attendanceAttempt.findMany({
+        where: {
+          sessionId: { in: sessionIds },
+          userId: { in: userIds },
+          reviewNote: { not: null },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { sessionId: true, userId: true, reviewNote: true },
+      }),
+    ]);
+
+    for (const row of historyNotes) {
+      const key = `${row.sessionId}:${row.userId}`;
+      const text = row.note?.trim();
+      if (targetKeys.has(key) && text && !notes.has(key)) {
+        notes.set(key, text);
+      }
+    }
+    for (const row of attemptNotes) {
+      const key = `${row.sessionId}:${row.userId}`;
+      const text = row.reviewNote?.trim();
+      if (targetKeys.has(key) && text && !notes.has(key)) {
+        notes.set(key, text);
+      }
+    }
+
+    return notes;
+  }
+
   async getAbsenceStatistics(
     from?: string,
     to?: string,
@@ -2588,6 +2832,12 @@ export class AttendanceSessionQueryService {
         },
       },
     });
+    const noteBySessionUser = await this.loadLatestNotesBySessionUser(
+      records.map((record) => ({
+        sessionId: record.sessionId,
+        userId: record.userId,
+      })),
+    );
     const formatPeriod = (startMinute: number, endMinute: number) => {
       const formatTime = (minute: number) =>
         `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(
@@ -2694,6 +2944,8 @@ export class AttendanceSessionQueryService {
         openAt: record.session.openAt.toISOString(),
         periodLabel,
         absenceCount: 1,
+        note:
+          noteBySessionUser.get(`${record.sessionId}:${record.userId}`) ?? null,
       });
       affectedStudents.add(record.userId);
     }
@@ -2873,7 +3125,10 @@ export class AttendanceSessionQueryService {
             fullname: user.fullname,
           },
           unitName:
-            user.unitId === null ? null : (unitNames.get(user.unitId) ?? null),
+            (user.unitId === null
+              ? null
+              : (unitNames.get(user.unitId) ?? null)) ??
+            (user.cohort?.trim() || null),
           status: record.status,
           checkedInAt: record.checkedInAt?.toISOString() ?? null,
           updatedAt: record.updatedAt.toISOString(),

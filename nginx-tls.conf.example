@@ -1,0 +1,107 @@
+# Mẫu cấu hình TLS/HTTP2 sẵn sàng cho môi trường production (đổi domain và mount chứng chỉ vào container).
+# Mount thêm trong docker-compose.yml:
+#   - ./nginx-tls.conf:/etc/nginx/nginx.conf:ro
+#   - ./certs/fullchain.pem:/etc/nginx/certs/fullchain.pem:ro
+#   - ./certs/privkey.pem:/etc/nginx/certs/privkey.pem:ro
+#   ports:
+#     - "80:80"
+#     - "443:443"
+
+worker_processes auto;
+
+events {
+  worker_connections 4096;
+}
+
+http {
+  server_tokens off;
+  client_max_body_size 10m;
+
+  gzip on;
+  gzip_vary on;
+  gzip_proxied any;
+  gzip_comp_level 5;
+  gzip_min_length 1024;
+  gzip_types application/json application/javascript text/plain text/css text/xml application/xml;
+
+  limit_req_zone $binary_remote_addr zone=api_limit:10m rate=100r/s;
+  limit_req_zone $binary_remote_addr zone=auth_limit:10m rate=10r/s;
+  limit_conn_zone $binary_remote_addr zone=conn_limit:10m;
+  limit_req_status 429;
+  limit_conn_status 429;
+
+  upstream attendance_api {
+    zone attendance_api 64k;
+    resolver 127.0.0.11 valid=5s ipv6=off;
+    server backend-api:3000 resolve max_fails=3 fail_timeout=5s;
+    keepalive 128;
+    keepalive_requests 10000;
+  }
+
+  server {
+    listen 80 backlog=4096;
+    server_name api.example.edu.vn;
+    return 301 https://$host$request_uri;
+  }
+
+  server {
+    listen 443 ssl backlog=4096;
+    http2 on;
+    server_name api.example.edu.vn;
+
+    ssl_certificate /etc/nginx/certs/fullchain.pem;
+    ssl_certificate_key /etc/nginx/certs/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers on;
+    ssl_session_cache shared:SSL:20m;
+    ssl_session_timeout 10m;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    location = /healthz {
+      access_log off;
+      proxy_pass http://attendance_api/v0/health;
+      proxy_http_version 1.1;
+      proxy_set_header Connection "";
+    }
+
+    location ~ ^/v0/(?:admin|user)?/?auth/ {
+      limit_req zone=auth_limit burst=20 nodelay;
+      limit_conn conn_limit 30;
+
+      proxy_pass http://attendance_api;
+      proxy_http_version 1.1;
+      proxy_buffering on;
+      proxy_buffers 16 16k;
+      proxy_buffer_size 16k;
+      proxy_set_header Connection "";
+      proxy_set_header Host $host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $remote_addr;
+      proxy_set_header X-Forwarded-Proto https;
+      proxy_connect_timeout 3s;
+      proxy_read_timeout 30s;
+    }
+
+    location / {
+      limit_req zone=api_limit burst=200 nodelay;
+      limit_conn conn_limit 100;
+
+      proxy_pass http://attendance_api;
+      proxy_http_version 1.1;
+      proxy_buffering on;
+      proxy_buffers 16 16k;
+      proxy_buffer_size 16k;
+      proxy_set_header Connection "";
+      proxy_set_header Host $host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $remote_addr;
+      proxy_set_header X-Forwarded-Proto https;
+      proxy_connect_timeout 3s;
+      proxy_read_timeout 30s;
+    }
+  }
+}

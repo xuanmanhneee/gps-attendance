@@ -1,4 +1,10 @@
-import type { GoogleLoginRequest, LoginRequest } from '@gps-attendance/shared';
+import type {
+  ConfirmPasswordResetRequest,
+  GoogleLoginRequest,
+  LoginRequest,
+  PasswordResetResponse,
+  RequestPasswordResetRequest,
+} from '@gps-attendance/shared';
 
 import { httpClient, type WebAuthResponse } from './http';
 
@@ -21,6 +27,18 @@ export const authApi = {
   changePassword(request: { currentPassword: string; newPassword: string }) {
     return httpClient.post<{ mustChangePassword: false }>(
       '/v0/admin/auth/password/change',
+      request,
+    );
+  },
+  requestPasswordReset(request: RequestPasswordResetRequest) {
+    return httpClient.post<PasswordResetResponse>(
+      '/v0/auth/forgot-password/request',
+      request,
+    );
+  },
+  confirmPasswordReset(request: ConfirmPasswordResetRequest) {
+    return httpClient.post<PasswordResetResponse>(
+      '/v0/auth/forgot-password/confirm',
       request,
     );
   },

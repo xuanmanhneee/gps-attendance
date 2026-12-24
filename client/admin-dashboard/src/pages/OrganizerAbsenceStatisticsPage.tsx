@@ -445,26 +445,85 @@ const OrganizerAbsenceStatisticsPage = () => {
 
   const exportExcel = () => {
     if (!overview) return;
-    const rows = overview.students.map((student) => ({
-      MSSV: student.code,
-      'Họ và tên': student.fullname,
-      'Có mặt': student.presentCount,
-      'Đi trễ': student.lateCount,
-      'Vắng': student.absentCount,
-      'Được miễn': student.excusedCount,
-      'Tỷ lệ vắng (%)': student.absenceRate,
-      'Tỷ lệ chuyên cần (%)': student.attendanceRate,
-      'Cảnh báo': student.absentCount >= 3
-        ? 'Đỏ'
-        : student.absentCount >= 2
-          ? 'Vàng'
-          : 'Bình thường',
-    }));
+    const formatDateTimeVn = (value: string) =>
+      new Intl.DateTimeFormat('vi-VN', {
+        timeZone: 'Asia/Ho_Chi_Minh',
+        dateStyle: 'short',
+        timeStyle: 'short',
+      }).format(new Date(value));
+    const summaryRows = overview.students.map((student, index) => {
+      const absentSessions = student.absentSessions ?? [];
+      const absentSummary = absentSessions
+        .map(
+          (session) =>
+            `${session.title} (${formatDateTimeVn(session.openAt)})`,
+        )
+        .join('; ');
+      const notesSummary = absentSessions
+        .map((session) =>
+          session.note?.trim()
+            ? `${formatDateTimeVn(session.openAt)}: ${session.note.trim()}`
+            : '',
+        )
+        .filter(Boolean)
+        .join('; ');
+      return {
+        STT: index + 1,
+        MSSV: student.code,
+        'Họ và tên': student.fullname,
+        Email: student.email ?? '',
+        'Lớp': student.cohort ?? '',
+        'Có mặt': student.presentCount,
+        'Đi trễ': student.lateCount,
+        'Vắng': student.absentCount,
+        'Được miễn': student.excusedCount,
+        'Tỷ lệ vắng (%)': student.absenceRate,
+        'Tỷ lệ chuyên cần (%)': student.attendanceRate,
+        'Cảnh báo':
+          student.absentCount >= 3
+            ? 'Đỏ'
+            : student.absentCount >= 2
+              ? 'Vàng'
+              : 'Bình thường',
+        'Các buổi vắng học': absentSummary,
+        'Ghi chú': notesSummary,
+      };
+    });
+    const detailRows = overview.students.flatMap((student) =>
+      (student.absentSessions ?? []).map((session) => [
+        student.code,
+        student.fullname,
+        student.email ?? '',
+        student.cohort ?? '',
+        session.title,
+        formatDateTimeVn(session.openAt),
+        session.periodLabel ?? 'Không gắn tiết học',
+        session.note?.trim() ?? '',
+      ]),
+    );
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(
       workbook,
-      XLSX.utils.json_to_sheet(rows),
+      XLSX.utils.json_to_sheet(summaryRows),
       'Chuyen can',
+    );
+    XLSX.utils.book_append_sheet(
+      workbook,
+      XLSX.utils.aoa_to_sheet([
+        [
+          'STT',
+          'MSSV',
+          'Họ và tên',
+          'Email',
+          'Lớp',
+          'Buổi vắng học / Phiên',
+          'Thời gian mở',
+          'Tiết học',
+          'Ghi chú',
+        ],
+        ...detailRows.map((row, index) => [index + 1, ...row]),
+      ]),
+      'Chi tiet vang',
     );
     XLSX.writeFile(
       workbook,

@@ -791,6 +791,18 @@ describe('AttendanceSessionQueryService', () => {
       user: {
         create: jest.fn().mockResolvedValue({ id: 25, code: '231025' }),
       },
+      unit: {
+        findMany: jest.fn().mockResolvedValue([]),
+        upsert: jest
+          .fn()
+          .mockImplementation(
+            ({ create }: { create: { externalCode: string } }) =>
+              Promise.resolve({
+                id: create.externalCode === 'CNTT' ? 100 : 101,
+              }),
+          ),
+        update: jest.fn().mockResolvedValue({}),
+      },
     };
     const prisma = {
       courseSection: {
@@ -829,6 +841,7 @@ describe('AttendanceSessionQueryService', () => {
       dateOfBirth: '2005-01-31',
       gender: 'Nam',
       cohort: 'CTK47B',
+      unitId: 101,
       account: {
         create: {
           username: 'sv025',
@@ -984,6 +997,18 @@ describe('AttendanceSessionQueryService', () => {
         upsert: jest.fn().mockResolvedValue({}),
       },
       user: { update: jest.fn().mockResolvedValue({ id: 26, code: '231026' }) },
+      unit: {
+        findMany: jest.fn().mockResolvedValue([]),
+        upsert: jest
+          .fn()
+          .mockImplementation(
+            ({ create }: { create: { externalCode: string } }) =>
+              Promise.resolve({
+                id: create.externalCode === 'CNTT' ? 100 : 101,
+              }),
+          ),
+        update: jest.fn().mockResolvedValue({}),
+      },
     };
     const prisma = {
       courseSection: {
@@ -1032,6 +1057,7 @@ describe('AttendanceSessionQueryService', () => {
           dateOfBirth: '2004-07-31',
           gender: 'Nam',
           cohort: 'CTK47B',
+          unitId: 101,
         }),
       }),
     );

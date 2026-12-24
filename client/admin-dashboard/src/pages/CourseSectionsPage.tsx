@@ -9,6 +9,7 @@ import {
   MdUploadFile,
 } from 'react-icons/md';
 import DashboardSidebar from '../components/DashboardSidebar';
+import { ClassPeriodPresetPicker } from '../components/sessions/ClassPeriodPresetPicker';
 import { courseSectionsApi } from '../api/course-sections.api';
 import type {
   CourseImportResult,
@@ -21,6 +22,10 @@ import type {
 } from '../api/course-sections.api';
 import type { TeachingSectionOption } from '../api/attendance-sessions.api';
 import { useAuth } from '../hooks/useAuth';
+import {
+  DEFAULT_CLASS_PERIOD_END,
+  DEFAULT_CLASS_PERIOD_START,
+} from '../utils/attendance-sessions/class-periods';
 import {
   parseCourseImportRows,
   type CourseImportDraft,
@@ -191,8 +196,8 @@ const CourseSectionsPage = () => {
     'weekly' | 'specific'
   >('weekly');
   const [slotDate, setSlotDate] = useState('');
-  const [slotStart, setSlotStart] = useState('08:00');
-  const [slotEnd, setSlotEnd] = useState('09:00');
+  const [slotStart, setSlotStart] = useState(DEFAULT_CLASS_PERIOD_START);
+  const [slotEnd, setSlotEnd] = useState(DEFAULT_CLASS_PERIOD_END);
   const [slotRoomId, setSlotRoomId] = useState('');
   const [editingSlotId, setEditingSlotId] = useState<number | null>(null);
   const [isSavingSlot, setIsSavingSlot] = useState(false);
@@ -717,8 +722,8 @@ const CourseSectionsPage = () => {
     setSlotDay('1');
     setSlotScheduleMode('weekly');
     setSlotDate('');
-    setSlotStart('08:00');
-    setSlotEnd('09:00');
+    setSlotStart(DEFAULT_CLASS_PERIOD_START);
+    setSlotEnd(DEFAULT_CLASS_PERIOD_END);
     setSlotRoomId('');
     setEditingSlotId(null);
   };
@@ -1687,6 +1692,14 @@ const CourseSectionsPage = () => {
                       </p>
                     </div>
                   </div>
+                  <ClassPeriodPresetPicker
+                    startTime={slotStart}
+                    endTime={slotEnd}
+                    onSelect={({ startTime, endTime }) => {
+                      setSlotStart(startTime);
+                      setSlotEnd(endTime);
+                    }}
+                  />
                   <form
                     onSubmit={(event) => void saveTimetableSlot(event)}
                     className="grid gap-3 md:grid-cols-3 2xl:grid-cols-6"

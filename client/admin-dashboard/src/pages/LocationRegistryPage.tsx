@@ -6,6 +6,7 @@ import { MdAdd, MdSearch } from 'react-icons/md';
 import DashboardSidebar from '../components/DashboardSidebar';
 import { BuildingCalibrationModal } from '../components/BuildingCalibrationModal';
 import { BuildingCoordinatePickerModal } from '../components/BuildingCoordinatePickerModal';
+import { ConfirmModal } from '../components/ConfirmModal';
 import { Pagination } from '../components/Pagination';
 import { locationRegistryApi } from '../api/location-registry.api';
 import type {
@@ -110,6 +111,45 @@ const LocationRegistryPage = () => {
   const [roomBuildingId, setRoomBuildingId] = useState(0);
   const [roomStatus, setRoomStatus] = useState<'ACTIVE' | 'INACTIVE'>('ACTIVE');
   const [isSavingRoom, setIsSavingRoom] = useState(false);
+  const [deletingBuilding, setDeletingBuilding] =
+    useState<LocationRegistryBuilding | null>(null);
+  const [deletingRoom, setDeletingRoom] =
+    useState<LocationRegistryRoom | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const handleConfirmDeleteBuilding = async () => {
+    if (!deletingBuilding) return;
+    setIsDeleting(true);
+    try {
+      await locationRegistryApi.deleteBuilding(deletingBuilding.id);
+      toast.success(`Đã xóa tòa nhà ${deletingBuilding.code}.`);
+      setDeletingBuilding(null);
+      await loadRegistry();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Không thể xóa tòa nhà.',
+      );
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleConfirmDeleteRoom = async () => {
+    if (!deletingRoom) return;
+    setIsDeleting(true);
+    try {
+      await locationRegistryApi.deleteRoom(deletingRoom.id);
+      toast.success(`Đã xóa phòng học ${deletingRoom.code}.`);
+      setDeletingRoom(null);
+      await loadRegistry();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Không thể xóa phòng học.',
+      );
+    } finally {
+      setIsDeleting(false);
+    }
+  };
 
   const loadRegistry = async () => {
     try {
@@ -603,7 +643,9 @@ const LocationRegistryPage = () => {
                   <option value="">Khuôn viên: Tất cả</option>
                   {campuses.map((campus) => (
                     <option key={campus.id} value={campus.code}>
-                      {campus.code} — {campus.name}
+                      {campus.code.toUpperCase() === campus.name.toUpperCase()
+                        ? campus.name
+                        : `${campus.code} — ${campus.name}`}
                     </option>
                   ))}
                 </select>
@@ -713,13 +755,22 @@ const LocationRegistryPage = () => {
                         </td>
                         <td className="px-4 py-3 text-right">
                           {isAdmin ? (
-                            <button
-                              type="button"
-                              onClick={() => setCalibratingBuilding(building)}
-                              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-emerald-700 hover:text-emerald-800"
-                            >
-                              Hiệu chuẩn
-                            </button>
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setCalibratingBuilding(building)}
+                                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-emerald-700 hover:text-emerald-800"
+                              >
+                                Hiệu chuẩn
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingBuilding(building)}
+                                className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:border-rose-400 hover:bg-rose-50"
+                              >
+                                Xóa
+                              </button>
+                            </div>
                           ) : (
                             <span className="text-xs text-slate-400">Chỉ xem</span>
                           )}
@@ -856,13 +907,22 @@ const LocationRegistryPage = () => {
                         </td>
                         <td className="px-4 py-3 text-right">
                           {isAdmin ? (
-                            <button
-                              type="button"
-                              onClick={() => openEditRoom(room)}
-                              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-blue-500 hover:text-blue-700"
-                            >
-                              Sửa
-                            </button>
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openEditRoom(room)}
+                                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-emerald-700 hover:text-emerald-800"
+                              >
+                                Sửa
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingRoom(room)}
+                                className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:border-rose-400 hover:bg-rose-50"
+                              >
+                                Xóa
+                              </button>
+                            </div>
                           ) : (
                             <span className="text-xs text-slate-400">Chỉ xem</span>
                           )}
@@ -943,7 +1003,9 @@ const LocationRegistryPage = () => {
                   <option value="">Chọn khuôn viên</option>
                   {campuses.map((campus) => (
                     <option key={campus.id} value={campus.id}>
-                      {campus.code} — {campus.name}
+                      {campus.code.toUpperCase() === campus.name.toUpperCase()
+                        ? campus.name
+                        : `${campus.code} — ${campus.name}`}
                     </option>
                   ))}
                 </select>
@@ -1204,6 +1266,38 @@ const LocationRegistryPage = () => {
           </section>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={deletingBuilding !== null}
+        title={
+          deletingBuilding ? `Xóa tòa nhà ${deletingBuilding.code}?` : 'Xóa tòa nhà?'
+        }
+        message={
+          deletingBuilding
+            ? `Bạn có chắc muốn xóa tòa nhà "${deletingBuilding.name}" (${deletingBuilding.code})? Chỉ xóa được khi tòa nhà chưa có phòng học hoặc phiên điểm danh nào gắn vào.`
+            : ''
+        }
+        confirmText="Xóa tòa nhà"
+        variant="danger"
+        isLoading={isDeleting}
+        onConfirm={() => void handleConfirmDeleteBuilding()}
+        onClose={() => !isDeleting && setDeletingBuilding(null)}
+      />
+
+      <ConfirmModal
+        isOpen={deletingRoom !== null}
+        title={deletingRoom ? `Xóa phòng học ${deletingRoom.code}?` : 'Xóa phòng học?'}
+        message={
+          deletingRoom
+            ? `Bạn có chắc muốn xóa phòng học "${deletingRoom.name}" (${deletingRoom.code})? Chỉ xóa được khi phòng chưa gắn với lớp học phần, ca học hoặc phiên điểm danh nào.`
+            : ''
+        }
+        confirmText="Xóa phòng học"
+        variant="danger"
+        isLoading={isDeleting}
+        onConfirm={() => void handleConfirmDeleteRoom()}
+        onClose={() => !isDeleting && setDeletingRoom(null)}
+      />
     </div>
   );
 };

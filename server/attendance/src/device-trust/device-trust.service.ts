@@ -12,6 +12,7 @@ import { PrismaService } from '../common/database/prisma.service';
 import { UpdateDeviceTrustDto } from './dto/update-device-trust.dto';
 import { ReplaceDeviceDto } from './dto/replace-device.dto';
 import { RedisService } from '../redis/redis.service';
+import { RedisCacheService } from '../redis/redis-cache.service';
 import { ScopeService } from '../course-scope/scope.service';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import {
@@ -26,7 +27,12 @@ export class DeviceTrustService {
     private readonly prisma: PrismaService,
     private readonly redisService: RedisService,
     @Optional() private readonly scopeService?: ScopeService,
+    @Optional() private readonly redisCacheService?: RedisCacheService,
   ) {}
+
+  private get cacheStore(): RedisCacheService | RedisService {
+    return this.redisCacheService ?? this.redisService;
+  }
 
   async listClasses() {
     const users = await this.prisma.user.findMany({
@@ -591,7 +597,7 @@ export class DeviceTrustService {
       });
     }
 
-    await this.redisService.del(
+    await this.cacheStore.del(
       deviceTrustCacheKey(existing.userId, existing.deviceId),
     );
     const trustedPermanentlyAt = new Date();
@@ -644,7 +650,7 @@ export class DeviceTrustService {
         trustedPermanentlyAt: trustedPermanentlyAt.toISOString(),
       };
     });
-    await this.redisService.set(
+    await this.cacheStore.set(
       deviceTrustCacheKey(existing.userId, existing.deviceId),
       DeviceTrustStatus.TRUSTED,
       { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
@@ -766,7 +772,7 @@ export class DeviceTrustService {
       exceptionSession = session;
     }
 
-    await this.redisService.del(
+    await this.cacheStore.del(
       deviceTrustCacheKey(existing.userId, existing.deviceId),
     );
     const result = await this.prisma.$transaction(async (transaction) => {
@@ -832,7 +838,7 @@ export class DeviceTrustService {
           updated.trustedExceptionUsedAt?.toISOString() ?? null,
       };
     });
-    await this.redisService.set(
+    await this.cacheStore.set(
       deviceTrustCacheKey(existing.userId, existing.deviceId),
       result.trustStatus,
       { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
@@ -900,9 +906,9 @@ export class DeviceTrustService {
     const newPlatform = dto.newPlatform?.trim() || existing.platform;
 
     if (newDeviceId !== existing.deviceId) {
-      await this.redisService.del(deviceBindingCacheKey(existing.userId));
+      await this.cacheStore.del(deviceBindingCacheKey(existing.userId));
     } else {
-      await this.redisService.del(
+      await this.cacheStore.del(
         deviceTrustCacheKey(existing.userId, existing.deviceId),
       );
     }
@@ -1050,19 +1056,19 @@ export class DeviceTrustService {
       });
     if (newDeviceId !== existing.deviceId) {
       await Promise.all([
-        this.redisService.set(
+        this.cacheStore.set(
           deviceTrustCacheKey(existing.userId, existing.deviceId),
           DeviceTrustStatus.BLOCKED,
           { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
         ),
-        this.redisService.set(
+        this.cacheStore.set(
           deviceBindingCacheKey(existing.userId),
           newDeviceId,
           { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
         ),
       ]);
     }
-    await this.redisService.set(
+    await this.cacheStore.set(
       deviceTrustCacheKey(existing.userId, newDeviceId),
       result.trustStatus,
       { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
@@ -1111,8 +1117,8 @@ export class DeviceTrustService {
       }
     }
 
-    await this.redisService.del(deviceBindingCacheKey(existing.userId));
-    await this.redisService.del(
+    await this.cacheStore.del(deviceBindingCacheKey(existing.userId));
+    await this.cacheStore.del(
       deviceTrustCacheKey(existing.userId, existing.deviceId),
     );
     const result = await this.prisma.$transaction(async (transaction) => {
@@ -1157,12 +1163,12 @@ export class DeviceTrustService {
       };
     });
     await Promise.all([
-      this.redisService.set(
+      this.cacheStore.set(
         deviceTrustCacheKey(existing.userId, existing.deviceId),
         DeviceTrustStatus.BLOCKED,
         { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
       ),
-      this.redisService.set(deviceBindingCacheKey(existing.userId), 'NONE', {
+      this.cacheStore.set(deviceBindingCacheKey(existing.userId), 'NONE', {
         ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS,
       }),
     ]);

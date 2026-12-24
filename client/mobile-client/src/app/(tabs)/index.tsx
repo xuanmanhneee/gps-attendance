@@ -18,15 +18,64 @@ import { ApiRequestError } from '../../api/api';
 import { DluLogo } from '../../components/dlu-logo';
 import { DluWatermarkBackground } from '../../components/dlu-watermark-background';
 import { Card } from '../../components/ui/card';
+import {
+  AnimatedEntrance,
+  AnimatedPulseDot,
+  AnimatedScalePressable,
+} from '../../components/ui/animated-effects';
 import { COLORS } from '../../constants/theme';
 import { useAuth } from '../../context/auth-context';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { appAlert } from '../../utils/app-alert';
 
+const CAMPUS_TIME_ZONE = 'Asia/Ho_Chi_Minh';
+
+function getVietnamDateParts(date: Date): {
+  year: string;
+  month: string;
+  day: string;
+} {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: CAMPUS_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((item) => item.type === type)?.value ?? '';
+
+  return {
+    year: part('year'),
+    month: part('month'),
+    day: part('day'),
+  };
+}
+
+function localDateKey(value: string | Date): string {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const { year, month, day } = getVietnamDateParts(date);
+  return `${year}-${month}-${day}`;
+}
+
+function formatVietnameseWeekday(date: Date): string {
+  const { year, month, day } = getVietnamDateParts(date);
+  const weekday = new Date(
+    Date.UTC(Number(year), Number(month) - 1, Number(day)),
+  ).getUTCDay();
+  return VIETNAMESE_WEEKDAYS[weekday] ?? 'Ngày';
+}
+
+function formatDayMonth(date: Date): string {
+  const { month, day } = getVietnamDateParts(date);
+  return `${day}/${month}`;
+}
+
 function formatUpcomingDate(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return 'Ngày chưa xác định';
-  return `${formatVietnameseWeekday(date)}, ${formatDayMonth(date)}`;
+  const { year, month, day } = getVietnamDateParts(date);
+  return `${formatVietnameseWeekday(date)}, ${day}/${month}/${year}`;
 }
 
 const VIETNAMESE_WEEKDAYS = [
@@ -39,35 +88,16 @@ const VIETNAMESE_WEEKDAYS = [
   'Thứ bảy',
 ] as const;
 
-function formatVietnameseWeekday(date: Date): string {
-  return VIETNAMESE_WEEKDAYS[date.getDay()] ?? 'Ngày';
-}
-
-function formatDayMonth(date: Date): string {
-  const day = String(date.getDate()).padStart(2, '0');
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  return `${day}/${month}`;
-}
-
 function formatVietnameseDate(date: Date): string {
-  const day = String(date.getDate()).padStart(2, '0');
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  return `${formatVietnameseWeekday(date)}, ${day}/${month}/${date.getFullYear()}`;
-}
-
-function localDateKey(value: string | Date): string {
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  const { year } = getVietnamDateParts(date);
+  return `${formatVietnameseWeekday(date)}, ${formatDayMonth(date)}/${year}`;
 }
 
 function formatTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '--:--';
   return date.toLocaleTimeString('vi-VN', {
+    timeZone: CAMPUS_TIME_ZONE,
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
@@ -128,7 +158,10 @@ function getLocationLabel(session: MyAttendanceSessionResponse): string {
   return parts.length > 0 ? parts.join(' · ') : 'Chưa có thông tin phòng học';
 }
 
-function getRecordSummary(session: MyAttendanceSessionResponse): string {
+function getRecordSummary(
+  session: MyAttendanceSessionResponse,
+  isToday: boolean,
+): string {
   if (session.myAttendance.checkedInAt) {
     return `Đã ghi nhận lúc ${formatTime(session.myAttendance.checkedInAt)}`;
   }
@@ -144,7 +177,9 @@ function getRecordSummary(session: MyAttendanceSessionResponse): string {
 
   switch (session.status) {
     case 'pending':
-      return `Dự kiến mở lúc ${formatTime(session.openAt)}`;
+      return isToday
+        ? `Dự kiến mở lúc ${formatTime(session.openAt)}`
+        : `Mở ${formatUpcomingDate(session.openAt)} · ${formatTime(session.openAt)}`;
     case 'open':
       return 'Đang chờ bạn điểm danh';
     case 'closed':
@@ -219,6 +254,7 @@ export default function AttendanceOverviewScreen() {
   );
 
   const todayKey = localDateKey(today);
+  // Phiên đúng ngày hôm nay (theo giờ Việt Nam) luôn nằm trong mục "Hôm nay".
   const sessionsForToday = useMemo(
     () =>
       sessions
@@ -226,26 +262,21 @@ export default function AttendanceOverviewScreen() {
         .sort((left, right) => new Date(left.openAt).getTime() - new Date(right.openAt).getTime()),
     [sessions, todayKey],
   );
-  const upcomingSessions = useMemo(
+  // Phiên khác ngày hôm nay (chưa đóng/chưa hủy) nằm trong mục "Chưa mở".
+  const notOpenedSessions = useMemo(
     () =>
       sessions
         .filter((session) => {
           const sessionDate = localDateKey(session.openAt);
           return (
-            sessionDate > todayKey &&
+            Boolean(sessionDate) &&
+            sessionDate !== todayKey &&
             session.status !== 'closed' &&
             session.status !== 'cancelled'
           );
         })
         .sort((left, right) => new Date(left.openAt).getTime() - new Date(right.openAt).getTime()),
     [sessions, todayKey],
-  );
-  const notOpenedSessions = useMemo(
-    () =>
-      sessions
-        .filter((session) => session.status === 'pending')
-        .sort((left, right) => new Date(left.openAt).getTime() - new Date(right.openAt).getTime()),
-    [sessions],
   );
   const sections = useMemo<AttendanceSessionSection[]>(() => {
     if (activeFilter === 'today') {
@@ -267,15 +298,15 @@ export default function AttendanceOverviewScreen() {
         data: sessionsForToday,
       });
     }
-    if (upcomingSessions.length > 0) {
+    if (notOpenedSessions.length > 0) {
       result.push({
-        key: 'upcoming',
-        title: 'SẮP TỚI',
-        data: upcomingSessions,
+        key: 'pending',
+        title: 'CHƯA MỞ',
+        data: notOpenedSessions,
       });
     }
     return result;
-  }, [activeFilter, notOpenedSessions, sessionsForToday, upcomingSessions]);
+  }, [activeFilter, notOpenedSessions, sessionsForToday]);
   const notOpenedSessionCount = notOpenedSessions.length;
 
   const openDetail = (sessionId: number) => {
@@ -311,7 +342,7 @@ export default function AttendanceOverviewScreen() {
           />
         }
         ListHeaderComponent={
-          <View style={styles.listHeader}>
+          <AnimatedEntrance style={styles.listHeader} duration={360}>
             <View style={styles.header}>
               <DluLogo size={48} containerStyle={{ marginRight: 12 }} />
               <View style={styles.headerText}>
@@ -326,40 +357,50 @@ export default function AttendanceOverviewScreen() {
                 { filter: 'today' as const, label: 'Hôm nay', value: sessionsForToday.length },
                 { filter: 'pending' as const, label: 'Chưa mở', value: notOpenedSessionCount },
               ].map((item) => (
-                <Pressable
+                <AnimatedScalePressable
                   key={item.filter}
                   accessibilityRole="button"
                   accessibilityState={{ selected: activeFilter === item.filter }}
                   accessibilityLabel={`${item.label}: ${item.value}`}
+                  containerStyle={{ flex: 1 }}
                   onPress={() =>
                     setActiveFilter((current) =>
                       current === item.filter ? null : item.filter,
                     )
                   }
-                  style={({ pressed }) => [
+                  style={[
                     styles.summaryCard,
+                    { flex: 0 },
                     activeFilter === item.filter && styles.summaryCardSelected,
-                    pressed && styles.summaryCardPressed,
                   ]}
                 >
                   <Text style={styles.summaryLabel}>{item.label}</Text>
                   <Text style={styles.summaryValue}>{item.value}</Text>
-                </Pressable>
+                </AnimatedScalePressable>
               ))}
             </View>
-          </View>
+          </AnimatedEntrance>
         }
         renderSectionHeader={({ section }) => (
           <View
             style={[
               styles.sectionHeader,
-              section.key === 'upcoming' && styles.upcomingSectionHeader,
+              section.key === 'pending' &&
+                !activeFilter &&
+                sessionsForToday.length > 0 &&
+                styles.upcomingSectionHeader,
+              { flexDirection: 'row', alignItems: 'center', gap: 8 },
             ]}
           >
+            {section.key === 'today' &&
+              section.data.some((session) => session.status === 'open') && (
+                <AnimatedPulseDot color={COLORS.primary} size={7} />
+              )}
             <Text style={styles.sectionTitle}>{section.title}</Text>
           </View>
         )}
-        renderItem={({ item, section }) => {
+        renderItem={({ item, index, section }) => {
+          const isTodaySession = section.key === 'today';
           const status = getAttendanceStatus(item);
           const title = getSessionTitle(item);
           const checkedIn =
@@ -368,11 +409,12 @@ export default function AttendanceOverviewScreen() {
             item.myAttendance.status === 'late' ||
             item.myAttendance.status === 'excused';
           return (
-            <Pressable
+            <AnimatedEntrance delay={Math.min(index * 45, 320)}>
+            <AnimatedScalePressable
               accessibilityRole="button"
               accessibilityLabel={`Mở chi tiết điểm danh lớp ${title}, ${status.label}`}
               onPress={() => openDetail(item.id)}
-              style={({ pressed }) => [styles.sessionCard, pressed && styles.sessionCardPressed]}
+              style={styles.sessionCard}
             >
               <View style={styles.sessionMain}>
                 <View style={styles.sessionIcon}>
@@ -420,7 +462,7 @@ export default function AttendanceOverviewScreen() {
                     ]}
                     numberOfLines={1}
                   >
-                    {getRecordSummary(item)}
+                    {getRecordSummary(item, isTodaySession)}
                   </Text>
                 </View>
                 <View style={styles.detailLink}>
@@ -428,7 +470,8 @@ export default function AttendanceOverviewScreen() {
                   <MaterialCommunityIcons name="chevron-right" size={18} color={COLORS.primary} />
                 </View>
               </View>
-            </Pressable>
+            </AnimatedScalePressable>
+            </AnimatedEntrance>
           );
         }}
         ListEmptyComponent={
@@ -443,8 +486,8 @@ export default function AttendanceOverviewScreen() {
             </Text>
             <Text style={styles.emptyText}>
               {activeFilter === 'pending'
-                ? 'Các phiên chưa đến thời gian điểm danh sẽ hiển thị tại đây.'
-                : 'Khi được phân công, các phiên hôm nay và sắp tới sẽ hiển thị tại đây.'}
+                ? 'Các phiên khác ngày hôm nay sẽ hiển thị tại đây kèm ngày và giờ mở.'
+                : 'Khi được phân công, các phiên đúng ngày hôm nay và các phiên chưa mở sẽ hiển thị tại đây.'}
             </Text>
           </Card>
         }

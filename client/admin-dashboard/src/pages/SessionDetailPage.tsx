@@ -33,6 +33,7 @@ import { LoadingSkeleton } from '../components/LoadingSkeleton';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorFallback } from '../components/ErrorFallback';
 import { ReasonModal } from '../components/ReasonModal';
+import { SessionStatisticsTab } from '../components/sessions/SessionStatisticsTab';
 import { useAuth } from '../hooks/useAuth';
 import { ROUTE_PATHS } from '../routes/paths';
 import { exportSessionRecordsToExcel } from '../utils/export-session-records-to-excel';
@@ -192,7 +193,7 @@ const SessionDetailPage = () => {
   const [isStatusOverrideSubmitting, setIsStatusOverrideSubmitting] =
     useState(false);
   const [activeTab, setActiveTab] = useState<
-    'participants' | 'attempts' | 'timeline'
+    'participants' | 'attempts' | 'timeline' | 'statistics'
   >('participants');
   const [participantSearch, setParticipantSearch] = useState('');
   const [participantStatusFilter, setParticipantStatusFilter] = useState<
@@ -1101,6 +1102,10 @@ const SessionDetailPage = () => {
               id: 'timeline' as const,
               label: `Audit timeline (${timelineItems.length})`,
             },
+            {
+              id: 'statistics' as const,
+              label: 'Thống kê',
+            },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -1748,6 +1753,17 @@ const SessionDetailPage = () => {
             </div>
           )}
         </section>
+        )}
+
+        {activeTab === 'statistics' && (
+          <SessionStatisticsTab
+            openAt={session.openAt}
+            closeAt={session.closeAt}
+            radius={session.radius}
+            participants={participants}
+            attempts={attemptsList}
+            formatReason={formatReason}
+          />
         )}
 
         {reconciliationAttempt && (

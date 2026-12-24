@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { DeviceTrustStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../common/database/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { RedisCacheService } from '../redis/redis-cache.service';
 import {
   DEVICE_TRUST_CACHE_TTL_SECONDS,
   deviceBindingCacheKey,
@@ -28,7 +29,12 @@ export class DeviceBindingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redisService: RedisService,
+    @Optional() private readonly redisCacheService?: RedisCacheService,
   ) {}
+
+  private get cacheStore(): RedisCacheService | RedisService {
+    return this.redisCacheService ?? this.redisService;
+  }
 
   async ensureBinding(input: {
     userId: number;
@@ -161,12 +167,12 @@ export class DeviceBindingService {
 
     if (result.allowed) {
       await Promise.all([
-        this.redisService.set(
+        this.cacheStore.set(
           deviceTrustCacheKey(input.userId, input.deviceId),
           result.trustStatus,
           { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
         ),
-        this.redisService.set(
+        this.cacheStore.set(
           deviceBindingCacheKey(input.userId),
           input.deviceId,
           { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },

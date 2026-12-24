@@ -108,6 +108,7 @@ export interface AttendanceAbsenceEventStatistics {
   openAt: string;
   periodLabel: string | null;
   absenceCount: number;
+  note?: string | null;
 }
 
 export interface AttendanceAbsencePeriodStatistics {

@@ -1,8 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   AppState,
+  Easing,
   Linking,
   Modal,
   Platform,
@@ -15,7 +17,7 @@ import { Text } from '@/components/ui/app-text';
 import { TextInput } from '@/components/ui/app-text-input';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import Svg, { Circle } from 'react-native-svg';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Application from 'expo-application';
 import * as Device from 'expo-device';
@@ -25,7 +27,6 @@ import * as Network from 'expo-network';
 import * as Clipboard from 'expo-clipboard';
 import type {
   DeviceBindingRequestResponse,
-  StudentAttendanceSummary,
   UserProfileResponse,
 } from '@gps-attendance/shared';
 
@@ -33,6 +34,10 @@ import { AttendanceAPI, type MyDevice } from '../../api/attendance.api';
 import { DluLogo } from '../../components/dlu-logo';
 import { DluWatermarkBackground } from '../../components/dlu-watermark-background';
 import { ConfirmDialog } from '../../components/confirm-dialog';
+import {
+  AnimatedEntrance,
+  AnimatedScalePressable,
+} from '../../components/ui/animated-effects';
 import { COLORS, Fonts } from '../../constants/theme';
 import { useAuth } from '../../context/auth-context';
 import { userApi } from '../../api/user.api';
@@ -46,6 +51,15 @@ import {
   type BluetoothState,
 } from '../../services/ble-attendance';
 import { appAlert } from '../../utils/app-alert';
+import { semesterForDate, type SemesterInfo } from '../../utils/semester';
+
+type SemesterAttendanceStats = {
+  totalSessions: number;
+  presentCount: number;
+  lateCount: number;
+  absentCount: number;
+  excusedCount: number;
+};
 
 type PermissionState = 'granted' | 'denied' | 'disabled' | 'unknown';
 type SettingsTarget = 'gps' | 'wifi' | 'bluetooth' | 'app';
@@ -145,24 +159,46 @@ function Badge({
   );
 }
 
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+
 function StatisticCard({
   label,
   value,
   color,
   progress,
+  onPress,
 }: {
   label: string;
   value: string | number;
   color: string;
   progress: number;
+  onPress?: () => void;
 }) {
   const size = 62;
   const strokeWidth = 6;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const clampedProgress = Math.max(0, Math.min(100, progress));
-  return (
-    <View style={styles.statisticCard}>
+  const animatedProgress = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const animation = Animated.timing(animatedProgress, {
+      toValue: clampedProgress,
+      duration: 720,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [animatedProgress, clampedProgress]);
+
+  const strokeDashoffset = animatedProgress.interpolate({
+    inputRange: [0, 100],
+    outputRange: [circumference, 0],
+  });
+
+  const content = (
+    <>
       <View style={styles.statisticRing}>
         <Svg width={size} height={size}>
           <Circle
@@ -173,7 +209,7 @@ function StatisticCard({
             strokeWidth={strokeWidth}
             fill="none"
           />
-          <Circle
+          <AnimatedCircle
             cx={size / 2}
             cy={size / 2}
             r={radius}
@@ -182,7 +218,7 @@ function StatisticCard({
             fill="none"
             strokeLinecap="round"
             strokeDasharray={`${circumference} ${circumference}`}
-            strokeDashoffset={circumference * (1 - clampedProgress / 100)}
+            strokeDashoffset={strokeDashoffset}
             transform={`rotate(-90 ${size / 2} ${size / 2})`}
           />
         </Svg>
@@ -193,7 +229,24 @@ function StatisticCard({
       <Text style={[styles.statisticLabel, { color }]} numberOfLines={2}>
         {label}
       </Text>
-    </View>
+    </>
+  );
+
+  if (!onPress) {
+    return <View style={styles.statisticCard}>{content}</View>;
+  }
+
+  return (
+    <AnimatedScalePressable
+      accessibilityRole="button"
+      accessibilityLabel={`${label}: ${value}. Nhấn để xem lịch sử tương ứng`}
+      containerStyle={{ flex: 1 }}
+      onPress={onPress}
+      scaleTo={0.95}
+      style={[styles.statisticCard, { flex: 0 }]}
+    >
+      {content}
+    </AnimatedScalePressable>
   );
 }
 
@@ -207,7 +260,11 @@ export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const { user, token, logout, isLoading: isAuthLoading } = useAuth();
   const [profile, setProfile] = useState<UserProfileResponse | null>(null);
-  const [attendanceSummary, setAttendanceSummary] = useState<StudentAttendanceSummary | null>(null);
+  const [currentSemester, setCurrentSemester] = useState<SemesterInfo>(() =>
+    semesterForDate(),
+  );
+  const [attendanceSummary, setAttendanceSummary] =
+    useState<SemesterAttendanceStats | null>(null);
   const [myDeviceState, setMyDeviceState] = useState<MyDeviceState>({
     status: 'loading',
   });
@@ -289,18 +346,40 @@ export default function ProfileScreen() {
     }
   }, []);
 
-  const loadAttendanceSummary = useCallback(async () => {
-    if (!token) {
-      setAttendanceSummary(null);
-      return;
-    }
-    try {
-      const response = await AttendanceAPI.getMySummary(token);
-      if (response.success) setAttendanceSummary(response.data);
-    } catch (error) {
-      console.warn('Unable to load attendance summary:', error);
-    }
-  }, [token]);
+  const loadAttendanceSummary = useCallback(
+    async (semester: SemesterInfo) => {
+      if (!token) {
+        setAttendanceSummary(null);
+        return;
+      }
+      try {
+        // Lọc theo học kỳ hiện tại (giờ VN) để khi sang kỳ mới số liệu và nhãn tự động đổi cùng nhau.
+        const response = await AttendanceAPI.getAttendanceHistory(token);
+        if (!response.success) return;
+        const records = Array.isArray(response.data) ? response.data : [];
+        const semesterRecords = records.filter(
+          (item) => semesterForDate(item.openAt).key === semester.key,
+        );
+        const activeRecords = semesterRecords.filter(
+          (item) => item.sessionStatus !== 'cancelled',
+        );
+        setAttendanceSummary({
+          totalSessions: activeRecords.length,
+          presentCount: activeRecords.filter((item) => item.status === 'present')
+            .length,
+          lateCount: activeRecords.filter((item) => item.status === 'late').length,
+          absentCount: semesterRecords.filter(
+            (item) => item.status === 'absent' && item.sessionStatus === 'closed',
+          ).length,
+          excusedCount: activeRecords.filter((item) => item.status === 'excused')
+            .length,
+        });
+      } catch (error) {
+        console.warn('Unable to load attendance summary:', error);
+      }
+    },
+    [token],
+  );
 
   const loadMyDevice = useCallback(async () => {
     if (!token) {
@@ -373,9 +452,16 @@ export default function ProfileScreen() {
     }
   };
 
+  useFocusEffect(
+    useCallback(() => {
+      const semester = semesterForDate();
+      setCurrentSemester(semester);
+      void loadAttendanceSummary(semester);
+    }, [loadAttendanceSummary]),
+  );
+
   useEffect(() => {
     void loadProfile();
-    void loadAttendanceSummary();
     void loadMyDevice();
     void refreshDeviceStatus();
 
@@ -398,7 +484,7 @@ export default function ProfileScreen() {
       networkSubscription?.remove();
       appStateSubscription.remove();
     };
-  }, [loadAttendanceSummary, loadMyDevice, loadProfile, refreshDeviceStatus]);
+  }, [loadMyDevice, loadProfile, refreshDeviceStatus]);
 
   useEffect(() => {
     void refreshBluetoothStatus();
@@ -729,30 +815,43 @@ export default function ProfileScreen() {
           </View>
         </View>
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Mở thông tin cá nhân chi tiết"
-          onPress={() => router.push('/profile/details')}
-          style={({ pressed }) => [styles.profileCard, pressed && styles.rowPressed]}
-        >
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{profileName.trim().charAt(0).toLocaleUpperCase()}</Text>
-          </View>
-          <View style={styles.profileCopy}>
-            <Text style={styles.profileName} numberOfLines={1}>{profileName}</Text>
-            <Text style={styles.profileMeta}>MSSV: {profileCode}</Text>
-            <Text style={styles.profileMeta}>Vai trò: {roleLabel}</Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={20} color="#7C8D81" />
-        </Pressable>
+        <AnimatedEntrance delay={60} duration={340}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Mở thông tin cá nhân chi tiết"
+            onPress={() => router.push('/profile/details')}
+            style={({ pressed }) => [styles.profileCard, pressed && styles.rowPressed]}
+          >
+            <View style={styles.avatar}>
+              <Text style={styles.avatarText}>{profileName.trim().charAt(0).toLocaleUpperCase()}</Text>
+            </View>
+            <View style={styles.profileCopy}>
+              <Text style={styles.profileName} numberOfLines={1}>{profileName}</Text>
+              <Text style={styles.profileMeta}>MSSV: {profileCode}</Text>
+              <Text style={styles.profileMeta}>Vai trò: {roleLabel}</Text>
+            </View>
+            <MaterialCommunityIcons name="chevron-right" size={20} color="#7C8D81" />
+          </Pressable>
+        </AnimatedEntrance>
 
-        <Text style={styles.kpiContext}>THỐNG KÊ HỌC KỲ 1 (2026-2027)</Text>
-        <View style={styles.statisticsRow}>
+        <AnimatedEntrance delay={120} duration={360}>
+          <Text style={styles.kpiContext}>{`THỐNG KÊ ${currentSemester.shortLabel}`}</Text>
+          <View style={styles.statisticsRow}>
           <StatisticCard
             label="Tỷ lệ tham gia"
             value={attendanceSummary ? `${computedAttendanceRate}%` : '—'}
             color="#176B45"
             progress={attendanceSummary ? computedAttendanceRate : 0}
+            onPress={() =>
+              router.push({
+                pathname: '/(tabs)/history',
+                params: {
+                  filter: 'attended',
+                  from: 'profile',
+                  semester: currentSemester.key,
+                },
+              })
+            }
           />
           <StatisticCard
             label="Đã điểm danh"
@@ -765,6 +864,16 @@ export default function ProfileScreen() {
                   100
                 : 0
             }
+            onPress={() =>
+              router.push({
+                pathname: '/(tabs)/history',
+                params: {
+                  filter: 'attended',
+                  from: 'profile',
+                  semester: currentSemester.key,
+                },
+              })
+            }
           />
           <StatisticCard
             label="Vắng"
@@ -775,18 +884,19 @@ export default function ProfileScreen() {
                 ? (attendanceSummary.absentCount / attendanceSummary.totalSessions) * 100
                 : 0
             }
-          />
-          <StatisticCard
-            label="Nghỉ phép"
-            value={attendanceSummary?.excusedCount ?? '—'}
-            color="#657169"
-            progress={
-              attendanceSummary?.totalSessions
-                ? (attendanceSummary.excusedCount / attendanceSummary.totalSessions) * 100
-                : 0
+            onPress={() =>
+              router.push({
+                pathname: '/(tabs)/history',
+                params: {
+                  filter: 'absent',
+                  from: 'profile',
+                  semester: currentSemester.key,
+                },
+              })
             }
           />
-        </View>
+          </View>
+        </AnimatedEntrance>
 
         <Text style={styles.sectionTitle}>QUYỀN TRUY CẬP</Text>
         <View style={styles.sectionCard}>

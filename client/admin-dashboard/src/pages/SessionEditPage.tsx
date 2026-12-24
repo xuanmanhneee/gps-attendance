@@ -111,6 +111,11 @@ const SessionEditPage = () => {
   const latitude = useWatch({ control, name: 'latitude' });
   const longitude = useWatch({ control, name: 'longitude' });
   const radius = useWatch({ control, name: 'radius' });
+  const openDate = useWatch({ control, name: 'openDate' });
+  const closeDate = useWatch({ control, name: 'closeDate' });
+  const isMultiDaySession = Boolean(
+    openDate && closeDate && openDate !== closeDate,
+  );
 
   const hasCoordinates =
     Number.isFinite(latitude) &&
@@ -384,13 +389,29 @@ const SessionEditPage = () => {
                   </div>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div
+                  className={`grid gap-3 ${
+                    isMultiDaySession
+                      ? 'sm:grid-cols-2 lg:grid-cols-4'
+                      : 'sm:grid-cols-3'
+                  }`}
+                >
                   <label className="text-xs font-medium text-muted">
-                    {t('sessions.form.openDate')}
+                    {isMultiDaySession ? t('sessions.form.openDate') : 'Ngày'}
                     <input
                       type="date"
                       disabled={isOpen}
-                      {...register('openDate', { required: true })}
+                      {...register('openDate', {
+                        required: true,
+                        onChange: (event) => {
+                          if (!isMultiDaySession) {
+                            setValue('closeDate', event.target.value, {
+                              shouldDirty: true,
+                              shouldValidate: true,
+                            });
+                          }
+                        },
+                      })}
                       className={`${INPUT_CLASS} mt-1.5`}
                     />
                   </label>
@@ -403,14 +424,18 @@ const SessionEditPage = () => {
                       className={`${INPUT_CLASS} mt-1.5`}
                     />
                   </label>
-                  <label className="text-xs font-medium text-muted">
-                    {t('sessions.form.closeDate')}
-                    <input
-                      type="date"
-                      {...register('closeDate', { required: true })}
-                      className={`${INPUT_CLASS} mt-1.5`}
-                    />
-                  </label>
+                  {isMultiDaySession ? (
+                    <label className="text-xs font-medium text-muted">
+                      {t('sessions.form.closeDate')}
+                      <input
+                        type="date"
+                        {...register('closeDate', { required: true })}
+                        className={`${INPUT_CLASS} mt-1.5`}
+                      />
+                    </label>
+                  ) : (
+                    <input type="hidden" {...register('closeDate', { required: true })} />
+                  )}
                   <label className="text-xs font-medium text-muted">
                     {t('sessions.form.closeClock')}
                     <input

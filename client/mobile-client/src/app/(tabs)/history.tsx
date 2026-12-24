@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { Text } from '@/components/ui/app-text';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import type { AttendanceStatus } from '@gps-attendance/shared';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -18,19 +18,35 @@ import { ApiRequestError } from '../../api/api';
 import { AttendanceAPI, type AttendanceHistoryItem } from '../../api/attendance.api';
 import { DluLogo } from '../../components/dlu-logo';
 import { DluWatermarkBackground } from '../../components/dlu-watermark-background';
+import {
+  AnimatedEntrance,
+  AnimatedScalePressable,
+} from '../../components/ui/animated-effects';
 import { COLORS } from '../../constants/theme';
 import { useAuth } from '../../context/auth-context';
+import { semesterForDate, type SemesterInfo } from '../../utils/semester';
 
-type StatusFilter = 'all' | 'cancelled' | AttendanceStatus;
+type StatusFilter = 'all' | 'attended' | 'cancelled' | AttendanceStatus;
 
 const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
   { key: 'all', label: 'Tất cả trạng thái' },
+  { key: 'attended', label: 'Đã điểm danh (gồm đi muộn)' },
   { key: 'cancelled', label: 'Đã hủy phiên' },
-  { key: 'present', label: 'Đã điểm danh' },
+  { key: 'present', label: 'Có mặt đúng giờ' },
   { key: 'late', label: 'Đi muộn' },
   { key: 'absent', label: 'Vắng' },
   { key: 'excused', label: 'Nghỉ phép' },
 ];
+
+const VALID_STATUS_FILTERS = new Set<StatusFilter>(
+  STATUS_FILTERS.map((item) => item.key),
+);
+
+function parseStatusFilter(value: string | string[] | undefined): StatusFilter | null {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (!raw || !VALID_STATUS_FILTERS.has(raw as StatusFilter)) return null;
+  return raw as StatusFilter;
+}
 
 const HISTORY_PAGE_SIZE = 10;
 
@@ -64,19 +80,6 @@ function formatTime(value: string | null, fallback: string): string {
     minute: '2-digit',
     hour12: false,
   });
-}
-
-function semesterForDate(value: string): { key: string; label: string; sort: number } {
-  const date = validDate(value) ?? new Date();
-  const month = date.getMonth();
-  const semester = month >= 8 || month === 0 ? 1 : month <= 5 ? 2 : 3;
-  const startYear = month >= 8 ? date.getFullYear() : date.getFullYear() - 1;
-  const endYear = startYear + 1;
-  return {
-    key: `${startYear}-${semester}`,
-    label: `Học kỳ ${semester} — Năm học ${startYear}-${endYear}`,
-    sort: startYear * 10 + semester,
-  };
 }
 
 function statusForRecord(record: AttendanceHistoryItem): RecordStatusPresentation {
@@ -136,18 +139,46 @@ function getHistorySubtitle(
 
 export default function HistoryScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{
+    filter?: string;
+    from?: string;
+    semester?: string;
+  }>();
   const insets = useSafeAreaInsets();
   const { token, logout } = useAuth();
   const [records, setRecords] = useState<AttendanceHistoryItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [selectedSemester, setSelectedSemester] = useState(semesterForDate(new Date().toISOString()).key);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [selectedSemester, setSelectedSemester] = useState(
+    () =>
+      (Array.isArray(params.semester) ? params.semester[0] : params.semester) ||
+      semesterForDate().key,
+  );
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(
+    () => parseStatusFilter(params.filter) ?? 'all',
+  );
   const [actionMenuVisible, setActionMenuVisible] = useState(false);
   const [visibleCount, setVisibleCount] = useState(HISTORY_PAGE_SIZE);
   const [semesterMenuVisible, setSemesterMenuVisible] = useState(false);
   const [filterMenuVisible, setFilterMenuVisible] = useState(false);
+  const cameFromProfile = (Array.isArray(params.from) ? params.from[0] : params.from) === 'profile';
+
+  // Đồng bộ bộ lọc và học kỳ khi điều hướng từ các biểu đồ thống kê ở tab Thông tin.
+  useEffect(() => {
+    const requestedFilter = parseStatusFilter(params.filter);
+    if (requestedFilter) {
+      setStatusFilter(requestedFilter);
+    } else if (cameFromProfile) {
+      setStatusFilter('all');
+    }
+    const requestedSemester = Array.isArray(params.semester)
+      ? params.semester[0]
+      : params.semester;
+    if (requestedSemester) {
+      setSelectedSemester(requestedSemester);
+    }
+  }, [cameFromProfile, params.filter, params.semester]);
 
   const loadHistory = useCallback(async (refresh = false) => {
     if (!token) {
@@ -179,19 +210,20 @@ export default function HistoryScreen() {
     }
   }, [logout, router, token]);
 
-  useEffect(() => {
-    void loadHistory();
-  }, [loadHistory]);
+  useFocusEffect(
+    useCallback(() => {
+      void loadHistory();
+    }, [loadHistory]),
+  );
 
   const semesterOptions = useMemo(() => {
-    const options = new Map<string, { key: string; label: string; sort: number }>();
+    const options = new Map<string, SemesterInfo>();
+    // Luôn có học kỳ hiện tại để thống kê rỗng ở đầu kỳ mới vẫn mở đúng kỳ.
+    const current = semesterForDate();
+    options.set(current.key, current);
     for (const record of records) {
       const semester = semesterForDate(record.openAt);
       options.set(semester.key, semester);
-    }
-    if (options.size === 0) {
-      const current = semesterForDate(new Date().toISOString());
-      options.set(current.key, current);
     }
     return [...options.values()].sort((left, right) => right.sort - left.sort);
   }, [records]);
@@ -230,7 +262,22 @@ export default function HistoryScreen() {
         .filter((record) => {
           if (statusFilter === 'all') return true;
           if (statusFilter === 'cancelled') return record.sessionStatus === 'cancelled';
-          return record.status === statusFilter;
+          if (statusFilter === 'attended') {
+            return (
+              record.sessionStatus !== 'cancelled' &&
+              (record.status === 'present' || record.status === 'late')
+            );
+          }
+          // Khớp cách tính số "Vắng" ở thống kê: chỉ tính các phiên đã đóng.
+          if (statusFilter === 'absent') {
+            return (
+              record.status === 'absent' && record.sessionStatus === 'closed'
+            );
+          }
+          return (
+            record.sessionStatus !== 'cancelled' &&
+            record.status === statusFilter
+          );
         })
         .sort((left, right) => {
           const leftTime = validDate(left.openAt)?.getTime() ?? 0;
@@ -239,28 +286,31 @@ export default function HistoryScreen() {
         }),
     [semesterRecords, statusFilter],
   );
+  const activeFilterLabel =
+    STATUS_FILTERS.find((item) => item.key === statusFilter)?.label ??
+    'Tất cả trạng thái';
   const visibleRecords = filteredRecords.slice(0, visibleCount);
 
   useEffect(() => {
     setVisibleCount(HISTORY_PAGE_SIZE);
   }, [selectedSemester, statusFilter]);
 
-  const renderRecord = ({ item }: { item: AttendanceHistoryItem }) => {
+  const renderRecord = ({ item, index }: { item: AttendanceHistoryItem; index: number }) => {
     const status = statusForRecord(item);
     const time = formatTime(item.checkedInAt, item.openAt);
     const title = getHistoryTitle(item);
     return (
-      <Pressable
+      <AnimatedEntrance delay={Math.min(index * 40, 320)}>
+      <AnimatedScalePressable
         accessibilityRole="button"
         accessibilityLabel={`Xem chi tiết điểm danh ${title}, ${formatDate(item.openAt)}, ${status.label}`}
         onPress={() => router.push({
           pathname: '/attendance/[id]',
           params: { id: String(item.sessionId) },
         })}
-        style={({ pressed }) => [
+        style={[
           styles.recordCard,
           { borderLeftColor: status.color },
-          pressed && styles.recordCardPressed,
         ]}
       >
         <View style={styles.recordDateTime}>
@@ -282,7 +332,8 @@ export default function HistoryScreen() {
           </View>
           <MaterialCommunityIcons name="chevron-right" size={20} color="#7C8D81" />
         </View>
-      </Pressable>
+      </AnimatedScalePressable>
+      </AnimatedEntrance>
     );
   };
 
@@ -300,8 +351,15 @@ export default function HistoryScreen() {
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 10) }]}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Quay lại"
-          onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')}
+          accessibilityLabel={cameFromProfile ? 'Quay lại Thông tin' : 'Quay lại'}
+          onPress={() => {
+            if (cameFromProfile) {
+              router.navigate('/(tabs)/profile');
+              return;
+            }
+            if (router.canGoBack()) router.back();
+            else router.replace('/(tabs)');
+          }}
           style={styles.backButton}
         >
           <MaterialCommunityIcons name="arrow-left" size={21} color="#18382A" />
@@ -322,6 +380,25 @@ export default function HistoryScreen() {
           </Pressable>
         </View>
       </View>
+
+      {statusFilter !== 'all' && (
+        <View style={styles.activeFilterBar}>
+          <View style={styles.activeFilterChip}>
+            <MaterialCommunityIcons name="filter-outline" size={14} color={COLORS.primary} />
+            <Text style={styles.activeFilterText}>
+              Đang lọc: {activeFilterLabel}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Bỏ lọc trạng thái"
+              onPress={() => setStatusFilter('all')}
+              hitSlop={8}
+            >
+              <MaterialCommunityIcons name="close-circle" size={16} color="#5D7063" />
+            </Pressable>
+          </View>
+        </View>
+      )}
 
       {semesterMenuVisible && (
         <View style={styles.semesterMenu}>
@@ -589,6 +666,29 @@ const styles = StyleSheet.create({
     flex: 1,
     color: '#34443A',
     fontSize: 13,
+    fontWeight: '600',
+  },
+  activeFilterBar: {
+    paddingHorizontal: 14,
+    paddingTop: 8,
+    paddingBottom: 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  activeFilterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#DDE9E0',
+    backgroundColor: '#EDF4EF',
+  },
+  activeFilterText: {
+    color: '#18382A',
+    fontSize: 12,
     fontWeight: '600',
   },
 });

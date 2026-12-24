@@ -17,6 +17,7 @@ import { attendanceSessionsApi } from '../api/attendance-sessions.api';
 import type { TeachingSectionOption } from '../api/attendance-sessions.api';
 import { courseSectionsApi } from '../api/course-sections.api';
 import { locationRegistryApi } from '../api/location-registry.api';
+import { ClassPeriodPresetPicker } from '../components/sessions/ClassPeriodPresetPicker';
 import { SessionLocationMap } from '../components/sessions/SessionLocationMap';
 import { ParticipantCriteriaEditor } from '../components/sessions/ParticipantCriteriaEditor';
 
@@ -36,6 +37,10 @@ import {
 import { useTranslation } from '../hooks/useTranslation';
 import { ROUTE_PATHS } from '../routes/paths';
 import { isAttendanceSession } from '../types/attendance-session';
+import {
+  DEFAULT_CLASS_PERIOD_END,
+  DEFAULT_CLASS_PERIOD_START,
+} from '../utils/attendance-sessions/class-periods';
 import {
   buildCreateSessionRequest,
   combineLocalDateTime,
@@ -106,8 +111,8 @@ const SessionCreatePage = () => {
   >('weekly');
   const [slotDay, setSlotDay] = useState('1');
   const [slotDate, setSlotDate] = useState('');
-  const [slotStart, setSlotStart] = useState('08:00');
-  const [slotEnd, setSlotEnd] = useState('09:00');
+  const [slotStart, setSlotStart] = useState(DEFAULT_CLASS_PERIOD_START);
+  const [slotEnd, setSlotEnd] = useState(DEFAULT_CLASS_PERIOD_END);
   const [slotRoomId, setSlotRoomId] = useState('');
   const [isAddingSlot, setIsAddingSlot] = useState(false);
   const [selectedSectionId, setSelectedSectionId] = useState<number | null>(
@@ -816,6 +821,15 @@ const SessionCreatePage = () => {
                                 </div>
                               </div>
 
+                              <ClassPeriodPresetPicker
+                                startTime={slotStart}
+                                endTime={slotEnd}
+                                onSelect={({ startTime, endTime }) => {
+                                  setSlotStart(startTime);
+                                  setSlotEnd(endTime);
+                                }}
+                              />
+
                               <div
                                 className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3"
                                 onKeyDown={(event) => {
@@ -1071,96 +1085,73 @@ const SessionCreatePage = () => {
 
                     {/* Thời gian — gọn 1 card, 2 hàng */}
                     <div className="order-1 rounded-xl border border-line bg-surface p-4">
-                      <div className="mb-3 flex items-center gap-1.5">
-                        <MdAccessTime
-                          className="text-accent-strong text-sm"
-                          aria-hidden="true"
-                        />
-                        <span className="text-sm font-semibold text-ink">
-                          {t('sessions.form.timeSection')}
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <MdAccessTime
+                            className="text-accent-strong text-sm"
+                            aria-hidden="true"
+                          />
+                          <span className="text-sm font-semibold text-ink">
+                            {t('sessions.form.timeSection')}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-muted">
+                          Độc lập với ca học — có thể chỉnh tùy ý
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                        <div className="min-w-0">
-                          <p className="mb-2 text-[12px] font-bold text-ink">
-                            {t('sessions.form.startDateTime')}{' '}
-                            <span className="text-danger">*</span>
-                          </p>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        <label className="block min-w-0 text-[12px] font-bold text-ink">
+                          Ngày <span className="text-danger">*</span>
                           <input
-                            type="hidden"
+                            type="date"
                             {...register('openDate', {
                               required: t('sessions.form.openTimeRequired'),
+                              onChange: (event) => {
+                                setValue('closeDate', event.target.value, {
+                                  shouldDirty: true,
+                                  shouldValidate: true,
+                                  shouldTouch: true,
+                                });
+                              },
                             })}
+                            aria-label="Ngày"
+                            aria-invalid={Boolean(errors.openDate)}
+                            className={`${INPUT_CLASS} mt-1.5 min-w-0 text-[13px]`}
                           />
+                        </label>
+                        <input
+                          type="hidden"
+                          {...register('closeDate', {
+                            required: t('sessions.form.closeTimeRequired'),
+                          })}
+                        />
+
+                        <label className="block min-w-0 text-[12px] font-bold text-ink">
+                          Giờ bắt đầu <span className="text-danger">*</span>
                           <input
-                            type="hidden"
+                            type="time"
                             {...register('openTime', {
                               required: t('sessions.form.openTimeRequired'),
                             })}
+                            aria-label="Giờ bắt đầu"
+                            aria-invalid={Boolean(errors.openTime)}
+                            className={`${INPUT_CLASS} mt-1.5 min-w-0 text-[13px]`}
                           />
-                          <input
-                            type="datetime-local"
-                            value={combineLocalDateTime(openDate, openTime)}
-                            onChange={(event) => {
-                              const [date = '', time = ''] =
-                                event.target.value.split('T');
-                              setValue('openDate', date, {
-                                shouldDirty: true,
-                                shouldValidate: true,
-                                shouldTouch: true,
-                              });
-                              setValue('openTime', time, {
-                                shouldDirty: true,
-                                shouldValidate: true,
-                                shouldTouch: true,
-                              });
-                            }}
-                            aria-label={t('sessions.form.startDateTime')}
-                            aria-invalid={Boolean(errors.openDate || errors.openTime)}
-                            className={`${INPUT_CLASS} min-w-0 text-[13px]`}
-                          />
-                        </div>
+                        </label>
 
-                        <div className="min-w-0">
-                          <p className="mb-2 text-[12px] font-bold text-ink">
-                            {t('sessions.form.endDateTime')}{' '}
-                            <span className="text-danger">*</span>
-                          </p>
+                        <label className="block min-w-0 text-[12px] font-bold text-ink">
+                          Giờ kết thúc <span className="text-danger">*</span>
                           <input
-                            type="hidden"
-                            {...register('closeDate', {
-                              required: t('sessions.form.closeTimeRequired'),
-                            })}
-                          />
-                          <input
-                            type="hidden"
+                            type="time"
                             {...register('closeTime', {
                               required: t('sessions.form.closeTimeRequired'),
                             })}
+                            aria-label="Giờ kết thúc"
+                            aria-invalid={Boolean(errors.closeTime)}
+                            className={`${INPUT_CLASS} mt-1.5 min-w-0 text-[13px]`}
                           />
-                          <input
-                            type="datetime-local"
-                            value={combineLocalDateTime(closeDate, closeTime)}
-                            onChange={(event) => {
-                              const [date = '', time = ''] =
-                                event.target.value.split('T');
-                              setValue('closeDate', date, {
-                                shouldDirty: true,
-                                shouldValidate: true,
-                                shouldTouch: true,
-                              });
-                              setValue('closeTime', time, {
-                                shouldDirty: true,
-                                shouldValidate: true,
-                                shouldTouch: true,
-                              });
-                            }}
-                            aria-label={t('sessions.form.endDateTime')}
-                            aria-invalid={Boolean(errors.closeDate || errors.closeTime)}
-                            className={`${INPUT_CLASS} min-w-0 text-[13px]`}
-                          />
-                        </div>
+                        </label>
                       </div>
 
                       {(errors.openDate ||

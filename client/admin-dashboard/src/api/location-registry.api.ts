@@ -80,6 +80,12 @@ export const locationRegistryApi = {
     );
   },
 
+  deleteBuilding(id: number) {
+    return httpClient.delete<{ id: number; deleted: true }>(
+      `/v0/location-registry/buildings/${id}`,
+    );
+  },
+
   listRooms(includeInactive = true) {
     return httpClient.get<LocationRegistryRoom[]>(
       `/v0/location-registry/rooms?includeInactive=${includeInactive}`,
@@ -101,6 +107,12 @@ export const locationRegistryApi = {
     return httpClient.patch<LocationRegistryRoom>(
       `/v0/location-registry/rooms/${id}`,
       update,
+    );
+  },
+
+  deleteRoom(id: number) {
+    return httpClient.delete<{ id: number; deleted: true }>(
+      `/v0/location-registry/rooms/${id}`,
     );
   },
 };

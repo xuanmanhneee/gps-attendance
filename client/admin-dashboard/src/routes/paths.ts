@@ -5,6 +5,7 @@
  */
 export const ROUTE_PATHS = {
   login: '/login',
+  forgotPassword: '/forgot-password',
   overview: '/dashboard',
   profile: '/profile',
   users: '/users',

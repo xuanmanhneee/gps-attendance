@@ -32,6 +32,7 @@ import { IJobScheduler } from '../job-scheduler/job-scheduler.interface';
 import { REVIEW_RESOLUTION_WINDOW_MS } from '../attendance-record/attendance-review.constants';
 import { PolicyLoaderService } from '../common/policy/policy-loader.service';
 import { RedisService } from '../redis/redis.service';
+import { RedisCacheService } from '../redis/redis-cache.service';
 import {
   attendanceSessionCacheKey,
   lecturerVerificationCacheKey,
@@ -108,7 +109,12 @@ export class AttendanceSessionsService implements OnModuleInit {
     private readonly userFilterService: UserFilterService,
     @Optional() private readonly redisService?: RedisService,
     @Optional() private readonly policyLoaderService?: PolicyLoaderService,
+    @Optional() private readonly redisCacheService?: RedisCacheService,
   ) {}
+
+  private get cacheStore(): RedisCacheService | RedisService | undefined {
+    return this.redisCacheService ?? this.redisService;
+  }
 
   onModuleInit(): void {
     this.jobScheduler.onJob<{ sessionId: number }>(
@@ -451,21 +457,21 @@ export class AttendanceSessionsService implements OnModuleInit {
   }
 
   async getParticipantCriteria(id: number): Promise<UserFilterCriteria | null> {
-    if (this.redisService) {
-      const cached = await this.redisService.get(criteriaKeyFor(id));
+    if (this.cacheStore) {
+      const cached = await this.cacheStore.get(criteriaKeyFor(id));
       if (cached) {
         try {
           return JSON.parse(cached) as UserFilterCriteria;
         } catch {
-          await this.redisService.del(criteriaKeyFor(id));
+          await this.cacheStore.del(criteriaKeyFor(id));
         }
       }
     }
 
     const session = await this.attendanceSessionRepository.findById(id);
     if (!session?.participantCriteria) return null;
-    if (this.redisService) {
-      await this.redisService.set(
+    if (this.cacheStore) {
+      await this.cacheStore.set(
         criteriaKeyFor(id),
         JSON.stringify(session.participantCriteria),
         { ttlSec: this.sessionCacheTtlSeconds(session.closeAt) },
@@ -485,7 +491,7 @@ export class AttendanceSessionsService implements OnModuleInit {
   } | null> {
     const cached = preloadedCache
       ? preloadedCache.raw
-      : await this.redisService?.get(lecturerVerificationCacheKey(sessionId));
+      : await this.cacheStore?.get(lecturerVerificationCacheKey(sessionId));
     if (cached !== null && cached !== undefined) {
       return parseLecturerVerification(cached);
     }
@@ -504,12 +510,12 @@ export class AttendanceSessionsService implements OnModuleInit {
           verifiedAt: verification.createdAt,
         }
       : null;
-    if (this.redisService) {
+    if (this.cacheStore) {
       const session = await this.getCachedSession(sessionId);
       const ttlSec = session
         ? this.sessionCacheTtlSeconds(session.closeAt)
         : 3600;
-      await this.redisService.set(
+      await this.cacheStore.set(
         lecturerVerificationCacheKey(sessionId),
         serializeLecturerVerification(result),
         { ttlSec, ifNotExists: true },
@@ -528,14 +534,14 @@ export class AttendanceSessionsService implements OnModuleInit {
     },
     closeAt?: Date,
   ): Promise<void> {
-    if (!this.redisService) return;
+    if (!this.cacheStore) return;
     const ttlSec = closeAt
       ? this.sessionCacheTtlSeconds(closeAt)
       : Math.max(
           3600,
-          await this.redisService.ttl(attendanceSessionCacheKey(sessionId)),
+          await this.cacheStore.ttl(attendanceSessionCacheKey(sessionId)),
         );
-    await this.redisService.eval(
+    await this.cacheStore.eval(
       UPDATE_LATEST_LECTURER_VERIFICATION_SCRIPT,
       [lecturerVerificationCacheKey(sessionId)],
       [
@@ -641,12 +647,12 @@ export class AttendanceSessionsService implements OnModuleInit {
     await this.jobScheduler.cancel(sessionPrewarmJobId(id));
     await this.attendanceRecordsService.clearSessionBuffer(id);
     await this.attendanceSessionRepository.delete(id);
-    if (this.redisService) {
+    if (this.cacheStore || this.redisService) {
       await Promise.all([
-        this.redisService.del(attendanceSessionCacheKey(id)),
-        this.redisService.del(lecturerVerificationCacheKey(id)),
-        this.redisService.del(criteriaKeyFor(id)),
-        this.redisService.del(rosterInitializedKeyFor(id)),
+        this.cacheStore?.del(attendanceSessionCacheKey(id)),
+        this.cacheStore?.del(lecturerVerificationCacheKey(id)),
+        this.cacheStore?.del(criteriaKeyFor(id)),
+        this.redisService?.del(rosterInitializedKeyFor(id)),
       ]);
     }
   }
@@ -882,7 +888,7 @@ export class AttendanceSessionsService implements OnModuleInit {
     session: AttendanceSession,
     rosterUserIds?: number[],
   ): Promise<void> {
-    if (!this.redisService) return;
+    if (!this.cacheStore) return;
     const ttlSec = this.sessionCacheTtlSeconds(session.closeAt);
     const context = {
       ...session,
@@ -896,19 +902,19 @@ export class AttendanceSessionsService implements OnModuleInit {
       },
       dualAnchorEnabled: session.lecturerValidationRadius != null,
     };
-    await this.redisService.set(
+    await this.cacheStore.set(
       attendanceSessionCacheKey(session.id),
       JSON.stringify(context),
       { ttlSec },
     );
     if (session.participantCriteria) {
-      await this.redisService.set(
+      await this.cacheStore.set(
         criteriaKeyFor(session.id),
         JSON.stringify(session.participantCriteria),
         { ttlSec },
       );
     }
-    await this.redisService.set(
+    await this.cacheStore.set(
       lecturerVerificationCacheKey(session.id),
       NO_LECTURER_VERIFICATION,
       { ttlSec, ifNotExists: true },
@@ -929,7 +935,7 @@ export class AttendanceSessionsService implements OnModuleInit {
   }
 
   private async warmDeviceTrustCache(rosterUserIds: number[]): Promise<void> {
-    if (!this.redisService) return;
+    if (!this.cacheStore) return;
     const records = await this.prisma.registeredDevice.findMany({
       where: {
         userId: { in: rosterUserIds },
@@ -957,7 +963,7 @@ export class AttendanceSessionsService implements OnModuleInit {
       })),
     );
     if (entries.length > 0) {
-      await this.redisService.setMany(entries, DEVICE_TRUST_CACHE_TTL_SECONDS);
+      await this.cacheStore.setMany(entries, DEVICE_TRUST_CACHE_TTL_SECONDS);
     }
   }
 
@@ -978,9 +984,9 @@ export class AttendanceSessionsService implements OnModuleInit {
   private async getCachedSession(
     id: number,
   ): Promise<AttendanceSession | null> {
-    if (!this.redisService) return null;
+    if (!this.cacheStore) return null;
     const key = attendanceSessionCacheKey(id);
-    const raw = await this.redisService.get(key);
+    const raw = await this.cacheStore.get(key);
     return this.parseCachedSession(id, raw);
   }
 
@@ -1015,7 +1021,7 @@ export class AttendanceSessionsService implements OnModuleInit {
       this.logger.warn(
         `Invalid cached attendance session ${id}; discarding cache entry: ${(error as Error).message}`,
       );
-      await this.redisService?.del(attendanceSessionCacheKey(id));
+      await this.cacheStore?.del(attendanceSessionCacheKey(id));
       return null;
     }
   }

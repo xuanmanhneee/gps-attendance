@@ -48,7 +48,10 @@ export const createRefreshableHttpClient = (
     path: string,
     operation: () => Promise<T>,
   ): Promise<T> => {
-    if (path.startsWith('/v0/admin/auth/')) {
+    if (
+      path.startsWith('/v0/admin/auth/') ||
+      path.startsWith('/v0/auth/forgot-password/')
+    ) {
       return operation();
     }
 

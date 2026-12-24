@@ -162,6 +162,7 @@ model Tag {
   ownerId   Int      @map("owner_id")
   createdAt DateTime @default(now()) @map("created_at")
 
+  owner User      @relation("TagOwner", fields: [ownerId], references: [id], onDelete: Restrict)
   users UserTag[]
 
   @@index([ownerId])
@@ -237,8 +238,10 @@ model User {
   attendanceHistoryEvents       AttendanceHistoryEvent[]       @relation("AttendanceHistorySubject")
   actedAttendanceHistoryEvents  AttendanceHistoryEvent[]       @relation("AttendanceHistoryActor")
   requestedDeviceBindingRequests DeviceBindingRequest[]        @relation("DeviceBindingRequestRequester")
+  pendingDeviceBindingRequest    DeviceBindingRequest?         @relation("DeviceBindingRequestPendingRequester")
   reviewedDeviceBindingRequests  DeviceBindingRequest[]        @relation("DeviceBindingRequestReviewer")
   createdCourses                Course[]                       @relation("CourseCreator")
+  ownedTags                     Tag[]                          @relation("TagOwner")
   tags                          UserTag[]
 
   @@index([role])
@@ -714,8 +717,9 @@ model DeviceBindingRequest {
   pendingUserId   Int?                       @unique @map("pending_user_id")
   pendingDeviceId String?                    @unique @map("pending_device_id") @db.VarChar(255)
 
-  requester User  @relation("DeviceBindingRequestRequester", fields: [userId], references: [id], onDelete: Cascade)
-  reviewer  User? @relation("DeviceBindingRequestReviewer", fields: [reviewerUserId], references: [id], onDelete: SetNull)
+  requester        User  @relation("DeviceBindingRequestRequester", fields: [userId], references: [id], onDelete: Cascade)
+  pendingRequester User? @relation("DeviceBindingRequestPendingRequester", fields: [pendingUserId], references: [id], onDelete: SetNull)
+  reviewer         User? @relation("DeviceBindingRequestReviewer", fields: [reviewerUserId], references: [id], onDelete: SetNull)
 
   @@index([status, requestedAt])
   @@index([userId, requestedAt])

@@ -29,6 +29,7 @@ import { MonitoringService } from '../health/monitoring.service';
 import { LocationTimestampCheck } from '../attendance-validation/checks/location-timestamp.check';
 import { DeviceAttestationChallengeService } from './device-attestation-challenge.service';
 import { RedisPipelineReadCommand, RedisService } from '../redis/redis.service';
+import { RedisCacheService } from '../redis/redis-cache.service';
 import { DynamicQrService } from '../attendance-sessions/dynamic-qr.service';
 import { DynamicBleBeaconService } from '../attendance-sessions/dynamic-ble-beacon.service';
 import { resolveBleCheckInPolicy } from './ble-check-in-policy';
@@ -97,7 +98,13 @@ export class AttendanceCheckInService {
     private readonly dynamicBleBeaconService?: DynamicBleBeaconService,
     @Optional()
     private readonly deviceBindingService?: DeviceBindingService,
+    @Optional()
+    private readonly redisCacheService?: RedisCacheService,
   ) {}
+
+  private get cacheStore(): RedisCacheService | RedisService | undefined {
+    return this.redisCacheService ?? this.redisService;
+  }
 
   async checkIn(
     dto: CheckInRequest,
@@ -113,7 +120,7 @@ export class AttendanceCheckInService {
     // 1. Guard layer: kiểm tra phiên điểm danh
     // -------------------------------------------------------------------------
 
-    const preloadedCache = this.redisService
+    const preloadedCache = this.cacheStore
       ? await this.readCheckInCache(
           dto.sessionId,
           userId,
@@ -564,7 +571,7 @@ export class AttendanceCheckInService {
         },
       );
       if (trustedExceptionConsumed) {
-        await this.redisService?.set(
+        await this.cacheStore?.set(
           deviceTrustCacheKey(userId, dto.device.deviceId),
           'UNVERIFIED',
           { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
@@ -688,15 +695,42 @@ export class AttendanceCheckInService {
       { type: 'get', key: deviceTrustWarmCacheKey(userId) },
       { type: 'get', key: deviceBindingCacheKey(userId) },
     ];
-    const values = await this.redisService!.pipelineRead(
-      platform === 'ios'
-        ? [
-            ...commands,
-            { type: 'get', key: appAttestCacheKey(userId, deviceId) },
-          ]
-        : commands,
-    );
-    const strings = values.map((value) => {
+    // Khi redis-cache tách riêng, đọc 5 key cache thuần từ redis-cache;
+    // key App Attest (iOS) giữ ở Redis chính để tránh lệch read/write.
+    const sameStore = !this.redisCacheService || !this.redisService || !this.redisCacheService.isDedicatedCache;
+    let values: Array<string | null | number>;
+    let appAttestRaw: string | null = null;
+
+    if (sameStore) {
+      values = await this.cacheStore!.pipelineRead(
+        platform === 'ios'
+          ? [
+              ...commands,
+              { type: 'get', key: appAttestCacheKey(userId, deviceId) },
+            ]
+          : commands,
+      );
+      if (platform === 'ios') {
+        const raw = values[5];
+        if (raw !== null && typeof raw !== 'string') {
+          throw new Error(
+            'Redis returned a non-string value for a check-in cache read',
+          );
+        }
+        appAttestRaw = raw;
+      }
+    } else {
+      const [cacheValues, primaryAppAttest] = await Promise.all([
+        this.cacheStore!.pipelineRead(commands),
+        platform === 'ios'
+          ? this.redisService!.get(appAttestCacheKey(userId, deviceId))
+          : Promise.resolve(null),
+      ]);
+      values = cacheValues;
+      appAttestRaw = primaryAppAttest;
+    }
+
+    const strings = values.slice(0, 5).map((value) => {
       if (value !== null && typeof value !== 'string') {
         throw new Error(
           'Redis returned a non-string value for a check-in cache read',
@@ -712,7 +746,7 @@ export class AttendanceCheckInService {
       rosterWarmed: strings[3] !== null,
       bindingDeviceId: strings[4],
       appAttestKey:
-        platform === 'ios' ? this.parseCachedAppAttestKey(strings[5]) : null,
+        platform === 'ios' ? this.parseCachedAppAttestKey(appAttestRaw) : null,
     };
   }
 

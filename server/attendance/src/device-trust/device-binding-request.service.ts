@@ -18,6 +18,7 @@ import type {
 } from '@gps-attendance/shared';
 import { PrismaService } from '../common/database/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { RedisCacheService } from '../redis/redis-cache.service';
 import { ScopeService } from '../course-scope/scope.service';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import {
@@ -32,7 +33,12 @@ export class DeviceBindingRequestService {
     private readonly prisma: PrismaService,
     private readonly redisService: RedisService,
     @Optional() private readonly scopeService?: ScopeService,
+    @Optional() private readonly redisCacheService?: RedisCacheService,
   ) {}
+
+  private get cacheStore(): RedisCacheService | RedisService {
+    return this.redisCacheService ?? this.redisService;
+  }
 
   private async authorizeSectionRequest(
     sectionId: number,
@@ -216,8 +222,8 @@ export class DeviceBindingRequestService {
     }
 
     await Promise.all([
-      this.redisService.del(deviceBindingCacheKey(requestToApprove.userId)),
-      this.redisService.del(
+      this.cacheStore.del(deviceBindingCacheKey(requestToApprove.userId)),
+      this.cacheStore.del(
         deviceTrustCacheKey(requestToApprove.userId, requestToApprove.deviceId),
       ),
     ]);
@@ -418,12 +424,12 @@ export class DeviceBindingRequestService {
       );
 
       await Promise.all([
-        this.redisService.set(
+        this.cacheStore.set(
           deviceBindingCacheKey(approved.userId),
           approved.deviceId,
           { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },
         ),
-        this.redisService.set(
+        this.cacheStore.set(
           deviceTrustCacheKey(approved.userId, approved.deviceId),
           DeviceTrustStatus.TRUSTED,
           { ttlSec: DEVICE_TRUST_CACHE_TTL_SECONDS },

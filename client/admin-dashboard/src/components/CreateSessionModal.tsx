@@ -197,7 +197,7 @@ export const CreateSessionModal = ({
   const handleFormSubmit = async (values: CreateSessionFormValues) => {
     try {
       const openAtIso = toVietnamIsoString(values.openDate, values.openTime);
-      const closeAtIso = toVietnamIsoString(values.closeDate, values.closeTime);
+      const closeAtIso = toVietnamIsoString(values.openDate, values.closeTime);
       const openDateObj = new Date(openAtIso);
       const closeDateObj = new Date(closeAtIso);
 
@@ -558,69 +558,58 @@ export const CreateSessionModal = ({
 
           {/* Section 3: Thời gian */}
           <div className="rounded-xl border border-gray-200 bg-slate-50 p-4">
-            <div className="mb-3 flex items-center gap-1.5">
-              <MdAccessTime className="text-blue-600 text-sm" />
-              <h3 className="text-sm font-semibold text-gray-700">
-                Thời gian điểm danh
-              </h3>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <MdAccessTime className="text-blue-600 text-sm" />
+                <h3 className="text-sm font-semibold text-gray-700">
+                  Thời gian điểm danh
+                </h3>
+              </div>
+              <span className="text-[11px] text-gray-500">
+                Độc lập với ca học — có thể chỉnh tùy ý
+              </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <div className="rounded-lg border border-blue-100 bg-white p-3">
-                <p className="mb-2 text-sm font-semibold text-blue-700">
-                  Bắt đầu
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="text-sm text-gray-500">
-                    Ngày
-                    <input
-                      type="date"
-                      {...register('openDate', {
-                        required: 'Vui lòng chọn ngày bắt đầu',
-                      })}
-                      className="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-2 text-base outline-none transition focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
-                    />
-                  </label>
-                  <label className="text-sm text-gray-500">
-                    Giờ
-                    <input
-                      type="time"
-                      {...register('openTime', {
-                        required: 'Vui lòng chọn giờ bắt đầu',
-                      })}
-                      className="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-2 text-base outline-none transition focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
-                    />
-                  </label>
-                </div>
-              </div>
+            <input type="hidden" {...register('closeDate')} />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <label className="text-xs font-semibold text-green-800">
+                Ngày
+                <input
+                  type="date"
+                  {...register('openDate', {
+                    required: 'Vui lòng chọn ngày diễn ra',
+                    onChange: (event) => {
+                      setValue('closeDate', event.target.value, {
+                        shouldDirty: true,
+                        shouldValidate: true,
+                      });
+                    },
+                  })}
+                  className="mt-1.5 w-full rounded-lg border border-green-200 bg-white px-2.5 py-2 text-base font-normal text-ink outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-100"
+                />
+              </label>
 
-              <div className="rounded-lg border border-amber-100 bg-white p-3">
-                <p className="mb-2 text-sm font-semibold text-amber-700">
-                  Kết thúc
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="text-sm text-gray-500">
-                    Ngày
-                    <input
-                      type="date"
-                      {...register('closeDate', {
-                        required: 'Vui lòng chọn ngày kết thúc',
-                      })}
-                      className="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-2 text-base outline-none transition focus:border-amber-600 focus:ring-2 focus:ring-amber-100"
-                    />
-                  </label>
-                  <label className="text-sm text-gray-500">
-                    Giờ
-                    <input
-                      type="time"
-                      {...register('closeTime', {
-                        required: 'Vui lòng chọn giờ kết thúc',
-                      })}
-                      className="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-2 text-base outline-none transition focus:border-amber-600 focus:ring-2 focus:ring-amber-100"
-                    />
-                  </label>
-                </div>
-              </div>
+              <label className="text-xs font-semibold text-green-800">
+                Giờ bắt đầu
+                <input
+                  type="time"
+                  {...register('openTime', {
+                    required: 'Vui lòng chọn giờ bắt đầu',
+                  })}
+                  className="mt-1.5 w-full rounded-lg border border-green-200 bg-white px-2.5 py-2 text-base font-normal text-ink outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-100"
+                />
+              </label>
+
+              <label className="text-xs font-semibold text-green-800">
+                Giờ kết thúc
+                <input
+                  type="time"
+                  {...register('closeTime', {
+                    required: 'Vui lòng chọn giờ kết thúc',
+                  })}
+                  className="mt-1.5 w-full rounded-lg border border-green-200 bg-white px-2.5 py-2 text-base font-normal text-ink outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-100"
+                />
+              </label>
             </div>
           </div>
 

@@ -14,6 +14,7 @@
   --color-muted-soft: #718678;
   --color-accent: #176b45;
   --color-accent-strong: #105236;
+  --color-accent-soft: #dceee2;
 
   --color-slate-50: #f6faf7;
   --color-slate-100: #edf4ef;
@@ -323,4 +324,85 @@ main {
   position: absolute;
   right: 1.5rem;
   top: 1.5rem;
+}
+
+/* Chart animations */
+@keyframes chart-bar-grow {
+  from {
+    transform: scaleY(0);
+    opacity: 0.35;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes chart-bar-grow-x {
+  from {
+    transform: scaleX(0);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+@keyframes chart-pie-pop {
+  from {
+    transform: scale(0.84) rotate(-18deg);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes chart-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.chart-bar-grow {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: chart-bar-grow 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.chart-bar-grow-html {
+  transform-origin: center bottom;
+  animation: chart-bar-grow 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.chart-bar-grow-x {
+  transform-origin: left center;
+  animation: chart-bar-grow-x 580ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.chart-pie-pop {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: chart-pie-pop 640ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.chart-fade-in {
+  animation: chart-fade-in 420ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chart-bar-grow,
+  .chart-bar-grow-html,
+  .chart-bar-grow-x,
+  .chart-pie-pop,
+  .chart-fade-in {
+    animation: none;
+  }
 }

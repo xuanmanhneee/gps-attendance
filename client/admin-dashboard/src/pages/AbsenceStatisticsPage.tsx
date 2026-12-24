@@ -35,6 +35,7 @@ const OTHER_CHART_COLOR = '#94a3b8';
 
 const formatEventDate = (value: string) =>
   new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
     dateStyle: 'short',
     timeStyle: 'short',
   }).format(new Date(value));
@@ -64,6 +65,7 @@ const VerticalBarChart = ({
   items: BarItem[];
   emptyMessage: string;
 }) => {
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const chartItems = items.filter((item) => item.value > 0);
   if (chartItems.length === 0) {
     return (
@@ -77,22 +79,43 @@ const VerticalBarChart = ({
   const height = 280;
   const left = 44;
   const right = 16;
-  const top = 20;
+  const top = 26;
   const bottom = 54;
   const plotHeight = height - top - bottom;
   const plotWidth = width - left - right;
   const slotWidth = plotWidth / chartItems.length;
   const barWidth = Math.min(42, slotWidth * 0.58);
   const maximum = Math.max(...chartItems.map((item) => item.value));
+  const total = chartItems.reduce((sum, item) => sum + item.value, 0);
+  const hoveredItem =
+    hoveredIndex !== null ? chartItems[hoveredIndex] ?? null : null;
 
   return (
     <div className="min-w-0">
+      <div className="mb-2 flex min-h-7 items-center justify-between gap-2 text-xs">
+        {hoveredItem ? (
+          <div className="chart-fade-in inline-flex items-center gap-2 rounded-full border border-green-200 bg-green-50 px-3 py-1 text-green-900">
+            <span className="size-2 rounded-full bg-green-700" aria-hidden="true" />
+            <span className="font-semibold">Tiết {hoveredItem.label}:</span>
+            <span className="font-bold tabular-nums">
+              {hoveredItem.value} lượt vắng
+            </span>
+            <span className="text-green-700 tabular-nums">
+              ({((hoveredItem.value / total) * 100).toFixed(1)}%)
+            </span>
+          </div>
+        ) : (
+          <span className="text-muted">Di chuột vào cột để xem chi tiết</span>
+        )}
+      </div>
+
       <svg
         role="img"
         aria-label="Biểu đồ cột lượt vắng theo tiết"
         viewBox={`0 0 ${width} ${height}`}
         className="block h-auto w-full"
         preserveAspectRatio="xMidYMid meet"
+        onMouseLeave={() => setHoveredIndex(null)}
       >
         <title>Biểu đồ cột lượt vắng theo tiết</title>
         {[0, 0.25, 0.5, 0.75, 1].map((fraction) => {
@@ -130,25 +153,49 @@ const VerticalBarChart = ({
             : item.label === 'Không gắn tiết học'
               ? ['Không gắn', 'tiết học']
               : [item.label, ''];
+          const isHovered = hoveredIndex === index;
+          const isDimmed = hoveredIndex !== null && !isHovered;
 
           return (
-            <g key={`${item.label}:${index}`}>
+            <g
+              key={`${item.label}:${index}`}
+              className="cursor-pointer transition-opacity duration-200"
+              style={{ opacity: isDimmed ? 0.38 : 1 }}
+              onMouseEnter={() => setHoveredIndex(index)}
+            >
               <title>{`${item.label}: ${item.value} lượt vắng`}</title>
+              <rect
+                x={left + slotWidth * index}
+                y={top}
+                width={slotWidth}
+                height={plotHeight}
+                fill={isHovered ? '#eef7f1' : 'transparent'}
+                rx="6"
+                className="transition-colors duration-200"
+              />
               <rect
                 x={x}
                 y={y}
                 width={barWidth}
                 height={Math.max(barHeight, 1)}
                 rx="5"
-                fill="#24784b"
+                fill={isHovered ? '#105236' : '#24784b'}
+                className="chart-bar-grow transition-colors duration-200"
+                style={{
+                  animationDelay: `${Math.min(index * 38, 480)}ms`,
+                }}
               />
               <text
                 x={center}
-                y={Math.max(y - 7, 12)}
+                y={Math.max(y - (isHovered ? 10 : 7), 12)}
                 textAnchor="middle"
-                fill="#2a4635"
-                fontSize="11"
-                fontWeight="600"
+                fill={isHovered ? '#0d422d' : '#2a4635'}
+                fontSize={isHovered ? '12.5' : '11'}
+                fontWeight={isHovered ? '700' : '600'}
+                className="chart-fade-in transition-all duration-200"
+                style={{
+                  animationDelay: `${Math.min(index * 38 + 180, 620)}ms`,
+                }}
               >
                 {item.value}
               </text>
@@ -156,8 +203,10 @@ const VerticalBarChart = ({
                 x={center}
                 y={height - bottom + 14}
                 textAnchor="middle"
-                fill="#405b49"
+                fill={isHovered ? '#105236' : '#405b49'}
+                fontWeight={isHovered ? '700' : '400'}
                 fontSize="9"
+                className="transition-colors duration-200"
               >
                 <tspan x={center}>{firstLine}</tspan>
                 {secondLine && (
@@ -198,6 +247,7 @@ const PieChart = ({
   items: BarItem[];
   emptyMessage: string;
 }) => {
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const chartItems = items.filter((item) => item.value > 0);
   const total = chartItems.reduce((sum, item) => sum + item.value, 0);
   if (total === 0) {
@@ -215,15 +265,19 @@ const PieChart = ({
     const nextTotal = previousTotal + item.value;
     const startAngle = -90 + (previousTotal / total) * 360;
     const endAngle = -90 + (nextTotal / total) * 360;
+    const midRadians = (((startAngle + endAngle) / 2) * Math.PI) / 180;
     return {
       item,
       color: item.color ?? CHART_COLORS[index % CHART_COLORS.length],
       startAngle,
       endAngle,
+      offsetX: Math.cos(midRadians) * 7,
+      offsetY: Math.sin(midRadians) * 7,
       percentage: (item.value / total) * 100,
     };
   });
   const singleSlice = slices.length === 1 ? slices[0] : null;
+  const activeSlice = hoveredIndex !== null ? slices[hoveredIndex] ?? null : null;
 
   return (
     <div className="grid items-center gap-5 sm:grid-cols-[minmax(180px,240px)_1fr]">
@@ -231,75 +285,135 @@ const PieChart = ({
         role="img"
         aria-label={`Biểu đồ donut lượt vắng theo sự kiện, tổng ${total} lượt`}
         viewBox="0 0 220 220"
-        className="mx-auto w-full max-w-[240px]"
+        className="chart-pie-pop mx-auto w-full max-w-[240px] overflow-visible"
+        onMouseLeave={() => setHoveredIndex(null)}
       >
         <title>{`Biểu đồ donut lượt vắng theo sự kiện, tổng ${total} lượt`}</title>
         {singleSlice ? (
-          <circle cx="110" cy="110" r="96" fill={singleSlice.color}>
+          <circle
+            cx="110"
+            cy="110"
+            r="96"
+            fill={singleSlice.color}
+            className="cursor-pointer transition-transform duration-200 hover:scale-[1.03]"
+            style={{ transformOrigin: '110px 110px' }}
+            onMouseEnter={() => setHoveredIndex(0)}
+          >
             <title>{`${singleSlice.item.label}: ${singleSlice.item.value} lượt vắng (100%)`}</title>
           </circle>
         ) : (
-          slices.map((slice, index) => (
-            <path
-              key={`${slice.item.label}:${index}`}
-              d={getPieSlicePath(slice.startAngle, slice.endAngle)}
-              fill={slice.color}
-            >
-              <title>{`${slice.item.label}: ${slice.item.value} lượt vắng (${slice.percentage.toFixed(1)}%)`}</title>
-            </path>
-          ))
+          slices.map((slice, index) => {
+            const isHovered = hoveredIndex === index;
+            const isDimmed = hoveredIndex !== null && !isHovered;
+            return (
+              <path
+                key={`${slice.item.label}:${index}`}
+                d={getPieSlicePath(slice.startAngle, slice.endAngle)}
+                fill={slice.color}
+                className="cursor-pointer transition-all duration-200 ease-out"
+                style={{
+                  transform: isHovered
+                    ? `translate(${slice.offsetX}px, ${slice.offsetY}px)`
+                    : 'translate(0px, 0px)',
+                  opacity: isDimmed ? 0.36 : 1,
+                }}
+                onMouseEnter={() => setHoveredIndex(index)}
+              >
+                <title>{`${slice.item.label}: ${slice.item.value} lượt vắng (${slice.percentage.toFixed(1)}%)`}</title>
+              </path>
+            );
+          })
         )}
         <circle cx="110" cy="110" r="52" fill="white" />
         <text
           x="110"
-          y="107"
+          y="105"
           textAnchor="middle"
-          fill="#0f172a"
+          fill={activeSlice ? activeSlice.color : '#0f172a'}
           fontSize="23"
           fontWeight="700"
+          className="transition-colors duration-200"
         >
-          {total}
+          {activeSlice ? activeSlice.item.value : total}
         </text>
         <text
           x="110"
-          y="126"
+          y="123"
           textAnchor="middle"
           fill="#64748b"
           fontSize="10"
         >
-          lượt vắng
+          {activeSlice
+            ? `${activeSlice.percentage.toFixed(1)}% · lượt vắng`
+            : 'lượt vắng'}
         </text>
+        {activeSlice && (
+          <text
+            x="110"
+            y="138"
+            textAnchor="middle"
+            fill="#405b49"
+            fontSize="9"
+            fontWeight="600"
+          >
+            {activeSlice.item.label.length > 14
+              ? `${activeSlice.item.label.slice(0, 13)}…`
+              : activeSlice.item.label}
+          </text>
+        )}
       </svg>
       <div className="min-w-0">
-        <ul className="space-y-2">
-          {slices.map((slice, index) => (
-            <li
-              key={`${slice.item.label}:${index}`}
-              className="flex items-start gap-2 text-xs"
-            >
-              <span
-                aria-hidden="true"
-                className="mt-0.5 h-3 w-3 shrink-0 rounded-sm"
-                style={{ backgroundColor: slice.color }}
-              />
-              <span className="min-w-0 flex-1">
+        <ul className="space-y-1.5" onMouseLeave={() => setHoveredIndex(null)}>
+          {slices.map((slice, index) => {
+            const isHovered = hoveredIndex === index;
+            const isDimmed = hoveredIndex !== null && !isHovered;
+            return (
+              <li
+                key={`${slice.item.label}:${index}`}
+                onMouseEnter={() => setHoveredIndex(index)}
+                className={`flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1 text-xs transition-all duration-200 ${
+                  isHovered
+                    ? 'translate-x-0.5 bg-green-50 ring-1 ring-green-200'
+                    : 'hover:bg-page'
+                }`}
+                style={{ opacity: isDimmed ? 0.5 : 1 }}
+              >
                 <span
-                  className="block truncate font-medium text-slate-700"
-                  title={slice.item.label}
-                >
-                  {slice.item.label}
-                </span>
-                {slice.item.detail && (
-                  <span className="block truncate text-slate-500">
-                    {slice.item.detail}
+                  aria-hidden="true"
+                  className={`mt-0.5 h-3 w-3 shrink-0 rounded-sm transition-transform duration-200 ${
+                    isHovered ? 'scale-110' : ''
+                  }`}
+                  style={{ backgroundColor: slice.color }}
+                />
+                <span className="min-w-0 flex-1">
+                  <span
+                    className={`block truncate ${
+                      isHovered
+                        ? 'font-bold text-green-900'
+                        : 'font-medium text-slate-700'
+                    }`}
+                    title={slice.item.label}
+                  >
+                    {slice.item.label}
                   </span>
-                )}
-              </span>
-              <span className="shrink-0 tabular-nums text-slate-600">
-                {slice.item.value} · {slice.percentage.toFixed(1)}%
-              </span>
-            </li>
-          ))}
+                  {slice.item.detail && (
+                    <span className="block truncate text-slate-500">
+                      {slice.item.detail}
+                    </span>
+                  )}
+                </span>
+                <span
+                  className={`shrink-0 tabular-nums ${
+                    isHovered
+                      ? 'font-bold text-green-900'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  {slice.item.value} · {slice.percentage.toFixed(1)}%
+                </span>
+              </li>
+            );
+          })}
         </ul>
         <p className="mt-3 border-t border-slate-100 pt-2 text-xs font-semibold text-slate-700">
           Tổng {total} lượt vắng
@@ -559,14 +673,15 @@ const AbsenceStatisticsPage = () => {
       faculty.classes.flatMap((classGroup) =>
         classGroup.students.flatMap((student) =>
           student.events.map((event) => [
-            faculty.name,
-            classGroup.name,
             student.userCode,
             student.fullname,
+            classGroup.name,
+            faculty.name,
             student.absenceCount,
             event.title,
             formatEventDate(event.openAt),
             event.periodLabel ?? 'Không gắn tiết học',
+            event.note?.trim() ?? '',
           ]),
         ),
       ),
@@ -624,8 +739,19 @@ const AbsenceStatisticsPage = () => {
     XLSX.utils.book_append_sheet(
       workbook,
       XLSX.utils.aoa_to_sheet([
-        ['Khoa', 'Lớp / khóa', 'MSSV', 'Họ và tên', 'Tổng buổi vắng', 'Sự kiện', 'Thời gian mở', 'Tiết học'],
-        ...detailRows,
+        [
+          'STT',
+          'MSSV',
+          'Họ và tên',
+          'Lớp / khóa',
+          'Khoa',
+          'Tổng buổi vắng',
+          'Buổi vắng học / Sự kiện',
+          'Thời gian mở',
+          'Tiết học',
+          'Ghi chú',
+        ],
+        ...detailRows.map((row, index) => [index + 1, ...row]),
       ]),
       'Chi tiet vang',
     );

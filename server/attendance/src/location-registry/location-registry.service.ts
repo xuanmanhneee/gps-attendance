@@ -358,6 +358,114 @@ export class LocationRegistryService {
     });
   }
 
+  async deleteBuilding(buildingId: number, actorUserId: number) {
+    const building = await this.prisma.building.findUnique({
+      where: { id: buildingId },
+      include: {
+        _count: {
+          select: {
+            rooms: true,
+            attendanceSessions: true,
+          },
+        },
+      },
+    });
+    if (!building) {
+      throw new NotFoundException('Không tìm thấy tòa nhà trong registry');
+    }
+    if (building._count.rooms > 0) {
+      throw new ConflictException(
+        `Không thể xóa tòa nhà đang có ${building._count.rooms} phòng học. Hãy chuyển hoặc xóa các phòng học trước.`,
+      );
+    }
+    if (building._count.attendanceSessions > 0) {
+      throw new ConflictException(
+        `Không thể xóa tòa nhà đang được gắn với ${building._count.attendanceSessions} phiên điểm danh. Hãy tạm ngưng tòa nhà thay vì xóa.`,
+      );
+    }
+
+    await this.prisma.$transaction(async (transaction) => {
+      await transaction.building.delete({ where: { id: buildingId } });
+      await transaction.auditLog.create({
+        data: {
+          actorUserId,
+          action: 'LOCATION_REGISTRY_DELETED',
+          entityType: 'Building',
+          entityId: String(buildingId),
+          metadata: {
+            before: {
+              code: building.code,
+              name: building.name,
+              campusId: building.campusId,
+              status: building.status,
+            },
+            after: null,
+          },
+        },
+      });
+    });
+
+    return { id: buildingId, deleted: true as const };
+  }
+
+  async deleteRoom(roomId: number, actorUserId: number) {
+    const room = await this.prisma.room.findUnique({
+      where: { id: roomId },
+      include: {
+        _count: {
+          select: {
+            sections: true,
+            slots: true,
+            attendanceSessions: true,
+          },
+        },
+      },
+    });
+    if (!room) {
+      throw new NotFoundException('Không tìm thấy phòng học');
+    }
+
+    const usageParts: string[] = [];
+    if (room._count.sections > 0) {
+      usageParts.push(`${room._count.sections} lớp học phần`);
+    }
+    if (room._count.slots > 0) {
+      usageParts.push(`${room._count.slots} ca học`);
+    }
+    if (room._count.attendanceSessions > 0) {
+      usageParts.push(`${room._count.attendanceSessions} phiên điểm danh`);
+    }
+    if (usageParts.length > 0) {
+      throw new ConflictException(
+        `Không thể xóa phòng học đang được sử dụng (${usageParts.join(', ')}). Hãy tạm ngưng phòng thay vì xóa.`,
+      );
+    }
+
+    await this.prisma.$transaction(async (transaction) => {
+      await transaction.room.delete({ where: { id: roomId } });
+      await transaction.auditLog.create({
+        data: {
+          actorUserId,
+          action: 'ROOM_DELETED',
+          entityType: 'Room',
+          entityId: String(roomId),
+          metadata: {
+            before: {
+              code: room.code,
+              name: room.name,
+              buildingId: room.buildingId,
+              floor: room.floor,
+              status: room.status,
+            },
+            after: null,
+          },
+        },
+      });
+    });
+
+    return { id: roomId, deleted: true as const };
+  }
+
   private async assertAssignableBuilding(buildingId: number) {
     const building = await this.prisma.building.findUnique({
       where: { id: buildingId },

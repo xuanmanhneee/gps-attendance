@@ -18,6 +18,10 @@ import { ApiRequestError } from '../../api/api';
 import { AttendanceAPI } from '../../api/attendance.api';
 import { DluLogo } from '../../components/dlu-logo';
 import { DluWatermarkBackground } from '../../components/dlu-watermark-background';
+import {
+  AnimatedEntrance,
+  AnimatedScalePressable,
+} from '../../components/ui/animated-effects';
 import { COLORS } from '../../constants/theme';
 import { useAuth } from '../../context/auth-context';
 
@@ -322,18 +326,19 @@ export default function ScheduleScreen() {
             colors={[COLORS.primary]}
           />
         }
-        renderItem={({ item }) => {
+        renderItem={({ item, index }) => {
           const sessionNumber = sessionNumberById.get(item.id);
           return (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Mở chi tiết ${getCourseLabel(item)}, ${formatClock(item.openAt)} đến ${formatClock(item.closeAt)}`}
-              onPress={() => openSessionDetail(item.id)}
-              style={({ pressed }) => [
-                styles.classCard,
-                pressed && styles.classCardPressed,
-              ]}
+            <AnimatedEntrance
+              key={`${selectedDay}-${item.id}`}
+              delay={Math.min(index * 45, 320)}
             >
+              <AnimatedScalePressable
+                accessibilityRole="button"
+                accessibilityLabel={`Mở chi tiết ${getCourseLabel(item)}, ${formatClock(item.openAt)} đến ${formatClock(item.closeAt)}`}
+                onPress={() => openSessionDetail(item.id)}
+                style={styles.classCard}
+              >
               <View style={styles.sessionIcon}>
                 <MaterialCommunityIcons name="school-outline" size={22} color={COLORS.primary} />
               </View>
@@ -369,7 +374,8 @@ export default function ScheduleScreen() {
                 </View>
               </View>
               <MaterialCommunityIcons name="chevron-right" size={22} color="#7C8D81" />
-            </Pressable>
+              </AnimatedScalePressable>
+            </AnimatedEntrance>
           );
         }}
         ItemSeparatorComponent={() => <View style={styles.separator} />}

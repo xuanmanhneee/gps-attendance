@@ -15,6 +15,7 @@ import DashboardSidebar from './components/DashboardSidebar';
 import { DashboardLayout } from './components/layout/DashboardLayout';
 
 const LoginPage = lazy(() => import('./pages/LoginPage'));
+const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage'));
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 const AbsenceStatisticsPage = lazy(
   () => import('./pages/AbsenceStatisticsPage'),
@@ -129,6 +130,10 @@ function App() {
       <Suspense fallback={<PageLoadingState />}>
         <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route
+          path={ROUTE_PATHS.forgotPassword}
+          element={<ForgotPasswordPage />}
+        />
         <Route
           path="/change-password"
           element={

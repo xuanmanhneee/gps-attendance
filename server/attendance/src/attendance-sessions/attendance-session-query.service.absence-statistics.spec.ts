@@ -66,6 +66,16 @@ describe('AttendanceSessionQueryService.getAbsenceStatistics', () => {
       {} as never,
       {
         attendanceRecord: { findMany: findManyAbsences },
+        attendanceHistoryEvent: {
+          findMany: jest.fn().mockResolvedValue([
+            { sessionId: 12, userId: 31, note: 'Xin phép trễ' },
+          ]),
+        },
+        attendanceAttempt: {
+          findMany: jest.fn().mockResolvedValue([
+            { sessionId: 13, userId: 33, reviewNote: 'Lỗi GPS' },
+          ]),
+        },
       } as never,
     );
 

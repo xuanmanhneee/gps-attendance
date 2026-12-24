@@ -128,6 +128,31 @@ const UsersPage = () => {
       });
   }, []);
 
+  const descendantUnitIdsById = useMemo(() => {
+    const childrenByParent = new Map<number, number[]>();
+    units.forEach((unit) => {
+      if (unit.parentId === null) return;
+      const list = childrenByParent.get(unit.parentId) ?? [];
+      list.push(unit.id);
+      childrenByParent.set(unit.parentId, list);
+    });
+    const collect = (rootId: number): Set<number> => {
+      const result = new Set<number>([rootId]);
+      const stack = [rootId];
+      while (stack.length > 0) {
+        const current = stack.pop()!;
+        for (const childId of childrenByParent.get(current) ?? []) {
+          if (!result.has(childId)) {
+            result.add(childId);
+            stack.push(childId);
+          }
+        }
+      }
+      return result;
+    };
+    return new Map(units.map((unit) => [unit.id, collect(unit.id)]));
+  }, [units]);
+
   const filteredAccounts = useMemo(() => {
     const query = search.trim().toLocaleLowerCase('vi');
     return accounts.filter((account) => {
@@ -149,7 +174,14 @@ const UsersPage = () => {
       const matchesUnitClass =
         unitClassFilter === 'all' ||
         (unitClassFilter.startsWith('unit:')
-          ? String(account.user.unitId) === unitClassFilter.slice(5)
+          ? (() => {
+              const targetUnitId = Number(unitClassFilter.slice(5));
+              if (account.user.unitId === null) return false;
+              const matchedIds = descendantUnitIdsById.get(targetUnitId);
+              return matchedIds
+                ? matchedIds.has(account.user.unitId)
+                : account.user.unitId === targetUnitId;
+            })()
           : unitClassFilter.startsWith('class:')
             ? [
                 account.user.cohort,
@@ -158,7 +190,14 @@ const UsersPage = () => {
             : false);
       return matchesSearch && matchesRole && matchesStatus && matchesUnitClass;
     });
-  }, [accounts, roleFilter, search, statusFilter, unitClassFilter]);
+  }, [
+    accounts,
+    descendantUnitIdsById,
+    roleFilter,
+    search,
+    statusFilter,
+    unitClassFilter,
+  ]);
 
   const stats = useMemo(
     () => ({
@@ -170,25 +209,76 @@ const UsersPage = () => {
     [accounts],
   );
   const unitClassOptions = useMemo(() => {
-    const unitsById = new Map<number, string>();
+    const unitById = new Map(units.map((unit) => [unit.id, unit]));
+    const activeUnitIds = new Set<number>();
+    const unitNameKeys = new Set<string>();
     const classes = new Set<string>();
+
+    // Gom cả đơn vị cha của các lớp đang có người dùng để dropdown hiển thị đúng cây.
+    const includeWithAncestors = (unitId: number) => {
+      let currentId: number | null = unitId;
+      while (currentId !== null && !activeUnitIds.has(currentId)) {
+        activeUnitIds.add(currentId);
+        currentId = unitById.get(currentId)?.parentId ?? null;
+      }
+    };
+
     accounts.forEach(({ user: accountUser }) => {
       if (accountUser.unitId !== null) {
-        unitsById.set(
-          accountUser.unitId,
-          accountUser.unitName ?? units.find((unit) => unit.id === accountUser.unitId)?.name ?? `Đơn vị ${accountUser.unitId}`,
-        );
+        includeWithAncestors(accountUser.unitId);
       }
-      [
-        accountUser.cohort,
-        ...(accountUser.homeroomClass ?? '').split(';'),
-      ].forEach((value) => {
-        if (value?.trim()) classes.add(value.trim());
-      });
+      // Chỉ lấy lớp hành chính từ sinh viên và lớp chủ nhiệm từ giảng viên.
+      if (accountUser.role === 'participant' && accountUser.cohort?.trim()) {
+        classes.add(accountUser.cohort.trim());
+      }
+      if (accountUser.role === 'organizer' && accountUser.homeroomClass) {
+        accountUser.homeroomClass.split(';').forEach((value) => {
+          if (value.trim()) classes.add(value.trim());
+        });
+      }
     });
+
+    units.forEach((unit) => {
+      if (activeUnitIds.has(unit.id)) {
+        unitNameKeys.add(unit.name.trim().toUpperCase());
+      }
+    });
+
+    // Dựng danh sách đơn vị theo cây (cha trước, con thụt lề sau).
+    const orderedUnits: Array<{ id: number; label: string }> = [];
+    const childrenByParent = new Map<number | null, typeof units>();
+    units
+      .filter((unit) => activeUnitIds.has(unit.id))
+      .sort((a, b) => a.name.localeCompare(b.name, 'vi'))
+      .forEach((unit) => {
+        const parentKey =
+          unit.parentId !== null && activeUnitIds.has(unit.parentId)
+            ? unit.parentId
+            : null;
+        const list = childrenByParent.get(parentKey) ?? [];
+        list.push(unit);
+        childrenByParent.set(parentKey, list);
+      });
+
+    const visit = (parentId: number | null, depth: number) => {
+      for (const unit of childrenByParent.get(parentId) ?? []) {
+        orderedUnits.push({
+          id: unit.id,
+          label: depth === 0 ? unit.name : `${'　'.repeat(depth)}↳ ${unit.name}`,
+        });
+        visit(unit.id, depth + 1);
+      }
+    };
+    visit(null, 0);
+
+    // Ẩn các lớp đã tồn tại như một Unit trong cây để tránh hiện trùng 2 nơi.
+    const uniqueClasses = [...classes]
+      .filter((className) => !unitNameKeys.has(className.toUpperCase()))
+      .sort((a, b) => a.localeCompare(b, 'vi'));
+
     return {
-      units: [...unitsById.entries()].sort((a, b) => a[1].localeCompare(b[1], 'vi')),
-      classes: [...classes].sort((a, b) => a.localeCompare(b, 'vi')),
+      units: orderedUnits,
+      classes: uniqueClasses,
     };
   }, [accounts, units]);
   const pageSize = 10;
@@ -438,20 +528,25 @@ const UsersPage = () => {
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
               >
                 <option value="all">Đơn vị / Lớp: Tất cả</option>
-                <optgroup label="Đơn vị">
-                  {unitClassOptions.units.map(([id, name]) => (
-                    <option key={`unit-${id}`} value={`unit:${id}`}>
-                      {name}
+                <optgroup label="Đơn vị (Khoa / Lớp)">
+                  {unitClassOptions.units.map((unit) => (
+                    <option key={`unit-${unit.id}`} value={`unit:${unit.id}`}>
+                      {unit.label}
                     </option>
                   ))}
                 </optgroup>
-                <optgroup label="Lớp">
-                  {unitClassOptions.classes.map((className) => (
-                    <option key={`class-${className}`} value={`class:${className}`}>
-                      {className}
-                    </option>
-                  ))}
-                </optgroup>
+                {unitClassOptions.classes.length > 0 && (
+                  <optgroup label="Lớp khác">
+                    {unitClassOptions.classes.map((className) => (
+                      <option
+                        key={`class-${className}`}
+                        value={`class:${className}`}
+                      >
+                        {className}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
               <select
                 value={roleFilter}
