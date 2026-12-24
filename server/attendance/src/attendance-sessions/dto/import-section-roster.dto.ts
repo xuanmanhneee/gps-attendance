@@ -65,6 +65,16 @@ export class ImportSectionStudentDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(20)
+  academicYear?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  studyMode?: string;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(30)
   role?: string;
 

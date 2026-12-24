@@ -23,6 +23,14 @@ import { ApiRequestError } from '../api/api';
 import { DluLogo } from '../components/dlu-logo';
 import { COLORS } from '../constants/theme';
 import { useAuth } from '../context/auth-context';
+import {
+  AnimatedEntrance,
+  AnimatedScalePressable,
+} from '../components/ui/animated-effects';
+import {
+  NOTIFICATION_READ_IDS_PREFIX,
+  useNotificationBadge,
+} from '../context/notification-badge-context';
 
 type NotificationFilter = 'all' | 'unread' | 'read';
 type NotificationIcon = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
@@ -39,7 +47,7 @@ interface AppNotification {
   backgroundColor: string;
 }
 
-const READ_IDS_PREFIX = 'attendance-notification-read:';
+const READ_IDS_PREFIX = NOTIFICATION_READ_IDS_PREFIX;
 
 function formatNotificationTime(value: string): string {
   const date = new Date(value);
@@ -143,6 +151,7 @@ export default function NotificationsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { token, user, logout } = useAuth();
+  const { setUnreadCount } = useNotificationBadge();
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [readIds, setReadIds] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState<NotificationFilter>('unread');
@@ -214,6 +223,12 @@ export default function NotificationsScreen() {
   }, [loadNotifications]);
 
   const unreadCount = notifications.filter((notification) => !readIds.has(notification.id)).length;
+
+  useEffect(() => {
+    if (!isLoading) {
+      setUnreadCount(unreadCount);
+    }
+  }, [isLoading, setUnreadCount, unreadCount]);
   const visibleNotifications = useMemo(() => {
     const normalizedQuery = searchQuery
       .normalize('NFD')
@@ -284,7 +299,7 @@ export default function NotificationsScreen() {
         </Pressable>
         <View style={styles.headerTitleGroup}>
           <DluLogo size={28} />
-          <Text style={styles.headerTitle}>Thông báo</Text>
+          <Text style={styles.headerTitle}>THÔNG BÁO</Text>
         </View>
         <Pressable
           accessibilityRole="button"
@@ -362,27 +377,30 @@ export default function NotificationsScreen() {
             colors={[COLORS.primary]}
           />
         }
-        renderItem={({ item }) => {
+        renderItem={({ item, index }) => {
           const isRead = readIds.has(item.id);
           return (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`${item.title}. ${item.message}. ${isRead ? 'Đã đọc' : 'Chưa đọc'}`}
-              onPress={() => void openNotification(item)}
-              style={({ pressed }) => [styles.notificationRow, !isRead && styles.notificationUnread, pressed && styles.rowPressed]}
-            >
-              <View style={[styles.notificationIcon, { backgroundColor: item.backgroundColor }]}>
-                <MaterialCommunityIcons name={item.icon} size={20} color={item.color} />
-              </View>
-              <View style={styles.notificationCopy}>
-                <Text style={styles.notificationTitle} numberOfLines={1}>{item.title} ({item.subject})</Text>
-                <Text style={styles.notificationMessage} numberOfLines={2}>{item.message}</Text>
-              </View>
-              <View style={styles.notificationMeta}>
-                <Text style={styles.notificationTime}>{formatNotificationTime(item.createdAt)}</Text>
-                {!isRead && <View style={styles.unreadDot} />}
-              </View>
-            </Pressable>
+            <AnimatedEntrance delay={Math.min(index, 6) * 45} duration={280} offsetY={10}>
+              <AnimatedScalePressable
+                accessibilityRole="button"
+                accessibilityLabel={`${item.title}. ${item.message}. ${isRead ? 'Đã đọc' : 'Chưa đọc'}`}
+                onPress={() => void openNotification(item)}
+                scaleTo={0.98}
+                style={[styles.notificationRow, !isRead && styles.notificationUnread]}
+              >
+                <View style={[styles.notificationIcon, { backgroundColor: item.backgroundColor }]}>
+                  <MaterialCommunityIcons name={item.icon} size={20} color={item.color} />
+                </View>
+                <View style={styles.notificationCopy}>
+                  <Text style={styles.notificationTitle} numberOfLines={1}>{item.title} ({item.subject})</Text>
+                  <Text style={styles.notificationMessage} numberOfLines={2}>{item.message}</Text>
+                </View>
+                <View style={styles.notificationMeta}>
+                  <Text style={styles.notificationTime}>{formatNotificationTime(item.createdAt)}</Text>
+                  {!isRead && <View style={styles.unreadDot} />}
+                </View>
+              </AnimatedScalePressable>
+            </AnimatedEntrance>
           );
         }}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
@@ -395,20 +413,20 @@ export default function NotificationsScreen() {
         }
       />
 
-      <Pressable
+      <AnimatedScalePressable
         accessibilityRole="button"
         onPress={() => void markAllRead()}
         disabled={unreadCount === 0}
-        style={({ pressed }) => [
+        scaleTo={0.97}
+        style={[
           styles.markAllButton,
           unreadCount === 0 && styles.markAllDisabled,
-          pressed && unreadCount > 0 && styles.rowPressed,
           { marginBottom: Math.max(insets.bottom, 10) + 2 },
         ]}
       >
         <MaterialCommunityIcons name="check-all" size={17} color={unreadCount === 0 ? '#7C8D81' : COLORS.primary} />
         <Text style={[styles.markAllText, unreadCount === 0 && styles.markAllTextDisabled]}>Đánh dấu tất cả đã đọc</Text>
-      </Pressable>
+      </AnimatedScalePressable>
     </View>
   );
 }
@@ -419,7 +437,7 @@ const styles = StyleSheet.create({
   loadingText: { marginTop: 10, color: '#5D7063', fontSize: 12 },
   header: { minHeight: 48, paddingHorizontal: 13, paddingBottom: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#DDE9E0' },
   backButton: { width: 34, height: 34, justifyContent: 'center' },
-  headerTitle: { color: '#18382A', fontSize: 16, fontWeight: '800' },
+  headerTitle: { color: '#18382A', fontSize: 16, fontWeight: '700', letterSpacing: 0.7 },
   headerTitleGroup: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   searchButton: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 17, borderWidth: 1, borderColor: '#DDE9E0', backgroundColor: '#FFFFFF' },
   searchButtonActive: { backgroundColor: '#E9F4ED', borderColor: '#A8D5BA' },

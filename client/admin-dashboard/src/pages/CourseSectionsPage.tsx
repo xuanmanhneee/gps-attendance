@@ -358,7 +358,9 @@ const CourseSectionsPage = () => {
         'Email',
         'Ngày sinh',
         'Giới tính',
-        'Lớp',
+        'Niên khóa',
+        'Lớp sinh hoạt',
+        'Hình thức đào tạo',
         'Vai trò',
       ],
       [
@@ -368,7 +370,9 @@ const CourseSectionsPage = () => {
         '2312686@dlu.edu.vn',
         '2005-01-31',
         'Nam',
-        'CTK47',
+        '2023-2027',
+        'CTK47B',
+        'Chính quy',
         'Sinh viên',
       ],
       [
@@ -378,7 +382,9 @@ const CourseSectionsPage = () => {
         'binh.tran@dlu.edu.vn',
         '1990-04-12',
         'Nữ',
-        'CTK47',
+        '',
+        'CTK47B',
+        'Chính quy',
         'Giảng viên',
       ],
       [
@@ -388,6 +394,8 @@ const CourseSectionsPage = () => {
         'cuong.le@dlu.edu.vn',
         '1988-09-20',
         'Nam',
+        '',
+        '',
         '',
         'Giảng viên',
       ],
@@ -626,13 +634,27 @@ const CourseSectionsPage = () => {
         ].some((name) => header === name || header.startsWith(name)),
       );
       const genderColumn = findColumn('gioitinh', 'gender');
+      const academicYearColumn = findColumn(
+        'nienkhoa',
+        'khoahoc',
+        'academicyear',
+        'schoolyear',
+      );
       const cohortColumn = findColumn(
+        'lopsinhhoat',
+        'lopsh',
         'lop',
         'lopchunhiem',
         'cohort',
         'class',
         'program',
         'homeroomclass',
+      );
+      const studyModeColumn = findColumn(
+        'hinhthucdaotao',
+        'hedaotao',
+        'studymode',
+        'trainingmode',
       );
       const roleColumn = findColumn('vaitro', 'role');
 
@@ -654,7 +676,11 @@ const CourseSectionsPage = () => {
           const dateOfBirth =
             dateCellToIso(rawDateOfBirth) ?? cellText(rawDateOfBirth);
           const gender = genderColumn >= 0 ? cellText(row[genderColumn]) : '';
+          const academicYear =
+            academicYearColumn >= 0 ? cellText(row[academicYearColumn]) : '';
           const cohort = cohortColumn >= 0 ? cellText(row[cohortColumn]) : '';
+          const studyMode =
+            studyModeColumn >= 0 ? cellText(row[studyModeColumn]) : '';
           const role = roleColumn >= 0 ? cellText(row[roleColumn]) : '';
           return [
             {
@@ -668,7 +694,9 @@ const CourseSectionsPage = () => {
               ...(email ? { email } : {}),
               ...(dateOfBirth ? { dateOfBirth } : {}),
               ...(gender ? { gender } : {}),
+              ...(academicYear ? { academicYear } : {}),
               ...(cohort ? { cohort } : {}),
+              ...(studyMode ? { studyMode } : {}),
             },
           ];
         });
@@ -1949,7 +1977,11 @@ const CourseSectionsPage = () => {
                               {' · '}
                               {student.gender || 'Chưa có giới tính'}
                               {' · '}
-                              {student.cohort || 'Chưa có lớp'}
+                              {student.academicYear || 'Chưa có niên khóa'}
+                              {' · '}
+                              {student.cohort || 'Chưa có lớp sinh hoạt'}
+                              {' · '}
+                              {student.studyMode || 'Chưa có hình thức đào tạo'}
                               {' · '}
                               {student.email ||
                                 `${student.studentCode}@dlu.edu.vn`}
@@ -2429,7 +2461,15 @@ const CourseSectionsPage = () => {
                             <th className="whitespace-nowrap px-5 py-3.5">
                               Giới tính
                             </th>
-                            <th className="px-5 py-3.5">Lớp</th>
+                            <th className="whitespace-nowrap px-5 py-3.5">
+                              Niên khóa
+                            </th>
+                            <th className="whitespace-nowrap px-5 py-3.5">
+                              Lớp sinh hoạt
+                            </th>
+                            <th className="whitespace-nowrap px-5 py-3.5">
+                              Hình thức đào tạo
+                            </th>
                             <th className="px-5 py-3.5">Email</th>
                             <th className="px-5 py-3.5">Thao tác</th>
                           </tr>
@@ -2452,8 +2492,14 @@ const CourseSectionsPage = () => {
                               <td className="whitespace-nowrap px-5 py-4">
                                 {student.gender || '—'}
                               </td>
+                              <td className="whitespace-nowrap px-5 py-4">
+                                {student.academicYear || '—'}
+                              </td>
                               <td className="px-5 py-4">
                                 {student.cohort || '—'}
+                              </td>
+                              <td className="whitespace-nowrap px-5 py-4">
+                                {student.studyMode || '—'}
                               </td>
                               <td className="px-5 py-4 text-slate-500">
                                 {student.email || '—'}

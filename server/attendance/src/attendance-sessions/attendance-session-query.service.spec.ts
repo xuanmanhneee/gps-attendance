@@ -334,6 +334,8 @@ describe('AttendanceSessionQueryService', () => {
         dateOfBirth: null,
         gender: null,
         cohort: null,
+        academicYear: null,
+        studyMode: null,
         enrolledAt: '2026-09-01T00:00:00.000Z',
       },
     ]);

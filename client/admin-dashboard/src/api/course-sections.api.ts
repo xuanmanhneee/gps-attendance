@@ -14,6 +14,8 @@ export interface CourseSectionStudent {
   dateOfBirth: string | null;
   gender: string | null;
   cohort: string | null;
+  academicYear?: string | null;
+  studyMode?: string | null;
   enrolledAt: string;
 }
 
@@ -135,6 +137,8 @@ export interface ImportSectionStudent {
   dateOfBirth?: string;
   gender?: string;
   cohort?: string;
+  academicYear?: string;
+  studyMode?: string;
 }
 
 export interface CourseSectionCreationOptions {

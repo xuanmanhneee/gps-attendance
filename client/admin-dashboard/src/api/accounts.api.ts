@@ -21,7 +21,9 @@ export interface ManagedAccount {
     unitId: number | null;
     unitName: string | null;
     cohort: string | null;
+    academicYear?: string | null;
     homeroomClass: string | null;
+    studyMode?: string | null;
   };
 }
 
@@ -39,7 +41,9 @@ export interface UpdateManagedAccountRequest {
   email?: string | null;
   unitId?: number | null;
   cohort?: string | null;
+  academicYear?: string | null;
   homeroomClass?: string | null;
+  studyMode?: string | null;
   username?: string;
 }
 

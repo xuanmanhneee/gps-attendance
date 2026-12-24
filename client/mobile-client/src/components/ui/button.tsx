@@ -44,6 +44,7 @@ export const Button = ({
   const textStyle = [
     styles.text,
     styles[`text_${size}`],
+    (variant === 'secondary' || variant === 'outline') && styles.textBrand,
     isDisabled && styles.disabledText,
   ];
 
@@ -115,6 +116,9 @@ const styles = StyleSheet.create({
   text: {
     fontWeight: '600',
     color: '#FFFFFF',
+  },
+  textBrand: {
+    color: colors.primary,
   },
   text_small: {
     fontSize: 12,

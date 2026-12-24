@@ -68,7 +68,9 @@ const initialEditForm = (
   email: account.user.email,
   unitId: account.user.unitId,
   cohort: account.user.cohort,
+  academicYear: account.user.academicYear ?? '',
   homeroomClass: account.user.homeroomClass,
+  studyMode: account.user.studyMode ?? '',
   username: account.username,
 });
 
@@ -375,7 +377,9 @@ const UsersPage = () => {
         email: editForm.email?.trim() || null,
         username: editForm.username?.trim(),
         cohort: editForm.cohort?.trim() || null,
+        academicYear: editForm.academicYear?.trim() || null,
         homeroomClass: editForm.homeroomClass?.trim() || null,
+        studyMode: editForm.studyMode?.trim() || null,
       });
       setAccounts((current) =>
         current.map((item) => (item.id === updated.id ? updated : item)),
@@ -965,20 +969,51 @@ const UsersPage = () => {
                   />
                 </label>
               ) : editingAccount.user.role === 'participant' ? (
-                <label className="text-sm font-medium sm:col-span-2">
-                  Lớp sinh hoạt
-                  <input
-                    maxLength={50}
-                    value={editForm.cohort ?? ''}
-                    onChange={(event) => setEditForm((current) => ({ ...current, cohort: event.target.value }))}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
-                  />
-                </label>
+                <>
+                  <label className="text-sm font-medium">
+                    Lớp sinh hoạt
+                    <input
+                      maxLength={50}
+                      value={editForm.cohort ?? ''}
+                      onChange={(event) => setEditForm((current) => ({ ...current, cohort: event.target.value }))}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </label>
+                  <label className="text-sm font-medium">
+                    Niên khóa
+                    <input
+                      maxLength={20}
+                      placeholder="Ví dụ: 2023-2027"
+                      value={editForm.academicYear ?? ''}
+                      onChange={(event) => setEditForm((current) => ({ ...current, academicYear: event.target.value }))}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </label>
+                  <label className="text-sm font-medium sm:col-span-2">
+                    Hình thức đào tạo
+                    <select
+                      value={editForm.studyMode ?? ''}
+                      onChange={(event) => setEditForm((current) => ({ ...current, studyMode: event.target.value }))}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                    >
+                      <option value="">Chọn hình thức đào tạo</option>
+                      {editForm.studyMode &&
+                        !['Chính quy', 'Chính Quy', 'Không chính quy', 'Hợp đồng'].includes(
+                          editForm.studyMode,
+                        ) && (
+                          <option value={editForm.studyMode}>{editForm.studyMode}</option>
+                        )}
+                      <option value="Chính quy">Chính quy</option>
+                      <option value="Không chính quy">Không chính quy</option>
+                      <option value="Hợp đồng">Hợp đồng</option>
+                    </select>
+                  </label>
+                </>
               ) : null}
             </div>
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" onClick={() => setEditingAccount(null)} disabled={isSavingEdit} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold">Hủy</button>
-              <button type="submit" disabled={isSavingEdit} className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+              <button type="submit" disabled={isSavingEdit} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">
                 {isSavingEdit ? 'Đang lưu…' : 'Lưu thay đổi'}
               </button>
             </div>

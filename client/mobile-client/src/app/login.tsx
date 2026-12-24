@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  Alert,
+  Animated,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Linking,
   Platform,
@@ -9,6 +10,7 @@ import {
   ScrollView,
   StyleSheet,
   View,
+  type TextInput as NativeTextInput,
 } from 'react-native';
 import { Text } from '@/components/ui/app-text';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -20,8 +22,16 @@ import * as WebBrowser from 'expo-web-browser';
 import { useAuth } from '../context/auth-context';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
+import { useToast } from '../components/ui/app-toast';
 import { CampusFooter } from '../components/campus-footer';
-import { COLORS } from '../constants/theme';
+import { COLORS, COLORS_LIGHT } from '../constants/theme';
+import {
+  clearRememberedCredentials,
+  getRememberedCredentials,
+  saveRememberedCredentials,
+} from '../services/token-storage';
+
+const USE_NATIVE_DRIVER = Platform.OS !== 'web';
 
 const logoSource = require('../../assets/images/dlu-system-logo.png');
 const lecturerWebUrl =
@@ -33,9 +43,10 @@ WebBrowser.maybeCompleteAuthSession();
 interface GoogleLoginButtonProps {
   disabled: boolean;
   onLogin: (idToken: string) => Promise<void>;
+  onError: (title: string, message: string) => void;
 }
 
-function GoogleLoginButton({ disabled, onLogin }: GoogleLoginButtonProps) {
+function GoogleLoginButton({ disabled, onLogin, onError }: GoogleLoginButtonProps) {
   const webClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
   const androidClientId = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID?.trim();
   const androidClientIdPrefix = androidClientId?.match(
@@ -57,7 +68,7 @@ function GoogleLoginButton({ disabled, onLogin }: GoogleLoginButtonProps) {
   const handlePress = async () => {
     if (!googleRequest) {
       console.warn('[GoogleAuth] Login pressed before the auth request was ready.');
-      Alert.alert('Chưa sẵn sàng', 'Vui lòng đợi một chút rồi thử lại.');
+      onError('Chưa sẵn sàng', 'Vui lòng đợi một chút rồi thử lại.');
       return;
     }
 
@@ -79,7 +90,7 @@ function GoogleLoginButton({ disabled, onLogin }: GoogleLoginButtonProps) {
           code,
           description,
         });
-        Alert.alert(
+        onError(
           'Google từ chối đăng nhập',
           `${code}: ${description}`,
         );
@@ -128,7 +139,7 @@ function GoogleLoginButton({ disabled, onLogin }: GoogleLoginButtonProps) {
         ? error.message
         : 'Không thể đăng nhập bằng Google.';
       console.error(`[GoogleAuth] ${stage} failed:`, message);
-      Alert.alert('Đăng nhập thất bại', message);
+      onError('Đăng nhập thất bại', message);
     }
   };
 
@@ -156,11 +167,21 @@ function GoogleLoginButton({ disabled, onLogin }: GoogleLoginButtonProps) {
 export default function LoginScreen() {
   const router = useRouter();
   const { login, googleLogin, isLoading } = useAuth();
+  const { showToast } = useToast();
+  const passwordInputRef = useRef<NativeTextInput | null>(null);
+  const submittingRef = useRef(false);
+  const buttonScale = useRef(new Animated.Value(1)).current;
+  const cardShakeX = useRef(new Animated.Value(0)).current;
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [isLecturer, setIsLecturer] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [statusFeedback, setStatusFeedback] = useState<{
+    type: 'success' | 'error';
+    title: string;
+    message: string;
+  } | null>(null);
   const [scrollOffset, setScrollOffset] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
@@ -172,24 +193,124 @@ export default function LoginScreen() {
     default: false,
   }) ?? false;
 
+  useEffect(() => {
+    let mounted = true;
+    void getRememberedCredentials().then((saved) => {
+      if (!mounted || !saved.rememberLogin) return;
+      setRememberMe(true);
+      if (saved.username) setUsername(saved.username);
+      setIsLecturer(saved.isLecturer);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const triggerButtonPressEffect = () => {
+    Animated.sequence([
+      Animated.spring(buttonScale, {
+        toValue: 0.96,
+        speed: 35,
+        bounciness: 4,
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+      Animated.spring(buttonScale, {
+        toValue: 1,
+        speed: 25,
+        bounciness: 6,
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+    ]).start();
+  };
+
+  const triggerErrorShake = () => {
+    cardShakeX.setValue(0);
+    Animated.sequence([
+      Animated.timing(cardShakeX, { toValue: -8, duration: 55, useNativeDriver: USE_NATIVE_DRIVER }),
+      Animated.timing(cardShakeX, { toValue: 8, duration: 55, useNativeDriver: USE_NATIVE_DRIVER }),
+      Animated.timing(cardShakeX, { toValue: -5, duration: 50, useNativeDriver: USE_NATIVE_DRIVER }),
+      Animated.timing(cardShakeX, { toValue: 5, duration: 50, useNativeDriver: USE_NATIVE_DRIVER }),
+      Animated.timing(cardShakeX, { toValue: 0, duration: 45, useNativeDriver: USE_NATIVE_DRIVER }),
+    ]).start();
+  };
+
+  const reportError = (title: string, message: string) => {
+    setStatusFeedback({ type: 'error', title, message });
+    triggerErrorShake();
+    showToast({ type: 'error', title, message });
+  };
+
+  const handleToggleRememberMe = () => {
+    setRememberMe((prev) => {
+      const next = !prev;
+      if (!next) {
+        void clearRememberedCredentials();
+      }
+      return next;
+    });
+  };
+
   const handleGoogleLogin = async (idToken: string) => {
+    setStatusFeedback(null);
     await googleLogin(idToken, isLecturer, rememberMe);
+    await saveRememberedCredentials({
+      rememberLogin: rememberMe,
+      username: username.trim(),
+      isLecturer,
+    });
+    showToast({
+      type: 'success',
+      title: 'Đăng nhập thành công',
+      message: rememberMe
+        ? 'Đã đăng nhập bằng Google và ghi nhớ phiên đăng nhập.'
+        : 'Đã đăng nhập bằng Google.',
+    });
     router.replace('/(tabs)');
   };
 
   const handleLogin = async () => {
-    if (!username.trim() || !password) {
-      Alert.alert('Thiếu thông tin', 'Vui lòng nhập MSSV/email và mật khẩu.');
+    if (isLoading || submittingRef.current) return;
+    triggerButtonPressEffect();
+
+    const trimmedUsername = username.trim();
+    if (!trimmedUsername || !password) {
+      reportError('Thiếu thông tin', 'Vui lòng nhập MSSV/email và mật khẩu.');
       return;
     }
 
+    Keyboard.dismiss();
+    submittingRef.current = true;
+    setStatusFeedback(null);
+
     try {
       const mustChangePassword = await login(
-        username.trim(),
+        trimmedUsername,
         password,
         isLecturer,
         rememberMe,
       );
+      await saveRememberedCredentials({
+        rememberLogin: rememberMe,
+        username: trimmedUsername,
+        isLecturer,
+      });
+
+      const successMessage = mustChangePassword
+        ? 'Vui lòng đổi mật khẩu ở bước tiếp theo.'
+        : rememberMe
+          ? 'Chào mừng quay lại! Hệ thống đã ghi nhớ đăng nhập.'
+          : 'Chào mừng quay lại!';
+      setStatusFeedback({
+        type: 'success',
+        title: 'Đăng nhập thành công',
+        message: successMessage,
+      });
+      showToast({
+        type: 'success',
+        title: 'Đăng nhập thành công',
+        message: successMessage,
+      });
+
       router.replace(mustChangePassword ? '/change-password' : '/(tabs)');
       if (isLecturer && Platform.OS !== 'web') {
         try {
@@ -198,17 +319,20 @@ export default function LoginScreen() {
           const message = error instanceof Error
             ? error.message
             : 'Không thể mở trang web.';
-          Alert.alert(
-            'Đăng nhập thành công',
-            `Không mở được dashboard tại ${lecturerWebUrl}. ${message}`,
-          );
+          showToast({
+            type: 'warning',
+            title: 'Đã đăng nhập thành công',
+            message: `Không mở được dashboard tại ${lecturerWebUrl}. ${message}`,
+          });
         }
       }
     } catch (error) {
       const message = error instanceof Error
         ? error.message
         : 'Thông tin đăng nhập không hợp lệ.';
-      Alert.alert('Đăng nhập thất bại', message);
+      reportError('Đăng nhập thất bại', message);
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -234,34 +358,70 @@ export default function LoginScreen() {
             <View style={styles.headerRule} />
           </View>
 
-          <View style={styles.card}>
+          <Animated.View style={[styles.card, { transform: [{ translateX: cardShakeX }] }]}>
             <Text style={styles.cardTitle}>Đăng nhập</Text>
             <Text style={styles.cardSubtitle}>Vui lòng đăng nhập để tiếp tục</Text>
             <View style={styles.cardSliderTrack}>
               <View style={styles.cardSliderThumb} />
             </View>
 
+            {statusFeedback && (
+              <View
+                accessibilityRole="alert"
+                accessibilityLiveRegion="polite"
+                style={[
+                  styles.statusBanner,
+                  statusFeedback.type === 'success'
+                    ? styles.statusBannerSuccess
+                    : styles.statusBannerError,
+                ]}
+              >
+                <MaterialCommunityIcons
+                  name={statusFeedback.type === 'success' ? 'check-circle' : 'alert-circle'}
+                  size={20}
+                  color={statusFeedback.type === 'success' ? COLORS_LIGHT.success : COLORS_LIGHT.error}
+                />
+                <View style={styles.statusBannerTextWrap}>
+                  <Text style={styles.statusBannerTitle}>{statusFeedback.title}</Text>
+                  <Text style={styles.statusBannerMessage}>{statusFeedback.message}</Text>
+                </View>
+              </View>
+            )}
+
             <Text style={styles.label}>Tài khoản (MSSV / Email)</Text>
             <Input
               placeholder="Nhập MSSV hoặc email"
               value={username}
-              onChangeText={setUsername}
+              onChangeText={(text) => {
+                setUsername(text);
+                if (statusFeedback) setStatusFeedback(null);
+              }}
               editable={!isLoading}
               autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => passwordInputRef.current?.focus()}
               leftIcon={<MaterialCommunityIcons name="account-outline" size={20} color={COLORS.primary} />}
             />
 
             <Text style={styles.label}>Mật khẩu</Text>
             <Input
+              ref={passwordInputRef}
               placeholder="Nhập mật khẩu"
               value={password}
-              onChangeText={setPassword}
+              onChangeText={(text) => {
+                setPassword(text);
+                if (statusFeedback) setStatusFeedback(null);
+              }}
               editable={!isLoading}
               secureTextEntry={!showPassword}
               autoCapitalize="none"
               autoCorrect={false}
               autoComplete="current-password"
               textContentType="password"
+              returnKeyType="go"
+              onSubmitEditing={() => void handleLogin()}
               leftIcon={<MaterialCommunityIcons name="lock-outline" size={20} color={COLORS.primary} />}
               rightIcon={
                 <Pressable onPress={() => setShowPassword((visible) => !visible)} hitSlop={8}>
@@ -284,7 +444,7 @@ export default function LoginScreen() {
               )}
 
               <View style={styles.utilityRow}>
-                <Pressable style={[styles.optionRow, styles.rememberRow]} onPress={() => setRememberMe((checked) => !checked)}>
+                <Pressable style={[styles.optionRow, styles.rememberRow]} onPress={handleToggleRememberMe}>
                   <MaterialCommunityIcons name={rememberMe ? 'checkbox-marked' : 'checkbox-blank-outline'} size={20} color={COLORS.primary} />
                   <Text style={styles.checkText}>Ghi nhớ đăng nhập</Text>
                 </Pressable>
@@ -299,14 +459,16 @@ export default function LoginScreen() {
               <Text style={styles.forgotPasswordText}>Quên mật khẩu?</Text>
             </Pressable>
 
-            <Button
-              title="ĐĂNG NHẬP"
-              onPress={handleLogin}
-              loading={isLoading}
-              disabled={isLoading || !username.trim() || !password}
-              style={styles.loginButton}
-              icon={<MaterialCommunityIcons name="login-variant" size={19} color="#FFFFFF" />}
-            />
+            <Animated.View style={{ transform: [{ scale: buttonScale }] }}>
+              <Button
+                title="ĐĂNG NHẬP"
+                onPress={() => void handleLogin()}
+                loading={isLoading}
+                disabled={isLoading || !username.trim() || !password}
+                style={styles.loginButton}
+                icon={<MaterialCommunityIcons name="login-variant" size={19} color="#FFFFFF" />}
+              />
+            </Animated.View>
             <View style={styles.googleDivider}>
               <View style={styles.googleDividerLine} />
               <Text style={styles.googleDividerText}>HOẶC</Text>
@@ -316,6 +478,7 @@ export default function LoginScreen() {
               <GoogleLoginButton
                 disabled={isLoading}
                 onLogin={handleGoogleLogin}
+                onError={reportError}
               />
             ) : (
               <>
@@ -339,7 +502,7 @@ export default function LoginScreen() {
                 </Text>
               </>
             )}
-          </View>
+          </Animated.View>
         </ScrollView>
 
         {contentHeight > viewportHeight && (
@@ -408,6 +571,27 @@ const styles = StyleSheet.create({
   forgotPasswordText: { color: COLORS.primaryDark, fontSize: 13, fontWeight: '700' },
   infoBox: { flexDirection: 'row', gap: 10, alignItems: 'center', backgroundColor: COLORS.primaryLight, borderRadius: 12, padding: 12, marginTop: 12 },
   infoText: { color: COLORS.primaryDark, fontSize: 12, lineHeight: 18, flex: 1 },
+  statusBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 8,
+  },
+  statusBannerSuccess: {
+    backgroundColor: COLORS_LIGHT.primaryLight,
+    borderColor: '#B8DEC6',
+  },
+  statusBannerError: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  statusBannerTextWrap: { flex: 1, gap: 2 },
+  statusBannerTitle: { color: COLORS_LIGHT.text.primary, fontSize: 13, fontWeight: '700' },
+  statusBannerMessage: { color: COLORS_LIGHT.text.secondary, fontSize: 12, lineHeight: 17 },
   loginButton: { backgroundColor: COLORS.primaryDark, borderRadius: 30, marginTop: 24, minHeight: 55, flexDirection: 'row', gap: 9 },
   googleDivider: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 20 },
   googleDividerLine: { flex: 1, height: 1, backgroundColor: '#DDE7E0' },

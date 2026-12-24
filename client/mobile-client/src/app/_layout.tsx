@@ -4,6 +4,8 @@ import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import { AuthProvider } from '../context/auth-context';
+import { ToastProvider } from '../components/ui/app-toast';
+import { NotificationBadgeProvider } from '../context/notification-badge-context';
 import {
   useFonts,
   BeVietnamPro_400Regular,
@@ -33,20 +35,24 @@ export default function RootLayout() {
 
   return (
     <AuthProvider>
-      <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-        <NativeStatusBar hidden={true} />
-        <Stack screenOptions={{ headerShown: false, statusBarHidden: true }}>
-          <Stack.Screen name="index" />
-          <Stack.Screen name="login" />
-          <Stack.Screen name="forgot-password" />
-          <Stack.Screen name="change-password" />
-          <Stack.Screen name="(tabs)" />
-          <Stack.Screen name="attendance/[id]" options={{ headerShown: false }} />
-          <Stack.Screen name="attendance-location/[id]" options={{ headerShown: false }} />
-          <Stack.Screen name="profile/details" options={{ headerShown: false }} />
-          <Stack.Screen name="notifications" options={{ headerShown: false }} />
-        </Stack>
-      </ThemeProvider>
+      <ToastProvider>
+        <NotificationBadgeProvider>
+          <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+            <NativeStatusBar hidden={true} />
+            <Stack screenOptions={{ headerShown: false, statusBarHidden: true }}>
+              <Stack.Screen name="index" />
+              <Stack.Screen name="login" />
+              <Stack.Screen name="forgot-password" />
+              <Stack.Screen name="change-password" />
+              <Stack.Screen name="(tabs)" />
+              <Stack.Screen name="attendance/[id]" options={{ headerShown: false }} />
+              <Stack.Screen name="attendance-location/[id]" options={{ headerShown: false }} />
+              <Stack.Screen name="profile/details" options={{ headerShown: false }} />
+              <Stack.Screen name="notifications" options={{ headerShown: false }} />
+            </Stack>
+          </ThemeProvider>
+        </NotificationBadgeProvider>
+      </ToastProvider>
     </AuthProvider>
   );
 }

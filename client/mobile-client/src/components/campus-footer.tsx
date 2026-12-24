@@ -74,12 +74,33 @@ export function CampusFooter() {
             />
           </Svg>
 
-          {/* 3. Chữ & Gạch chân */}
+          {/* 3. Chữ & Gạch chân đường cong */}
           <View style={styles.textWrapper}>
             <Text style={[styles.slogan, fontsLoaded && styles.scriptFont]}>
               Tri thức tạo giá trị
             </Text>
-            <View style={styles.underline} />
+            <Svg
+              width={126}
+              height={16}
+              viewBox="0 0 126 16"
+              style={styles.underline}
+            >
+              <Path
+                d="M4 12 C 36 2, 82 2, 122 9"
+                stroke="#105236"
+                strokeWidth={2.2}
+                strokeLinecap="round"
+                fill="none"
+              />
+              <Path
+                d="M24 14.5 C 54 7.5, 88 7.5, 112 12"
+                stroke="#176B45"
+                strokeOpacity={0.45}
+                strokeWidth={1.3}
+                strokeLinecap="round"
+                fill="none"
+              />
+            </Svg>
           </View>
         </View>
       </AnimatedImageBackground>
@@ -144,11 +165,6 @@ const styles = StyleSheet.create({
     fontStyle: 'normal',
   },
   underline: {
-    width: 82,
-    height: 2,
-    backgroundColor: '#105236',
-    borderRadius: 2,
-    marginTop: 4,
-    transform: [{ rotate: '-3deg' }],
+    marginTop: 1,
   },
 });

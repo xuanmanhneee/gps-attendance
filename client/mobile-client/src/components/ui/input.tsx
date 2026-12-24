@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { forwardRef, useState } from 'react';
 import {
   StyleSheet,
   View,
   TouchableOpacity,
+  type TextInput as NativeTextInput,
   type TextInputProps,
 } from 'react-native';
 import { Text } from '@/components/ui/app-text';
@@ -21,35 +22,39 @@ interface InputProps extends TextInputProps {
   error?: string;
 }
 
-export const Input = ({
-  placeholder,
-  value,
-  onChangeText,
-  secureTextEntry = false,
-  editable = true,
-  icon,
-  leftIcon,
-  rightIcon,
-  error,
-  ...props
-}: InputProps) => {
+export const Input = forwardRef<NativeTextInput, InputProps>(function Input(
+  {
+    placeholder,
+    value,
+    onChangeText,
+    secureTextEntry = false,
+    editable = true,
+    icon,
+    leftIcon,
+    rightIcon,
+    error,
+    ...props
+  },
+  ref,
+) {
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const isPassword = secureTextEntry;
   return (
     <View>
       <View style={styles.container}>
         {leftIcon ?? icon}
-      <TextInput
-        style={styles.input}
-        placeholder={placeholder}
-        placeholderTextColor={colors.textMuted}
-        value={value}
-        onChangeText={onChangeText}
-        secureTextEntry={isPassword && !isPasswordVisible}
-        editable={editable}
-        selectionColor={colors.primary}
-        {...props}
-      />
+        <TextInput
+          ref={ref}
+          style={styles.input}
+          placeholder={placeholder}
+          placeholderTextColor={colors.textMuted}
+          value={value}
+          onChangeText={onChangeText}
+          secureTextEntry={isPassword && !isPasswordVisible}
+          editable={editable}
+          selectionColor={colors.primary}
+          {...props}
+        />
         {rightIcon ?? (isPassword && (
           <TouchableOpacity onPress={() => setIsPasswordVisible((visible) => !visible)}>
             <Text style={styles.toggle}>{isPasswordVisible ? 'Ẩn' : 'Hiện'}</Text>
@@ -59,7 +64,7 @@ export const Input = ({
       {error && <Text style={styles.error}>{error}</Text>}
     </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   container: {

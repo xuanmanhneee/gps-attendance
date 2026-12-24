@@ -21,6 +21,7 @@ import { userApi } from '../../api/user.api';
 import { DluLogo } from '../../components/dlu-logo';
 import { COLORS } from '../../constants/theme';
 import { useAuth } from '../../context/auth-context';
+import { AnimatedEntrance } from '../../components/ui/animated-effects';
 
 const NOT_UPDATED = 'Chưa cập nhật';
 
@@ -517,6 +518,7 @@ export default function PersonalInformationScreen() {
           </View>
         ) : (
           <>
+            <AnimatedEntrance delay={40} duration={320} offsetY={12}>
             <View style={styles.identityCard}>
               <View style={styles.avatar}>
                 <Text style={styles.avatarText}>{fullName.trim().charAt(0).toLocaleUpperCase()}</Text>
@@ -535,7 +537,9 @@ export default function PersonalInformationScreen() {
                 </View>
               </View>
             </View>
+            </AnimatedEntrance>
 
+            <AnimatedEntrance delay={120} duration={340} offsetY={14}>
             <Text style={styles.sectionTitle}>THÔNG TIN LIÊN HỆ &amp; CÁ NHÂN</Text>
             <View style={styles.infoCard}>
               <Pressable
@@ -594,6 +598,7 @@ export default function PersonalInformationScreen() {
                 </>
               )}
             </View>
+            </AnimatedEntrance>
 
             <Modal
               visible={isEmailModalOpen}

@@ -32,8 +32,18 @@ export class UpdateManagedAccountDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(20)
+  academicYear?: string | null;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(150)
   homeroomClass?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  studyMode?: string | null;
 
   @IsOptional()
   @IsString()

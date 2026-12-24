@@ -17,6 +17,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { COLORS } from '../constants/theme';
 import { AuthAPI } from '../api/auth.api';
+import { AnimatedEntrance } from '../components/ui/animated-effects';
 
 const isValidEmail = (email: string): boolean =>
   /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
@@ -146,12 +147,15 @@ export default function ForgotPasswordScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <View style={styles.header}>
-            <Text style={styles.university}>TRƯỜNG ĐẠI HỌC ĐÀ LẠT</Text>
-            <Text style={styles.subtitle}>HỆ THỐNG ĐIỂM DANH THÔNG MINH</Text>
-            <View style={styles.headerRule} />
-          </View>
+          <AnimatedEntrance delay={0} duration={320} offsetY={10}>
+            <View style={styles.header}>
+              <Text style={styles.university}>TRƯỜNG ĐẠI HỌC ĐÀ LẠT</Text>
+              <Text style={styles.subtitle}>HỆ THỐNG ĐIỂM DANH THÔNG MINH</Text>
+              <View style={styles.headerRule} />
+            </View>
+          </AnimatedEntrance>
 
+          <AnimatedEntrance delay={90} duration={360} offsetY={16}>
           <View style={styles.card}>
             <Pressable
               accessibilityRole="button"
@@ -390,6 +394,7 @@ export default function ForgotPasswordScreen() {
               </>
             )}
           </View>
+          </AnimatedEntrance>
         </ScrollView>
       </KeyboardAvoidingView>
 

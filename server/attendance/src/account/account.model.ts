@@ -25,7 +25,9 @@ export interface AccountWithUser {
     unitId: number | null;
     unitName: string | null;
     cohort: string | null;
+    academicYear?: string | null;
     homeroomClass: string | null;
+    studyMode?: string | null;
   };
 }
 
@@ -35,7 +37,9 @@ export interface ManagedAccountUpdate {
   email?: string | null;
   unitId?: number | null;
   cohort?: string | null;
+  academicYear?: string | null;
   homeroomClass?: string | null;
+  studyMode?: string | null;
 }
 
 export interface ManagedAccountDetail {

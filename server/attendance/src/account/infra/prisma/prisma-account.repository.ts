@@ -32,7 +32,9 @@ export class PrismaAccountRepository implements IAccountRepository {
             email: true,
             unitId: true,
             cohort: true,
+            academicYear: true,
             homeroomClass: true,
+            studyMode: true,
             unit: { select: { name: true } },
           },
         },
@@ -202,7 +204,16 @@ export class PrismaAccountRepository implements IAccountRepository {
       });
       if (!current) return undefined;
 
-      const { username, fullname, email, unitId, cohort, homeroomClass } = data;
+      const {
+        username,
+        fullname,
+        email,
+        unitId,
+        cohort,
+        academicYear,
+        homeroomClass,
+        studyMode,
+      } = data;
       const account = await tx.account.update({
         where: { id },
         data: username === undefined ? {} : { username },
@@ -214,7 +225,9 @@ export class PrismaAccountRepository implements IAccountRepository {
           ...(email !== undefined && { email }),
           ...(unitId !== undefined && { unitId }),
           ...(cohort !== undefined && { cohort }),
+          ...(academicYear !== undefined && { academicYear }),
           ...(homeroomClass !== undefined && { homeroomClass }),
+          ...(studyMode !== undefined && { studyMode }),
         },
         include: { unit: { select: { name: true } } },
       });

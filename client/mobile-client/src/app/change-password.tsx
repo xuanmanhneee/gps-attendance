@@ -15,6 +15,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { COLORS } from '../constants/theme';
 import { useAuth } from '../context/auth-context';
+import { AnimatedEntrance } from '../components/ui/animated-effects';
 
 export default function ChangePasswordScreen() {
   const router = useRouter();
@@ -61,6 +62,7 @@ export default function ChangePasswordScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       style={styles.container}
     >
+      <AnimatedEntrance delay={40} duration={360} offsetY={16}>
       <View style={styles.card}>
         <MaterialCommunityIcons
           name="shield-lock-outline"
@@ -109,6 +111,7 @@ export default function ChangePasswordScreen() {
           style={styles.submitButton}
         />
       </View>
+      </AnimatedEntrance>
     </KeyboardAvoidingView>
   );
 }

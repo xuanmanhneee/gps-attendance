@@ -899,6 +899,8 @@ export class AttendanceSessionQueryService {
             dateOfBirth: true,
             gender: true,
             cohort: true,
+            academicYear: true,
+            studyMode: true,
           },
         },
       },
@@ -922,6 +924,8 @@ export class AttendanceSessionQueryService {
         dateOfBirth: user.dateOfBirth ?? null,
         gender: user.gender ?? null,
         cohort: user.cohort ?? null,
+        academicYear: user.academicYear ?? null,
+        studyMode: user.studyMode ?? null,
         enrolledAt: enrolledAt.toISOString(),
       })),
     };
@@ -1654,6 +1658,9 @@ export class AttendanceSessionQueryService {
                     ...(lecturer.gender
                       ? { gender: lecturer.gender.trim() }
                       : {}),
+                    ...(lecturer.studyMode?.trim()
+                      ? { studyMode: lecturer.studyMode.trim() }
+                      : {}),
                     homeroomClass: lecturer.cohort?.trim() || null,
                   },
                   select: { id: true },
@@ -1669,6 +1676,9 @@ export class AttendanceSessionQueryService {
                       : {}),
                     ...(lecturer.gender
                       ? { gender: lecturer.gender.trim() }
+                      : {}),
+                    ...(lecturer.studyMode?.trim()
+                      ? { studyMode: lecturer.studyMode.trim() }
                       : {}),
                     homeroomClass: lecturer.cohort?.trim() || null,
                     account: {
@@ -2028,6 +2038,8 @@ export class AttendanceSessionQueryService {
           importableRows.map(({ student, existingUser, fullname }) => {
             if (!existingUser) return null;
             const cohort = student.cohort?.trim();
+            const academicYear = student.academicYear?.trim();
+            const studyMode = student.studyMode?.trim();
             const unitId = resolveUnitId(cohort);
             return transaction.user.update({
               where: { id: existingUser.id },
@@ -2040,6 +2052,8 @@ export class AttendanceSessionQueryService {
                   : {}),
                 ...(student.gender ? { gender: student.gender.trim() } : {}),
                 ...(cohort ? { cohort } : {}),
+                ...(academicYear ? { academicYear } : {}),
+                ...(studyMode ? { studyMode } : {}),
                 ...(unitId !== undefined ? { unitId } : {}),
               },
             });
@@ -2094,6 +2108,8 @@ export class AttendanceSessionQueryService {
           acceptedRows.map(async (row) => {
             const { student, existingUser, fullname } = row;
             const cohort = student.cohort?.trim();
+            const academicYear = student.academicYear?.trim();
+            const studyMode = student.studyMode?.trim();
             const unitId = resolveUnitId(cohort);
             const profile = {
               fullname:
@@ -2105,6 +2121,8 @@ export class AttendanceSessionQueryService {
                 : {}),
               ...(student.gender ? { gender: student.gender.trim() } : {}),
               ...(cohort ? { cohort } : {}),
+              ...(academicYear ? { academicYear } : {}),
+              ...(studyMode ? { studyMode } : {}),
               ...(unitId !== undefined ? { unitId } : {}),
             };
             if (existingUser) {

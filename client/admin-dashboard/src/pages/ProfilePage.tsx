@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import type {
+  UnitResponse,
   UpdateMyProfileRequest,
   UserProfileResponse,
 } from '@gps-attendance/shared';
 import DashboardSidebar from '../components/DashboardSidebar';
+import { unitsApi } from '../api/units.api';
 import { useAuth } from '../hooks/useAuth';
 
 interface ProfileForm {
@@ -66,8 +68,46 @@ const ProfilePage = () => {
     null,
   );
   const [isLoadingEmailStatus, setIsLoadingEmailStatus] = useState(false);
+  const [units, setUnits] = useState<UnitResponse[]>([]);
+  const [isLoadingUnits, setIsLoadingUnits] = useState(false);
   const emailPopoverRef = useRef<HTMLDivElement>(null);
   const isStaff = user?.role === 'admin' || user?.role === 'organizer';
+
+  // Nạp danh sách đơn vị (Unit) từ hệ thống để hiển thị trong dropdown "Khoa đang công tác"
+  useEffect(() => {
+    if (!isStaff) return;
+    let active = true;
+    setIsLoadingUnits(true);
+    unitsApi
+      .getAll()
+      .then((data) => {
+        if (active) setUnits(Array.isArray(data) ? data : []);
+      })
+      .catch(() => {
+        if (active) setUnits([]);
+      })
+      .finally(() => {
+        if (active) setIsLoadingUnits(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isStaff]);
+
+  const facultyOptions = useMemo(() => {
+    const rootUnits = units.filter((unit) => unit.level === 0);
+    const source = rootUnits.length > 0 ? rootUnits : units;
+    const uniqueNames = new Map<string, string>();
+    for (const unit of source) {
+      const name = unit.name.trim();
+      if (name && !uniqueNames.has(name)) {
+        uniqueNames.set(name, name);
+      }
+    }
+    return [...uniqueNames.values()].sort((a, b) =>
+      a.localeCompare(b, 'vi'),
+    );
+  }, [units]);
 
   useEffect(() => {
     if (!isEmailPopoverOpen) return;
@@ -564,17 +604,52 @@ const ProfilePage = () => {
                   className={inputClassName}
                 />
               </label>
-              <label className="text-sm font-medium text-slate-700">
-                Chương trình đào tạo
-                <input
-                  maxLength={150}
-                  value={form.programName}
-                  onChange={(event) =>
-                    updateField('programName', event.target.value)
-                  }
-                  className={inputClassName}
-                />
-              </label>
+              {isStaff ? (
+                <label className="text-sm font-medium text-slate-700">
+                  Khoa đang công tác
+                  <select
+                    value={form.programName}
+                    onChange={(event) =>
+                      updateField('programName', event.target.value)
+                    }
+                    className={inputClassName}
+                  >
+                    <option value="">
+                      {isLoadingUnits
+                        ? 'Đang tải danh sách khoa...'
+                        : 'Chọn khoa đang công tác'}
+                    </option>
+                    {form.programName &&
+                      !facultyOptions.includes(form.programName) && (
+                        <option value={form.programName}>
+                          {form.programName}
+                        </option>
+                      )}
+                    {facultyOptions.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                  {!isLoadingUnits && facultyOptions.length === 0 && (
+                    <span className="mt-1 block text-xs font-normal text-slate-500">
+                      Chưa có dữ liệu đơn vị — nạp file Excel trong Danh sách học phần để bổ sung.
+                    </span>
+                  )}
+                </label>
+              ) : (
+                <label className="text-sm font-medium text-slate-700">
+                  Chương trình đào tạo
+                  <input
+                    maxLength={150}
+                    value={form.programName}
+                    onChange={(event) =>
+                      updateField('programName', event.target.value)
+                    }
+                    className={inputClassName}
+                  />
+                </label>
+              )}
               {isStaff ? (
                 <label className="text-sm font-medium text-slate-700">
                   Năm vào công tác

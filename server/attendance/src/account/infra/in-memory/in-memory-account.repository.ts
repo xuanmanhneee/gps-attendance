@@ -29,7 +29,9 @@ export class InMemoryAccountRepository implements IAccountRepository {
             unitId: user.unitId ?? null,
             unitName: null,
             cohort: user.cohort ?? null,
+            academicYear: null,
             homeroomClass: user.homeroomClass ?? null,
+            studyMode: user.studyMode ?? null,
           },
         },
       ];
@@ -130,6 +132,7 @@ export class InMemoryAccountRepository implements IAccountRepository {
     if (data.unitId !== undefined) user.unitId = data.unitId;
     if (data.cohort !== undefined) user.cohort = data.cohort;
     if (data.homeroomClass !== undefined) user.homeroomClass = data.homeroomClass;
+    if (data.studyMode !== undefined) user.studyMode = data.studyMode;
     account.updatedAt = new Date();
     return {
       account,
@@ -142,7 +145,9 @@ export class InMemoryAccountRepository implements IAccountRepository {
         unitId: user.unitId ?? null,
         unitName: null,
         cohort: user.cohort ?? null,
+        academicYear: data.academicYear ?? null,
         homeroomClass: user.homeroomClass ?? null,
+        studyMode: user.studyMode ?? null,
       },
     };
   }

@@ -212,6 +212,7 @@ model User {
   address       String?  @db.VarChar(255)
   programName   String?  @map("program_name") @db.VarChar(150)
   cohort        String?  @db.VarChar(50)
+  academicYear  String?  @map("academic_year") @db.VarChar(20)
   homeroomClass String?  @map("homeroom_class") @db.VarChar(150)
   studyMode     String?  @map("study_mode") @db.VarChar(50)
   workStartDate String?  @map("work_start_date") @db.VarChar(10)

@@ -16,6 +16,11 @@ import { DluWatermarkBackground } from '../../components/dlu-watermark-backgroun
 import { COLORS } from '../../constants/theme';
 import { useAuth } from '../../context/auth-context';
 import {
+  AnimatedEntrance,
+  AnimatedPulseDot,
+  AnimatedScalePressable,
+} from '../../components/ui/animated-effects';
+import {
   getBluetoothState,
   requestBluetoothPermissions,
   startAttendanceBeacon,
@@ -208,36 +213,39 @@ export default function BleBroadcastScreen() {
   return (
     <DluWatermarkBackground>
       <ScrollView style={styles.scrollView} contentContainerStyle={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Phát tín hiệu BLE</Text>
-        <Text style={styles.subtitle}>
-          {Platform.OS === 'web'
-            ? 'BLE chỉ phát được trong ứng dụng native Android/iOS. Trên web, dùng điểm danh GPS/QR.'
-            : 'Phát mã phiên xoay vòng 30 giây khi đang ở trong phòng học.'}
-        </Text>
-      </View>
-
-      <View style={styles.statusCard}>
-        <MaterialCommunityIcons
-          name="bluetooth"
-          size={22}
-          color={bluetoothState === 'PoweredOn' ? '#176B45' : '#B45309'}
-        />
-        <View style={styles.statusText}>
-          <Text style={styles.statusLabel}>Bluetooth</Text>
-          <Text style={styles.statusValue}>
+      <AnimatedEntrance delay={0} duration={300} offsetY={10}>
+        <View style={styles.header}>
+          <Text style={styles.title}>Phát tín hiệu BLE</Text>
+          <Text style={styles.subtitle}>
             {Platform.OS === 'web'
-              ? 'Chỉ trên ứng dụng mobile'
-              : stateLabel[bluetoothState]}
+              ? 'BLE chỉ phát được trong ứng dụng native Android/iOS. Trên web, dùng điểm danh GPS/QR.'
+              : 'Phát mã phiên xoay vòng 30 giây khi đang ở trong phòng học.'}
           </Text>
         </View>
-        <View
-          style={[
-            styles.statusDot,
-            bluetoothState === 'PoweredOn' ? styles.statusOn : styles.statusOff,
-          ]}
-        />
-      </View>
+      </AnimatedEntrance>
+
+      <AnimatedEntrance delay={70} duration={320} offsetY={12}>
+        <View style={styles.statusCard}>
+          <MaterialCommunityIcons
+            name="bluetooth"
+            size={22}
+            color={bluetoothState === 'PoweredOn' ? '#176B45' : '#B45309'}
+          />
+          <View style={styles.statusText}>
+            <Text style={styles.statusLabel}>Bluetooth</Text>
+            <Text style={styles.statusValue}>
+              {Platform.OS === 'web'
+                ? 'Chỉ trên ứng dụng mobile'
+                : stateLabel[bluetoothState]}
+            </Text>
+          </View>
+          {bluetoothState === 'PoweredOn' || isBroadcasting ? (
+            <AnimatedPulseDot color="#176B45" size={10} />
+          ) : (
+            <View style={[styles.statusDot, styles.statusOff]} />
+          )}
+        </View>
+      </AnimatedEntrance>
 
       {isLoading && sessions.length === 0 ? (
         <ActivityIndicator color={COLORS.primary} />
@@ -254,33 +262,40 @@ export default function BleBroadcastScreen() {
       ) : (
         <>
           <Text style={styles.sectionTitle}>Chọn phiên</Text>
-          {sessions.map((session) => {
+          {sessions.map((session, index) => {
             const selected = session.id === selectedSessionId;
             return (
-              <Pressable
+              <AnimatedEntrance
                 key={session.id}
-                accessibilityRole="radio"
-                accessibilityState={{ selected }}
-                onPress={() => {
-                  if (isBroadcasting) return;
-                  setSelectedSessionId(session.id);
-                }}
-                style={[styles.sessionCard, selected && styles.sessionSelected]}
+                delay={100 + Math.min(index, 6) * 45}
+                duration={280}
+                offsetY={10}
               >
-                <View style={styles.sessionInfo}>
-                  <Text style={styles.sessionTitle}>{session.title}</Text>
-                  <Text style={styles.sessionRoom}>
-                    {session.location?.room
-                      ? `${session.location.room.code} · Tầng ${session.location.room.floor ?? 'chưa cấu hình'}`
-                      : 'Chưa gán phòng học'}
-                  </Text>
-                </View>
-                <MaterialCommunityIcons
-                  name={selected ? 'radiobox-marked' : 'radiobox-blank'}
-                  size={21}
-                  color={selected ? COLORS.primary : '#7C8D81'}
-                />
-              </Pressable>
+                <AnimatedScalePressable
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected }}
+                  onPress={() => {
+                    if (isBroadcasting) return;
+                    setSelectedSessionId(session.id);
+                  }}
+                  scaleTo={0.98}
+                  style={[styles.sessionCard, selected && styles.sessionSelected]}
+                >
+                  <View style={styles.sessionInfo}>
+                    <Text style={styles.sessionTitle}>{session.title}</Text>
+                    <Text style={styles.sessionRoom}>
+                      {session.location?.room
+                        ? `${session.location.room.code} · Tầng ${session.location.room.floor ?? 'chưa cấu hình'}`
+                        : 'Chưa gán phòng học'}
+                    </Text>
+                  </View>
+                  <MaterialCommunityIcons
+                    name={selected ? 'radiobox-marked' : 'radiobox-blank'}
+                    size={21}
+                    color={selected ? COLORS.primary : '#7C8D81'}
+                  />
+                </AnimatedScalePressable>
+              </AnimatedEntrance>
             );
           })}
 
