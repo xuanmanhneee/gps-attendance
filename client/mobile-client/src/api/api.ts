@@ -1,4 +1,8 @@
 import Constants from 'expo-constants';
+import {
+  getUserFacingApiErrorMessage,
+  type ApiErrorLocale,
+} from '@gps-attendance/shared';
 import { observeServerTime } from '../services/server-clock';
 
 const configuredApiUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
@@ -16,14 +20,30 @@ interface RequestOptions extends RequestInit {
 }
 
 export class ApiRequestError extends Error {
+  public readonly technicalMessage: string;
+
   constructor(
-    message: string,
+    technicalMessage: string,
     public readonly status: number,
+    public readonly code: string | null = null,
+    isLoginRequest = false,
   ) {
-    super(message);
+    const locale: ApiErrorLocale = 'vi';
+    super(
+      getUserFacingApiErrorMessage(code, status, locale, isLoginRequest),
+    );
     this.name = 'ApiRequestError';
+    this.technicalMessage = technicalMessage;
   }
 }
+
+const isApiErrorResponse = (
+  value: unknown,
+): value is { success: false; code?: string; message?: string } =>
+  typeof value === 'object' &&
+  value !== null &&
+  'success' in value &&
+  value.success === false;
 
 async function request<T>(
   path: string,
@@ -40,17 +60,28 @@ async function request<T>(
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const url = `${BASE_URL}${path}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), API_TIMEOUT);
   const requestStartedAt = Date.now();
 
   try {
-    const response = await fetch(url, {
-      ...options,
-      headers,
-      signal: controller.signal,
-    });
+    let response: Response;
+    try {
+      response = await fetch(`${BASE_URL}${path}`, {
+        ...options,
+        headers,
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw new ApiRequestError('Request timed out', 408);
+      }
+      if (error instanceof TypeError) {
+        throw new ApiRequestError(error.message, 0);
+      }
+      throw error;
+    }
+
     const responseReceivedAt = Date.now();
     const serverDate = response.headers.get('date');
     if (serverDate) {
@@ -60,37 +91,41 @@ async function request<T>(
       }
     }
 
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      if (response.status === 401 && path.includes('/auth/login')) {
+    let result: unknown;
+    try {
+      result = await response.json();
+    } catch (error) {
+      if (response.ok) {
         throw new ApiRequestError(
-          errorData.message || 'Tài khoản hoặc mật khẩu không đúng.',
-          401,
+          error instanceof Error ? error.message : 'Invalid server response',
+          response.status,
+          null,
         );
       }
+      result = null;
+    }
+
+    if (!response.ok || isApiErrorResponse(result)) {
+      const errorResponse = isApiErrorResponse(result) ? result : null;
       throw new ApiRequestError(
-        errorData.message || `Yêu cầu thất bại (HTTP ${response.status}).`,
+        errorResponse?.message ?? `HTTP ${response.status}`,
         response.status,
+        errorResponse?.code ?? null,
+        path.endsWith('/auth/login'),
       );
     }
 
-    return (await response.json()) as T;
+    return result as T;
   } catch (error) {
     if (error instanceof ApiRequestError) {
       throw error;
     }
 
     if (controller.signal.aborted) {
-      throw new ApiRequestError(
-        'Kết nối tới máy chủ quá thời gian chờ (Timeout). Vui lòng thử lại.',
-        0,
-      );
+      throw new ApiRequestError('Request timed out', 408);
     }
 
-    throw new ApiRequestError(
-      `Không thể kết nối đến máy chủ (${BASE_URL}).\n\nVui lòng kiểm tra:\n1. Máy chủ backend đã chạy chưa (pnpm dev:attendance).\n2. Nếu dùng mạng nội bộ, điện thoại và máy chủ có cùng mạng Wi-Fi không.\n3. Nếu dùng ngrok, EXPO_PUBLIC_API_URL có đúng URL tunnel không.`,
-      0,
-    );
+    throw error;
   } finally {
     clearTimeout(timeout);
   }

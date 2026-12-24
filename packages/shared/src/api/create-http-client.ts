@@ -12,6 +12,7 @@ export function createHttpClient(
   requestOptions?: {
     credentials?: RequestCredentials;
     getCsrfToken?: () => string | null;
+    getLocale?: () => 'vi' | 'en';
   },
 ) {
   return new FetchHttpClient(

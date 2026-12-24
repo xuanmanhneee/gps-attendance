@@ -59,6 +59,7 @@ export class FetchHttpClient implements HttpClient {
     private readonly requestOptions: {
       credentials?: RequestCredentials;
       getCsrfToken?: () => string | null;
+      getLocale?: () => 'vi' | 'en';
     } = {},
   ) {}
 
@@ -123,8 +124,21 @@ export class FetchHttpClient implements HttpClient {
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
-    const requestPath = new URL(path, this.baseUrl || 'http://localhost')
-      .pathname;
+    let requestPath: string;
+    try {
+      requestPath = new URL(
+        path,
+        this.baseUrl || 'http://localhost',
+      ).pathname;
+    } catch (error) {
+      throw new ApiError(
+        null,
+        error instanceof Error ? error.message : 'Invalid API URL',
+        0,
+        undefined,
+        this.requestOptions.getLocale?.() ?? 'vi',
+      );
+    }
     if (
       requestPath === '/v0/admin/auth/refresh' ||
       requestPath === '/v0/admin/auth/logout'
@@ -202,14 +216,44 @@ export class FetchHttpClient implements HttpClient {
                 response.headers.get('retry-after'),
                 Date.now(),
               ) ?? undefined,
+              this.requestOptions.getLocale?.() ?? 'vi',
+              requestPath.endsWith('/auth/login'),
             );
           }
 
-          throw new Error(`API request failed: ${response.status}`);
+          throw new ApiError(
+            null,
+            `API request failed: ${response.status}`,
+            response.status,
+            undefined,
+            this.requestOptions.getLocale?.() ?? 'vi',
+            requestPath.endsWith('/auth/login'),
+          );
         }
 
         return { notModified: false, etag: responseEtag, data: result.data };
       }
+    } catch (error) {
+      if (error instanceof ApiError) {
+        throw error;
+      }
+
+      const locale = this.requestOptions.getLocale?.() ?? 'vi';
+      if (controller.signal.aborted) {
+        throw new ApiError(
+          null,
+          error instanceof Error ? error.message : 'Request timed out',
+          408,
+          undefined,
+          locale,
+        );
+      }
+
+      if (error instanceof TypeError) {
+        throw new ApiError(null, error.message, 0, undefined, locale);
+      }
+
+      throw error;
     } finally {
       clearTimeout(timeout);
     }

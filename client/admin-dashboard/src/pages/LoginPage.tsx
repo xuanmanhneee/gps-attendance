@@ -47,31 +47,22 @@ const LoginPage = () => {
       if (error instanceof ApiError) {
         switch (error.code) {
           case AuthErrorCode.INVALID_CREDENTIALS:
-            setLoginError('Sai tên đăng nhập hoặc mật khẩu.');
+            setLoginError(error.message);
             break;
           case AuthErrorCode.ACCOUNT_NOT_LINKED:
-            setLoginError('Tài khoản chưa được liên kết với hồ sơ người dùng.');
-            break;
           case AuthErrorCode.ROLE_NOT_ALLOWED:
-            setLoginError(
-              'Tài khoản không có quyền đăng nhập vào trang quản trị.',
-            );
+            setLoginError(error.message);
             break;
-          default: {
-            const detail =
-              error.message || 'Máy chủ trả về lỗi không xác định.';
-            setLoginError(`Đăng nhập thất bại (${error.status}): ${detail}`);
-          }
+          default:
+            setLoginError(error.message);
         }
         toast.error(error.message);
         return;
       }
       const message =
-        error instanceof Error ? error.message : 'Lỗi không xác định.';
-      setLoginError(
-        `Không thể kết nối tới máy chủ. Kiểm tra backend và địa chỉ API. Chi tiết: ${message}`,
-      );
-      toast.error('Không thể kết nối tới máy chủ');
+        'Không thể kết nối đến máy chủ. Vui lòng kiểm tra kết nối mạng và thử lại.';
+      setLoginError(message);
+      toast.error(message);
     }
   };
 

@@ -20,6 +20,10 @@ const baseClient = createHttpClient(
   {
     credentials: 'include',
     getCsrfToken: () => csrfTokenService.get(),
+    getLocale: () =>
+      typeof document !== 'undefined' && document.documentElement.lang === 'en'
+        ? 'en'
+        : 'vi',
   },
 );
 const refreshableClient = createRefreshableHttpClient(

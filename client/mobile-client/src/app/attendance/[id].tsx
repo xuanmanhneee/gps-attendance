@@ -833,7 +833,7 @@ export default function AttendanceSessionDetailScreen() {
       setCheckInState('failed');
       appAlert(
         'Điểm danh thất bại',
-        status && status > 0 ? `${message}\nMã HTTP: ${status}` : message,
+        message,
       );
     } finally {
       setIsCheckingIn(false);
