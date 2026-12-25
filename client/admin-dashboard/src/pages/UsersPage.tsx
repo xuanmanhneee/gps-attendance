@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
+  MdAccountTree,
   MdAdd,
+  MdCheck,
   MdChevronLeft,
   MdChevronRight,
   MdContentCopy,
   MdEdit,
+  MdExpandMore,
   MdKey,
   MdSearch,
   MdVisibility,
@@ -83,6 +86,9 @@ const UsersPage = () => {
   const [statusFilter, setStatusFilter] =
     useState<AccountStatusFilter>('current');
   const [unitClassFilter, setUnitClassFilter] = useState('all');
+  const [isUnitClassFilterOpen, setIsUnitClassFilterOpen] = useState(false);
+  const unitClassFilterRef = useRef<HTMLDivElement>(null);
+  const unitClassFilterTriggerRef = useRef<HTMLButtonElement>(null);
   const [page, setPage] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -247,7 +253,7 @@ const UsersPage = () => {
     });
 
     // Dựng danh sách đơn vị theo cây (cha trước, con thụt lề sau).
-    const orderedUnits: Array<{ id: number; label: string }> = [];
+    const orderedUnits: Array<{ id: number; label: string; depth: number }> = [];
     const childrenByParent = new Map<number | null, typeof units>();
     units
       .filter((unit) => activeUnitIds.has(unit.id))
@@ -266,7 +272,8 @@ const UsersPage = () => {
       for (const unit of childrenByParent.get(parentId) ?? []) {
         orderedUnits.push({
           id: unit.id,
-          label: depth === 0 ? unit.name : `${'　'.repeat(depth)}↳ ${unit.name}`,
+          label: unit.name,
+          depth,
         });
         visit(unit.id, depth + 1);
       }
@@ -283,6 +290,14 @@ const UsersPage = () => {
       classes: uniqueClasses,
     };
   }, [accounts, units]);
+  const selectedUnitClassLabel =
+    unitClassFilter === 'all'
+      ? 'Tất cả đơn vị / lớp'
+      : unitClassFilter.startsWith('unit:')
+        ? (unitClassOptions.units.find(
+            (unit) => `unit:${unit.id}` === unitClassFilter,
+          )?.label ?? 'Đơn vị đã chọn')
+        : unitClassFilter.slice('class:'.length);
   const pageSize = 10;
   const pageCount = Math.max(1, Math.ceil(filteredAccounts.length / pageSize));
   const visibleAccounts = filteredAccounts.slice(
@@ -293,6 +308,32 @@ const UsersPage = () => {
   useEffect(() => {
     setPage(1);
   }, [roleFilter, search, statusFilter, unitClassFilter]);
+
+  useEffect(() => {
+    if (!isUnitClassFilterOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !unitClassFilterRef.current?.contains(event.target)
+      ) {
+        setIsUnitClassFilterOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsUnitClassFilterOpen(false);
+        unitClassFilterTriggerRef.current?.focus();
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isUnitClassFilterOpen]);
 
   const handleStatusChange = async (
     account: ManagedAccount,
@@ -525,33 +566,148 @@ const UsersPage = () => {
                   className="w-full rounded-lg border border-slate-300 py-2 pl-9 pr-3 text-sm outline-none focus:border-blue-500"
                 />
               </label>
-              <select
-                value={unitClassFilter}
-                onChange={(event) => setUnitClassFilter(event.target.value)}
-                aria-label="Lọc theo đơn vị hoặc lớp"
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-              >
-                <option value="all">Đơn vị / Lớp: Tất cả</option>
-                <optgroup label="Đơn vị (Khoa / Lớp)">
-                  {unitClassOptions.units.map((unit) => (
-                    <option key={`unit-${unit.id}`} value={`unit:${unit.id}`}>
-                      {unit.label}
-                    </option>
-                  ))}
-                </optgroup>
-                {unitClassOptions.classes.length > 0 && (
-                  <optgroup label="Lớp khác">
-                    {unitClassOptions.classes.map((className) => (
-                      <option
-                        key={`class-${className}`}
-                        value={`class:${className}`}
-                      >
-                        {className}
-                      </option>
-                    ))}
-                  </optgroup>
+              <div className="relative min-w-0" ref={unitClassFilterRef}>
+                <button
+                  ref={unitClassFilterTriggerRef}
+                  type="button"
+                  aria-label={`Lọc đơn vị hoặc lớp: ${selectedUnitClassLabel}`}
+                  aria-expanded={isUnitClassFilterOpen}
+                  aria-controls="unit-class-filter-options"
+                  onClick={() =>
+                    setIsUnitClassFilterOpen((isOpen) => !isOpen)
+                  }
+                  className="flex h-10 w-full items-center gap-2 rounded-lg border border-line bg-surface px-3 text-left text-sm text-ink outline-none transition hover:border-accent focus:border-accent-strong focus:ring-2 focus:ring-accent-soft"
+                >
+                  <MdAccountTree
+                    aria-hidden="true"
+                    className="shrink-0 text-accent"
+                  />
+                  <span className="min-w-0 flex-1 truncate">
+                    {selectedUnitClassLabel}
+                  </span>
+                  <MdExpandMore
+                    aria-hidden="true"
+                    className={`shrink-0 text-muted transition-transform ${
+                      isUnitClassFilterOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+                {isUnitClassFilterOpen && (
+                  <div
+                    id="unit-class-filter-options"
+                    role="group"
+                    aria-label="Chọn đơn vị hoặc lớp"
+                    className="absolute left-0 top-full z-30 mt-2 max-h-80 w-full min-w-64 overflow-y-auto rounded-xl border border-line bg-surface p-1.5 shadow-xl"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={unitClassFilter === 'all'}
+                      onClick={() => {
+                        setUnitClassFilter('all');
+                        setIsUnitClassFilterOpen(false);
+                        unitClassFilterTriggerRef.current?.focus();
+                      }}
+                      className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition ${
+                        unitClassFilter === 'all'
+                          ? 'bg-accent-soft font-semibold text-accent-strong'
+                          : 'text-ink hover:bg-surface-subtle'
+                      }`}
+                    >
+                      <span>Tất cả đơn vị / lớp</span>
+                      {unitClassFilter === 'all' && (
+                        <MdCheck aria-hidden="true" className="shrink-0 text-accent" />
+                      )}
+                    </button>
+
+                    {unitClassOptions.units.length > 0 && (
+                      <div className="mt-1 border-t border-line pt-1">
+                        <p className="px-3 py-2 text-xs font-semibold text-muted">
+                          Đơn vị theo cấp
+                        </p>
+                        {unitClassOptions.units.map((unit) => {
+                          const value = `unit:${unit.id}`;
+                          const isSelected = unitClassFilter === value;
+                          return (
+                            <button
+                              key={value}
+                              type="button"
+                              aria-pressed={isSelected}
+                              onClick={() => {
+                                setUnitClassFilter(value);
+                                setIsUnitClassFilterOpen(false);
+                                unitClassFilterTriggerRef.current?.focus();
+                              }}
+                              style={{ paddingLeft: `${12 + unit.depth * 20}px` }}
+                              className={`flex w-full items-center justify-between gap-3 rounded-lg py-2 text-left text-sm transition ${
+                                isSelected
+                                  ? 'bg-accent-soft font-semibold text-accent-strong'
+                                  : 'text-ink hover:bg-surface-subtle'
+                              }`}
+                            >
+                              <span className="flex min-w-0 items-center gap-2">
+                                {unit.depth > 0 ? (
+                                  <span aria-hidden="true" className="text-muted-soft">
+                                    ↳
+                                  </span>
+                                ) : (
+                                  <MdAccountTree
+                                    aria-hidden="true"
+                                    className="shrink-0 text-muted-soft"
+                                  />
+                                )}
+                                <span className="truncate">{unit.label}</span>
+                              </span>
+                              {isSelected && (
+                                <MdCheck
+                                  aria-hidden="true"
+                                  className="mr-3 shrink-0 text-accent"
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {unitClassOptions.classes.length > 0 && (
+                      <div className="mt-1 border-t border-line pt-1">
+                        <p className="px-3 py-2 text-xs font-semibold text-muted">
+                          Lớp hành chính khác
+                        </p>
+                        {unitClassOptions.classes.map((className) => {
+                          const value = `class:${className}`;
+                          const isSelected = unitClassFilter === value;
+                          return (
+                            <button
+                              key={value}
+                              type="button"
+                              aria-pressed={isSelected}
+                              onClick={() => {
+                                setUnitClassFilter(value);
+                                setIsUnitClassFilterOpen(false);
+                                unitClassFilterTriggerRef.current?.focus();
+                              }}
+                              className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm transition ${
+                                isSelected
+                                  ? 'bg-accent-soft font-semibold text-accent-strong'
+                                  : 'text-ink hover:bg-surface-subtle'
+                              }`}
+                            >
+                              <span className="truncate">{className}</span>
+                              {isSelected && (
+                                <MdCheck
+                                  aria-hidden="true"
+                                  className="shrink-0 text-accent"
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 )}
-              </select>
+              </div>
               <select
                 value={roleFilter}
                 onChange={(event) =>

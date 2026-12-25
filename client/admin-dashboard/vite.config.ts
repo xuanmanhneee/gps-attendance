@@ -19,6 +19,22 @@ export default defineConfig(({ mode }) => {
         '/units': {
           target: apiProxyTarget,
           changeOrigin: true,
+          // Giữ route SPA /units khi người dùng mở/tải lại trang trực tiếp trên trình duyệt
+          bypass(req) {
+            if (req.headers.accept?.includes('text/html')) {
+              return '/index.html';
+            }
+          },
+        },
+        '/tags': {
+          target: apiProxyTarget,
+          changeOrigin: true,
+          // Giữ route SPA /tags khi người dùng mở/tải lại trang trực tiếp trên trình duyệt
+          bypass(req) {
+            if (req.headers.accept?.includes('text/html')) {
+              return '/index.html';
+            }
+          },
         },
       },
     },

@@ -46,6 +46,7 @@ import { UpdateTimetableSlotDto } from './dto/update-timetable-slot.dto';
 import { UpdateSectionStudentDto } from './dto/update-section-student.dto';
 import { UpdateCourseSectionCapacityDto } from './dto/update-course-section-capacity.dto';
 import { UpdateCourseSectionLecturersDto } from './dto/update-course-section-lecturers.dto';
+import { UpdateCourseSectionRoomDto } from './dto/update-course-section-room.dto';
 import { AbsenceStatisticsQueryDto } from './dto/absence-statistics-query.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -331,6 +332,27 @@ export class AttendanceSessionsController {
       data: await this.attendanceSessionQueryService.expandCourseSectionCapacity(
         sectionId,
         dto?.capacity,
+      ),
+    };
+  }
+
+  @ApiOperation({
+    summary: 'Gán hoặc đổi phòng học mặc định cho lớp học phần (admin)',
+  })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Patch('sections/:sectionId/room')
+  async updateCourseSectionRoom(
+    @Param('sectionId', ParseIntPipe) sectionId: number,
+    @Body() dto: UpdateCourseSectionRoomDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return {
+      success: true,
+      data: await this.attendanceSessionQueryService.updateCourseSectionRoom(
+        sectionId,
+        dto?.roomId ?? null,
+        user.userId,
       ),
     };
   }

@@ -38,9 +38,19 @@ import { useTranslation } from '../hooks/useTranslation';
 import { ROUTE_PATHS } from '../routes/paths';
 import { isAttendanceSession } from '../types/attendance-session';
 import {
+  CLASS_SHIFT_PRESETS,
   DEFAULT_CLASS_PERIOD_END,
   DEFAULT_CLASS_PERIOD_START,
+  type ClassShiftPreset,
 } from '../utils/attendance-sessions/class-periods';
+
+const toMinutes = (hhmm: string): number => {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+};
+
+const findPresetById = (id: string): ClassShiftPreset | undefined =>
+  CLASS_SHIFT_PRESETS.find((item) => item.id === id);
 import {
   buildCreateSessionRequest,
   combineLocalDateTime,
@@ -119,6 +129,7 @@ const SessionCreatePage = () => {
     null,
   );
   const [selectedSlotId, setSelectedSlotId] = useState<number | null>(null);
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
 
   const {
     control,
@@ -220,6 +231,10 @@ const SessionCreatePage = () => {
   const selectedSlot = selectedSection?.timetable.find(
     (slot) => slot.id === selectedSlotId,
   );
+  const selectedPreset = selectedPresetId
+    ? findPresetById(selectedPresetId) ?? null
+    : null;
+  const hasSelectedSlotOrPreset = Boolean(selectedSlot || selectedPreset);
   useEffect(() => {
     setIsSlotEditorOpen(
       Boolean(selectedSection && selectedSection.timetable.length === 0),
@@ -317,7 +332,7 @@ const SessionCreatePage = () => {
     bleVerificationMode !== 'REQUIRED' || selectedFloorSupportsBle;
   const canContinue =
     Boolean(title.trim()) &&
-    Boolean(selectedSection && selectedSlot) &&
+    Boolean(selectedSection && hasSelectedSlotOrPreset) &&
     isSelectedLocationReady &&
     canOpenMap &&
     isTimeRangeReady &&
@@ -413,6 +428,7 @@ const SessionCreatePage = () => {
     try {
       const updatedSections = await attendanceSessionsApi.getTeachingSections();
       setSections(updatedSections);
+      setSelectedPresetId(null);
       setSelectedSlotId(createdSlot.id);
     } catch {
       setSectionsLoadError(true);
@@ -437,7 +453,7 @@ const SessionCreatePage = () => {
   };
 
   const handleNextStep = async () => {
-    if (!selectedSection || !selectedSlot) {
+    if (!selectedSection || !hasSelectedSlotOrPreset) {
       toast.error('Vui lòng chọn lớp học phần và ca học');
       return;
     }
@@ -484,7 +500,7 @@ const SessionCreatePage = () => {
       toast.error(t('sessions.form.mapNeedsCoordinates'));
       return;
     }
-    if (!selectedSection || !selectedSlot || !isSelectedLocationReady) {
+    if (!selectedSection || !hasSelectedSlotOrPreset || !isSelectedLocationReady) {
       toast.error('Vui lòng chọn lớp học phần có phòng đã hiệu chuẩn GPS và ca học');
       setCurrentStep(DETAILS_STEP_INDEX);
       return;
@@ -501,12 +517,45 @@ const SessionCreatePage = () => {
     if (!validateTimeRange(values)) return;
 
     try {
+      let resolvedSlotId = selectedSlot?.id ?? 0;
+      if (resolvedSlotId <= 0 && selectedPreset) {
+        const startMinute = toMinutes(selectedPreset.startTime);
+        const endMinute = toMinutes(selectedPreset.endTime);
+        const parsedDate = new Date(`${values.openDate}T00:00:00`);
+        const weekday = Number.isNaN(parsedDate.getTime())
+          ? null
+          : parsedDate.getDay() === 0
+            ? 7
+            : parsedDate.getDay();
+        const matched = selectedSection.timetable.find(
+          (slot) =>
+            slot.startMinute === startMinute &&
+            slot.endMinute === endMinute &&
+            (slot.scheduledDate?.slice(0, 10) === values.openDate ||
+              (!slot.scheduledDate && weekday !== null && slot.dayOfWeek === weekday)),
+        );
+        if (matched) {
+          resolvedSlotId = matched.id;
+        } else {
+          const createdSlot = await courseSectionsApi.createTimetableSlot(
+            selectedSection.id,
+            {
+              scheduledDate: values.openDate,
+              startMinute,
+              endMinute,
+              ...(selectedRoom?.id ? { roomId: selectedRoom.id } : {}),
+            },
+          );
+          resolvedSlotId = createdSlot.id;
+        }
+      }
+
       const request = buildCreateSessionRequest(values);
       const created: unknown = await attendanceSessionsApi.create(
         {
           ...request,
           courseSectionId: selectedSection.id,
-          timetableSlotId: selectedSlot.id,
+          timetableSlotId: resolvedSlotId,
         },
       );
       if (!isAttendanceSession(created)) {
@@ -539,7 +588,7 @@ const SessionCreatePage = () => {
     },
     {
       label: t('sessions.form.readiness.section'),
-      ready: Boolean(selectedSection && selectedSlot),
+      ready: Boolean(selectedSection && hasSelectedSlotOrPreset),
     },
     {
       label: selectedRoom
@@ -670,6 +719,7 @@ const SessionCreatePage = () => {
                                 : null,
                             );
                             setSelectedSlotId(null);
+                            setSelectedPresetId(null);
                           }}
                           disabled={isLoadingSections || sections.length === 0}
                           className={`${INPUT_CLASS} mt-1.5`}
@@ -722,11 +772,42 @@ const SessionCreatePage = () => {
                             Ca học trong thời khóa biểu{' '}
                             <span className="text-danger">*</span>
                             <select
-                              value={selectedSlotId ?? ''}
+                              value={
+                                selectedPresetId
+                                  ? `preset:${selectedPresetId}`
+                                  : selectedSlotId !== null
+                                    ? String(selectedSlotId)
+                                    : ''
+                              }
                               onChange={(event) => {
-                                const slotId = event.target.value
-                                  ? Number(event.target.value)
-                                  : null;
+                                const raw = event.target.value;
+                                if (!raw) {
+                                  setSelectedSlotId(null);
+                                  setSelectedPresetId(null);
+                                  return;
+                                }
+                                if (raw.startsWith('preset:')) {
+                                  const presetId = raw.slice('preset:'.length);
+                                  const preset = findPresetById(presetId);
+                                  setSelectedSlotId(null);
+                                  setSelectedPresetId(preset ? preset.id : null);
+                                  if (preset) {
+                                    setValue('openTime', preset.startTime, {
+                                      shouldDirty: true,
+                                    });
+                                    setValue('closeTime', preset.endTime, {
+                                      shouldDirty: true,
+                                    });
+                                    if (openDate) {
+                                      setValue('closeDate', openDate, {
+                                        shouldDirty: true,
+                                      });
+                                    }
+                                  }
+                                  return;
+                                }
+                                const slotId = Number(raw);
+                                setSelectedPresetId(null);
                                 setSelectedSlotId(slotId);
                                 const slot = selectedSection.timetable.find(
                                   (item) => item.id === slotId,
@@ -752,18 +833,28 @@ const SessionCreatePage = () => {
                                   shouldDirty: true,
                                 });
                               }}
-                              disabled={selectedSection.timetable.length === 0}
                               className={`${INPUT_CLASS} mt-1.5`}
                             >
                               <option value="">Chọn ca học</option>
-                              {selectedSection.timetable.map((slot) => (
-                                <option key={slot.id} value={slot.id}>
-                                  {slot.scheduledDate
-                                    ? `${slot.scheduledDate.slice(0, 10)} · `
-                                    : `${formatSlotWeekday(slot.dayOfWeek)} hằng tuần · `}
-                                  {formatSlotTime(slot.startMinute)}–{formatSlotTime(slot.endMinute)}
-                                </option>
-                              ))}
+                              <optgroup label="Khung tiết học chuẩn (mặc định · linh động ngày)">
+                                {CLASS_SHIFT_PRESETS.map((preset) => (
+                                  <option key={preset.id} value={`preset:${preset.id}`}>
+                                    {preset.shortLabel} · {preset.label} ({preset.startTime}–{preset.endTime})
+                                  </option>
+                                ))}
+                              </optgroup>
+                              {selectedSection.timetable.length > 0 && (
+                                <optgroup label="Ca học / sự kiện đã lưu của lớp">
+                                  {selectedSection.timetable.map((slot) => (
+                                    <option key={slot.id} value={String(slot.id)}>
+                                      {slot.scheduledDate
+                                        ? `${slot.scheduledDate.slice(0, 10)} · `
+                                        : `${formatSlotWeekday(slot.dayOfWeek)} hằng tuần · `}
+                                      {formatSlotTime(slot.startMinute)}–{formatSlotTime(slot.endMinute)}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
                             </select>
                           </label>
                           {selectedSection.timetable.length === 0 && (
@@ -1003,7 +1094,7 @@ const SessionCreatePage = () => {
                       )}
 
                       {selectedSection &&
-                        selectedSlot &&
+                        hasSelectedSlotOrPreset &&
                         !isSelectedLocationReady && (
                           <div
                             role="alert"

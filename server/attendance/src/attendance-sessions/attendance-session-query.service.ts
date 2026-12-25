@@ -1305,6 +1305,70 @@ export class AttendanceSessionQueryService {
     });
   }
 
+  async updateCourseSectionRoom(
+    sectionId: number,
+    roomId: number | null,
+    actorUserId: number,
+  ) {
+    const section = await this.prisma.courseSection.findUnique({
+      where: { id: sectionId },
+      select: { id: true, code: true, roomId: true },
+    });
+    if (!section) {
+      throw new NotFoundException('Không tìm thấy lớp học phần.');
+    }
+
+    if (roomId !== null) {
+      const room = await this.prisma.room.findUnique({
+        where: { id: roomId },
+        select: { id: true, status: true },
+      });
+      if (!room) {
+        throw new NotFoundException('Không tìm thấy phòng học được chọn.');
+      }
+      if (room.status !== 'ACTIVE') {
+        throw new BadRequestException(
+          'Phòng học đã ngừng hoạt động, không thể gán cho lớp học phần.',
+        );
+      }
+    }
+
+    return this.prisma.$transaction(async (transaction) => {
+      const updated = await transaction.courseSection.update({
+        where: { id: sectionId },
+        data: { roomId },
+        select: {
+          id: true,
+          code: true,
+          roomId: true,
+          room: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              floor: true,
+              status: true,
+            },
+          },
+        },
+      });
+      await transaction.auditLog.create({
+        data: {
+          actorUserId,
+          action: 'COURSE_SECTION_ROOM_UPDATED',
+          entityType: 'CourseSection',
+          entityId: String(sectionId),
+          metadata: {
+            sectionCode: section.code,
+            previousRoomId: section.roomId,
+            nextRoomId: roomId,
+          },
+        },
+      });
+      return updated;
+    });
+  }
+
   async updateSectionStudent(
     sectionId: number,
     userId: number,

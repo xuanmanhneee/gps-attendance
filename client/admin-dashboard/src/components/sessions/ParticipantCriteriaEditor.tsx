@@ -564,8 +564,8 @@ export function ParticipantCriteriaEditor({
           tagsApi.getAll(),
         ]);
         if (!active) return;
-        setUnits(unitData);
-        setTags(tagData);
+        setUnits(Array.isArray(unitData) ? unitData : []);
+        setTags(Array.isArray(tagData) ? tagData : []);
       } catch {
         if (active) setLoadError(true);
       } finally {

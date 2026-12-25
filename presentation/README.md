@@ -4,14 +4,18 @@ Workspace Slidev độc lập chứa slide trình bày đồ án hệ thống đ
 
 ## Nội dung trình bày
 
-Slide deck tại [`slides.md`](./slides.md) gồm:
+Slide deck tại [`slides.md`](./slides.md) được giới hạn 20 slide, gồm:
 
-1. Bối cảnh, vấn đề và mục tiêu/phạm vi.
-2. Giải pháp geofencing, phiên điểm danh và phân quyền.
-3. Luồng điểm danh, cơ chế xác thực vị trí và vòng đời phiên.
-4. Mô hình dữ liệu, đơn vị và thẻ.
-5. Kiến trúc hệ thống và công nghệ.
-6. Giao diện web/mobile, phân công nhóm, kết quả và hướng phát triển.
+1. Bài toán, mục tiêu, phạm vi, vai trò và kiến trúc.
+2. Dữ liệu phiên, vòng đời và quy tắc đánh giá check-in.
+3. Hai thông báo trọng tâm: phiên mới được phân bổ và phiên đến hạn/mở.
+4. Kết quả unit test bảo mật, benchmark check-in và mô phỏng mạng.
+5. Giới hạn bằng chứng, hướng hoàn thiện và kết luận.
+
+Số liệu hiệu năng được ghi rõ cấu hình, thời lượng và giới hạn suy rộng; số liệu
+kiểm thử bảo mật phân biệt unit test với kiểm thử E2E/thiết bị thật. Chi tiết
+nguồn nằm trong `docs/security-test-results.md` và
+`server/attendance/perf/README.md`.
 
 Danh tính nhóm, ngày trình bày và nội dung demo được khai báo trực tiếp trong `slides.md`.
 

@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { MdSchedule } from 'react-icons/md';
+import { useEffect, useMemo, useState } from 'react';
+import { MdCheckCircle, MdSchedule } from 'react-icons/md';
 
 import {
   CLASS_PERIOD_BREAKS,
@@ -27,15 +27,14 @@ type ClassPeriodPresetPickerProps = {
 };
 
 /**
- * Bộ chọn nhanh mốc giờ tiết học cố định (giữ nguyên ngày đang chọn).
- * Không thay thế input `time` gốc: người dùng vẫn có thể chỉnh giờ thủ công.
+ * Bộ chọn ca học / tiết học mặc định (giờ học cố định theo tiết, chỉ thay đổi ngày/tháng/năm).
  */
 export const ClassPeriodPresetPicker = ({
   startTime,
   endTime,
   onSelect,
   disabled = false,
-  title = 'Chọn nhanh theo tiết học mặc định',
+  title = 'Chọn ca học / tiết học mặc định',
 }: ClassPeriodPresetPickerProps) => {
   const matchedRange = useMemo(
     () => findMatchingClassPeriodRange(startTime, endTime),
@@ -47,6 +46,12 @@ export const ClassPeriodPresetPicker = ({
   const [customEnd, setCustomEnd] = useState<number>(
     matchedRange?.endPeriod ?? 2,
   );
+
+  useEffect(() => {
+    if (!matchedRange) return;
+    setCustomStart(matchedRange.startPeriod);
+    setCustomEnd(matchedRange.endPeriod);
+  }, [matchedRange]);
 
   const endPeriodOptions = CLASS_PERIODS.filter(
     (item) => item.period >= customStart,
@@ -67,13 +72,14 @@ export const ClassPeriodPresetPicker = ({
           <MdSchedule aria-hidden="true" className="text-green-700" />
           <span>{title}</span>
           {matchedRange && (
-            <span className="rounded-full border border-green-200 bg-green-100 px-2 py-0.5 text-[11px] font-semibold text-green-800">
+            <span className="inline-flex items-center gap-1 rounded-full border border-green-300 bg-green-100 px-2 py-0.5 text-[11px] font-semibold text-green-800">
+              <MdCheckCircle aria-hidden="true" className="text-[13px] text-green-700" />
               {matchedRange.label} ({matchedRange.startTime}–{matchedRange.endTime})
             </span>
           )}
         </div>
         <span className="text-[11px] text-green-700/80">
-          Chỉ điền giờ cố định, giữ nguyên ngày đã chọn
+          Giờ cố định theo tiết — chỉ thay đổi ngày/tháng/năm
         </span>
       </div>
 
@@ -121,7 +127,8 @@ export const ClassPeriodPresetPicker = ({
                         : 'border-green-300 bg-green-50 text-green-800 hover:border-green-600 hover:bg-green-100'
                     }`}
                   >
-                    <span className="font-bold">
+                    <span className="inline-flex items-center gap-1 font-bold">
+                      {isActive && <MdCheckCircle aria-hidden="true" className="text-[13px]" />}
                       {fullShiftPreset.shortLabel} (4 tiết · {fullShiftPreset.label})
                     </span>
                     <span
@@ -157,7 +164,10 @@ export const ClassPeriodPresetPicker = ({
                           : 'border-green-200 bg-white text-green-900 hover:border-green-500 hover:bg-green-50 hover:text-green-800'
                       }`}
                     >
-                      <span className="block font-bold">{preset.label}</span>
+                      <span className="inline-flex items-center gap-1 font-bold">
+                        {isActive && <MdCheckCircle aria-hidden="true" className="text-[12px]" />}
+                        {preset.label}
+                      </span>
                       <span
                         className={`block tabular-nums ${
                           isActive ? 'text-white/90' : 'text-green-700/80'

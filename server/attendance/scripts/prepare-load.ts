@@ -96,6 +96,14 @@ const redis = new Redis({
   host: process.env.REDIS_HOST ?? 'localhost',
   port: Number(process.env.REDIS_PORT ?? 6370),
 });
+const redisCacheHost = process.env.REDIS_CACHE_HOST?.trim();
+const redisCache = redisCacheHost
+  ? new Redis({
+      host: redisCacheHost,
+      port: Number(process.env.REDIS_CACHE_PORT ?? 6379),
+      password: process.env.REDIS_CACHE_PASSWORD || undefined,
+    })
+  : redis;
 
 const codeFor = (index: number) => `LOAD${String(index).padStart(6, '0')}`;
 const usernameFor = (index: number) =>
@@ -184,7 +192,7 @@ async function main(): Promise<void> {
     start < students.length;
     start += REDIS_PIPELINE_BATCH_SIZE
   ) {
-    const trustPipeline = redis.pipeline();
+    const trustPipeline = redisCache.pipeline();
     for (const [offset, student] of students
       .slice(start, start + REDIS_PIPELINE_BATCH_SIZE)
       .entries()) {
@@ -301,7 +309,7 @@ async function main(): Promise<void> {
           1000,
       ),
     );
-    await redis.set(
+    await redisCache.set(
       attendanceSessionCacheKey(session.id),
       JSON.stringify({
         ...session,
@@ -333,7 +341,7 @@ async function main(): Promise<void> {
       'EX',
       sessionCacheTtlSeconds,
     );
-    await redis.set(
+    await redisCache.set(
       lecturerVerificationCacheKey(session.id),
       JSON.stringify({ verifiedAt: null }),
       'EX',
@@ -479,5 +487,9 @@ main()
     process.exitCode = 1;
   })
   .finally(async () => {
-    await Promise.all([prisma.$disconnect(), redis.quit()]);
+    const clients = [prisma.$disconnect(), redis.quit()];
+    if (redisCache !== redis) {
+      clients.push(redisCache.quit());
+    }
+    await Promise.all(clients);
   });

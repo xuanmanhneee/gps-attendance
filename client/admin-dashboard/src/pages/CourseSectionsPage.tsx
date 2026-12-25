@@ -199,6 +199,8 @@ const CourseSectionsPage = () => {
   const [slotStart, setSlotStart] = useState(DEFAULT_CLASS_PERIOD_START);
   const [slotEnd, setSlotEnd] = useState(DEFAULT_CLASS_PERIOD_END);
   const [slotRoomId, setSlotRoomId] = useState('');
+  const [sectionRoomId, setSectionRoomId] = useState('');
+  const [isSavingSectionRoom, setIsSavingSectionRoom] = useState(false);
   const [editingSlotId, setEditingSlotId] = useState<number | null>(null);
   const [isSavingSlot, setIsSavingSlot] = useState(false);
   const [savingSlotId, setSavingSlotId] = useState<number | null>(null);
@@ -207,6 +209,33 @@ const CourseSectionsPage = () => {
     () => sections.find((section) => section.id === selectedSectionId) ?? null,
     [sections, selectedSectionId],
   );
+
+  useEffect(() => {
+    setSectionRoomId(selectedSection?.room?.id ? String(selectedSection.room.id) : '');
+  }, [selectedSection?.id, selectedSection?.room?.id]);
+
+  const saveSectionRoom = async () => {
+    if (!selectedSection) return;
+    setIsSavingSectionRoom(true);
+    try {
+      const nextRoomId = sectionRoomId ? Number(sectionRoomId) : null;
+      await courseSectionsApi.updateRoom(selectedSection.id, nextRoomId);
+      await loadSections();
+      toast.success(
+        nextRoomId === null
+          ? 'Đã gỡ phòng học mặc định của lớp.'
+          : 'Đã cập nhật phòng học mặc định cho lớp học phần.',
+      );
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Không cập nhật được phòng học cho lớp.',
+      );
+    } finally {
+      setIsSavingSectionRoom(false);
+    }
+  };
   const sortedTimetable = useMemo(
     () =>
       [...(selectedSection?.timetable ?? [])].sort((first, second) => {
@@ -1632,6 +1661,52 @@ const CourseSectionsPage = () => {
                         ? `Đã phân công ${assignedLecturerIds.length} giảng viên`
                         : 'Chưa phân công giảng viên'}
                     </span>
+                    <span
+                      className={`rounded-full px-2.5 py-1 ${
+                        selectedSection.room
+                          ? 'bg-emerald-50 text-emerald-800'
+                          : 'bg-amber-50 text-amber-800'
+                      }`}
+                    >
+                      {selectedSection.room
+                        ? `Phòng: ${selectedSection.room.code === selectedSection.room.name ? selectedSection.room.code : `${selectedSection.room.code} — ${selectedSection.room.name}`}`
+                        : 'Chưa gán phòng mặc định'}
+                    </span>
+                  </div>
+                )}
+                {selectedSection && isAdmin && (
+                  <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg border border-green-200 bg-green-50/50 p-3">
+                    <label className="min-w-[220px] flex-1 text-xs font-semibold text-green-900">
+                      Phòng học mặc định của lớp học phần
+                      <select
+                        value={sectionRoomId}
+                        onChange={(event) => setSectionRoomId(event.target.value)}
+                        className="mt-1 h-9 w-full rounded-lg border border-green-200 bg-white px-3 text-sm font-normal text-slate-900 outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-100"
+                      >
+                        <option value="">Chưa gán phòng</option>
+                        {creationOptions.rooms.map((room) => (
+                          <option key={room.id} value={room.id}>
+                            {room.code === room.name
+                              ? room.code
+                              : `${room.code} — ${room.name}`}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button
+                      type="button"
+                      disabled={
+                        isSavingSectionRoom ||
+                        sectionRoomId ===
+                          (selectedSection.room?.id
+                            ? String(selectedSection.room.id)
+                            : '')
+                      }
+                      onClick={() => void saveSectionRoom()}
+                      className="h-9 rounded-lg bg-emerald-700 px-3.5 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isSavingSectionRoom ? 'Đang lưu…' : 'Lưu phòng'}
+                    </button>
                   </div>
                 )}
               </div>

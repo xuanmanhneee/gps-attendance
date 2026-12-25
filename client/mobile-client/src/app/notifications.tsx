@@ -11,9 +11,10 @@ import { Text } from '@/components/ui/app-text';
 import { TextInput } from '@/components/ui/app-text-input';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import type {
   AttendanceHistoryEventDto,
+  DeviceBindingRequestResponse,
   MyAttendanceSessionResponse,
 } from '@gps-attendance/shared';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -37,7 +38,7 @@ type NotificationIcon = React.ComponentProps<typeof MaterialCommunityIcons>['nam
 
 interface AppNotification {
   id: string;
-  sessionId: number;
+  sessionId?: number;
   subject: string;
   title: string;
   message: string;
@@ -147,6 +148,26 @@ function mapSessionReminder(session: MyAttendanceSessionResponse): AppNotificati
   };
 }
 
+function mapDeviceBindingDecision(
+  request: DeviceBindingRequestResponse,
+): AppNotification | null {
+  if (request.status === 'PENDING') return null;
+
+  const approved = request.status === 'APPROVED';
+  return {
+    id: `device-binding-${request.id}-${request.status}`,
+    subject: request.model || request.platform.toUpperCase(),
+    title: approved ? 'Yêu cầu đổi thiết bị được duyệt' : 'Yêu cầu đổi thiết bị bị từ chối',
+    message: approved
+      ? 'Thiết bị mới đã được gắn tin cậy với tài khoản của bạn.'
+      : `Yêu cầu đổi thiết bị không được chấp thuận.${request.reviewerNote ? ` ${request.reviewerNote}` : ''}`,
+    createdAt: request.reviewedAt ?? request.requestedAt,
+    icon: approved ? 'check-decagram' : 'close-circle',
+    color: approved ? '#176B45' : '#C2413A',
+    backgroundColor: approved ? '#E9F4ED' : '#FDEAE8',
+  };
+}
+
 export default function NotificationsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -175,9 +196,15 @@ export default function NotificationsScreen() {
       setIsLoading(true);
     }
     try {
-      const [eventsResponse, sessionsResponse, storedReadIds] = await Promise.all([
+      const [
+        eventsResponse,
+        sessionsResponse,
+        bindingRequestResponse,
+        storedReadIds,
+      ] = await Promise.all([
         AttendanceAPI.getAttendanceHistoryEvents(token),
         AttendanceAPI.getSessions(token),
+        AttendanceAPI.getMyDeviceBindingRequest(token),
         AsyncStorage.getItem(storageKey),
       ]);
 
@@ -194,8 +221,17 @@ export default function NotificationsScreen() {
           !session.myAttendance.checkedInAt,
         )
         .map(mapSessionReminder);
+      const bindingRequestNotification = bindingRequestResponse.success
+        ? bindingRequestResponse.data
+          ? mapDeviceBindingDecision(bindingRequestResponse.data)
+          : null
+        : null;
       const byId = new Map<string, AppNotification>();
-      [...eventNotifications, ...sessionNotifications].forEach((notification) => {
+      [
+        ...eventNotifications,
+        ...sessionNotifications,
+        ...(bindingRequestNotification ? [bindingRequestNotification] : []),
+      ].forEach((notification) => {
         byId.set(notification.id, notification);
       });
       setNotifications(
@@ -204,7 +240,11 @@ export default function NotificationsScreen() {
         ),
       );
       setReadIds(new Set(storedReadIds ? JSON.parse(storedReadIds) as string[] : []));
-      setLoadError(null);
+      setLoadError(
+        bindingRequestResponse.success
+          ? null
+          : bindingRequestResponse.message || 'Không tải được trạng thái yêu cầu thiết bị.',
+      );
     } catch (error) {
       if (error instanceof ApiRequestError && error.status === 401) {
         await logout();
@@ -218,9 +258,11 @@ export default function NotificationsScreen() {
     }
   }, [logout, router, storageKey, token]);
 
-  useEffect(() => {
-    void loadNotifications();
-  }, [loadNotifications]);
+  useFocusEffect(
+    useCallback(() => {
+      void loadNotifications();
+    }, [loadNotifications]),
+  );
 
   const unreadCount = notifications.filter((notification) => !readIds.has(notification.id)).length;
 
@@ -273,7 +315,11 @@ export default function NotificationsScreen() {
       nextReadIds.add(notification.id);
       await persistReadIds(nextReadIds);
     }
-    router.push({ pathname: '/attendance/[id]', params: { id: String(notification.sessionId) } });
+    if (notification.sessionId !== undefined) {
+      router.push({ pathname: '/attendance/[id]', params: { id: String(notification.sessionId) } });
+    } else {
+      router.push('/(tabs)/profile');
+    }
   };
 
   const filterTabs: { key: NotificationFilter; label: string }[] = [
@@ -408,7 +454,7 @@ export default function NotificationsScreen() {
           <View style={styles.emptyState}>
             <MaterialCommunityIcons name="bell-check-outline" size={36} color="#7C8D81" />
             <Text style={styles.emptyTitle}>{filter === 'unread' ? 'Bạn đã đọc hết thông báo' : 'Chưa có thông báo'}</Text>
-            <Text style={styles.emptyMessage}>Thông báo mới về các phiên và kết quả điểm danh sẽ hiển thị tại đây.</Text>
+            <Text style={styles.emptyMessage}>Thông báo về phiên điểm danh, kết quả điểm danh và yêu cầu đổi thiết bị sẽ hiển thị tại đây.</Text>
           </View>
         }
       />

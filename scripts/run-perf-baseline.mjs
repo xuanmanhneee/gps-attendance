@@ -648,6 +648,7 @@ async function assertComposeHealthy() {
   const expectedCounts = {
     postgres: 1,
     redis: 1,
+    ...(composeChoice === 'local' ? { 'redis-cache': 1 } : {}),
     migrate: 1,
     'backend-api': config.apiReplicas,
     'backend-worker': config.workerReplicas,

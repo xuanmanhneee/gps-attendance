@@ -47,14 +47,26 @@ export function NotificationBadgeProvider({ children }: { children: ReactNode })
     inFlightRef.current = true;
     try {
       const storageKey = `${NOTIFICATION_READ_IDS_PREFIX}${user.id}`;
-      const [eventsResponse, sessionsResponse, storedReadIds] = await Promise.all([
+      const [
+        eventsResponse,
+        sessionsResponse,
+        bindingRequestResponse,
+        storedReadIds,
+      ] = await Promise.all([
         AttendanceAPI.getAttendanceHistoryEvents(token),
         AttendanceAPI.getSessions(token),
+        AttendanceAPI.getMyDeviceBindingRequest(token),
         AsyncStorage.getItem(storageKey),
       ]);
 
       if (!eventsResponse.success || !sessionsResponse.success) {
         return;
+      }
+      if (!bindingRequestResponse.success) {
+        console.warn(
+          'Unable to refresh device binding notification badge:',
+          bindingRequestResponse.message,
+        );
       }
 
       const events = Array.isArray(eventsResponse.data) ? eventsResponse.data : [];
@@ -73,6 +85,13 @@ export function NotificationBadgeProvider({ children }: { children: ReactNode })
           notificationIds.add(`session-${session.id}-${session.status}`);
         }
       }
+      const bindingRequest =
+        bindingRequestResponse.success ? bindingRequestResponse.data : null;
+      if (bindingRequest && bindingRequest.status !== 'PENDING') {
+        notificationIds.add(
+          `device-binding-${bindingRequest.id}-${bindingRequest.status}`,
+        );
+      }
 
       let readIds = new Set<string>();
       if (storedReadIds) {
@@ -88,8 +107,8 @@ export function NotificationBadgeProvider({ children }: { children: ReactNode })
         if (!readIds.has(id)) unread += 1;
       });
       setUnreadCountState(unread);
-    } catch {
-      // Giữ nguyên số badge hiện tại khi mạng tạm gián đoạn
+    } catch (error) {
+      console.warn('Unable to refresh notification badge:', error);
     } finally {
       inFlightRef.current = false;
     }

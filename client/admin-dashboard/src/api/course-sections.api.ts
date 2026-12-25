@@ -330,6 +330,15 @@ export const courseSectionsApi = {
     );
   },
 
+  updateRoom(sectionId: number, roomId: number | null) {
+    return httpClient.patch<{
+      id: number;
+      code: string;
+      roomId: number | null;
+      room: { id: number; code: string; name: string; floor: string | null; status: string } | null;
+    }>(`/v0/attendance-sessions/sections/${sectionId}/room`, { roomId });
+  },
+
   createTimetableSlot(sectionId: number, input: TimetableSlotInput) {
     return httpClient.post<{ id: number }>(
       `/v0/attendance-sessions/sections/${sectionId}/timetable`,
