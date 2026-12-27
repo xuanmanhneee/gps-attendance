@@ -68,6 +68,7 @@ export interface CourseSectionAttendanceOverview {
     id: number;
     title: string;
     status: string;
+    createdByCode: string | null;
     openAt: string;
     closeAt: string;
     isCompleted: boolean;
@@ -97,6 +98,32 @@ export interface CourseSectionAttendanceOverview {
       openAt: string;
       periodLabel: string | null;
       note: string | null;
+    }>;
+  }>;
+}
+
+export interface CourseSectionAttendanceMatrix {
+  section: {
+    id: number;
+    code: string;
+    course: { code: string; name: string };
+    term: { name: string; academicYear: string; semester: number };
+  };
+  sessions: Array<{
+    id: number;
+    title: string;
+    openAt: string;
+    closeAt: string;
+  }>;
+  students: Array<{
+    userId: number;
+    code: string;
+    fullname: string;
+    enrollmentStatus: 'active' | 'withdrawn' | 'completed';
+    records: Array<{
+      sessionId: number;
+      status: 'present' | 'late' | 'absent' | 'excused' | null;
+      checkedInAt: string | null;
     }>;
   }>;
 }
@@ -244,6 +271,12 @@ export const courseSectionsApi = {
   getAttendanceOverview(sectionId: number) {
     return httpClient.get<CourseSectionAttendanceOverview>(
       `/v0/attendance-sessions/sections/${sectionId}/overview`,
+    );
+  },
+
+  getAttendanceMatrix(sectionId: number) {
+    return httpClient.get<CourseSectionAttendanceMatrix>(
+      `/v0/attendance-sessions/sections/${sectionId}/attendance-matrix`,
     );
   },
 

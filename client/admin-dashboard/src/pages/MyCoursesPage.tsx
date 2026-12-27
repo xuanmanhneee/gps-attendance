@@ -1,8 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { MdArrowBack } from 'react-icons/md';
+import {
+  MdAdd,
+  MdArrowBack,
+  MdDownload,
+  MdPlayArrow,
+  MdStop,
+  MdUpdate,
+} from 'react-icons/md';
 import { toast } from 'react-toastify';
 import DashboardSidebar from '../components/DashboardSidebar';
+import { ConfirmModal } from '../components/ConfirmModal';
 import { CreateSessionModal } from '../components/CreateSessionModal';
 import { SectionDevicesPanel } from '../components/SectionDevicesPanel';
 import { Pagination } from '../components/Pagination';
@@ -12,14 +20,17 @@ import type {
   CourseSectionAttendanceOverview,
 } from '../api/course-sections.api';
 import { deviceTrustApi } from '../api/device-trust.api';
+import { exportSectionAttendanceToExcel } from '../utils/export-section-attendance-to-excel';
 import type { SectionDevicesResponse } from '../api/device-trust.api';
 import type { TeachingSectionOption } from '../api/attendance-sessions.api';
 import { useAuth } from '../hooks/useAuth';
 import { useAttendanceSessions } from '../hooks/useAttendanceSessions';
 
 type CourseTab = 'students' | 'sessions' | 'devices';
+type SessionQuickAction = 'open' | 'extend' | 'close';
 
 const PAGE_SIZE = 10;
+const SESSION_EXTENSION_MS = 10 * 60 * 1000;
 
 const normalizeSearchText = (value: string) =>
   value
@@ -59,6 +70,13 @@ const MyCoursesPage = () => {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<CourseTab>('students');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [isExportingAttendance, setIsExportingAttendance] = useState(false);
+  const [pendingSessionAction, setPendingSessionAction] = useState<{
+    sessionId: number;
+    action: SessionQuickAction;
+  } | null>(null);
+  const [isSessionActionSubmitting, setIsSessionActionSubmitting] =
+    useState(false);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [studentPage, setStudentPage] = useState(1);
   const [sessionPage, setSessionPage] = useState(1);
@@ -109,6 +127,25 @@ const MyCoursesPage = () => {
     (currentSessionPage - 1) * PAGE_SIZE,
     currentSessionPage * PAGE_SIZE,
   );
+
+  const exportAttendance = async () => {
+    if (!selectedSection || isExportingAttendance) return;
+    setIsExportingAttendance(true);
+    try {
+      const matrix = await courseSectionsApi.getAttendanceMatrix(sectionId);
+      exportSectionAttendanceToExcel(matrix);
+      toast.success('Đã xuất bảng điểm danh học kỳ.');
+    } catch (error) {
+      console.error('Lỗi khi xuất bảng điểm danh học kỳ:', error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Không thể xuất bảng điểm danh học kỳ.',
+      );
+    } finally {
+      setIsExportingAttendance(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -214,10 +251,88 @@ const MyCoursesPage = () => {
     setRefreshVersion((value) => value + 1);
   };
 
+  const handleSessionQuickAction = async () => {
+    if (!pendingSessionAction || !overview || isSessionActionSubmitting) return;
+    const session = overview.sessions.find(
+      ({ id }) => id === pendingSessionAction.sessionId,
+    );
+    if (!session) {
+      setPendingSessionAction(null);
+      return;
+    }
+
+    setIsSessionActionSubmitting(true);
+    try {
+      if (pendingSessionAction.action === 'open') {
+        if (Date.parse(session.closeAt) <= Date.now()) {
+          throw new Error(
+            'Thời gian kết thúc đã qua; hãy chỉnh sửa thời gian phiên trước khi mở.',
+          );
+        }
+        await attendanceSessionsApi.update(session.id, {
+          openAt: new Date().toISOString(),
+        });
+        toast.success('Đã mở phiên điểm danh.');
+      } else if (pendingSessionAction.action === 'extend') {
+        const nextCloseAt = new Date(
+          Date.parse(session.closeAt) + SESSION_EXTENSION_MS,
+        );
+        await attendanceSessionsApi.update(session.id, {
+          closeAt: nextCloseAt.toISOString(),
+        });
+        toast.success('Đã gia hạn phiên thêm 10 phút.');
+      } else {
+        await attendanceSessionsApi.close(session.id);
+        toast.success('Đã đóng phiên điểm danh.');
+      }
+
+      setPendingSessionAction(null);
+      setRefreshVersion((value) => value + 1);
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Không thể cập nhật phiên điểm danh.',
+      );
+    } finally {
+      setIsSessionActionSubmitting(false);
+    }
+  };
+
+  const totalAttendanceRecords = (overview?.students ?? []).reduce(
+    (total, student) => total + student.totalRecords,
+    0,
+  );
+  const totalAttendedRecords = (overview?.students ?? []).reduce(
+    (total, student) =>
+      total +
+      student.presentCount +
+      student.lateCount +
+      student.excusedCount,
+    0,
+  );
+  const averageAttendanceRate = totalAttendanceRecords
+    ? Math.round((totalAttendedRecords / totalAttendanceRecords) * 100)
+    : null;
+  const openedSessionCount =
+    overview?.sessions.filter(
+      (session) => session.status === 'open' || session.status === 'closed',
+    ).length ?? 0;
+  const pendingDeviceRequestCount =
+    devices?.students.filter(
+      (student) => student.latestBindingRequest?.status === 'PENDING',
+    ).length ?? null;
+
   const tabs: Array<{ id: CourseTab; label: string }> = [
     { id: 'students', label: 'Sinh viên' },
     { id: 'sessions', label: 'Buổi điểm danh' },
-    { id: 'devices', label: 'Thiết bị của lớp' },
+    {
+      id: 'devices',
+      label:
+        pendingDeviceRequestCount && pendingDeviceRequestCount > 0
+          ? `Thiết bị của lớp (${pendingDeviceRequestCount})`
+          : 'Thiết bị của lớp',
+    },
   ];
 
   return (
@@ -243,6 +358,16 @@ const MyCoursesPage = () => {
               )}
             </div>
             <div className="flex gap-2">
+              {selectedSection && (
+                <button
+                  type="button"
+                  onClick={() => setIsCreateOpen(true)}
+                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-emerald-700 px-3 text-sm font-semibold text-white transition hover:bg-emerald-800"
+                >
+                  <MdAdd aria-hidden="true" />
+                  Tạo buổi điểm danh
+                </button>
+              )}
               {selectedSection && (
                 <button
                   type="button"
@@ -336,6 +461,45 @@ const MyCoursesPage = () => {
                 </p>
               ) : overview ? (
                 <>
+                  <section
+                    aria-label="Tổng quan lớp học phần"
+                    className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
+                  >
+                    <article className="rounded-xl border border-emerald-100 bg-white p-4 shadow-sm">
+                      <p className="text-xs font-medium text-slate-500">
+                        Tổng sinh viên
+                      </p>
+                      <p className="mt-1 text-2xl font-bold text-emerald-900">
+                        {overview.students.length}
+                      </p>
+                    </article>
+                    <article className="rounded-xl border border-emerald-100 bg-white p-4 shadow-sm">
+                      <p className="text-xs font-medium text-slate-500">
+                        Buổi đã mở / tổng số
+                      </p>
+                      <p className="mt-1 text-2xl font-bold text-emerald-900">
+                        {openedSessionCount} / {overview.sessions.length}
+                      </p>
+                    </article>
+                    <article className="rounded-xl border border-emerald-100 bg-white p-4 shadow-sm">
+                      <p className="text-xs font-medium text-slate-500">
+                        Chuyên cần toàn lớp
+                      </p>
+                      <p className="mt-1 text-2xl font-bold text-emerald-900">
+                        {averageAttendanceRate === null
+                          ? '—'
+                          : `${averageAttendanceRate}%`}
+                      </p>
+                    </article>
+                    <article className="rounded-xl border border-emerald-100 bg-white p-4 shadow-sm">
+                      <p className="text-xs font-medium text-slate-500">
+                        Yêu cầu thiết bị chờ duyệt
+                      </p>
+                      <p className="mt-1 text-2xl font-bold text-emerald-900">
+                        {pendingDeviceRequestCount ?? '—'}
+                      </p>
+                    </article>
+                  </section>
                   <div className="flex flex-wrap gap-2 border-b border-slate-200">
                     {tabs.map((tab) => (
                       <button
@@ -372,10 +536,23 @@ const MyCoursesPage = () => {
                             className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
                           />
                         </label>
-                        <span className="text-xs text-slate-500">
-                          {filteredStudents.length.toLocaleString('vi-VN')}{' '}
-                          kết quả · 10 mục/trang
-                        </span>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span className="text-xs text-slate-500">
+                            {filteredStudents.length.toLocaleString('vi-VN')}{' '}
+                            kết quả · 10 mục/trang
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void exportAttendance()}
+                            disabled={isExportingAttendance}
+                            className="inline-flex h-10 items-center gap-2 rounded-lg border border-emerald-200 bg-white px-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <MdDownload aria-hidden="true" />
+                            {isExportingAttendance
+                              ? 'Đang xuất…'
+                              : 'Xuất Excel học kỳ'}
+                          </button>
+                        </div>
                       </div>
                       <section className="rounded-xl border border-slate-200 bg-white">
                         <div
@@ -464,13 +641,6 @@ const MyCoursesPage = () => {
                         <p className="text-sm text-slate-600">
                           {overview.taughtSessionCount} buổi đã diễn ra
                         </p>
-                        <button
-                          type="button"
-                          onClick={() => setIsCreateOpen(true)}
-                          className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
-                        >
-                          + Tạo phiên cho lớp này
-                        </button>
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <label className="block w-full sm:max-w-sm">
@@ -506,15 +676,17 @@ const MyCoursesPage = () => {
                           >
                             {visibleSessions.length > 0 ? (
                               visibleSessions.map((session) => (
-                                <button
+                                <article
                                   key={session.id}
-                                  type="button"
-                                  onClick={() =>
-                                    navigate(`/sessions/${session.id}`)
-                                  }
-                                  className="flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 text-left hover:border-emerald-300"
+                                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4"
                                 >
-                                  <span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      navigate(`/sessions/${session.id}`)
+                                    }
+                                    className="min-w-0 flex-1 text-left"
+                                  >
                                     <span className="block font-semibold text-slate-900">
                                       {session.title}
                                     </span>
@@ -523,19 +695,67 @@ const MyCoursesPage = () => {
                                         'vi-VN',
                                       )}
                                     </span>
-                                  </span>
-                                  <span className="flex items-center gap-3 text-xs text-slate-600">
-                                    <span>
-                                      {sessionLabels[session.status] ??
-                                        session.status}
+                                    <span className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                                      <span>
+                                        {sessionLabels[session.status] ??
+                                          session.status}
+                                      </span>
+                                      <span>Có mặt {session.presentCount}</span>
+                                      <span>Trễ {session.lateCount}</span>
+                                      <span>Vắng {session.absentCount}</span>
                                     </span>
-                                    <span>
-                                      Có mặt {session.presentCount}
-                                    </span>
-                                    <span>Trễ {session.lateCount}</span>
-                                    <span>Vắng {session.absentCount}</span>
-                                  </span>
-                                </button>
+                                  </button>
+                                  {(user?.role === 'admin' ||
+                                    session.createdByCode === user?.code) && (
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      {session.status === 'pending' && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setPendingSessionAction({
+                                              sessionId: session.id,
+                                              action: 'open',
+                                            })
+                                          }
+                                          className="inline-flex items-center gap-1 rounded-md border border-emerald-200 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50"
+                                        >
+                                          <MdPlayArrow aria-hidden="true" />
+                                          Mở ngay
+                                        </button>
+                                      )}
+                                      {session.status === 'open' && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setPendingSessionAction({
+                                                sessionId: session.id,
+                                                action: 'extend',
+                                              })
+                                            }
+                                            className="inline-flex items-center gap-1 rounded-md border border-amber-200 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-50"
+                                          >
+                                            <MdUpdate aria-hidden="true" />
+                                            Gia hạn 10 phút
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setPendingSessionAction({
+                                                sessionId: session.id,
+                                                action: 'close',
+                                              })
+                                            }
+                                            className="inline-flex items-center gap-1 rounded-md border border-rose-200 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                                          >
+                                            <MdStop aria-hidden="true" />
+                                            Đóng phiên
+                                          </button>
+                                        </>
+                                      )}
+                                    </div>
+                                  )}
+                                </article>
                               ))
                             ) : (
                               <p className="rounded-xl border border-slate-200 bg-white p-5 text-center text-sm text-slate-500">
@@ -574,6 +794,38 @@ const MyCoursesPage = () => {
             </>
           )}
         </div>
+        {pendingSessionAction && overview && (
+          <ConfirmModal
+            isOpen
+            title={
+              pendingSessionAction.action === 'open'
+                ? 'Mở phiên điểm danh ngay?'
+                : pendingSessionAction.action === 'extend'
+                  ? 'Gia hạn phiên điểm danh?'
+                  : 'Đóng phiên điểm danh?'
+            }
+            message={
+              pendingSessionAction.action === 'open'
+                ? 'Thời gian mở phiên sẽ được chuyển thành hiện tại.'
+                : pendingSessionAction.action === 'extend'
+                  ? 'Thời gian kết thúc sẽ được cộng thêm 10 phút.'
+                  : 'Sinh viên sẽ không thể tiếp tục điểm danh sau khi phiên được đóng.'
+            }
+            confirmText={
+              pendingSessionAction.action === 'open'
+                ? 'Mở phiên'
+                : pendingSessionAction.action === 'extend'
+                  ? 'Gia hạn'
+                  : 'Đóng phiên'
+            }
+            variant={pendingSessionAction.action === 'close' ? 'warning' : 'primary'}
+            isLoading={isSessionActionSubmitting}
+            onConfirm={handleSessionQuickAction}
+            onClose={() => {
+              if (!isSessionActionSubmitting) setPendingSessionAction(null);
+            }}
+          />
+        )}
         {selectedSection && (
           <CreateSessionModal
             isOpen={isCreateOpen}

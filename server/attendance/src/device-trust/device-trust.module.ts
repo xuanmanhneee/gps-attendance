@@ -9,6 +9,8 @@ import { AdminDeviceBindingRequestController } from './admin-device-binding-requ
 import { DeviceBindingRequestService } from './device-binding-request.service';
 import { SectionDeviceTrustController } from './section-device-trust.controller';
 import { OrganizerDeviceSummaryController } from './organizer-device-summary.controller';
+import { AdminDeviceTrustDelegationRequestController } from './admin-device-trust-delegation-request.controller';
+import { DeviceTrustDelegationRequestService } from './device-trust-delegation-request.service';
 
 @Module({
   imports: [RedisModule],
@@ -19,16 +21,19 @@ import { OrganizerDeviceSummaryController } from './organizer-device-summary.con
     AdminDeviceBindingRequestController,
     SectionDeviceTrustController,
     OrganizerDeviceSummaryController,
+    AdminDeviceTrustDelegationRequestController,
   ],
   providers: [
     DeviceBindingService,
     DeviceTrustService,
     DeviceBindingRequestService,
+    DeviceTrustDelegationRequestService,
   ],
   exports: [
     DeviceBindingService,
     DeviceTrustService,
     DeviceBindingRequestService,
+    DeviceTrustDelegationRequestService,
   ],
 })
 export class DeviceTrustModule {}

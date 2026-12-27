@@ -129,11 +129,20 @@ async function main(): Promise<void> {
         fullname: 'Performance Test Lecturer',
         unitId: unit.id,
       },
+      {
+        code: 'LOAD_ADMIN',
+        role: Role.admin,
+        fullname: 'Performance Test Admin',
+        unitId: unit.id,
+      },
     ],
     skipDuplicates: true,
   });
   const lecturer = await prisma.user.findUniqueOrThrow({
     where: { code: 'LOAD_LECTURER' },
+  });
+  const admin = await prisma.user.findUniqueOrThrow({
+    where: { code: 'LOAD_ADMIN' },
   });
   const integrationApiKey =
     process.env.LOAD_INTEGRATION_API_KEY ?? 'load-test-integration-key-only';
@@ -255,6 +264,36 @@ async function main(): Promise<void> {
   }
 
   const passwordHash = await bcrypt.hash('performance-test-only', 4);
+  await prisma.account.upsert({
+    where: { userId: lecturer.id },
+    create: {
+      username: 'load-lecturer',
+      passwordHash,
+      userId: lecturer.id,
+    },
+    update: {
+      username: 'load-lecturer',
+      passwordHash,
+      status: 'active',
+      mustChangePassword: false,
+    },
+  });
+  await prisma.account.upsert({
+    where: { userId: admin.id },
+    create: {
+      username: 'load-admin',
+      passwordHash,
+      status: 'active',
+      mustChangePassword: false,
+      userId: admin.id,
+    },
+    update: {
+      username: 'load-admin',
+      passwordHash,
+      status: 'active',
+      mustChangePassword: false,
+    },
+  });
   for (let start = 0; start < count; start += DATABASE_WRITE_BATCH_SIZE) {
     await prisma.account.createMany({
       data: students
@@ -459,6 +498,11 @@ async function main(): Promise<void> {
       username: 'load-lecturer',
       role: 'organizer',
     }),
+    adminToken: jwt.sign({
+      sub: admin.id,
+      username: 'load-admin',
+      role: 'admin',
+    }),
     users,
   };
   mkdirSync(dirname(dataPath), { recursive: true });
@@ -469,6 +513,8 @@ async function main(): Promise<void> {
       sessionId: fixture.sessionId,
       latitude: fixture.latitude,
       longitude: fixture.longitude,
+      lecturerToken: fixture.lecturerToken,
+      adminToken: fixture.adminToken,
     }),
   );
   console.log(

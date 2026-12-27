@@ -18,6 +18,18 @@ const checkInSent = new Counter('check_in_sent');
 const reviewResolutionSent = new Counter('review_resolution_sent');
 const checkInDuration = new Trend('mixed_check_in_duration_ms');
 const reviewResolutionDuration = new Trend('review_resolution_duration_ms');
+const outcomeP95Ms = {
+  valid: Number(__ENV.MIXED_P95_VALID_MS || 250),
+  review: Number(__ENV.MIXED_P95_REVIEW_MS || 250),
+  reject: Number(__ENV.MIXED_P95_REJECT_MS || 250),
+  retry: Number(__ENV.MIXED_P95_RETRY_MS || 250),
+};
+
+for (const [outcome, threshold] of Object.entries(outcomeP95Ms)) {
+  if (!Number.isFinite(threshold) || threshold <= 0) {
+    throw new Error(`MIXED_P95_${outcome.toUpperCase()}_MS must be positive`);
+  }
+}
 
 if (users.length !== expectedVus) {
   throw new Error(
@@ -51,13 +63,38 @@ if (reviewsToApprove > 0) {
 export const options = {
   scenarios,
   thresholds: {
-    'http_req_failed{endpoint:check-in}': ['rate==0'],
+    'http_req_failed{endpoint:check-in,outcome:valid}': ['rate==0'],
+    'http_req_failed{endpoint:check-in,outcome:review}': ['rate==0'],
+    'http_req_failed{endpoint:check-in,outcome:reject}': ['rate==0'],
+    'http_req_failed{endpoint:check-in,outcome:retry}': ['rate==0'],
+    [`http_req_duration{endpoint:check-in,outcome:valid}`]: [
+      `p(95)<${outcomeP95Ms.valid}`,
+    ],
+    [`http_req_duration{endpoint:check-in,outcome:review}`]: [
+      `p(95)<${outcomeP95Ms.review}`,
+    ],
+    [`http_req_duration{endpoint:check-in,outcome:reject}`]: [
+      `p(95)<${outcomeP95Ms.reject}`,
+    ],
+    [`http_req_duration{endpoint:check-in,outcome:retry}`]: [
+      `p(95)<${outcomeP95Ms.retry}`,
+    ],
     'http_req_failed{endpoint:review-detail}': ['rate==0'],
     'http_req_failed{endpoint:review-resolution}': ['rate==0'],
     checks: ['rate==1'],
     check_in_sent: [`count==${expectedAttempts}`],
     review_resolution_sent: [`count==${reviewsToApprove}`],
   },
+  summaryTrendStats: [
+    'avg',
+    'min',
+    'med',
+    'max',
+    'p(50)',
+    'p(90)',
+    'p(95)',
+    'p(99)',
+  ],
 };
 
 const longitudeAtDistance = (distanceMeters) =>
@@ -105,6 +142,13 @@ const locationForUser = (index) => {
 };
 
 const sendCheckIn = (user, index, attemptNumber = 1) => {
+  const expectedOutcome = outcomeForUser(index);
+  const outcome =
+    attemptNumber > 1
+      ? 'retry'
+      : expectedOutcome === 'REJECTED'
+        ? 'reject'
+        : expectedOutcome.toLowerCase();
   const response = http.post(
     `${__ENV.API_URL}/v0/attendance/check-in`,
     JSON.stringify({
@@ -127,17 +171,17 @@ const sendCheckIn = (user, index, attemptNumber = 1) => {
         Authorization: `Bearer ${user.token}`,
         'Content-Type': 'application/json',
       },
-      tags: { endpoint: 'check-in' },
+      tags: { endpoint: 'check-in', outcome },
     },
   );
   checkInSent.add(1);
-  checkInDuration.add(response.timings.duration);
+  checkInDuration.add(response.timings.duration, { outcome });
   check(response, {
     'check-in outcome and validation reason match cohort': (result) => {
       if (result.status !== 200) return false;
       try {
         const body = result.json();
-        if (body.success !== true || body.data.status !== outcomeForUser(index)) {
+        if (body.success !== true || body.data.status !== expectedOutcome) {
           return false;
         }
         const reasons = body.data.reasons ?? [];

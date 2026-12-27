@@ -142,7 +142,84 @@ Prometheus dùng DNS service discovery để scrape từng IP replica của
 series từ đủ replica tương ứng; metrics pool PostgreSQL cũng được xác nhận từ
 từng replica. Pool metrics gồm tổng/idle connection, client đang chờ và
 histogram thời gian chờ cấp connection; thiếu target/series sẽ dừng baseline
-thay vì ghi báo cáo đạt giả.
+thay vì ghi báo cáo đạt giả. Mỗi lượt baseline render cấu hình Prometheus riêng
+vào `.perf-results/<run-id>/prometheus.yml`, gắn nhãn `run_id` lên scrape của
+từng API/worker replica và lọc các truy vấn lưu kết quả theo nhãn đó. Cấu hình
+được giữ trong bundle nghiệm thu tại `runs/<run-id>/config/prometheus.yml`.
+Trong mỗi ca, runner cũng ghi `redis-activity-timeseries.jsonl` theo chu kỳ
+5 giây: bộ nhớ hiện tại/đỉnh, queue/pending attempts và số record trong các
+attendance buffer đang mở; bản tổng hợp được lưu ở `runs/<run-id>/redis/`.
+
+Để lặp riêng bài chẩn đoán write path `200 req/s × 300 giây × 3 lượt` mà
+không chạy các profile network/soak khác:
+
+```powershell
+$env:BASELINE_INTERNAL_RATE = '200'
+$env:BASELINE_INTERNAL_SECONDS = '300'
+$env:BASELINE_REPETITIONS = '3'
+pnpm perf:internal
+```
+
+Chỉ chạy khi PostgreSQL, Redis, API và worker của performance stack khỏe mạnh;
+không dùng volume dữ liệu cần bảo toàn để khắc phục lỗi AOF. Lỗi 503/backpressure
+là FAIL của profile, không phải lý do loại lượt chạy.
+
+#### Giai đoạn 2: Mixed Read + Write, ngưỡng P95 +25%
+
+Chạy control check-in trước, sau đó chạy cùng profile với các luồng đọc đồng
+thời. Cả hai lượt đều dùng 150 req/s, 60 giây và tối thiểu 3 repetitions; mỗi
+lượt tự tạo fixture/session riêng và được đối soát trước/sau flush:
+
+```powershell
+$env:BASELINE_INTERNAL_RATE = '150'
+$env:BASELINE_INTERNAL_SECONDS = '60'
+$env:BASELINE_REPETITIONS = '3'
+$env:PERF_P95_MS = '250'
+Remove-Item Env:BASELINE_K6_SCRIPT -ErrorAction SilentlyContinue
+pnpm perf:internal
+```
+
+Lấy median P95 check-in của ba lượt `internal` trong
+`.perf-results/<control-run-id>/baseline-result.json`; đặt ngưỡng lượt mixed
+bằng median đó nhân 1,25 (đơn vị ms, có thể là số thập phân), rồi chạy:
+
+```powershell
+$env:BASELINE_K6_SCRIPT = 'mixed-read-write.js'
+$env:PERF_P95_MS = '<control median P95 x 1.25>'
+pnpm perf:internal
+```
+
+Script composite giữ check-in ở 150 req/s và đồng thời chạy organizer live
+polling, roster/session detail, năm participant read APIs và hai admin read
+APIs. `prepare-load.ts` cấp tài khoản admin chỉ trong fixture perf. Báo cáo k6
+ghi P50/P95/P99 theo tag endpoint; read HTTP errors, check failures,
+check-in 5xx/503, dropped iterations hoặc sai lệch reconciliation làm lượt
+FAIL. Warm-up vẫn ghi P95 nhưng không áp dụng gate hiệu năng đo mixed vào
+đoạn warm-up 40 req/s. So sánh P95 mixed với ngưỡng chính xác
+`control median × 1.25`; ngưỡng
+repeatability 20% vẫn được đánh giá riêng giữa các repetitions. Các VU và chu
+kỳ đọc có thể điều chỉnh qua `MIXED_ORGANIZER_POLL_VUS`,
+`MIXED_ROSTER_DETAIL_VUS`, `MIXED_READ_API_VUS`, `MIXED_ADMIN_READ_VUS` và
+các biến `MIXED_*_INTERVAL_SECONDS`; giữ nguyên defaults để so sánh control
+và mixed nhất quán.
+
+Để khoanh vùng nhanh nhóm đọc đang tranh connection, chạy từng group với
+check-in giữ ở 150 req/s; các run chẩn đoán một lượt cho phép
+`BASELINE_REPETITIONS=1`:
+
+```powershell
+$env:BASELINE_K6_SCRIPT = 'mixed-read-write.js'
+$env:BASELINE_INTERNAL_RATE = '150'
+$env:BASELINE_INTERNAL_SECONDS = '60'
+$env:BASELINE_REPETITIONS = '1'
+$env:PERF_P95_MS = '15.60593575'
+$env:MIXED_READ_GROUP = 'polling' # polling, participant, admin
+pnpm perf:internal
+```
+
+Lặp lại với `MIXED_READ_GROUP='participant'` và `'admin'`. Mỗi run giữ P50/P95/P99
+riêng theo endpoint, kèm pool wait, backlog, flush và telemetry để phân biệt
+nhóm gây contention; các run chẩn đoán không thay thế bộ nghiệm thu 3 lượt.
 
 #### Ma trận pool PostgreSQL Giai đoạn 1
 
@@ -344,6 +421,12 @@ Integrity và Zero-DB đạt đủ hai pha. Cần tiếp tục tối ưu hot pat
 
 Script `check-in-mixed.js` yêu cầu đúng một session và mô phỏng 75% vị trí hợp lệ, 15% vùng biên, 5% ngoài geofence và 5% mock GPS. Hai nhóm cuối gửi tổng cộng bốn check-in mỗi người; một poller organizer xác thực vị trí và duyệt một phần attempt `REVIEW`. `LOAD_VUS` phải bằng `LOAD_USERS`; `LOAD_SCENARIO=mixed` chọn bán kính 25m và mốc giảng viên 25m cho fixture.
 
+Mỗi request check-in được gắn outcome `valid`, `review`, `reject` hoặc `retry`.
+k6 báo P50/P95/P99 cho từng outcome; P95 mặc định được gate ở 250 ms và có thể
+điều chỉnh độc lập bằng `MIXED_P95_VALID_MS`, `MIXED_P95_REVIEW_MS`,
+`MIXED_P95_REJECT_MS` và `MIXED_P95_RETRY_MS`. Các threshold này áp dụng cho
+request check-in, không gộp request duyệt REVIEW.
+
 ```powershell
 docker compose -f docker-compose.perf.yml run --rm `
   -e LOAD_USERS=1000 `
@@ -358,6 +441,10 @@ docker compose -f docker-compose.perf.yml up -d --scale backend-api=3 backend-ap
 docker compose -f docker-compose.perf.yml run --rm --no-deps `
   -e API_URL=http://load-balancer `
   -e LOAD_VUS=1000 `
+  -e MIXED_P95_VALID_MS=250 `
+  -e MIXED_P95_REVIEW_MS=250 `
+  -e MIXED_P95_REJECT_MS=250 `
+  -e MIXED_P95_RETRY_MS=250 `
   --entrypoint k6 load run /scripts/check-in-mixed.js
 docker compose -f docker-compose.perf.yml run --rm --no-deps `
   -e VERIFY_SCENARIO=mixed `

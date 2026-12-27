@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
   NotFoundException,
   Optional,
@@ -540,6 +541,72 @@ export class DeviceBindingRequestService {
         reviewerNote: note?.trim() || null,
       });
     });
+  }
+
+  async batchReview(
+    sectionId: number,
+    actor: AuthenticatedUser,
+    requestIds: number[],
+    action: 'approve' | 'reject',
+    note?: string,
+  ): Promise<{
+    results: Array<{
+      requestId: number;
+      success: boolean;
+      status?: 'APPROVED' | 'REJECTED';
+      message?: string;
+    }>;
+    succeededCount: number;
+    failedCount: number;
+  }> {
+    const results: Array<{
+      requestId: number;
+      success: boolean;
+      status?: 'APPROVED' | 'REJECTED';
+      message?: string;
+    }> = [];
+    for (const requestId of requestIds) {
+      try {
+        const request =
+          action === 'approve'
+            ? await this.approve(requestId, actor.userId, {
+                sectionId,
+                actor,
+                note,
+              })
+            : await this.reject(requestId, actor.userId, note, {
+                sectionId,
+                actor,
+              });
+        results.push({
+          requestId,
+          success: true,
+          status: action === 'approve' ? 'APPROVED' : 'REJECTED',
+        });
+      } catch (error) {
+        if (!(error instanceof HttpException)) {
+          throw error;
+        }
+        const response = error.getResponse();
+        const message =
+          typeof response === 'string'
+            ? response
+            : response &&
+                typeof response === 'object' &&
+                'message' in response &&
+                typeof response.message === 'string'
+              ? response.message
+              : error.message;
+        results.push({ requestId, success: false, message });
+      }
+    }
+
+    const succeededCount = results.filter(({ success }) => success).length;
+    return {
+      results,
+      succeededCount,
+      failedCount: results.length - succeededCount,
+    };
   }
 
   private toResponse(request: {

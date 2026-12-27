@@ -113,6 +113,12 @@ enum DeviceBindingRequestStatus {
   REJECTED
 }
 
+enum DeviceTrustDelegationRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 enum IntegrityProvider {
   PLAY_INTEGRITY
   APP_ATTEST
@@ -241,6 +247,8 @@ model User {
   requestedDeviceBindingRequests DeviceBindingRequest[]        @relation("DeviceBindingRequestRequester")
   pendingDeviceBindingRequest    DeviceBindingRequest?         @relation("DeviceBindingRequestPendingRequester")
   reviewedDeviceBindingRequests  DeviceBindingRequest[]        @relation("DeviceBindingRequestReviewer")
+  requestedDeviceTrustDelegations DeviceTrustDelegationRequest[] @relation("DeviceTrustDelegationRequester")
+  reviewedDeviceTrustDelegations  DeviceTrustDelegationRequest[] @relation("DeviceTrustDelegationReviewer")
   createdCourses                Course[]                       @relation("CourseCreator")
   ownedTags                     Tag[]                          @relation("TagOwner")
   tags                          UserTag[]
@@ -566,6 +574,7 @@ model CourseSection {
   enrollments        ClassEnrollment[]
   timetable          TimetableSlot[]
   attendanceSessions AttendanceSession[]
+  deviceTrustDelegationRequests DeviceTrustDelegationRequest[]
 
   @@unique([termId, code])
   @@index([courseId])
@@ -725,6 +734,28 @@ model DeviceBindingRequest {
   @@index([status, requestedAt])
   @@index([userId, requestedAt])
   @@map("device_binding_requests")
+}
+
+model DeviceTrustDelegationRequest {
+  id               Int                                @id @default(autoincrement())
+  sectionId        Int                                @map("section_id")
+  pendingSectionId Int?                               @unique @map("pending_section_id")
+  requesterUserId  Int                                @map("requester_user_id")
+  status           DeviceTrustDelegationRequestStatus @default(PENDING)
+  requestNote      String?                            @map("request_note") @db.VarChar(500)
+  reviewerUserId   Int?                               @map("reviewer_user_id")
+  reviewerNote     String?                            @map("reviewer_note") @db.VarChar(500)
+  reviewedAt       DateTime?                          @map("reviewed_at")
+  createdAt        DateTime                           @default(now()) @map("created_at")
+  updatedAt        DateTime                           @updatedAt @map("updated_at")
+
+  section   CourseSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  requester User          @relation("DeviceTrustDelegationRequester", fields: [requesterUserId], references: [id], onDelete: Restrict)
+  reviewer  User?         @relation("DeviceTrustDelegationReviewer", fields: [reviewerUserId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([sectionId, createdAt])
+  @@map("device_trust_delegation_requests")
 }
 
 model DeviceIntegrityCheck {

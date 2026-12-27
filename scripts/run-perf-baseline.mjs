@@ -27,8 +27,30 @@ const dryRun = args.includes('--dry-run');
 const skipBuild = args.includes('--skip-build');
 const internalOnly = args.includes('--internal-only');
 const laptopSoak = args.includes('--laptop-soak');
+const k6Script = process.env.BASELINE_K6_SCRIPT?.trim() || 'rate.js';
+const mixedReadGroup = process.env.MIXED_READ_GROUP?.trim() || 'all';
+const readDiagnostic = k6Script === 'mixed-read-write.js' &&
+  mixedReadGroup !== 'all';
 if (laptopSoak && (internalOnly || continueFromRunId)) {
   throw new Error('--laptop-soak cannot be combined with --internal-only or --continue-from');
+}
+if (!['rate.js', 'mixed-read-write.js'].includes(k6Script)) {
+  throw new Error(
+    'BASELINE_K6_SCRIPT must be rate.js or mixed-read-write.js',
+  );
+}
+if (k6Script === 'mixed-read-write.js' && !internalOnly) {
+  throw new Error(
+    'mixed-read-write.js is supported only with --internal-only',
+  );
+}
+if (
+  k6Script === 'mixed-read-write.js' &&
+  !['all', 'polling', 'participant', 'admin'].includes(mixedReadGroup)
+) {
+  throw new Error(
+    'MIXED_READ_GROUP must be all, polling, participant, or admin',
+  );
 }
 const profileScope = laptopSoak
   ? 'laptop-soak'
@@ -44,6 +66,13 @@ const composeFile =
     ? 'docker-compose.perf.linux.yml'
     : 'docker-compose.perf.yml';
 const composeArgs = ['compose', '-f', composeFile];
+const sharedPoolMax = process.env.PERF_DB_POOL_MAX?.trim();
+process.env.PERF_DB_POOL_API_MAX =
+  process.env.PERF_DB_POOL_API_MAX?.trim() || sharedPoolMax || '2';
+process.env.PERF_DB_POOL_WORKER_MAX =
+  process.env.PERF_DB_POOL_WORKER_MAX?.trim() || sharedPoolMax || '3';
+process.env.PERF_DB_POOL_TOOL_MAX =
+  process.env.PERF_DB_POOL_TOOL_MAX?.trim() || '1';
 const config = {
   apiReplicas: laptopSoak ? 3 : Number(process.env.BASELINE_API_REPLICAS ?? 3),
   workerReplicas: laptopSoak
@@ -98,7 +127,6 @@ const positiveIntegerNames = [
   'workerReplicas',
   'loadSessions',
   'repetitions',
-  'p95Ms',
   'warmupRate',
   'warmupSeconds',
   'internalRate',
@@ -115,8 +143,13 @@ for (const name of positiveIntegerNames) {
     throw new Error(`${name} must be a positive integer`);
   }
 }
-if (!laptopSoak && config.repetitions < 3) {
-  throw new Error('BASELINE_REPETITIONS must be at least 3');
+if (!Number.isFinite(config.p95Ms) || config.p95Ms <= 0) {
+  throw new Error('PERF_P95_MS must be a positive number');
+}
+if (!laptopSoak && config.repetitions < (readDiagnostic ? 1 : 3)) {
+  throw new Error(
+    `BASELINE_REPETITIONS must be at least ${readDiagnostic ? 1 : 3}`,
+  );
 }
 if (
   config.warmupRate < 30 ||
@@ -188,6 +221,10 @@ if (!/^[A-Za-z0-9._-]+$/.test(runId)) {
   );
 }
 const resultRoot = path.posix.join('.perf-results', runId);
+const prometheusConfigRelativePath = path.posix.join(
+  resultRoot,
+  'prometheus.yml',
+);
 const prometheusUrl =
   process.env.BASELINE_PROMETHEUS_URL ??
   (composeChoice === 'linux'
@@ -310,9 +347,11 @@ function calculateStability() {
         ),
       thresholdPercent: config.stabilityMaxDriftPercent,
       thresholdAbsoluteMs: config.stabilityMaxDriftAbsoluteMs,
-      assessed: profileScope !== 'laptop-soak',
+      assessed:
+        profileScope !== 'laptop-soak' && config.repetitions >= 3,
       stable:
         profileScope !== 'laptop-soak' &&
+        config.repetitions >= 3 &&
         enoughRuns &&
         ((driftPercent !== null &&
           driftPercent <= config.stabilityMaxDriftPercent) ||
@@ -549,6 +588,28 @@ async function writeJson(filePath, data) {
   await writeFile(filePath, `${JSON.stringify(data, null, 2)}\n`);
 }
 
+async function writeRunPrometheusConfig(outputDirectory) {
+  const templatePath = path.join(root, 'infra', 'monitoring', 'prometheus.yml');
+  const template = await readFile(templatePath, 'utf8');
+  const runLabelCount = template.match(/replacement: local/g)?.length ?? 0;
+  if (runLabelCount !== 2) {
+    throw new Error(
+      `Expected two Prometheus run_id relabel rules, found ${runLabelCount}`,
+    );
+  }
+
+  const renderedConfig = template.replaceAll(
+    'replacement: local',
+    `replacement: "${runId}"`,
+  );
+  const outputPath = path.join(outputDirectory, 'prometheus.yml');
+  await writeFile(outputPath, renderedConfig);
+  process.env.PERF_PROMETHEUS_CONFIG = path
+    .relative(root, outputPath)
+    .split(path.sep)
+    .join('/');
+}
+
 function parseLastJsonLine(output, predicate) {
   for (const line of output.split(/\r?\n/).reverse()) {
     try {
@@ -597,11 +658,13 @@ async function assertScrapeTargets() {
     latestTargets = await getTargets();
     const apiTargets = targetsByJob(latestTargets, 'gps-attendance-api');
     const workerTargets = targetsByJob(latestTargets, 'gps-attendance-worker');
+    const allApplicationTargets = [...apiTargets, ...workerTargets];
     if (
       apiTargets.length === config.apiReplicas &&
       workerTargets.length === config.workerReplicas &&
-      [...apiTargets, ...workerTargets].every(
-        (target) => target.health === 'up',
+      allApplicationTargets.every(
+        (target) =>
+          target.health === 'up' && target.labels.run_id === runId,
       )
     ) {
       return latestTargets;
@@ -613,6 +676,7 @@ async function assertScrapeTargets() {
       latestTargets.map((target) => ({
         job: target.labels.job,
         instance: target.labels.instance,
+        runId: target.labels.run_id,
         health: target.health,
       })),
     )}`,
@@ -716,73 +780,73 @@ async function assertMetricReplicas(activeTargets) {
       name: 'API queue backlog',
       job: 'gps-attendance-api',
       query:
-        'count by (job, instance) (attendance_attempt_queue_backlog{job="gps-attendance-api"})',
+        `count by (job, instance) (attendance_attempt_queue_backlog{job="gps-attendance-api",run_id="${runId}"})`,
     },
     {
       name: 'Worker queue backlog',
       job: 'gps-attendance-worker',
       query:
-        'count by (job, instance) (attendance_attempt_queue_backlog{job="gps-attendance-worker"})',
+        `count by (job, instance) (attendance_attempt_queue_backlog{job="gps-attendance-worker",run_id="${runId}"})`,
     },
     {
       name: 'HTTP duration',
       job: 'gps-attendance-api',
       query:
-        'count by (job, instance) (attendance_http_request_duration_seconds_count{job="gps-attendance-api",route="/v0/attendance/check-in",method="POST"})',
+        `count by (job, instance) (attendance_http_request_duration_seconds_count{job="gps-attendance-api",route="/v0/attendance/check-in",method="POST",run_id="${runId}"})`,
     },
     {
       name: 'batch flush duration',
       job: 'gps-attendance-worker',
       query:
-        'count by (job, instance) (attendance_batch_flush_duration_seconds_count{job="gps-attendance-worker"})',
+        `count by (job, instance) (attendance_batch_flush_duration_seconds_count{job="gps-attendance-worker",run_id="${runId}"})`,
     },
     {
       name: 'API Event Loop delay',
       job: 'gps-attendance-api',
       query:
-        'count by (job, instance) (gps_attendance_event_loop_delay_p95_seconds{job="gps-attendance-api"})',
+        `count by (job, instance) (gps_attendance_event_loop_delay_p95_seconds{job="gps-attendance-api",run_id="${runId}"})`,
     },
     {
       name: 'Worker Event Loop delay',
       job: 'gps-attendance-worker',
       query:
-        'count by (job, instance) (gps_attendance_event_loop_delay_p95_seconds{job="gps-attendance-worker"})',
+        `count by (job, instance) (gps_attendance_event_loop_delay_p95_seconds{job="gps-attendance-worker",run_id="${runId}"})`,
     },
     {
       name: 'API Event Loop utilization',
       job: 'gps-attendance-api',
       query:
-        'count by (job, instance) (gps_attendance_event_loop_utilization{job="gps-attendance-api"})',
+        `count by (job, instance) (gps_attendance_event_loop_utilization{job="gps-attendance-api",run_id="${runId}"})`,
     },
     {
       name: 'Worker Event Loop utilization',
       job: 'gps-attendance-worker',
       query:
-        'count by (job, instance) (gps_attendance_event_loop_utilization{job="gps-attendance-worker"})',
+        `count by (job, instance) (gps_attendance_event_loop_utilization{job="gps-attendance-worker",run_id="${runId}"})`,
     },
     {
       name: 'API PostgreSQL pool',
       job: 'gps-attendance-api',
       query:
-        'count by (job, instance) (gps_attendance_pg_pool_total_connections{job="gps-attendance-api"})',
+        `count by (job, instance) (gps_attendance_pg_pool_total_connections{job="gps-attendance-api",run_id="${runId}"})`,
     },
     {
       name: 'Worker PostgreSQL pool',
       job: 'gps-attendance-worker',
       query:
-        'count by (job, instance) (gps_attendance_pg_pool_total_connections{job="gps-attendance-worker"})',
+        `count by (job, instance) (gps_attendance_pg_pool_total_connections{job="gps-attendance-worker",run_id="${runId}"})`,
     },
     {
       name: 'API PostgreSQL pool wait gauge',
       job: 'gps-attendance-api',
       query:
-        'count by (job, instance) (gps_attendance_pg_pool_waiting_clients{job="gps-attendance-api"})',
+        `count by (job, instance) (gps_attendance_pg_pool_waiting_clients{job="gps-attendance-api",run_id="${runId}"})`,
     },
     {
       name: 'Worker PostgreSQL pool wait gauge',
       job: 'gps-attendance-worker',
       query:
-        'count by (job, instance) (gps_attendance_pg_pool_waiting_clients{job="gps-attendance-worker"})',
+        `count by (job, instance) (gps_attendance_pg_pool_waiting_clients{job="gps-attendance-worker",run_id="${runId}"})`,
     },
   ];
   const expectedInstancesByJob = new Map([
@@ -920,17 +984,15 @@ async function captureHostManifest(outputDirectory) {
       redisMemory:
         process.env.PERF_REDIS_MEMORY ??
         (composeChoice === 'linux' ? '1536m' : '512m'),
-      dbPoolMax:
-        process.env.PERF_DB_POOL_MAX ??
-        (composeChoice === 'linux' ? '30' : '15'),
+      dbPoolMax: process.env.PERF_DB_POOL_MAX ?? '2',
       dbPoolApiMax:
         process.env.PERF_DB_POOL_API_MAX ??
         process.env.PERF_DB_POOL_MAX ??
-        (composeChoice === 'linux' ? '30' : '15'),
+        '2',
       dbPoolWorkerMax:
         process.env.PERF_DB_POOL_WORKER_MAX ??
         process.env.PERF_DB_POOL_MAX ??
-        (composeChoice === 'linux' ? '30' : '15'),
+        '3',
       dbPoolToolMax: process.env.PERF_DB_POOL_TOOL_MAX ?? '1',
     },
     postgres: {
@@ -1151,22 +1213,98 @@ async function captureRedisConfig(outputDirectory) {
   await writeFile(path.join(outputDirectory, 'redis-info.txt'), info.stdout);
 }
 
+const redisActivitySampleScript = `
+local memory = redis.call('INFO', 'memory')
+local usedMemory = tonumber(string.match(memory, 'used_memory:(%d+)') or '0')
+local peakMemory = tonumber(string.match(memory, 'used_memory_peak:(%d+)') or '0')
+local openBuffers = redis.call('SMEMBERS', 'attendance:open-buffers')
+local bufferRecords = 0
+for _, sessionId in ipairs(openBuffers) do
+  bufferRecords = bufferRecords + redis.call('HLEN', 'attendance:buffer:' .. sessionId)
+end
+local time = redis.call('TIME')
+return cjson.encode({
+  capturedAtMs = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000),
+  usedMemoryBytes = usedMemory,
+  usedMemoryPeakBytes = peakMemory,
+  attemptQueueDepth = redis.call('ZCARD', 'attendance:attempts:queue'),
+  pendingAttempts = redis.call('ZCARD', 'attendance:attempts:pending-index'),
+  openBufferSessions = #openBuffers,
+  attendanceBufferRecords = bufferRecords
+})
+`;
+
+async function captureRedisActivitySample(outputDirectory) {
+  const result = await compose([
+    'exec',
+    '-T',
+    'redis',
+    'redis-cli',
+    '--raw',
+    'EVAL',
+    redisActivitySampleScript,
+    '0',
+  ]);
+  const sample = JSON.parse(result.stdout.trim());
+  if (
+    !Number.isSafeInteger(sample.capturedAtMs) ||
+    !Number.isSafeInteger(sample.usedMemoryBytes) ||
+    !Number.isSafeInteger(sample.usedMemoryPeakBytes) ||
+    !Number.isSafeInteger(sample.attemptQueueDepth) ||
+    !Number.isSafeInteger(sample.pendingAttempts) ||
+    !Number.isSafeInteger(sample.openBufferSessions) ||
+    !Number.isSafeInteger(sample.attendanceBufferRecords)
+  ) {
+    throw new Error('Redis activity sample contains invalid values');
+  }
+  await appendFile(
+    path.join(outputDirectory, 'redis-activity-timeseries.jsonl'),
+    `${JSON.stringify({ runId, ...sample })}\n`,
+  );
+}
+
+async function startRedisActivitySampler(outputDirectory, caseId) {
+  await captureRedisActivitySample(outputDirectory);
+  let inFlight = false;
+  const interval = setInterval(() => {
+    if (inFlight) return;
+    inFlight = true;
+    void captureRedisActivitySample(outputDirectory)
+      .catch((error) => {
+        const detail = `Redis activity sampling failed: ${error instanceof Error ? error.message : error}`;
+        failures.push(`${caseId}: ${detail}`);
+        recordInfrastructureError(caseId, new Error(detail));
+      })
+      .finally(() => {
+        inFlight = false;
+      });
+  }, 5_000);
+  return async () => {
+    clearInterval(interval);
+    while (inFlight) {
+      await delay(100);
+    }
+    await captureRedisActivitySample(outputDirectory);
+  };
+}
+
 async function capturePrometheus(outputDirectory, startTime, endTime) {
+  const runLabel = `run_id="${runId}"`;
   const queries = {
-    queueBacklog: 'attendance_attempt_queue_backlog',
-    batchFlushCount: 'attendance_batch_flush_duration_seconds_count',
+    queueBacklog: `attendance_attempt_queue_backlog{${runLabel}}`,
+    batchFlushCount: `attendance_batch_flush_duration_seconds_count{${runLabel}}`,
     batchFlushP95:
-      'histogram_quantile(0.95, sum by (instance, le) (rate(attendance_batch_flush_duration_seconds_bucket[1m])))',
+      `histogram_quantile(0.95, sum by (instance, le) (rate(attendance_batch_flush_duration_seconds_bucket{${runLabel}}[1m])))`,
     checkInHttpCount:
-      'attendance_http_request_duration_seconds_count{route="/v0/attendance/check-in",method="POST"}',
+      `attendance_http_request_duration_seconds_count{route="/v0/attendance/check-in",method="POST",${runLabel}}`,
     checkInHttpP95:
-      'histogram_quantile(0.95, sum by (instance, le) (rate(attendance_http_request_duration_seconds_bucket{route="/v0/attendance/check-in",method="POST"}[1m])))',
-    eventLoopDelayP95: 'gps_attendance_event_loop_delay_p95_seconds',
-    eventLoopDelayP99: 'gps_attendance_event_loop_delay_p99_seconds',
-    eventLoopUtilization: 'gps_attendance_event_loop_utilization',
-    poolWaitingClients: 'gps_attendance_pg_pool_waiting_clients',
+      `histogram_quantile(0.95, sum by (instance, le) (rate(attendance_http_request_duration_seconds_bucket{route="/v0/attendance/check-in",method="POST",${runLabel}}[1m])))`,
+    eventLoopDelayP95: `gps_attendance_event_loop_delay_p95_seconds{${runLabel}}`,
+    eventLoopDelayP99: `gps_attendance_event_loop_delay_p99_seconds{${runLabel}}`,
+    eventLoopUtilization: `gps_attendance_event_loop_utilization{${runLabel}}`,
+    poolWaitingClients: `gps_attendance_pg_pool_waiting_clients{${runLabel}}`,
     poolAcquireWaitP95:
-      'histogram_quantile(0.95, sum by (instance, pool, le) (rate(gps_attendance_pg_pool_acquire_wait_seconds_bucket[1m])))',
+      `histogram_quantile(0.95, sum by (instance, pool, le) (rate(gps_attendance_pg_pool_acquire_wait_seconds_bucket{${runLabel}}[1m])))`,
   };
   const targets = await getTargets();
   await writeJson(
@@ -1580,6 +1718,8 @@ async function runCase({
   await mkdir(outputDirectory, { recursive: true });
   const expectedRequests = rate * durationSeconds;
   const fixtureUsers = expectedRequests + Math.max(100, Math.ceil(rate * 0.05));
+  const p95ThresholdMs =
+    profile === 'warmup' ? Number.MAX_SAFE_INTEGER : config.p95Ms;
   if (fixtureUsers % config.loadSessions !== 0) {
     throw new Error(
       `Fixture user count ${fixtureUsers} must be divisible by BASELINE_LOAD_SESSIONS (${config.loadSessions})`,
@@ -1601,6 +1741,7 @@ async function runCase({
   let expectedPresent = 0;
   let stopStatsSampler;
   let stopPostgresActivitySampler;
+  let stopRedisActivitySampler;
   let resourceSummary = null;
   const k6Service = useNetworkShaping ? 'load-mobile-network' : 'load';
   let k6TimedOut = false;
@@ -1612,8 +1753,31 @@ async function runCase({
     LOAD_SESSION_MINUTES: String(sessionMinutes),
     RATE_PER_SEC: String(rate),
     RATE_DURATION_SECONDS: String(durationSeconds),
-    K6_SCRIPT: 'rate.js',
-    P95_MS: String(config.p95Ms),
+    LOAD_DURATION: `${durationSeconds}s`,
+    K6_SCRIPT: k6Script,
+    MIXED_READ_GROUP: mixedReadGroup,
+    PERF_P95_MS: String(p95ThresholdMs),
+    P95_MS: String(p95ThresholdMs),
+    MIXED_ORGANIZER_POLL_VUS: String(
+      process.env.MIXED_ORGANIZER_POLL_VUS ?? 5,
+    ),
+    MIXED_ROSTER_DETAIL_VUS: String(
+      process.env.MIXED_ROSTER_DETAIL_VUS ?? 5,
+    ),
+    MIXED_READ_API_VUS: String(process.env.MIXED_READ_API_VUS ?? 20),
+    MIXED_ADMIN_READ_VUS: String(process.env.MIXED_ADMIN_READ_VUS ?? 5),
+    MIXED_ORGANIZER_POLL_INTERVAL_SECONDS: String(
+      process.env.MIXED_ORGANIZER_POLL_INTERVAL_SECONDS ?? 2,
+    ),
+    MIXED_ROSTER_DETAIL_INTERVAL_SECONDS: String(
+      process.env.MIXED_ROSTER_DETAIL_INTERVAL_SECONDS ?? 2,
+    ),
+    MIXED_READ_INTERVAL_SECONDS: String(
+      process.env.MIXED_READ_INTERVAL_SECONDS ?? 1,
+    ),
+    MIXED_ADMIN_READ_INTERVAL_SECONDS: String(
+      process.env.MIXED_ADMIN_READ_INTERVAL_SECONDS ?? 2,
+    ),
   });
 
   console.log(
@@ -1646,6 +1810,10 @@ async function runCase({
     );
     stopStatsSampler = await startDockerStatsSampler(outputDirectory, caseId);
     stopPostgresActivitySampler = await startPostgresActivitySampler(
+      outputDirectory,
+      caseId,
+    );
+    stopRedisActivitySampler = await startRedisActivitySampler(
       outputDirectory,
       caseId,
     );
@@ -1872,6 +2040,14 @@ async function runCase({
         recordInfrastructureError(caseId, error);
       });
     }
+    if (stopRedisActivitySampler) {
+      await stopRedisActivitySampler().catch((error) => {
+        failures.push(
+          `${caseId}: Redis activity sampling failed: ${error instanceof Error ? error.message : error}`,
+        );
+        recordInfrastructureError(caseId, error);
+      });
+    }
     await captureRedisConfig(outputDirectory).catch((error) => {
       failures.push(
         `${caseId}: Redis configuration capture failed: ${error instanceof Error ? error.message : error}`,
@@ -1946,6 +2122,7 @@ async function runCase({
       iteration,
       rate,
       durationSeconds,
+      p95ThresholdMs,
       useNetworkShaping,
       startedAt: startedAt.toISOString(),
       endedAt: endedAt.toISOString(),
@@ -1954,12 +2131,12 @@ async function runCase({
         apiMax: Number(
           process.env.PERF_DB_POOL_API_MAX ??
             process.env.PERF_DB_POOL_MAX ??
-            (composeChoice === 'linux' ? 30 : 15),
+            2,
         ),
         workerMax: Number(
           process.env.PERF_DB_POOL_WORKER_MAX ??
             process.env.PERF_DB_POOL_MAX ??
-            (composeChoice === 'linux' ? 30 : 15),
+            3,
         ),
         toolMax: Number(process.env.PERF_DB_POOL_TOOL_MAX ?? 1),
         poolsPerProcess: 2,
@@ -1968,13 +2145,13 @@ async function runCase({
             Number(
               process.env.PERF_DB_POOL_API_MAX ??
                 process.env.PERF_DB_POOL_MAX ??
-                (composeChoice === 'linux' ? 30 : 15),
+                2,
             ) +
             config.workerReplicas *
               Number(
                 process.env.PERF_DB_POOL_WORKER_MAX ??
                   process.env.PERF_DB_POOL_MAX ??
-                  (composeChoice === 'linux' ? 30 : 15),
+                  3,
               )) *
           2,
       },
@@ -2086,7 +2263,7 @@ async function runCase({
         readMetric(summary, 'dropped_iterations', 'count') === 0 &&
         readMetric(summary, 'checks', 'rate') === 1 &&
         readMetric(summary, 'http_req_duration{endpoint:check-in}', 'p(95)') <
-          config.p95Ms &&
+          p95ThresholdMs &&
         afterVerify?.persistedAttempts === sentCountFor(summary) &&
         afterVerify?.postgres === fixtureUsers &&
         afterVerify?.postgresPresent === acceptedCountFor(summary) &&
@@ -2186,7 +2363,11 @@ function summaryMarkdown(complete = false) {
     `- API replicas / workers: ${config.apiReplicas} / ${config.workerReplicas}`,
     `- Profile scope: ${profileScope}`,
     `- Repetitions per profile: ${config.repetitions}`,
-    `- PostgreSQL pool maxima per Prisma client: API=${process.env.PERF_DB_POOL_API_MAX ?? process.env.PERF_DB_POOL_MAX ?? (composeChoice === 'linux' ? 30 : 15)}, Worker=${process.env.PERF_DB_POOL_WORKER_MAX ?? process.env.PERF_DB_POOL_MAX ?? (composeChoice === 'linux' ? 30 : 15)}, tool=${process.env.PERF_DB_POOL_TOOL_MAX ?? 1}`,
+    `- k6 scenario script: \`${k6Script}\``,
+    ...(k6Script === 'mixed-read-write.js'
+      ? [`- Mixed read group: \`${mixedReadGroup}\``]
+      : []),
+    `- PostgreSQL pool maxima per Prisma client: API=${process.env.PERF_DB_POOL_API_MAX ?? process.env.PERF_DB_POOL_MAX ?? 2}, Worker=${process.env.PERF_DB_POOL_WORKER_MAX ?? process.env.PERF_DB_POOL_MAX ?? 3}, tool=${process.env.PERF_DB_POOL_TOOL_MAX ?? 1}`,
     `- k6: Grafana k6 2.3.0`,
     `- PostgreSQL: PostgreSQL 16 with \`pg_stat_statements\` enabled`,
     `- Network profile: ${config.networkDelayMs} ms delay + ${config.networkJitterMs} ms jitter + ${config.networkLossPercent}% loss per direction`,
@@ -2668,7 +2849,15 @@ function evaluateSavedGate(runData) {
 async function assembleBaselineArtifacts() {
   const sourceRoot = path.resolve(root, '.perf-results', runId);
   const destinationRoot = path.resolve(root, 'runs', runId);
-  const directories = ['k6', 'metrics', 'postgres', 'verify', 'logs', 'config'];
+  const directories = [
+    'k6',
+    'metrics',
+    'postgres',
+    'redis',
+    'verify',
+    'logs',
+    'config',
+  ];
   await Promise.all(
     directories.map((directory) =>
       mkdir(path.join(destinationRoot, directory), { recursive: true }),
@@ -2843,6 +3032,15 @@ async function assembleBaselineArtifacts() {
             `pg_stat_activity_timeseries-${caseId}.jsonl`,
           ),
         );
+      } else if (fileName === 'redis-activity-timeseries.jsonl') {
+        await copyIfPresent(
+          path.join(sourceCase, fileName),
+          path.join(
+            destinationRoot,
+            'redis',
+            `redis-activity-timeseries-${caseId}.jsonl`,
+          ),
+        );
       } else if (fileName.endsWith('.log')) {
         await copyIfPresent(
           path.join(sourceCase, fileName),
@@ -2877,6 +3075,7 @@ async function assembleBaselineArtifacts() {
     );
   }
   for (const fileName of [
+    'prometheus.yml',
     'container-manifest.json',
     'host-manifest.json',
     'docker-compose-ps.txt',
@@ -3107,9 +3306,13 @@ async function main() {
   const plan = {
     runId,
     profileScope,
+    k6Script,
+    ...(k6Script === 'mixed-read-write.js' ? { mixedReadGroup } : {}),
     prometheusRangeQueryCount: 10,
     composeFile,
     resultsDirectory: resultRoot,
+    prometheusRunLabel: 'run_id',
+    prometheusConfig: prometheusConfigRelativePath,
     prometheusUrl,
     config,
     laptopRuntime: laptopSoak
@@ -3154,6 +3357,7 @@ async function main() {
   const outputDirectory = path.resolve(root, resultRoot);
   await mkdir(path.dirname(outputDirectory), { recursive: true });
   await mkdir(outputDirectory);
+  await writeRunPrometheusConfig(outputDirectory);
   for (const result of reusedRepetitions) {
     await cp(
       path.resolve(root, '.perf-results', continueFromRunId, result.caseId),
@@ -3296,7 +3500,7 @@ async function main() {
 
   for (const analysis of calculateStability()) {
     if (
-      profileScope !== 'laptop-soak' &&
+      analysis.assessed &&
       analysis.repeats === config.repetitions &&
       !analysis.stable
     ) {

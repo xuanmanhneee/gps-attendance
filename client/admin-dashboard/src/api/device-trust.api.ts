@@ -95,6 +95,30 @@ export interface SectionDevicesResponse {
   students: SectionDeviceStudent[];
 }
 
+export interface BatchDeviceBindingReviewResult {
+  results: Array<{
+    requestId: number;
+    success: boolean;
+    status?: 'APPROVED' | 'REJECTED';
+    message?: string;
+  }>;
+  succeededCount: number;
+  failedCount: number;
+}
+
+export interface DeviceTrustDelegationRequestItem {
+  id: number;
+  section: {
+    id: number;
+    code: string;
+    course: { code: string; name: string };
+    term: { name: string; academicYear: string; semester: number };
+  };
+  requester: { id: number; code: string; fullname: string };
+  requestNote: string | null;
+  createdAt: string;
+}
+
 export const deviceTrustApi = {
   getPendingSectionBindingRequestCount() {
     return httpClient.get<{ pendingCount: number }>(
@@ -106,6 +130,56 @@ export const deviceTrustApi = {
     return httpClient.get<SectionDevicesResponse>(
       `/v0/attendance-sessions/sections/${sectionId}/devices`,
     );
+  },
+
+  getSectionDelegationRequest(sectionId: number) {
+    return httpClient.get<{
+      id: number;
+      status: 'PENDING' | 'APPROVED' | 'REJECTED';
+      requestNote: string | null;
+      reviewerNote: string | null;
+      createdAt: string;
+      reviewedAt: string | null;
+    } | null>(
+      `/v0/attendance-sessions/sections/${sectionId}/device-trust-delegation-request`,
+    );
+  },
+
+  submitSectionDelegationRequest(sectionId: number, note?: string) {
+    return httpClient.post<{
+      id: number;
+      status: 'PENDING' | 'APPROVED' | 'REJECTED';
+      requestNote: string | null;
+      reviewerNote: string | null;
+      createdAt: string;
+      reviewedAt: string | null;
+    }>(
+      `/v0/attendance-sessions/sections/${sectionId}/device-trust-delegation-request`,
+      { note },
+    );
+  },
+
+  listDelegationRequests() {
+    return httpClient.get<DeviceTrustDelegationRequestItem[]>(
+      '/v0/admin/device-trust-delegation-requests',
+    );
+  },
+
+  reviewDelegationRequest(
+    requestId: number,
+    action: 'approve' | 'reject',
+    note?: string,
+  ) {
+    return httpClient.post<{
+      id: number;
+      sectionId: number;
+      status: 'APPROVED' | 'REJECTED';
+      allowOrganizerDeviceTrust: boolean;
+      reviewedAt: string;
+    }>(`/v0/admin/device-trust-delegation-requests/${requestId}/review`, {
+      action,
+      note,
+    });
   },
 
   approveSectionBindingRequest(
@@ -127,6 +201,18 @@ export const deviceTrustApi = {
     return httpClient.post(
       `/v0/attendance-sessions/sections/${sectionId}/device-binding-requests/${requestId}/reject`,
       { note },
+    );
+  },
+
+  batchReviewSectionBindingRequests(
+    sectionId: number,
+    requestIds: number[],
+    action: 'approve' | 'reject',
+    note?: string,
+  ) {
+    return httpClient.post<BatchDeviceBindingReviewResult>(
+      `/v0/attendance-sessions/sections/${sectionId}/device-binding-requests/batch-review`,
+      { requestIds, action, note },
     );
   },
 

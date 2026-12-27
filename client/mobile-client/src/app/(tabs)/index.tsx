@@ -254,19 +254,24 @@ export default function AttendanceOverviewScreen() {
   );
 
   const todayKey = localDateKey(today);
-  // Phiên đúng ngày hôm nay (theo giờ Việt Nam) luôn nằm trong mục "Hôm nay".
+  // Phiên pending không thuộc mục "Hôm nay" dù openAt rơi vào hôm nay.
   const sessionsForToday = useMemo(
     () =>
       sessions
-        .filter((session) => localDateKey(session.openAt) === todayKey)
+        .filter(
+          (session) =>
+            session.status !== 'pending' &&
+            localDateKey(session.openAt) === todayKey,
+        )
         .sort((left, right) => new Date(left.openAt).getTime() - new Date(right.openAt).getTime()),
     [sessions, todayKey],
   );
-  // Phiên khác ngày hôm nay (chưa đóng/chưa hủy) nằm trong mục "Chưa mở".
+  // Mọi phiên pending nằm trong mục "Chưa mở", kể cả phiên mở trong hôm nay.
   const notOpenedSessions = useMemo(
     () =>
       sessions
         .filter((session) => {
+          if (session.status === 'pending') return true;
           const sessionDate = localDateKey(session.openAt);
           return (
             Boolean(sessionDate) &&
@@ -486,7 +491,7 @@ export default function AttendanceOverviewScreen() {
             </Text>
             <Text style={styles.emptyText}>
               {activeFilter === 'pending'
-                ? 'Các phiên khác ngày hôm nay sẽ hiển thị tại đây kèm ngày và giờ mở.'
+                ? 'Các phiên chưa đến giờ mở, kể cả trong hôm nay, sẽ hiển thị tại đây kèm ngày và giờ mở.'
                 : 'Khi được phân công, các phiên đúng ngày hôm nay và các phiên chưa mở sẽ hiển thị tại đây.'}
             </Text>
           </Card>

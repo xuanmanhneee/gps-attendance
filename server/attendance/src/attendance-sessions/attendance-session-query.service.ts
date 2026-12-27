@@ -1038,6 +1038,7 @@ export class AttendanceSessionQueryService {
             openAt: true,
             closeAt: true,
             status: true,
+            createdBy: true,
           },
         },
       },
@@ -1057,7 +1058,15 @@ export class AttendanceSessionQueryService {
     );
     const completedSessionIds = completedSessions.map((session) => session.id);
     const studentIds = section.enrollments.map(({ user }) => user.id);
-    const [studentStatusCounts, sessionStatusCounts, absentRecords] =
+    const sessionCreatorIds = [
+      ...new Set(section.attendanceSessions.map(({ createdBy }) => createdBy)),
+    ];
+    const [
+      studentStatusCounts,
+      sessionStatusCounts,
+      absentRecords,
+      sessionCreators,
+    ] =
       await Promise.all([
         completedSessionIds.length && studentIds.length
           ? this.prisma.attendanceRecord.groupBy({
@@ -1099,7 +1108,17 @@ export class AttendanceSessionQueryService {
               orderBy: { session: { openAt: 'desc' } },
             })
           : Promise.resolve([]),
+        sessionCreatorIds.length
+          ? this.prisma.user.findMany({
+              where: { id: { in: sessionCreatorIds } },
+              select: { id: true, code: true },
+            })
+          : Promise.resolve([]),
       ]);
+    const sessionCreatorCodeById = new Map<number, string>();
+    for (const creator of sessionCreators) {
+      sessionCreatorCodeById.set(creator.id, creator.code);
+    }
 
     const noteBySessionUser = await this.loadLatestNotesBySessionUser(
       absentRecords.map((record) => ({
@@ -1187,7 +1206,15 @@ export class AttendanceSessionQueryService {
         return {
           id: session.id,
           title: session.title,
-          status: session.status,
+          status:
+            session.status === 'cancelled'
+              ? 'cancelled'
+              : now < session.openAt
+                ? 'pending'
+                : now <= session.closeAt
+                  ? 'open'
+                  : 'closed',
+          createdByCode: sessionCreatorCodeById.get(session.createdBy) ?? null,
           openAt: session.openAt.toISOString(),
           closeAt: session.closeAt.toISOString(),
           isCompleted: completedSessions.some(
@@ -1228,6 +1255,104 @@ export class AttendanceSessionQueryService {
           absentSessions: absentSessionsByStudent.get(user.id) ?? [],
         };
       }),
+    };
+  }
+
+  async getSectionAttendanceMatrix(sectionId: number) {
+    const section = await this.prisma.courseSection.findUnique({
+      where: { id: sectionId },
+      select: {
+        id: true,
+        code: true,
+        course: { select: { code: true, name: true } },
+        term: {
+          select: {
+            name: true,
+            academicYear: true,
+            semester: true,
+          },
+        },
+        enrollments: {
+          orderBy: { user: { code: 'asc' } },
+          select: {
+            status: true,
+            user: { select: { id: true, code: true, fullname: true } },
+          },
+        },
+        attendanceSessions: {
+          where: { status: { not: 'cancelled' } },
+          orderBy: { openAt: 'asc' },
+          select: {
+            id: true,
+            title: true,
+            openAt: true,
+            closeAt: true,
+            status: true,
+          },
+        },
+      },
+    });
+    if (!section) {
+      throw new NotFoundException('Không tìm thấy lớp học phần.');
+    }
+
+    const now = new Date();
+    const sessions = section.attendanceSessions.filter(
+      (session) => session.status === 'closed' || session.closeAt <= now,
+    );
+    const studentIds = section.enrollments.map(({ user }) => user.id);
+    const sessionIds = sessions.map(({ id }) => id);
+    const records =
+      studentIds.length > 0 && sessionIds.length > 0
+        ? await this.prisma.attendanceRecord.findMany({
+            where: {
+              userId: { in: studentIds },
+              sessionId: { in: sessionIds },
+            },
+            select: {
+              userId: true,
+              sessionId: true,
+              status: true,
+              checkedInAt: true,
+            },
+          })
+        : [];
+    const recordsByUserAndSession = new Map(
+      records.map((record) => [
+        `${record.userId}:${record.sessionId}`,
+        {
+          status: record.status,
+          checkedInAt: record.checkedInAt?.toISOString() ?? null,
+        },
+      ]),
+    );
+
+    return {
+      section: {
+        id: section.id,
+        code: section.code,
+        course: section.course,
+        term: section.term,
+      },
+      sessions: sessions.map((session) => ({
+        id: session.id,
+        title: session.title,
+        openAt: session.openAt.toISOString(),
+        closeAt: session.closeAt.toISOString(),
+      })),
+      students: section.enrollments.map(({ user, status }) => ({
+        userId: user.id,
+        code: user.code,
+        fullname: user.fullname,
+        enrollmentStatus: status,
+        records: sessions.map((session) => ({
+          sessionId: session.id,
+          ...(recordsByUserAndSession.get(`${user.id}:${session.id}`) ?? {
+            status: null,
+            checkedInAt: null,
+          }),
+        })),
+      })),
     };
   }
 

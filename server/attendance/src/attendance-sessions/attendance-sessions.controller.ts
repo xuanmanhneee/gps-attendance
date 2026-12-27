@@ -273,6 +273,25 @@ export class AttendanceSessionsController {
   }
 
   @ApiOperation({
+    summary: 'Attendance matrix for a course section and academic term',
+  })
+  @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)
+  @Roles('admin', 'organizer')
+  @CourseScopeTarget('section', 'sectionId')
+  @Get('sections/:sectionId/attendance-matrix')
+  async getSectionAttendanceMatrix(
+    @Param('sectionId', ParseIntPipe) sectionId: number,
+  ) {
+    return {
+      success: true,
+      data:
+        await this.attendanceSessionQueryService.getSectionAttendanceMatrix(
+          sectionId,
+        ),
+    };
+  }
+
+  @ApiOperation({
     summary: 'Liệt kê sinh viên vắng từ 3 buổi và trạng thái email xác minh',
   })
   @UseGuards(JwtAuthGuard, RolesGuard, CourseScopeGuard)

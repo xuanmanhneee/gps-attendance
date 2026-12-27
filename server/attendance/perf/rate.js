@@ -5,7 +5,7 @@ import { Counter } from 'k6/metrics';
 import exec from 'k6/execution';
 
 const fixture = JSON.parse(open('/data/load-meta.json'));
-const users = new SharedArray('rate-test users', () => {
+export const users = new SharedArray('rate-test users', () => {
   return JSON.parse(open('/data/load-data.json')).users;
 });
 const ratePerSecond = Number(__ENV.RATE_PER_SEC || 100);

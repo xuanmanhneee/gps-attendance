@@ -12,6 +12,9 @@ scrape_configs:
         type: A
         port: 3000
         refresh_interval: 5s
+    relabel_configs:
+      - target_label: run_id
+        replacement: local
   - job_name: gps-attendance-worker
     metrics_path: /metrics
     dns_sd_configs:
@@ -20,3 +23,6 @@ scrape_configs:
         type: A
         port: 3001
         refresh_interval: 5s
+    relabel_configs:
+      - target_label: run_id
+        replacement: local

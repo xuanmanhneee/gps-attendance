@@ -39,6 +39,79 @@ describe('AttendanceSessionQueryService', () => {
       prisma as any,
     );
 
+  it('exports only completed, non-cancelled sessions with missing records left blank', async () => {
+    const courseSection = {
+      id: 14,
+      code: 'CT1101-A1',
+      course: { code: 'CT1101', name: 'Nhập môn CNTT' },
+      term: { name: 'Học kỳ 1', academicYear: '2026-2027', semester: 1 },
+      enrollments: [
+        {
+          status: 'active',
+          user: { id: 8, code: 'SV008', fullname: 'Sinh viên A' },
+        },
+      ],
+      attendanceSessions: [
+        {
+          id: 31,
+          title: 'Buổi đã đóng sớm',
+          openAt: new Date('2026-12-20T01:00:00.000Z'),
+          closeAt: new Date('2026-12-20T02:00:00.000Z'),
+          status: 'closed',
+        },
+        {
+          id: 32,
+          title: 'Buổi đang diễn ra',
+          openAt: new Date('2999-12-26T01:00:00.000Z'),
+          closeAt: new Date('2999-12-26T02:00:00.000Z'),
+          status: 'open',
+        },
+        {
+          id: 33,
+          title: 'Buổi không có bản ghi',
+          openAt: new Date('2026-12-21T01:00:00.000Z'),
+          closeAt: new Date('2026-12-21T02:00:00.000Z'),
+          status: 'closed',
+        },
+      ],
+    };
+    const attendanceRecord = {
+      findMany: jest.fn().mockResolvedValue([
+        {
+          userId: 8,
+          sessionId: 31,
+          status: 'present',
+          checkedInAt: new Date('2026-12-20T01:10:00.000Z'),
+        },
+      ]),
+    };
+    const service = makeService({
+      courseSection: { findUnique: jest.fn().mockResolvedValue(courseSection) },
+      attendanceRecord,
+    });
+
+    await expect(service.getSectionAttendanceMatrix(14)).resolves.toMatchObject({
+      sessions: [
+        { id: 31, title: 'Buổi đã đóng sớm' },
+        { id: 33, title: 'Buổi không có bản ghi' },
+      ],
+      students: [
+        {
+          userId: 8,
+          records: [
+            { sessionId: 31, status: 'present' },
+            { sessionId: 33, status: null, checkedInAt: null },
+          ],
+        },
+      ],
+    });
+    expect(attendanceRecord.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: { in: [8] }, sessionId: { in: [31, 33] } },
+      }),
+    );
+  });
+
   it('includes course and location details in student session responses', async () => {
     const courseSection = {
       id: 19,

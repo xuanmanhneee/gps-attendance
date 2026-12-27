@@ -112,6 +112,50 @@ describe('DeviceBindingRequestService', () => {
     );
   });
 
+  it('returns an individual failure while preserving successful batch outcomes', async () => {
+    const approveSpy = jest
+      .spyOn(service, 'approve')
+      .mockResolvedValueOnce({
+        id: 7,
+        deviceId: 'new-device',
+        platform: 'android',
+        model: 'Pixel',
+        reason: 'Đổi điện thoại',
+        status: 'APPROVED',
+        requestedAt: requestedAt.toISOString(),
+        reviewedAt: new Date().toISOString(),
+        reviewerNote: null,
+      })
+      .mockRejectedValueOnce(
+        new ConflictException({
+          code: 'DEVICE_BINDING_REQUEST_ALREADY_RESOLVED',
+          message: 'Yêu cầu này đã được xử lý',
+        }),
+      );
+
+    await expect(
+      service.batchReview(
+        14,
+        { userId: 99, role: 'admin' } as never,
+        [7, 8],
+        'approve',
+      ),
+    ).resolves.toEqual({
+      results: [
+        { requestId: 7, success: true, status: 'APPROVED' },
+        {
+          requestId: 8,
+          success: false,
+          message: 'Yêu cầu này đã được xử lý',
+        },
+      ],
+      succeededCount: 1,
+      failedCount: 1,
+    });
+
+    expect(approveSpy).toHaveBeenCalledTimes(2);
+  });
+
   it('permanently trusts a device that became active during review', async () => {
     registeredDevice.findFirst
       .mockResolvedValueOnce({ id: 34, userId: 12 })

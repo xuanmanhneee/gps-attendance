@@ -20,10 +20,13 @@ import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import { CourseScopeGuard } from '../course-scope/course-scope.guard';
 import { CourseScopeTarget } from '../course-scope/course-scope.decorator';
 import { RejectDeviceBindingRequestDto } from './dto/reject-device-binding-request.dto';
+import { BatchReviewDeviceBindingRequestsDto } from './dto/batch-review-device-binding-requests.dto';
 import { ReplaceDeviceDto } from './dto/replace-device.dto';
 import { UpdateDeviceTrustDto } from './dto/update-device-trust.dto';
 import { DeviceBindingRequestService } from './device-binding-request.service';
 import { DeviceTrustService } from './device-trust.service';
+import { DeviceTrustDelegationRequestService } from './device-trust-delegation-request.service';
+import { CreateDeviceTrustDelegationRequestDto } from './dto/create-device-trust-delegation-request.dto';
 
 @ApiTags('section-device-trust')
 @ApiBearerAuth()
@@ -35,6 +38,7 @@ export class SectionDeviceTrustController {
   constructor(
     private readonly deviceTrustService: DeviceTrustService,
     private readonly deviceBindingRequestService: DeviceBindingRequestService,
+    private readonly delegationRequestService: DeviceTrustDelegationRequestService,
   ) {}
 
   @ApiOperation({ summary: 'List enrolled students and device status' })
@@ -50,6 +54,35 @@ export class SectionDeviceTrustController {
     const data = await this.deviceTrustService.listDevicesForSection(
       sectionId,
       user,
+    );
+    return { success: true, data };
+  }
+
+  @ApiOperation({ summary: 'Get the latest device-trust delegation request' })
+  @Get('device-trust-delegation-request')
+  async getDelegationRequest(
+    @Param('sectionId', ParseIntPipe) sectionId: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const data = await this.delegationRequestService.getLatestForSection(
+      sectionId,
+      user,
+    );
+    return { success: true, data };
+  }
+
+  @ApiOperation({ summary: 'Request device-trust delegation for this section' })
+  @Post('device-trust-delegation-request')
+  @Roles('organizer')
+  async submitDelegationRequest(
+    @Param('sectionId', ParseIntPipe) sectionId: number,
+    @Body() dto: CreateDeviceTrustDelegationRequestDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const data = await this.delegationRequestService.submit(
+      sectionId,
+      user,
+      dto.note,
     );
     return { success: true, data };
   }
@@ -83,6 +116,25 @@ export class SectionDeviceTrustController {
       user.userId,
       dto?.note,
       { sectionId, actor: user },
+    );
+    return { success: true, data };
+  }
+
+  @ApiOperation({
+    summary: 'Batch review pending device binding requests for this section',
+  })
+  @Post('device-binding-requests/batch-review')
+  async batchReviewBindingRequests(
+    @Param('sectionId', ParseIntPipe) sectionId: number,
+    @Body() dto: BatchReviewDeviceBindingRequestsDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const data = await this.deviceBindingRequestService.batchReview(
+      sectionId,
+      user,
+      dto.requestIds,
+      dto.action,
+      dto.note,
     );
     return { success: true, data };
   }

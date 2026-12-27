@@ -9,6 +9,7 @@ import type {
 import { ReasonModal } from './ReasonModal';
 
 const SECTION_DEVICE_PAGE_SIZE = 10;
+const MAX_BATCH_REQUESTS = 100;
 
 const getPageNumbers = (
   pageCount: number,
@@ -51,12 +52,21 @@ export function SectionDevicesPanel({
   actorRole: 'admin' | 'organizer';
 }) {
   const [data, setData] = useState<SectionDevicesResponse | null>(null);
+  const [delegationRequest, setDelegationRequest] = useState<{
+    id: number;
+    status: 'PENDING' | 'APPROVED' | 'REJECTED';
+    requestNote: string | null;
+    reviewerNote: string | null;
+    createdAt: string;
+    reviewedAt: string | null;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [reasonAction, setReasonAction] =
     useState<PendingReasonAction | null>(null);
+  const [selectedRequestIds, setSelectedRequestIds] = useState<number[]>([]);
   const organizerCanManage =
     actorRole === 'admin' || data?.section.allowOrganizerDeviceTrust === true;
   const requiredNoteLength = actorRole === 'organizer' ? 5 : 0;
@@ -64,7 +74,12 @@ export function SectionDevicesPanel({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setData(await deviceTrustApi.listSectionDevices(sectionId));
+      const [devices, latestRequest] = await Promise.all([
+        deviceTrustApi.listSectionDevices(sectionId),
+        deviceTrustApi.getSectionDelegationRequest(sectionId),
+      ]);
+      setData(devices);
+      setDelegationRequest(latestRequest);
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : 'Không tải được danh sách thiết bị.',
@@ -117,6 +132,31 @@ export function SectionDevicesPanel({
     pageStart + SECTION_DEVICE_PAGE_SIZE,
   );
   const pageNumbers = getPageNumbers(pageCount, currentPage);
+  const allPendingRequestIds = (data?.students ?? []).flatMap((student) =>
+    student.latestBindingRequest?.status === 'PENDING'
+      ? [student.latestBindingRequest.id]
+      : [],
+  );
+  const pendingRequests = filteredStudents.flatMap((student) =>
+    student.latestBindingRequest?.status === 'PENDING'
+      ? [
+          {
+            id: student.latestBindingRequest.id,
+          },
+        ]
+      : [],
+  );
+  const selectedPendingRequestIds = selectedRequestIds.filter((requestId) =>
+    allPendingRequestIds.includes(requestId),
+  );
+  const selectablePendingRequestIds = pendingRequests
+    .slice(0, MAX_BATCH_REQUESTS)
+    .map(({ id }) => id);
+  const allPendingSelected =
+    selectablePendingRequestIds.length > 0 &&
+    selectablePendingRequestIds.every((id) =>
+      selectedPendingRequestIds.includes(id),
+    );
 
   const runAction = async (
     key: string,
@@ -142,6 +182,70 @@ export function SectionDevicesPanel({
   const openReasonAction = (
     action: PendingReasonAction,
   ) => setReasonAction(action);
+
+  const handleBatchReview = async (
+    action: 'approve' | 'reject',
+    note: string,
+  ): Promise<boolean> => {
+    if (selectedPendingRequestIds.length === 0 || busyKey !== null) {
+      return false;
+    }
+    setBusyKey(`batch-${action}`);
+    try {
+      const result = await deviceTrustApi.batchReviewSectionBindingRequests(
+        sectionId,
+        selectedPendingRequestIds,
+        action,
+        note,
+      );
+      setSelectedRequestIds([]);
+      if (result.succeededCount > 0) {
+        toast.success(
+          `Đã ${action === 'approve' ? 'duyệt' : 'từ chối'} ${result.succeededCount} yêu cầu.`,
+        );
+      }
+      if (result.failedCount > 0) {
+        const failures = result.results.filter(({ success }) => !success);
+        console.error('Một số yêu cầu thiết bị không xử lý được:', failures);
+        toast.error(
+          `${result.failedCount} yêu cầu chưa xử lý được: ${failures
+            .slice(0, 3)
+            .map(({ requestId, message }) => `#${requestId}: ${message ?? 'Lỗi không xác định'}`)
+            .join(' · ')}`,
+        );
+      }
+      await load();
+      return true;
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Không thể xử lý hàng loạt yêu cầu thiết bị.',
+      );
+      return false;
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const submitDelegationRequest = async (note: string): Promise<boolean> => {
+    try {
+      const request = await deviceTrustApi.submitSectionDelegationRequest(
+        sectionId,
+        note,
+      );
+      setDelegationRequest(request);
+      toast.success('Đã gửi yêu cầu bật ủy quyền thiết bị tới Admin.');
+      return true;
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Không thể gửi yêu cầu bật ủy quyền.',
+      );
+      return false;
+    }
+  };
 
   const renderStudent = (student: SectionDeviceStudent) => {
     const { used, limit } = student.organizerDeviceChanges;
@@ -174,6 +278,30 @@ export function SectionDevicesPanel({
 
         {request?.status === 'PENDING' && (
           <div className="mt-3 rounded-md bg-amber-50 p-3 text-sm text-amber-950">
+            {organizerCanManage && (
+              <label className="mb-2 flex items-center gap-2 text-xs font-semibold">
+                <input
+                  type="checkbox"
+                  checked={selectedPendingRequestIds.includes(request.id)}
+                  disabled={
+                    busyKey !== null ||
+                    (!selectedPendingRequestIds.includes(request.id) &&
+                      selectedPendingRequestIds.length >= MAX_BATCH_REQUESTS)
+                  }
+                  onChange={(event) =>
+                    setSelectedRequestIds((current) =>
+                      event.target.checked
+                        ? [
+                            ...new Set([...current, request.id]),
+                          ].slice(0, MAX_BATCH_REQUESTS)
+                        : current.filter((id) => id !== request.id),
+                    )
+                  }
+                  className="h-4 w-4 accent-emerald-700"
+                />
+                Chọn yêu cầu này để xử lý hàng loạt
+              </label>
+            )}
             <p>
               Yêu cầu gắn {request.deviceId}
               {request.isDuplicateDeviceId && (
@@ -421,9 +549,44 @@ export function SectionDevicesPanel({
         </div>
       </div>
       {!organizerCanManage && actorRole === 'organizer' && (
-        <p className="mt-3 rounded-md bg-amber-50 p-3 text-sm text-amber-900">
-          Chỉ Admin được thay đổi trạng thái thiết bị cho lớp này; giảng viên chỉ có thể xem.
-        </p>
+        <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+          <p>
+            Giảng viên hiện chỉ có thể xem thiết bị. Gửi yêu cầu tới Admin để
+            bật quyền quản lý thiết bị cho lớp này.
+          </p>
+          {delegationRequest?.status === 'PENDING' ? (
+            <p className="mt-2 font-semibold">
+              Yêu cầu đã gửi ngày{' '}
+              {new Date(delegationRequest.createdAt).toLocaleString('vi-VN')};
+              đang chờ Admin xử lý.
+            </p>
+          ) : (
+            <button
+              type="button"
+              disabled={busyKey !== null}
+              onClick={() =>
+                openReasonAction({
+                  title: 'Yêu cầu bật ủy quyền thiết bị',
+                  description:
+                    'Mô tả ngắn lý do lớp cần giảng viên xử lý yêu cầu thiết bị. Yêu cầu sẽ được gửi tới Admin để xem xét.',
+                  submitLabel: 'Gửi yêu cầu',
+                  onSubmit: submitDelegationRequest,
+                })
+              }
+              className="mt-2 rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+            >
+              {delegationRequest?.status === 'REJECTED'
+                ? 'Gửi lại yêu cầu'
+                : 'Gửi yêu cầu bật ủy quyền tới Admin'}
+            </button>
+          )}
+          {delegationRequest?.status === 'REJECTED' &&
+            delegationRequest.reviewerNote && (
+              <p className="mt-2 text-xs">
+                Phản hồi Admin: {delegationRequest.reviewerNote}
+              </p>
+            )}
+        </div>
       )}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <label className="relative block w-full sm:max-w-sm">
@@ -449,6 +612,69 @@ export function SectionDevicesPanel({
           {filteredStudents.length.toLocaleString('vi-VN')} kết quả · 10 mục/trang
         </span>
       </div>
+      {organizerCanManage && pendingRequests.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+          <label className="flex items-center gap-2 text-sm font-medium text-amber-950">
+            <input
+              type="checkbox"
+              checked={allPendingSelected}
+              onChange={(event) =>
+                setSelectedRequestIds((current) =>
+                  event.target.checked
+                    ? [
+                        ...new Set([
+                          ...current,
+                          ...selectablePendingRequestIds,
+                        ]),
+                      ].slice(0, MAX_BATCH_REQUESTS)
+                    : current.filter(
+                        (id) => !selectablePendingRequestIds.includes(id),
+                      ),
+                )
+              }
+              disabled={busyKey !== null}
+              className="h-4 w-4 accent-emerald-700"
+            />
+            Chọn yêu cầu đang chờ trong kết quả hiện tại (tối đa{' '}
+            {MAX_BATCH_REQUESTS})
+          </label>
+          <span className="text-xs text-amber-900">
+            Đã chọn {selectedPendingRequestIds.length}
+          </span>
+          <div className="ml-auto flex gap-2">
+            <button
+              type="button"
+              disabled={!selectedPendingRequestIds.length || busyKey !== null}
+              onClick={() =>
+                openReasonAction({
+                  title: 'Duyệt hàng loạt yêu cầu thiết bị',
+                  description: `Xác nhận duyệt ${selectedPendingRequestIds.length} yêu cầu đang chọn. Mỗi mục sẽ được xử lý và ghi audit riêng; kết quả sẽ được báo theo từng yêu cầu.`,
+                  submitLabel: 'Duyệt các mục đã chọn',
+                  onSubmit: (note) => handleBatchReview('approve', note),
+                })
+              }
+              className="rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Duyệt đã chọn
+            </button>
+            <button
+              type="button"
+              disabled={!selectedPendingRequestIds.length || busyKey !== null}
+              onClick={() =>
+                openReasonAction({
+                  title: 'Từ chối hàng loạt yêu cầu thiết bị',
+                  description: `Xác nhận từ chối ${selectedPendingRequestIds.length} yêu cầu đang chọn. Mỗi mục sẽ được xử lý và ghi audit riêng; kết quả sẽ được báo theo từng yêu cầu.`,
+                  submitLabel: 'Từ chối các mục đã chọn',
+                  onSubmit: (note) => handleBatchReview('reject', note),
+                })
+              }
+              className="rounded-md border border-rose-300 px-3 py-1.5 text-xs font-semibold text-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Từ chối đã chọn
+            </button>
+          </div>
+        </div>
+      )}
       <div className="mt-3 max-h-[640px] space-y-3 overflow-y-auto overscroll-contain pr-2">
         {loading ? (
           <p className="text-sm text-slate-500">Đang tải thiết bị…</p>

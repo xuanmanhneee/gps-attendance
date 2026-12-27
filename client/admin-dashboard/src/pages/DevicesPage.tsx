@@ -10,6 +10,7 @@ import {
 import { courseSectionsApi } from '../api/course-sections.api';
 import {
   deviceTrustApi,
+  type DeviceTrustDelegationRequestItem,
   type RegisteredDeviceItem,
   type ReplaceDevicePayload,
 } from '../api/device-trust.api';
@@ -35,6 +36,13 @@ export default function DevicesPage() {
   const [isLoadingBindingRequests, setIsLoadingBindingRequests] =
     useState(false);
   const [sections, setSections] = useState<TeachingSectionOption[]>([]);
+  const [delegationRequests, setDelegationRequests] = useState<
+    DeviceTrustDelegationRequestItem[]
+  >([]);
+  const [isLoadingDelegationRequests, setIsLoadingDelegationRequests] =
+    useState(false);
+  const [reviewingDelegationRequestId, setReviewingDelegationRequestId] =
+    useState<number | null>(null);
   const [updatingDelegationId, setUpdatingDelegationId] = useState<
     number | null
   >(null);
@@ -119,6 +127,18 @@ export default function DevicesPage() {
     }
   }, []);
 
+  const loadDelegationRequests = useCallback(async () => {
+    try {
+      setIsLoadingDelegationRequests(true);
+      setDelegationRequests(await deviceTrustApi.listDelegationRequests());
+    } catch (err) {
+      console.error('Lỗi khi tải yêu cầu ủy quyền thiết bị:', err);
+      toast.error('Không thể tải hàng chờ yêu cầu ủy quyền thiết bị.');
+    } finally {
+      setIsLoadingDelegationRequests(false);
+    }
+  }, []);
+
   const loadClasses = useCallback(async () => {
     try {
       setClasses(await deviceTrustApi.listClasses());
@@ -134,6 +154,10 @@ export default function DevicesPage() {
   useEffect(() => {
     void loadBindingRequests();
   }, [loadBindingRequests]);
+
+  useEffect(() => {
+    void loadDelegationRequests();
+  }, [loadDelegationRequests]);
 
   useEffect(() => {
     void loadClasses();
@@ -179,6 +203,47 @@ export default function DevicesPage() {
     } finally {
       setUpdatingDelegationId(null);
     }
+  };
+
+  const handleReviewDelegationRequest = (
+    request: DeviceTrustDelegationRequestItem,
+    action: 'approve' | 'reject',
+  ) => {
+    setReasonAction({
+      title:
+        action === 'approve'
+          ? 'Duyệt yêu cầu bật ủy quyền'
+          : 'Từ chối yêu cầu bật ủy quyền',
+      description: `${action === 'approve' ? 'Bật quyền quản lý thiết bị' : 'Từ chối yêu cầu'} cho lớp ${request.section.code} (${request.section.course.code}). ${action === 'reject' ? 'Nhập lý do phản hồi cho giảng viên.' : 'Có thể thêm ghi chú kiểm toán.'}`,
+      submitLabel: action === 'approve' ? 'Duyệt và bật quyền' : 'Từ chối yêu cầu',
+      minimumLength: action === 'reject' ? 5 : 0,
+      onSubmit: async (reviewNote) => {
+        try {
+          setReviewingDelegationRequestId(request.id);
+          await deviceTrustApi.reviewDelegationRequest(
+            request.id,
+            action,
+            reviewNote.trim() || undefined,
+          );
+          await Promise.all([
+            loadDelegationRequests(),
+            attendanceSessionsApi.getTeachingSections().then(setSections),
+          ]);
+          toast.success(
+            action === 'approve'
+              ? `Đã bật ủy quyền thiết bị cho lớp ${request.section.code}.`
+              : `Đã từ chối yêu cầu của lớp ${request.section.code}.`,
+          );
+          return true;
+        } catch (err) {
+          console.error('Lỗi xử lý yêu cầu ủy quyền thiết bị:', err);
+          toast.error('Không thể xử lý yêu cầu ủy quyền thiết bị.');
+          return false;
+        } finally {
+          setReviewingDelegationRequestId(null);
+        }
+      },
+    });
   };
 
   const handleReviewBindingRequest = async (
@@ -590,6 +655,77 @@ export default function DevicesPage() {
                   )}
                 </>
               )}
+            </div>
+          )}
+        </section>
+
+        <section className="bg-white border border-gray-800 rounded-xl p-4 mb-6">
+          <div className="mb-3">
+            <h2 className="text-sm font-bold text-slate-900">
+              Yêu cầu bật ủy quyền thiết bị ({delegationRequests.length})
+            </h2>
+            <p className="mt-1 text-xs text-slate-600">
+              Khi duyệt, giảng viên được phân công có thể quản lý thiết bị trong
+              lớp; thao tác vẫn được ghi audit.
+            </p>
+          </div>
+          {isLoadingDelegationRequests ? (
+            <p className="py-4 text-center text-xs text-slate-500">
+              Đang tải yêu cầu…
+            </p>
+          ) : delegationRequests.length === 0 ? (
+            <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+              Không có yêu cầu đang chờ xử lý.
+            </p>
+          ) : (
+            <div className="max-h-96 space-y-3 overflow-y-auto overscroll-contain pr-2">
+              {delegationRequests.map((request) => (
+                <article
+                  key={request.id}
+                  className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-[#f8fbf9] p-3 md:flex-row md:items-center md:justify-between"
+                >
+                  <div className="min-w-0 text-xs">
+                    <p className="font-semibold text-slate-900">
+                      {request.section.course.code} · {request.section.code} ·{' '}
+                      {request.section.course.name}
+                    </p>
+                    <p className="mt-1 text-slate-600">
+                      {request.section.term.name} · yêu cầu bởi{' '}
+                      {request.requester.fullname} ({request.requester.code})
+                    </p>
+                    {request.requestNote && (
+                      <p className="mt-1 text-slate-700">
+                        Lý do: {request.requestNote}
+                      </p>
+                    )}
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Gửi lúc {new Date(request.createdAt).toLocaleString('vi-VN')}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 gap-2">
+                    <button
+                      type="button"
+                      disabled={reviewingDelegationRequestId === request.id}
+                      onClick={() =>
+                        handleReviewDelegationRequest(request, 'approve')
+                      }
+                      className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                    >
+                      Duyệt và bật quyền
+                    </button>
+                    <button
+                      type="button"
+                      disabled={reviewingDelegationRequestId === request.id}
+                      onClick={() =>
+                        handleReviewDelegationRequest(request, 'reject')
+                      }
+                      className="rounded-lg border border-rose-300 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                    >
+                      Từ chối
+                    </button>
+                  </div>
+                </article>
+              ))}
             </div>
           )}
         </section>
