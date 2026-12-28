@@ -21,6 +21,7 @@ import type {
 } from '../api/course-sections.api';
 import { deviceTrustApi } from '../api/device-trust.api';
 import { exportSectionAttendanceToExcel } from '../utils/export-section-attendance-to-excel';
+import { exportSectionAttendanceToMoodleCsv } from '../utils/export-section-attendance-to-moodle-csv';
 import type { SectionDevicesResponse } from '../api/device-trust.api';
 import type { TeachingSectionOption } from '../api/attendance-sessions.api';
 import { useAuth } from '../hooks/useAuth';
@@ -141,6 +142,25 @@ const MyCoursesPage = () => {
         error instanceof Error
           ? error.message
           : 'Không thể xuất bảng điểm danh học kỳ.',
+      );
+    } finally {
+      setIsExportingAttendance(false);
+    }
+  };
+
+  const exportMoodleCsv = async () => {
+    if (!selectedSection || isExportingAttendance) return;
+    setIsExportingAttendance(true);
+    try {
+      const matrix = await courseSectionsApi.getAttendanceMatrix(sectionId);
+      exportSectionAttendanceToMoodleCsv(matrix);
+      toast.success('Đã xuất CSV chuẩn Moodle Gradebook.');
+    } catch (error) {
+      console.error('Lỗi khi xuất CSV Moodle:', error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Không thể xuất CSV chuẩn Moodle Gradebook.',
       );
     } finally {
       setIsExportingAttendance(false);
@@ -551,6 +571,17 @@ const MyCoursesPage = () => {
                             {isExportingAttendance
                               ? 'Đang xuất…'
                               : 'Xuất Excel học kỳ'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void exportMoodleCsv()}
+                            disabled={isExportingAttendance}
+                            className="inline-flex h-10 items-center gap-2 rounded-lg border border-emerald-200 bg-white px-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <MdDownload aria-hidden="true" />
+                            {isExportingAttendance
+                              ? 'Đang xuất…'
+                              : 'Xuất CSV Moodle'}
                           </button>
                         </div>
                       </div>

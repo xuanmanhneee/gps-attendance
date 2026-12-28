@@ -17,7 +17,7 @@
       "infoPlist": {
         "UIStatusBarHidden": true,
         "UIViewControllerBasedStatusBarAppearance": false,
-        "NSLocationWhenInUseUsageDescription": "Ứng dụng cần vị trí để hiển thị toạ độ hiện tại",
+        "NSLocationWhenInUseUsageDescription": "Ứng dụng chỉ dùng vị trí khi bạn bấm điểm danh để đối chiếu phạm vi phòng học và không theo dõi nền.",
         "NSCameraUsageDescription": "Ứng dụng cần camera để quét QR của phiên điểm danh",
         "NSBluetoothAlwaysUsageDescription": "Ứng dụng dùng Bluetooth để xác thực sự hiện diện tại phòng học."
       }

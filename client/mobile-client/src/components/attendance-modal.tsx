@@ -116,6 +116,7 @@ export const AttendanceModal = ({
       OUT_OF_RANGE: 'Vị trí nằm ngoài phạm vi điểm danh ngay cả khi đã tính đến sai số GPS.',
       DEVICE_ATTESTATION_FAILED: 'Không xác minh được attestation của thiết bị.',
       DEVICE_ATTESTATION_WAIVED_BY_ADMIN: 'Admin đã duyệt thiết bị; lỗi attestation được miễn.',
+      IMPOSSIBLE_TRAVEL: 'Phát hiện khoảng cách di chuyển bất thường giữa 2 lần điểm danh liên tiếp. Yêu cầu đã chuyển sang chế độ xem xét.',
     };
 
     if (

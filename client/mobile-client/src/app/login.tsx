@@ -432,20 +432,20 @@ export default function LoginScreen() {
 
             <View style={styles.optionsGroup}>
               <Pressable style={styles.optionRow} onPress={() => setIsLecturer((checked) => !checked)}>
-                <MaterialCommunityIcons name={isLecturer ? 'checkbox-marked' : 'checkbox-blank-outline'} size={21} color={COLORS.primary} />
+                <MaterialCommunityIcons style={styles.optionIcon} name={isLecturer ? 'checkbox-marked' : 'checkbox-blank-outline'} size={21} color={COLORS.primary} />
                 <Text style={styles.checkText}>Đăng nhập với quyền Giảng viên</Text>
               </Pressable>
 
               {isLecturer && (
                 <View style={styles.infoBox}>
-                  <MaterialCommunityIcons name="school-outline" size={24} color={COLORS.primaryDark} />
+                  <MaterialCommunityIcons style={styles.optionIcon} name="school-outline" size={24} color={COLORS.primaryDark} />
                   <Text style={styles.infoText}>Quyền Giảng viên cho phép quản lý lớp học và theo dõi dữ liệu điểm danh.</Text>
                 </View>
               )}
 
               <View style={styles.utilityRow}>
                 <Pressable style={[styles.optionRow, styles.rememberRow]} onPress={handleToggleRememberMe}>
-                  <MaterialCommunityIcons name={rememberMe ? 'checkbox-marked' : 'checkbox-blank-outline'} size={20} color={COLORS.primary} />
+                  <MaterialCommunityIcons style={styles.optionIcon} name={rememberMe ? 'checkbox-marked' : 'checkbox-blank-outline'} size={20} color={COLORS.primary} />
                   <Text style={styles.checkText}>Ghi nhớ đăng nhập</Text>
                 </Pressable>
               </View>
@@ -564,13 +564,14 @@ const styles = StyleSheet.create({
   label: { color: '#18382A', fontSize: 13, fontWeight: '700', marginBottom: 7, marginTop: 12 },
   optionsGroup: { width: '100%', alignItems: 'flex-start', gap: 12, marginTop: 18 },
   optionRow: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', gap: 7 },
+  optionIcon: { flexShrink: 0 },
   rememberRow: { width: 'auto' },
   utilityRow: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', gap: 20 },
-  checkText: { color: '#405B49', fontSize: 12, flex: 0 },
+  checkText: { color: '#405B49', fontSize: 12, flexShrink: 1, minWidth: 0 },
   forgotPasswordButton: { alignSelf: 'flex-end', marginTop: 12, paddingVertical: 4 },
   forgotPasswordText: { color: COLORS.primaryDark, fontSize: 13, fontWeight: '700' },
   infoBox: { flexDirection: 'row', gap: 10, alignItems: 'center', backgroundColor: COLORS.primaryLight, borderRadius: 12, padding: 12, marginTop: 12 },
-  infoText: { color: COLORS.primaryDark, fontSize: 12, lineHeight: 18, flex: 1 },
+  infoText: { color: COLORS.primaryDark, fontSize: 12, lineHeight: 18, flex: 1, minWidth: 0 },
   statusBanner: {
     flexDirection: 'row',
     alignItems: 'flex-start',

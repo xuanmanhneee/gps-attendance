@@ -1,5 +1,11 @@
 import { useEffect } from 'react';
-import { StatusBar as NativeStatusBar, useColorScheme } from 'react-native';
+import {
+  Platform,
+  StatusBar as NativeStatusBar,
+  StyleSheet,
+  View,
+  useColorScheme,
+} from 'react-native';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
@@ -33,7 +39,7 @@ export default function RootLayout() {
 
   if (!fontsLoaded) return null;
 
-  return (
+  const appContent = (
     <AuthProvider>
       <ToastProvider>
         <NotificationBadgeProvider>
@@ -55,4 +61,38 @@ export default function RootLayout() {
       </ToastProvider>
     </AuthProvider>
   );
+
+  // Giữ đúng tỷ lệ màn hình điện thoại (maxWidth 480px) khi mở bản Expo Web trên máy tính.
+  if (Platform.OS === 'web') {
+    return (
+      <View style={styles.webOuter}>
+        <View style={styles.webInner}>{appContent}</View>
+      </View>
+    );
+  }
+
+  return appContent;
 }
+
+const styles = StyleSheet.create({
+  webOuter: {
+    flex: 1,
+    backgroundColor: '#EDF4EF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  webInner: {
+    flex: 1,
+    width: '100%',
+    maxWidth: 480,
+    backgroundColor: '#FFFFFF',
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: '#DDE9E0',
+    shadowColor: '#000',
+    shadowOpacity: 0.08,
+    shadowRadius: 20,
+    elevation: 4,
+    overflow: 'hidden',
+  },
+});
