@@ -16,6 +16,18 @@ services:
       - shared_preload_libraries=pg_stat_statements
       - -c
       - pg_stat_statements.track=all
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - max_wal_size=2GB
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - synchronous_commit=on
+      - -c
+      - wal_level=logical
     environment:
       POSTGRES_USER: perf
       POSTGRES_PASSWORD: perf
@@ -23,8 +35,8 @@ services:
     volumes:
       - perf_postgres:/var/lib/postgresql/data
       - ./server/attendance/perf/postgres-init:/docker-entrypoint-initdb.d:ro
-    cpus: '${PERF_DB_CPUS:-2.0}'
-    mem_limit: '${PERF_DB_MEMORY:-2g}'
+    cpus: '${PERF_DB_CPUS:-4.0}'
+    mem_limit: '${PERF_DB_MEMORY:-3g}'
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U perf -d gps_attendance_loadtest']
       interval: 5s
@@ -103,12 +115,16 @@ services:
       REDIS_CACHE_HOST: redis-cache
       REDIS_CACHE_PORT: '6379'
       JWT_SECRET: '${PERF_JWT_SECRET:-local-performance-test-secret}'
+      REFRESH_TOKEN_SECRET: '${PERF_REFRESH_TOKEN_SECRET:-local-performance-refresh-secret}'
       PORT: '3000'
-      DB_POOL_MAX: '${PERF_DB_POOL_API_MAX:-${PERF_DB_POOL_MAX:-2}}'
+      DB_POOL_MAX: '${PERF_DB_POOL_API_MAX:-${PERF_DB_POOL_MAX:-8}}'
       HTTP_BACKLOG: '${PERF_HTTP_BACKLOG:-4096}'
       UV_THREADPOOL_SIZE: '${UV_THREADPOOL_SIZE:-64}'
       WORKER_SHARDS: '${WORKER_SHARDS:-2}'
       ATTEMPT_QUEUE_BACKPRESSURE_THRESHOLD: '${ATTEMPT_QUEUE_BACKPRESSURE_THRESHOLD:-2000}'
+      CDC_OUTBOX_ENABLED: '${CDC_OUTBOX_ENABLED:-false}'
+      KAFKA_BROKERS: '${KAFKA_BROKERS:-}'
+      KAFKA_CONSUMER_GROUP: '${KAFKA_CONSUMER_GROUP:-attendance-evidence-consumer}'
       LOG_LEVEL: error
       NODE_ENV: test
       LOAD_TEST_MODE: 'true'
@@ -144,7 +160,7 @@ services:
       dockerfile: server/attendance/Dockerfile.perf
     environment:
       <<: *api_environment
-      DB_POOL_MAX: '${PERF_DB_POOL_WORKER_MAX:-${PERF_DB_POOL_MAX:-3}}'
+      DB_POOL_MAX: '${PERF_DB_POOL_WORKER_MAX:-${PERF_DB_POOL_MAX:-4}}'
       APP_ROLE: worker
       METRICS_PORT: '3001'
     cpus: '${PERF_WORKER_CPUS:-2.0}'

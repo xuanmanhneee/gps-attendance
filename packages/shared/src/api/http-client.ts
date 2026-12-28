@@ -4,7 +4,11 @@ export interface HttpClient {
     path: string,
     etag?: string | null,
   ): Promise<ConditionalGetResult<T>>;
-  post<T>(path: string, body?: unknown): Promise<T>;
+  post<T>(
+    path: string,
+    body?: unknown,
+    options?: { headers?: Record<string, string> },
+  ): Promise<T>;
   patch<T>(path: string, body?: unknown): Promise<T>;
   put<T>(path: string, body?: unknown): Promise<T>;
   patch<T>(path: string, body?: unknown): Promise<T>;

@@ -1,4 +1,6 @@
 import type { AttendanceAttemptResult } from '@prisma/client';
+import type { AttendanceCheckInResult } from '@gps-attendance/shared';
+import type { DurableCheckInRecord } from '../../attendance-record/attendance-record.model';
 
 export interface AttendanceAttemptInput {
   sessionId: number;
@@ -12,14 +14,27 @@ export interface AttendanceAttemptInput {
   platform?: string;
   model?: string | null;
   metadata?: Record<string, unknown>;
+  idempotencyKey?: string;
+  requestHash?: string;
 }
 
 export interface IAttendanceCheckInAttemptRepository {
-  createAttempt(input: AttendanceAttemptInput): Promise<{ id: string; count: number }>;
+  createAttempt(input: AttendanceAttemptInput): Promise<{
+    id: string;
+    count: number;
+    replayResult?: AttendanceCheckInResult;
+  }>;
+  findIdempotencyResult(
+    sessionId: number,
+    userId: number,
+    idempotencyKey: string,
+    requestHash: string,
+  ): Promise<AttendanceCheckInResult | null>;
   completeAttempt(
     id: string,
     result: AttendanceAttemptResult,
     reasons: string[],
+    record?: DurableCheckInRecord,
   ): Promise<void>;
   getAttemptCount(sessionId: number, userId: number): Promise<number>;
   setAttestationResult(

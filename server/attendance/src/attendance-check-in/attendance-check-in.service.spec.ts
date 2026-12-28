@@ -3,6 +3,50 @@ import { BadRequestException } from '@nestjs/common';
 import { AttendanceCheckInService } from './attendance-check-in.service';
 
 describe('AttendanceCheckInService', () => {
+  it('replays a completed idempotent result before revalidating session state', async () => {
+    const sessionsService = {
+      findCachedByIdForCheckIn: jest.fn(),
+    };
+    const replayResult = { status: 'VALID' } as const;
+    const attemptRepository = {
+      findIdempotencyResult: jest.fn().mockResolvedValue(replayResult),
+    };
+    const service = new AttendanceCheckInService(
+      sessionsService as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      attemptRepository as any,
+      {} as any,
+    );
+    const dto = {
+      sessionId: 12,
+      location: {
+        latitude: 11.95,
+        longitude: 108.44,
+        accuracy: 10,
+        timestamp: 1_800_000_000_000,
+        isMockLocation: false,
+      },
+      device: { deviceId: 'device-12', platform: 'android', model: 'Pixel' },
+      integrity: { integrityToken: 'test-token' },
+    } as const;
+
+    await expect(service.checkIn(dto, 42, 'retry-key')).resolves.toEqual(
+      replayResult,
+    );
+
+    expect(attemptRepository.findIdempotencyResult).toHaveBeenCalledWith(
+      dto.sessionId,
+      42,
+      'retry-key',
+      expect.stringMatching(/^[a-f0-9]{64}$/),
+    );
+    expect(sessionsService.findCachedByIdForCheckIn).not.toHaveBeenCalled();
+  });
+
   it('rejects stale GPS timestamps before reading attempts or records', async () => {
     const now = Date.now();
     const sessionsService = {
@@ -20,7 +64,7 @@ describe('AttendanceCheckInService', () => {
       distanceToCenter: jest.fn(),
       validate: jest.fn(),
     };
-    const recordsService = { getBufferedBySessionAndUser: jest.fn() };
+    const recordsService = { getBySessionAndUser: jest.fn() };
     const attemptCheck = { evaluate: jest.fn() };
     const service = new AttendanceCheckInService(
       sessionsService as any,
@@ -56,7 +100,7 @@ describe('AttendanceCheckInService', () => {
     });
 
     expect(attemptCheck.evaluate).not.toHaveBeenCalled();
-    expect(recordsService.getBufferedBySessionAndUser).not.toHaveBeenCalled();
+    expect(recordsService.getBySessionAndUser).not.toHaveBeenCalled();
     expect(validationService.validate).not.toHaveBeenCalled();
   });
 
@@ -85,7 +129,7 @@ describe('AttendanceCheckInService', () => {
     };
 
     const recordsService = {
-      getBufferedBySessionAndUser: jest.fn(),
+      getBySessionAndUser: jest.fn(),
       markPresent: jest.fn(),
     };
 

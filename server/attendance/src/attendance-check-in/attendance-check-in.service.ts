@@ -3,9 +3,11 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { AttendanceSessionsService } from '../attendance-sessions/attendance-sessions.service';
 import { AttendanceValidationService } from '../attendance-validation/attendance-validation.service';
 import { AttendanceRecordsService } from '../attendance-record/attendance-records.service';
@@ -53,6 +55,7 @@ import {
   deviceTrustWarmCacheKey,
 } from '../device-trust/device-trust-cache';
 import { DeviceBindingService } from '../device-trust/device-binding.service';
+import { stableJsonStringify } from '../common/serialization/stable-json';
 
 const TRUSTED_EXCEPTION_WAIVABLE_VERDICTS = new Set([
   'TOKEN_MISSING',
@@ -70,8 +73,18 @@ const PERMANENT_TRUST_NON_WAIVABLE_VERDICTS = new Set([
   'ATTESTATION_CHALLENGE_INVALID',
 ]);
 
+function asNonEmptyReasons(
+  reasons: AttendanceCheckInReason[],
+): [AttendanceCheckInReason, ...AttendanceCheckInReason[]] {
+  const [first, ...rest] = reasons;
+  if (!first) throw new Error('Check-in outcome is missing its reasons');
+  return [first, ...rest];
+}
+
 @Injectable()
 export class AttendanceCheckInService {
+  private readonly logger = new Logger(AttendanceCheckInService.name);
+
   constructor(
     private readonly attendanceSessionsService: AttendanceSessionsService,
     private readonly attendanceValidationService: AttendanceValidationService,
@@ -109,7 +122,23 @@ export class AttendanceCheckInService {
   async checkIn(
     dto: CheckInRequest,
     userId: number,
+    idempotencyKey?: string,
   ): Promise<AttendanceCheckInResult> {
+    const requestHash = idempotencyKey
+      ? createHash('sha256')
+          .update(stableJsonStringify(dto))
+          .digest('hex')
+      : undefined;
+    if (idempotencyKey && requestHash) {
+      const replay = await this.attemptRepository.findIdempotencyResult(
+        dto.sessionId,
+        userId,
+        idempotencyKey,
+        requestHash,
+      );
+      if (replay) return replay;
+    }
+
     const attestationService =
       this.deviceAttestationService ?? new DeviceAttestationService();
     const monitoring = this.monitoringService ?? {
@@ -180,6 +209,8 @@ export class AttendanceCheckInService {
         isMockLocation: dto.location.isMockLocation,
         platform: dto.device.platform,
         model: dto.device.model,
+        idempotencyKey,
+        requestHash,
         metadata: {
           ble: {
             mode: bleAssessment.mode,
@@ -198,11 +229,13 @@ export class AttendanceCheckInService {
           },
         },
       }),
-      this.attendanceRecordsService.getBufferedBySessionAndUser(
+      this.attendanceRecordsService.getBySessionAndUser(
         dto.sessionId,
         userId,
       ),
     ]);
+
+    if (attempt.replayResult) return attempt.replayResult;
 
     if (!existingRecord) {
       await this.attemptRepository.completeAttempt(
@@ -627,30 +660,25 @@ export class AttendanceCheckInService {
       ]);
       return {
         status: 'REJECTED',
-        reasons: reasons as [any, ...any[]],
+        reasons: asNonEmptyReasons(reasons),
       };
     }
 
     // Ghi nhận điểm danh thành công (VALID hoặc REVIEW)
-    await this.attendanceRecordsService.markPresent({
+    const durableRecord = {
       sessionId: dto.sessionId,
       userId,
-      checkedInAt,
-      latitude: dto.location.latitude,
-      longitude: dto.location.longitude,
-      accuracy: dto.location.accuracy,
+      status: finalStatus === 'VALID' ? 'present' : 'absent',
       deviceId: dto.device.deviceId,
-      distanceMeters: validation.distance,
-      updateBy: userId,
-      validationStatus: finalStatus,
+      checkedInAt: finalStatus === 'VALID' ? checkedInAt : null,
+      latitude: finalStatus === 'VALID' ? dto.location.latitude : null,
+      longitude: finalStatus === 'VALID' ? dto.location.longitude : null,
+      accuracy: finalStatus === 'VALID' ? dto.location.accuracy : null,
+      distanceMeters:
+        finalStatus === 'VALID' ? (validation.distance ?? null) : null,
+      updatedBy: finalStatus === 'VALID' ? userId : null,
       reasons,
-    });
-
-    // Đánh dấu thiết bị đã được dùng cho session này
-    await this.deviceUsageRepository.markUsed(
-      dto.sessionId,
-      dto.device.deviceId,
-    );
+    } as const;
 
     monitoring.recordCheckInOutcome(
       finalStatus === 'VALID' ? 'VALID' : 'REVIEW',
@@ -660,8 +688,19 @@ export class AttendanceCheckInService {
         attempt.attemptId,
         finalStatus === 'VALID' ? 'APPROVED' : 'REVIEW',
         reasons,
+        durableRecord,
       ),
     ]);
+    try {
+      await this.deviceUsageRepository.markUsed(
+        dto.sessionId,
+        dto.device.deviceId,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Check-in ${attempt.attemptId} is durable but its Redis live buffer could not be updated: ${(error as Error).message}`,
+      );
+    }
 
     if (finalStatus === 'VALID') {
       return {
@@ -671,7 +710,7 @@ export class AttendanceCheckInService {
 
     return {
       status: 'REVIEW',
-      reasons: reasons as [any, ...any[]],
+      reasons: asNonEmptyReasons(reasons),
     };
   }
 

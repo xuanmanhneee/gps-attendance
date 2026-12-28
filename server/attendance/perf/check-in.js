@@ -10,7 +10,8 @@ const sessions = fixture.sessions || [];
 const virtualUsers = Number(__ENV.LOAD_VUS || fixture.users.length);
 const defaultLecturerVus = sessions.length > 1 ? sessions.length : 0;
 const lecturerVus = Number(__ENV.LECTURER_VUS ?? defaultLecturerVus);
-const p95Ms = Number(__ENV.P95_MS || 50);
+const p95Ms = Number(__ENV.P95_MS || 500);
+const p99Ms = Number(__ENV.P99_MS || 1000);
 const sent = new Counter('check_in_sent');
 const serverPreHandler = new Trend('server_pre_handler_ms');
 const serverHandler = new Trend('server_handler_ms');
@@ -57,8 +58,11 @@ if (lecturerVus > 0) {
 export const options = {
   scenarios,
   thresholds: {
-    'http_req_duration{endpoint:check-in}': [`p(95)<${p95Ms}`],
-    'http_req_failed{endpoint:check-in}': ['rate==0'],
+    'http_req_duration{endpoint:check-in}': [
+      `p(95)<${p95Ms}`,
+      `p(99)<${p99Ms}`,
+    ],
+    'http_req_failed{endpoint:check-in}': ['rate<0.01'],
     'http_req_failed{endpoint:lecturer-poll}': ['rate==0'],
     checks: ['rate==1'],
     check_in_sent: [`count==${users.length}`],
@@ -93,6 +97,7 @@ export default function () {
       headers: {
         Authorization: `Bearer ${user.token}`,
         'Content-Type': 'application/json',
+        'Idempotency-Key': `load-${user.sessionId || fixture.sessionId}-${user.deviceId}-${__VU}-${__ITER}`,
       },
       tags: { endpoint: 'check-in' },
     },

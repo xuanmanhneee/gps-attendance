@@ -1,7 +1,16 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import type {
+  AttendanceCheckInReason,
+  AttendanceCheckInResult,
+} from '@gps-attendance/shared';
+import { AttendanceCheckInErrorCode } from '@gps-attendance/shared';
+import type { AttendanceAttemptResult } from '@prisma/client';
 
-import { IAttendanceCheckInAttemptRepository } from '../../repositories/attendance-check-in-attempt.repository';
+import type {
+  AttendanceAttemptInput,
+  IAttendanceCheckInAttemptRepository,
+} from '../../repositories/attendance-check-in-attempt.repository';
 import { IAttendanceCheckInDeviceUsageRepository } from '../../repositories/attendance-check-in-device-usage.repository';
 
 @Injectable()
@@ -13,7 +22,10 @@ export class InMemoryAttendanceCheckInStore
   private readonly attemptTimestamps = new Map<string, number[]>();
   private readonly attempts = new Map<
     string,
-    { sessionId: number; userId: number; result?: string; reasons?: string[] }
+    AttendanceAttemptInput & {
+      result?: AttendanceAttemptResult;
+      reasons?: string[];
+    }
   >();
 
   private readonly deviceUsageBySession = new Map<number, Set<string>>();
@@ -43,20 +55,94 @@ export class InMemoryAttendanceCheckInStore
     return true;
   }
 
-  async createAttempt(input: {
-    sessionId: number;
-    userId: number;
-  }): Promise<{ id: string; count: number }> {
+  async createAttempt(input: AttendanceAttemptInput): Promise<{
+    id: string;
+    count: number;
+    replayResult?: AttendanceCheckInResult;
+  }> {
+    if (input.idempotencyKey) {
+      const existing = [...this.attempts.entries()].find(
+        ([, attempt]) =>
+          attempt.sessionId === input.sessionId &&
+          attempt.userId === input.userId &&
+          attempt.idempotencyKey === input.idempotencyKey,
+      );
+      if (existing) {
+        const [id, attempt] = existing;
+        this.assertMatchingRequestHash(attempt.requestHash, input.requestHash);
+        if (!attempt.result) {
+          throw new ConflictException({
+            code: AttendanceCheckInErrorCode.IDEMPOTENCY_IN_PROGRESS,
+            message: 'Yêu cầu điểm danh với Idempotency-Key này đang được xử lý',
+          });
+        }
+        return {
+          id,
+          count: 0,
+          replayResult: this.toCheckInResult(attempt.result, attempt.reasons ?? []),
+        };
+      }
+    }
+
     const id = randomUUID();
     const count =
       (await this.getAttemptCount(input.sessionId, input.userId)) + 1;
-    this.attempts.set(id, { ...input });
+    this.attempts.set(id, input);
     return { id, count };
+  }
+
+  async findIdempotencyResult(
+    sessionId: number,
+    userId: number,
+    idempotencyKey: string,
+    requestHash: string,
+  ): Promise<AttendanceCheckInResult | null> {
+    const attempt = [...this.attempts.values()].find(
+      (item) =>
+        item.sessionId === sessionId &&
+        item.userId === userId &&
+        item.idempotencyKey === idempotencyKey,
+    );
+    if (!attempt) return null;
+    this.assertMatchingRequestHash(attempt.requestHash, requestHash);
+    if (!attempt.result) {
+      throw new ConflictException({
+        code: AttendanceCheckInErrorCode.IDEMPOTENCY_IN_PROGRESS,
+        message: 'Yêu cầu điểm danh với Idempotency-Key này đang được xử lý',
+      });
+    }
+    return this.toCheckInResult(attempt.result, attempt.reasons ?? []);
+  }
+
+  private assertMatchingRequestHash(
+    storedHash: string | undefined,
+    requestHash: string | undefined,
+  ): void {
+    if (storedHash === requestHash) return;
+    throw new ConflictException({
+      code: AttendanceCheckInErrorCode.IDEMPOTENCY_KEY_REUSED,
+      message: 'Idempotency-Key đã được dùng cho payload khác',
+    });
+  }
+
+  private toCheckInResult(
+    result: AttendanceAttemptResult,
+    reasons: string[],
+  ): AttendanceCheckInResult {
+    if (result === 'APPROVED') return { status: 'VALID' };
+    if (!reasons.length) throw new Error('Check-in result has no reasons');
+    return {
+      status: result === 'REVIEW' ? 'REVIEW' : 'REJECTED',
+      reasons: reasons as [
+        AttendanceCheckInReason,
+        ...AttendanceCheckInReason[],
+      ],
+    };
   }
 
   async completeAttempt(
     id: string,
-    result: string,
+    result: AttendanceAttemptResult,
     reasons: string[],
   ): Promise<void> {
     const attempt = this.attempts.get(id);

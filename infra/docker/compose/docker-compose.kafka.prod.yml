@@ -1,0 +1,167 @@
+name: gps-attendance-kafka-prod
+
+# Stack Apache Kafka KRaft High Availability (3 brokers, RF=3, min.insync.replicas=2)
+# + Debezium Connect distributed (2 workers) + Kafka Exporter cho môi trường Production (Linux native / NVMe).
+#
+# Triển khai khuyến nghị: đặt kafka-1, kafka-2, kafka-3 trên 3 host / availability zone độc lập
+# và gắn volume vào ổ NVMe riêng (không dùng overlayfs hoặc WSL2 VHDX).
+
+x-kafka-common: &kafka-common
+  image: apache/kafka:3.9.0
+  restart: unless-stopped
+  healthcheck:
+    test:
+      [
+        'CMD-SHELL',
+        '/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server 127.0.0.1:9092 >/dev/null 2>&1',
+      ]
+    interval: 15s
+    timeout: 5s
+    retries: 12
+  logging:
+    driver: local
+    options:
+      max-size: '20m'
+      max-file: '5'
+
+x-kafka-env: &kafka-env
+  KAFKA_PROCESS_ROLES: 'broker,controller'
+  KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093'
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT'
+  KAFKA_INTER_BROKER_LISTENER_NAME: 'INTERNAL'
+  KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+  KAFKA_LISTENERS: 'INTERNAL://:9092,CONTROLLER://:9093'
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: '3'
+  KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: '50'
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: '3'
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: '2'
+  KAFKA_DEFAULT_REPLICATION_FACTOR: '3'
+  KAFKA_MIN_INSYNC_REPLICAS: '2'
+  KAFKA_UNCLEAN_LEADER_ELECTION_ENABLE: 'false'
+  KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+  KAFKA_LOG_RETENTION_HOURS: '${KAFKA_LOG_RETENTION_HOURS:-168}'
+  KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: '3000'
+  CLUSTER_ID: '${KAFKA_CLUSTER_ID:?KAFKA_CLUSTER_ID is required (generate with kafka-storage.sh random-uuid)}'
+  KAFKA_HEAP_OPTS: '${KAFKA_HEAP_OPTS:--Xms1g -Xmx2g}'
+
+services:
+  kafka-1:
+    <<: *kafka-common
+    container_name: gps_attendance_kafka_1
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: '1'
+      KAFKA_ADVERTISED_LISTENERS: 'INTERNAL://kafka-1:9092'
+    mem_limit: '${KAFKA_BROKER_MEMORY:-3g}'
+    cpus: '${KAFKA_BROKER_CPUS:-2.0}'
+    volumes:
+      - kafka_1_data:/var/lib/kafka/data
+
+  kafka-2:
+    <<: *kafka-common
+    container_name: gps_attendance_kafka_2
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: '2'
+      KAFKA_ADVERTISED_LISTENERS: 'INTERNAL://kafka-2:9092'
+    mem_limit: '${KAFKA_BROKER_MEMORY:-3g}'
+    cpus: '${KAFKA_BROKER_CPUS:-2.0}'
+    volumes:
+      - kafka_2_data:/var/lib/kafka/data
+
+  kafka-3:
+    <<: *kafka-common
+    container_name: gps_attendance_kafka_3
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: '3'
+      KAFKA_ADVERTISED_LISTENERS: 'INTERNAL://kafka-3:9092'
+    mem_limit: '${KAFKA_BROKER_MEMORY:-3g}'
+    cpus: '${KAFKA_BROKER_CPUS:-2.0}'
+    volumes:
+      - kafka_3_data:/var/lib/kafka/data
+
+  kafka-init-topics:
+    image: apache/kafka:3.9.0
+    profiles: ['init']
+    entrypoint: ['/bin/sh', '/scripts/create-topics.sh']
+    environment:
+      KAFKA_BOOTSTRAP_SERVER: 'kafka-1:9092,kafka-2:9092,kafka-3:9092'
+      TOPIC_PARTITIONS: '${KAFKA_TOPIC_PARTITIONS:-12}'
+      TOPIC_REPLICATION_FACTOR: '3'
+      MIN_INSYNC_REPLICAS: '2'
+    volumes:
+      - ../kafka/topics/create-topics.sh:/scripts/create-topics.sh:ro
+    depends_on:
+      kafka-1:
+        condition: service_healthy
+      kafka-2:
+        condition: service_healthy
+      kafka-3:
+        condition: service_healthy
+    restart: 'no'
+
+  kafka-connect:
+    image: quay.io/debezium/connect:2.7.3.Final
+    deploy:
+      replicas: '${DEBEZIUM_REPLICAS:-2}'
+    environment:
+      BOOTSTRAP_SERVERS: 'kafka-1:9092,kafka-2:9092,kafka-3:9092'
+      GROUP_ID: '${DEBEZIUM_CONNECT_GROUP_ID:-gps-attendance-connect-prod}'
+      CONFIG_STORAGE_TOPIC: '_debezium_connect_configs'
+      OFFSET_STORAGE_TOPIC: '_debezium_connect_offsets'
+      STATUS_STORAGE_TOPIC: '_debezium_connect_statuses'
+      CONFIG_STORAGE_REPLICATION_FACTOR: '3'
+      OFFSET_STORAGE_REPLICATION_FACTOR: '3'
+      STATUS_STORAGE_REPLICATION_FACTOR: '3'
+      KEY_CONVERTER: 'org.apache.kafka.connect.storage.StringConverter'
+      VALUE_CONVERTER: 'org.apache.kafka.connect.json.JsonConverter'
+      VALUE_CONVERTER_SCHEMAS_ENABLE: 'false'
+      HEAP_OPTS: '${DEBEZIUM_HEAP_OPTS:--Xms512m -Xmx1g}'
+    mem_limit: '${DEBEZIUM_MEMORY:-1536m}'
+    cpus: '${DEBEZIUM_CPUS:-1.0}'
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'curl -sf http://127.0.0.1:8083/connectors >/dev/null || exit 1',
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+    depends_on:
+      kafka-1:
+        condition: service_healthy
+      kafka-2:
+        condition: service_healthy
+      kafka-3:
+        condition: service_healthy
+    restart: unless-stopped
+
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.8.0
+    container_name: gps_attendance_kafka_exporter
+    command:
+      - '--kafka.server=kafka-1:9092'
+      - '--kafka.server=kafka-2:9092'
+      - '--kafka.server=kafka-3:9092'
+      - '--group.filter=attendance-.*'
+    ports:
+      - '127.0.0.1:9308:9308'
+    depends_on:
+      kafka-1:
+        condition: service_healthy
+      kafka-2:
+        condition: service_healthy
+      kafka-3:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  kafka_1_data:
+  kafka_2_data:
+  kafka_3_data:
+
+networks:
+  default:
+    name: gps_attendance_event_net

@@ -1,6 +1,8 @@
 import {
+  BadRequestException,
   Body,
   Controller,
+  Headers,
   HttpCode,
   HttpStatus,
   Post,
@@ -10,12 +12,14 @@ import { Throttle } from '@nestjs/throttler';
 import {
   ApiBearerAuth,
   ApiBody,
+  ApiHeader,
   ApiOperation,
   ApiResponse as SwaggerApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
 import { RouteSchema } from '@nestjs/platform-fastify';
 import {
+  AttendanceCheckInErrorCode,
   ApiResponse,
   AttendanceCheckInResult,
   DeviceAttestationChallengeResponse,
@@ -87,6 +91,12 @@ export class AttendanceCheckInController {
   }
 
   @ApiOperation({ summary: 'Sinh viên thực hiện điểm danh (Check-in GPS)' })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: false,
+    description:
+      'Khóa duy nhất cho một lần điểm danh logic; gửi lại cùng khóa sẽ phát lại kết quả đã lưu',
+  })
   @SwaggerApiResponse({
     status: 503,
     description:
@@ -102,10 +112,21 @@ export class AttendanceCheckInController {
   async checkIn(
     @Body() dto: CheckInRequest,
     @CurrentUser() user: AuthenticatedUser,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ): Promise<ApiResponse<AttendanceCheckInResult>> {
+    if (
+      idempotencyKey !== undefined &&
+      !/^[\x21-\x7e]{1,128}$/.test(idempotencyKey)
+    ) {
+      throw new BadRequestException({
+        code: AttendanceCheckInErrorCode.INVALID_IDEMPOTENCY_KEY,
+        message: 'Idempotency-Key phải có từ 1 đến 128 ký tự ASCII hợp lệ',
+      });
+    }
     const result = await this.attendanceCheckInService.checkIn(
       dto,
       user.userId,
+      idempotencyKey,
     );
     return {
       success: true,

@@ -1,0 +1,74 @@
+name: gps-attendance-kafka
+
+# Stack Kafka KRaft single-broker phục vụ Development / Shadow Consumption.
+# KHÔNG dùng cấu hình single-broker này để kết luận HA cho Production.
+# Production cần >= 3 brokers trên failure domain độc lập, replication.factor=3, min.insync.replicas=2.
+
+services:
+  kafka:
+    image: apache/kafka:3.9.0
+    container_name: gps_attendance_kafka
+    ports:
+      - '127.0.0.1:9094:9094'
+    environment:
+      KAFKA_NODE_ID: '1'
+      KAFKA_PROCESS_ROLES: 'broker,controller'
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka:9093'
+      KAFKA_LISTENERS: 'INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:9094'
+      KAFKA_ADVERTISED_LISTENERS: 'INTERNAL://kafka:9092,EXTERNAL://127.0.0.1:9094'
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT'
+      KAFKA_INTER_BROKER_LISTENER_NAME: 'INTERNAL'
+      KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: '1'
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: '1'
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: '1'
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: '0'
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+      CLUSTER_ID: 'MkU3OEVBNTcwNTJENDM2Qk'
+      KAFKA_HEAP_OPTS: '${KAFKA_HEAP_OPTS:--Xms256m -Xmx512m}'
+    mem_limit: '${KAFKA_MEMORY:-768m}'
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          '/opt/kafka/bin/kafka-topics.sh --bootstrap-server 127.0.0.1:9092 --list >/dev/null 2>&1',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  kafka-init-topics:
+    image: apache/kafka:3.9.0
+    profiles: ['init']
+    entrypoint: ['/bin/sh', '/scripts/create-topics.sh']
+    environment:
+      KAFKA_BOOTSTRAP_SERVER: kafka:9092
+      TOPIC_PARTITIONS: '${KAFKA_TOPIC_PARTITIONS:-3}'
+      TOPIC_REPLICATION_FACTOR: '${KAFKA_TOPIC_REPLICATION_FACTOR:-1}'
+    volumes:
+      - ../kafka/topics/create-topics.sh:/scripts/create-topics.sh:ro
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: 'no'
+
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.8.0
+    profiles: ['monitoring']
+    command: ['--kafka.server=kafka:9092']
+    ports:
+      - '127.0.0.1:9308:9308'
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  kafka_data:
+
+networks:
+  default:
+    name: gps_attendance_event_net

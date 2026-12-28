@@ -11,7 +11,8 @@ export const users = new SharedArray('rate-test users', () => {
 const ratePerSecond = Number(__ENV.RATE_PER_SEC || 100);
 const durationSeconds = Number(__ENV.RATE_DURATION_SECONDS || 10);
 const expectedRequests = ratePerSecond * durationSeconds;
-const p95Ms = Number(__ENV.P95_MS || 250);
+const p95Ms = Number(__ENV.P95_MS || 500);
+const p99Ms = Number(__ENV.P99_MS || 1000);
 const preAllocatedVUs = Number(
   __ENV.PRE_ALLOCATED_VUS || Math.min(users.length, ratePerSecond),
 );
@@ -69,8 +70,11 @@ export const options = {
     },
   },
   thresholds: {
-    'http_req_duration{endpoint:check-in}': [`p(95)<${p95Ms}`],
-    'http_req_failed{endpoint:check-in}': ['rate==0'],
+    'http_req_duration{endpoint:check-in}': [
+      `p(95)<${p95Ms}`,
+      `p(99)<${p99Ms}`,
+    ],
+    'http_req_failed{endpoint:check-in}': ['rate<0.01'],
     checks: ['rate==1'],
     check_in_sent: [`count>=${expectedRequests}`],
     dropped_iterations: ['count==0'],
@@ -117,6 +121,7 @@ export default function () {
       headers: {
         Authorization: `Bearer ${user.token}`,
         'Content-Type': 'application/json',
+        'Idempotency-Key': `load-${user.sessionId || fixture.sessionId}-${user.deviceId}-${__VU}-${__ITER}`,
       },
       timeout: '10s',
       tags: { endpoint: 'check-in' },

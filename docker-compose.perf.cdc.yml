@@ -1,0 +1,22 @@
+# Override bật chế độ Debezium CDC + Apache Kafka cho stack performance.
+# Dùng kèm: docker compose -f docker-compose.perf.yml -f docker-compose.perf.cdc.yml up -d ...
+
+services:
+  backend-api:
+    environment:
+      CDC_OUTBOX_ENABLED: 'true'
+      KAFKA_BROKERS: 'kafka:9092'
+
+  backend-worker:
+    environment:
+      CDC_OUTBOX_ENABLED: 'true'
+      KAFKA_BROKERS: 'kafka:9092'
+      KAFKA_CONSUMER_GROUP: '${KAFKA_CONSUMER_GROUP:-attendance-evidence-consumer}'
+    networks:
+      - default
+      - event_net
+
+networks:
+  event_net:
+    name: gps_attendance_event_net
+    external: true

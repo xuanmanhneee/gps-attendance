@@ -627,3 +627,33 @@ docker compose -f docker-compose.perf.yml down
 ```
 
 Các token được tạo chỉ tồn tại trong Docker volume `perf_data`. Hãy xem volume đó như các thông tin xác thực kiểm thử và không bao giờ sử dụng stack này chống lại một API công khai.
+
+#### Kịch bản durable outbox & idempotency (mới)
+
+Các script sau đã được chuẩn bị cho luồng PostgreSQL transaction + outbox +
+`Idempotency-Key` (yêu cầu database đã áp dụng migration
+`20261228000000_durable_checkin_outbox`):
+
+- **`check-in.js` / `rate.js`:** gửi `Idempotency-Key` riêng cho mỗi lần
+  check-in mới; ngưỡng mục tiêu thử nghiệm `P95 ≤ 500 ms`, `P99 ≤ 1.000 ms`,
+  lỗi `< 1%` (đây là mục tiêu kiểm thử, **chưa** phải kết quả đo của phiên bản
+  durable outbox mới).
+- **`check-in-mixed.js`:** nhánh `retry` của nhóm `rejected` cố ý dùng
+  `Idempotency-Key` riêng theo `attemptNumber` để kích hoạt
+  `TOO_MANY_ATTEMPTS` (không phải replay idempotent).
+- **`check-in-race.js`:** tách riêng kiểm thử cạnh tranh đồng thời với 4 ca:
+  1. Hai sinh viên cạnh tranh cùng một `deviceId`.
+  2. Một sinh viên cạnh tranh bằng hai `deviceId` khác nhau.
+  3. Replay đồng thời cùng `user`/`session`/`Idempotency-Key`/payload
+     (biến môi trường `RACE_CONCURRENCY`, mặc định `20`).
+  4. Dùng lại `Idempotency-Key` nhưng payload khác (phải trả `409`
+     `ATTENDANCE_CHECK_IN_IDEMPOTENCY_KEY_REUSED`).
+- **`verify-load.ts`:** ngoài đối soát `attendance_records`, `history`, `audit`,
+  `integrity`, nay đếm và kiểm tra `outboxPending`, `outboxProcessing`,
+  `outboxProcessed`, `outboxFailed` (DLQ). Lượt kiểm thử chỉ đạt khi
+  `outboxPending = 0`, `outboxProcessing = 0`, `outboxFailed = 0`.
+
+Thứ tự chạy cổng kiểm thử đề xuất (sau khi rebuild image perf và chạy migrate
+trên `gps_attendance_loadtest`): Smoke tải thấp → Write Path (`rate.js`) →
+Mixed (`check-in-mixed.js`) → Race (`check-in-race.js`) → Soak dài. Chưa chạy
+Race/Soak/Spike/Stress trên phiên bản durable outbox mới.

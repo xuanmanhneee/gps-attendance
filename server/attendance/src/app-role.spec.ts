@@ -7,7 +7,7 @@ import { getAppRole } from './app-role';
 describe('background worker application role', () => {
   const originalRole = process.env.APP_ROLE;
   const services = [
-    new RedisAttendanceCheckInStore({} as never, {} as never),
+    new RedisAttendanceCheckInStore({} as never, {} as never, {} as never),
     new SessionFlushReconcilerService({} as never, {} as never, {} as never),
     new RedisJobSchedulerService(
       {} as never,

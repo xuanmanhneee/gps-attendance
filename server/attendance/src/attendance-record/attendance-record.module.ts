@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import {
-  ATTENDANCE_RECORD_BUFFER,
   ATTENDANCE_RECORD_REPOSITORY,
+  ATTENDANCE_RECORD_BUFFER,
   ATTENDANCE_RECORD_STORE,
 } from './attendance-record.token';
 import { AttendanceRecordsService } from './attendance-records.service';
@@ -29,6 +29,7 @@ import { AbsenceAlertService } from './absence-alert.service';
   ],
   exports: [
     ATTENDANCE_RECORD_REPOSITORY,
+    ATTENDANCE_RECORD_BUFFER,
     ATTENDANCE_RECORD_STORE,
     AttendanceRecordsService,
     AbsenceAlertService,

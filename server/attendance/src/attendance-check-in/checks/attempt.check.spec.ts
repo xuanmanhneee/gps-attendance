@@ -16,6 +16,7 @@ describe('AttemptCheck', () => {
   it('allows attempts up to the third one in a two-minute window', async () => {
     const repository: IAttendanceCheckInAttemptRepository = {
       createAttempt: jest.fn().mockResolvedValue({ id: 'attempt-1', count: 3 }),
+      findIdempotencyResult: jest.fn(),
       completeAttempt: jest.fn(),
       getAttemptCount: jest.fn(),
       setAttestationResult: jest.fn(),
@@ -33,6 +34,7 @@ describe('AttemptCheck', () => {
   it('rejects the fourth attempt in the active window', async () => {
     const repository: IAttendanceCheckInAttemptRepository = {
       createAttempt: jest.fn().mockResolvedValue({ id: 'attempt-2', count: 4 }),
+      findIdempotencyResult: jest.fn(),
       completeAttempt: jest.fn(),
       getAttemptCount: jest.fn(),
       setAttestationResult: jest.fn(),

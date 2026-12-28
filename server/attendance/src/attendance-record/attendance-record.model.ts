@@ -30,3 +30,17 @@ export interface MarkPresentInput {
   validationStatus?: 'VALID' | 'REVIEW';
   reasons?: string[];
 }
+
+export interface DurableCheckInRecord {
+  sessionId: number;
+  userId: number;
+  status: 'present' | 'absent';
+  deviceId: string;
+  checkedInAt: Date | null;
+  latitude: number | null;
+  longitude: number | null;
+  accuracy: number | null;
+  distanceMeters: number | null;
+  updatedBy: number | null;
+  reasons: string[];
+}

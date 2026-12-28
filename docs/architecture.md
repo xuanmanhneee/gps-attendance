@@ -219,3 +219,68 @@ pnpm dev:mobile     # quét QR bằng Expo Go (dùng thiết bị thật cho GPS
   (mẫu: `.env.example`).
 - GPS/anti-spoofing cần thiết bị thật để kiểm thử chính xác.
 - Lint mobile: `pnpm --filter @gps-attendance/mobile-client lint`.
+
+## 8. Vận hành Durable Check-in, Idempotency & Outbox
+
+### Luồng ghi bền vững
+
+`POST /v0/attendance/check-in` hỗ trợ header tùy chọn `Idempotency-Key`
+(1–128 ký tự ASCII hợp lệ):
+
+1. Tính SHA-256 trên payload chuẩn hóa (`stableJsonStringify`). Cùng
+   `(sessionId, userId, idempotencyKey)` và cùng hash sẽ phát lại kết quả đã
+   lưu; khác hash trả `409 ATTENDANCE_CHECK_IN_IDEMPOTENCY_KEY_REUSED`; đang xử
+   lý quá thời gian chờ (`5s`) trả `409 ATTENDANCE_CHECK_IN_IDEMPOTENCY_IN_PROGRESS`.
+2. `createAttempt` ghi trước bản ghi `attendance_attempts` (`result = null`) vào
+   PostgreSQL rồi mới đánh dấu bộ đếm/hàng đợi Redis.
+3. `completeAttempt` thực hiện trong **một PostgreSQL transaction**: cập nhật
+   `attendance_records` (với check-in hợp lệ, ràng buộc partial unique
+   `(session_id, device_id)` khi `status = 'present'`), cập nhật kết quả
+   `attendance_attempts`, và chèn event vào `attendance_checkin_outbox`. Chỉ sau
+   khi transaction commit mới trả HTTP `200`.
+4. Sau commit, lỗi cập nhật Redis buffer/queue chỉ ghi cảnh báo (`warn`), không
+   làm mất dữ liệu đã lưu trong PostgreSQL; worker nền sẽ phục hồi từ outbox.
+
+### Trạng thái outbox & cơ chế phục hồi
+
+| Trạng thái | Ý nghĩa | Hành vi worker |
+|---|---|---|
+| `pending` | Chờ xử lý hoặc chờ thử lại | Đến hạn `next_attempt_at` sẽ được claim |
+| `processing` | Đang được worker lease (`60s`) | Hết hạn lease có thể được worker khác nhận lại |
+| `processed` | Đã ghi đủ evidence (`history`, `audit`, `integrity`) & đồng bộ buffer | Đánh dấu `processed_at`, xóa `last_error` |
+| `failed` (DLQ) | Hết `8` lần thử | Lưu `last_error` (tối đa `1000` ký tự), chờ người vận hành kiểm tra |
+
+- Retry dùng exponential backoff: `min(1s * 2^(attempts - 1), 60s)`.
+- `recoverIncompleteAttempts` chạy định kỳ thu hồi `attendance_attempts` có
+  `result = null` quá `5 phút` (`ABANDONED_ATTEMPT_MS = 300_000`), chuyển thành
+  `REJECTED` (`ATTEMPT_INCOMPLETE`) và tạo outbox event tương ứng.
+- Mọi thao tác ghi nền (`persistBatch`) đều idempotent bằng `queue_id` /
+  `source_key` với `skipDuplicates: true`.
+
+### Metrics giám sát (`/metrics` / `/v0/health/metrics`)
+
+- `attendance_checkin_outbox_backlog`: số event `pending` + `processing`.
+- `attendance_checkin_outbox_active`: số event đang ở `processing`.
+- `attendance_checkin_outbox_oldest_age_seconds`: tuổi event chưa xong cũ nhất.
+- `attendance_checkin_outbox_dead_letter`: số event đang ở `failed` (DLQ).
+- `attendance_checkin_outbox_retries_total`: tổng lượt retry.
+- `attendance_checkin_outbox_dead_letter_total`: tổng lượt đẩy sang DLQ.
+
+### Quy trình migration & kiểm tra trước khi chạy
+
+Migration: `server/attendance/prisma/migrations/20261228000000_durable_checkin_outbox/migration.sql`.
+
+1. Sao lưu database trước khi chạy ở staging/production.
+2. Kiểm tra dữ liệu trùng thiết bị `present` trong cùng phiên (read-only):
+   ```sql
+   SELECT session_id, device_id, COUNT(*)
+   FROM attendance_records
+   WHERE status = 'present' AND device_id IS NOT NULL
+   GROUP BY session_id, device_id
+   HAVING COUNT(*) > 1;
+   ```
+   Migration có guard `DO $$ ... RAISE EXCEPTION` tự dừng nếu phát hiện trùng.
+3. Áp dụng migration trên môi trường kiểm thử/staging trước bằng
+   `prisma migrate deploy` (chỉ chạy production khi có xác nhận riêng).
+4. Lưu ý thiết kế: `attendance_checkin_outbox.attempt_queue_id` hiện có unique
+   index nhưng chưa có khóa ngoại trỏ sang `attendance_attempts(queue_id)`.

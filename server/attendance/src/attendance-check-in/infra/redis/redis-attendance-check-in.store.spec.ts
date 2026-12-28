@@ -1,6 +1,41 @@
 import { RedisAttendanceCheckInStore } from './redis-attendance-check-in.store';
 
+const createRecordsService = () => ({
+  syncCommittedCheckIn: jest.fn().mockResolvedValue(undefined),
+});
+
 describe('RedisAttendanceCheckInStore', () => {
+  it('replays the same idempotency result and rejects a different payload hash', async () => {
+    const prisma = {
+      attendanceAttempt: {
+        findFirst: jest.fn().mockResolvedValue({
+          requestHash: 'hash-1',
+          result: 'REVIEW',
+          reasons: ['DEVICE_UNVERIFIED'],
+        }),
+      },
+    };
+    const store = new RedisAttendanceCheckInStore(
+      {} as never,
+      prisma as never,
+      createRecordsService() as never,
+    );
+
+    await expect(
+      store.findIdempotencyResult(8, 24, 'key-1', 'hash-1'),
+    ).resolves.toEqual({
+      status: 'REVIEW',
+      reasons: ['DEVICE_UNVERIFIED'],
+    });
+    await expect(
+      store.findIdempotencyResult(8, 24, 'key-1', 'different-hash'),
+    ).rejects.toMatchObject({
+      response: {
+        code: 'ATTENDANCE_CHECK_IN_IDEMPOTENCY_KEY_REUSED',
+      },
+    });
+  });
+
   it('uses the warmed roster marker instead of querying PostgreSQL for an uncached device', async () => {
     const redis = {
       get: jest.fn().mockResolvedValue(null),
@@ -8,7 +43,11 @@ describe('RedisAttendanceCheckInStore', () => {
       set: jest.fn(),
     };
     const loadFromDatabase = jest.fn();
-    const store = new RedisAttendanceCheckInStore(redis as never, {} as never);
+    const store = new RedisAttendanceCheckInStore(
+      redis as never,
+      {} as never,
+      createRecordsService() as never,
+    );
 
     await expect(
       store.getDeviceTrustStatus(24, 'new-device', loadFromDatabase),
@@ -28,7 +67,27 @@ describe('RedisAttendanceCheckInStore', () => {
     const redis = {
       eval: jest.fn().mockResolvedValueOnce(2).mockResolvedValueOnce(1),
     };
-    const store = new RedisAttendanceCheckInStore(redis as never, {} as never);
+    const transaction = {
+      attendanceAttempt: {
+        findUnique: jest.fn().mockResolvedValue({ id: 1 }),
+        update: jest.fn().mockResolvedValue({ id: 1 }),
+      },
+      attendanceRecord: { updateMany: jest.fn() },
+      attendanceCheckInOutbox: {
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+    const prisma = {
+      attendanceAttempt: {
+        create: jest.fn().mockResolvedValue({ id: 1 }),
+      },
+      $transaction: jest.fn((callback) => callback(transaction)),
+    };
+    const store = new RedisAttendanceCheckInStore(
+      redis as never,
+      prisma as never,
+      createRecordsService() as never,
+    );
     const input = {
       sessionId: 8,
       userId: 24,
@@ -78,6 +137,143 @@ describe('RedisAttendanceCheckInStore', () => {
         expect.any(String),
         '1',
       ],
+    );
+  });
+
+  it('commits the attendance record and outbox event in one PostgreSQL transaction', async () => {
+    const redis = { eval: jest.fn().mockResolvedValue(1) };
+    const record = {
+      sessionId: 8,
+      userId: 24,
+      status: 'present' as const,
+      deviceId: 'device-24',
+      checkedInAt: new Date('2026-12-27T10:00:00.000Z'),
+      latitude: 11.95,
+      longitude: 108.44,
+      accuracy: 10,
+      distanceMeters: 20,
+      updatedBy: 24,
+      reasons: [],
+    };
+    const transaction = {
+      attendanceAttempt: {
+        findUnique: jest.fn().mockResolvedValue({ id: 91 }),
+        update: jest.fn().mockResolvedValue({ id: 91 }),
+      },
+      attendanceRecord: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      attendanceCheckInOutbox: {
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn((callback) => callback(transaction)),
+    };
+    const recordsService = createRecordsService();
+    const store = new RedisAttendanceCheckInStore(
+      redis as never,
+      prisma as never,
+      recordsService as never,
+    );
+
+    await store.completeAttempt('queue-id', 'APPROVED', [], record);
+
+    expect(transaction.attendanceRecord.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          sessionId: 8,
+          userId: 24,
+          status: 'absent',
+          updatedBy: null,
+        },
+        data: expect.objectContaining({
+          status: 'present',
+          deviceId: 'device-24',
+        }),
+      }),
+    );
+    expect(transaction.attendanceCheckInOutbox.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: [
+          expect.objectContaining({
+            attemptQueueId: 'queue-id',
+            payload: {
+              record: expect.objectContaining({
+                sessionId: 8,
+                userId: 24,
+                status: 'present',
+              }),
+            },
+          }),
+        ],
+        skipDuplicates: true,
+      }),
+    );
+    expect(recordsService.syncCommittedCheckIn).toHaveBeenCalledWith(record);
+  });
+
+  it('backs off transient outbox failures and moves exhausted events to the DLQ', async () => {
+    const events = [
+      {
+        id: 1,
+        attemptQueueId: 'retry-queue-id',
+        payload: { record: null },
+        status: 'pending',
+        attempts: 0,
+      },
+      {
+        id: 2,
+        attemptQueueId: 'dead-letter-queue-id',
+        payload: { record: null },
+        status: 'pending',
+        attempts: 7,
+      },
+    ];
+    const outboxUpdates: Array<{ where: unknown; data: unknown }> = [];
+    const prisma = {
+      attendanceAttempt: {
+        findMany: jest.fn().mockResolvedValue([]),
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
+      attendanceCheckInOutbox: {
+        findMany: jest.fn().mockResolvedValue(events),
+        updateMany: jest.fn(async (input) => {
+          outboxUpdates.push(input);
+          return {
+            count: Array.isArray(input.where?.id?.in)
+              ? input.where.id.in.length
+              : 1,
+          };
+        }),
+      },
+    };
+    const redis = {
+      eval: jest.fn().mockResolvedValue(1),
+      set: jest.fn().mockResolvedValue('OK'),
+      zrangebyscore: jest.fn().mockResolvedValue([]),
+    };
+    const store = new RedisAttendanceCheckInStore(
+      redis as never,
+      prisma as never,
+      createRecordsService() as never,
+    );
+
+    await store.flushQueuedAttempts();
+
+    expect(outboxUpdates).toHaveLength(3);
+    expect(outboxUpdates[1].data).toEqual(
+      expect.objectContaining({
+        attempts: 1,
+        status: 'pending',
+        lastError: expect.stringContaining('no completed attendance attempt'),
+      }),
+    );
+    expect(outboxUpdates[2].data).toEqual(
+      expect.objectContaining({
+        attempts: 8,
+        status: 'failed',
+      }),
     );
   });
 
@@ -133,11 +329,14 @@ describe('RedisAttendanceCheckInStore', () => {
       },
       attendanceAttempt: {
         createMany: jest.fn().mockResolvedValue({ count: 1 }),
-        findMany: jest
-          .fn()
-          .mockResolvedValue([
-            { id: 91, queueId: attemptId, sessionId: 8, userId: 24 },
-          ]),
+        findMany: jest.fn().mockImplementation((args) =>
+          args.where?.queueId
+            ? [{ id: 91, queueId: attemptId, sessionId: 8, userId: 24 }]
+            : [],
+        ),
+      },
+      attendanceCheckInOutbox: {
+        findMany: jest.fn().mockResolvedValue([]),
       },
       attendanceHistoryEvent: {
         createMany: jest.fn().mockResolvedValue({ count: 2 }),
@@ -152,6 +351,7 @@ describe('RedisAttendanceCheckInStore', () => {
     const store = new RedisAttendanceCheckInStore(
       redis as never,
       prisma as never,
+      createRecordsService() as never,
     );
 
     await store.flushQueuedAttempts();
@@ -249,11 +449,16 @@ describe('RedisAttendanceCheckInStore', () => {
       },
       attendanceAttempt: {
         createMany: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      attendanceCheckInOutbox: {
+        findMany: jest.fn().mockResolvedValue([]),
       },
     };
     const store = new RedisAttendanceCheckInStore(
       redis as never,
       prisma as never,
+      createRecordsService() as never,
     );
 
     await store.flushQueuedAttempts();
@@ -384,17 +589,26 @@ describe('RedisAttendanceCheckInStore', () => {
             },
           ),
           findMany: jest.fn(
-            async ({ where }: { where: { queueId: { in: string[] } } }) =>
-              where.queueId.in.map((queueId, index) => {
-                const attempt = attemptsById.get(queueId)!;
-                return {
-                  id: index + 1,
-                  queueId,
-                  sessionId: attempt.input.sessionId,
-                  userId: attempt.input.userId,
-                };
-              }),
+            async ({
+              where,
+            }: {
+              where: { result?: null; queueId?: { in: string[] } };
+            }) =>
+              where.result === null
+                ? []
+                : (where.queueId?.in ?? []).map((queueId, index) => {
+                    const attempt = attemptsById.get(queueId)!;
+                    return {
+                      id: index + 1,
+                      queueId,
+                      sessionId: attempt.input.sessionId,
+                      userId: attempt.input.userId,
+                    };
+                  }),
           ),
+        },
+        attendanceCheckInOutbox: {
+          findMany: jest.fn().mockResolvedValue([]),
         },
         attendanceHistoryEvent: {
           createMany: jest.fn().mockResolvedValue({ count: 2 }),
@@ -409,10 +623,12 @@ describe('RedisAttendanceCheckInStore', () => {
       const firstWorker = new RedisAttendanceCheckInStore(
         redis as never,
         prisma as never,
+        createRecordsService() as never,
       );
       const secondWorker = new RedisAttendanceCheckInStore(
         redis as never,
         prisma as never,
+        createRecordsService() as never,
       );
 
       await Promise.all([
@@ -455,6 +671,544 @@ describe('RedisAttendanceCheckInStore', () => {
       } else {
         process.env.WORKER_SHARDS = previousWorkerShards;
       }
+    }
+  });
+
+  it('aborts before touching Redis when the outbox write fails inside the transaction', async () => {
+    const redis = { eval: jest.fn() };
+    const transaction = {
+      attendanceAttempt: {
+        findUnique: jest.fn().mockResolvedValue({ id: 91 }),
+        update: jest.fn().mockResolvedValue({ id: 91 }),
+      },
+      attendanceRecord: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      attendanceCheckInOutbox: {
+        createMany: jest.fn().mockRejectedValue(new Error('outbox disk full')),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn((callback) => callback(transaction)),
+    };
+    const recordsService = createRecordsService();
+    const store = new RedisAttendanceCheckInStore(
+      redis as never,
+      prisma as never,
+      recordsService as never,
+    );
+
+    await expect(
+      store.completeAttempt('queue-rollback', 'APPROVED', [], {
+        sessionId: 8,
+        userId: 24,
+        status: 'present',
+        deviceId: 'device-24',
+        checkedInAt: new Date('2026-12-27T10:00:00.000Z'),
+        latitude: 11.95,
+        longitude: 108.44,
+        accuracy: 10,
+        distanceMeters: 20,
+        updatedBy: 24,
+        reasons: [],
+      }),
+    ).rejects.toThrow('outbox disk full');
+
+    expect(recordsService.syncCommittedCheckIn).not.toHaveBeenCalled();
+    expect(redis.eval).not.toHaveBeenCalled();
+  });
+
+  it('still succeeds when Redis fails after the PostgreSQL transaction commits', async () => {
+    const redis = {
+      eval: jest.fn().mockRejectedValue(new Error('Redis unavailable')),
+    };
+    const transaction = {
+      attendanceAttempt: {
+        findUnique: jest.fn().mockResolvedValue({ id: 92 }),
+        update: jest.fn().mockResolvedValue({ id: 92 }),
+      },
+      attendanceRecord: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      attendanceCheckInOutbox: {
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn((callback) => callback(transaction)),
+    };
+    const recordsService = {
+      syncCommittedCheckIn: jest
+        .fn()
+        .mockRejectedValue(new Error('Buffer write failed')),
+    };
+    const store = new RedisAttendanceCheckInStore(
+      redis as never,
+      prisma as never,
+      recordsService as never,
+    );
+
+    await expect(
+      store.completeAttempt('queue-after-commit', 'APPROVED', [], {
+        sessionId: 8,
+        userId: 24,
+        status: 'present',
+        deviceId: 'device-24',
+        checkedInAt: new Date('2026-12-27T10:00:00.000Z'),
+        latitude: 11.95,
+        longitude: 108.44,
+        accuracy: 10,
+        distanceMeters: 20,
+        updatedBy: 24,
+        reasons: [],
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(transaction.attendanceCheckInOutbox.createMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('maps a unique present-device database violation to DUPLICATE_DEVICE', async () => {
+    const transaction = {
+      attendanceAttempt: {
+        findUnique: jest.fn().mockResolvedValue({ id: 93 }),
+      },
+      attendanceRecord: {
+        updateMany: jest.fn().mockRejectedValue({ code: 'P2002' }),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn((callback) => callback(transaction)),
+    };
+    const redis = { eval: jest.fn() };
+    const store = new RedisAttendanceCheckInStore(
+      redis as never,
+      prisma as never,
+      createRecordsService() as never,
+    );
+
+    await expect(
+      store.completeAttempt('queue-dup-device', 'APPROVED', [], {
+        sessionId: 8,
+        userId: 25,
+        status: 'present',
+        deviceId: 'shared-device',
+        checkedInAt: new Date('2026-12-27T10:00:00.000Z'),
+        latitude: 11.95,
+        longitude: 108.44,
+        accuracy: 10,
+        distanceMeters: 20,
+        updatedBy: 25,
+        reasons: [],
+      }),
+    ).rejects.toMatchObject({
+      response: { code: 'ATTENDANCE_CHECK_IN_DUPLICATE_DEVICE' },
+    });
+
+    expect(redis.eval).not.toHaveBeenCalled();
+  });
+
+  it('replays a completed attempt on concurrent createAttempt P2002 without touching Redis', async () => {
+    const redis = { eval: jest.fn() };
+    const prisma = {
+      attendanceAttempt: {
+        create: jest.fn().mockRejectedValue({ code: 'P2002' }),
+        findFirst: jest.fn().mockResolvedValue({
+          queueId: 'existing-queue-id',
+          requestHash: 'hash-same',
+          result: 'APPROVED',
+          reasons: [],
+        }),
+      },
+    };
+    const store = new RedisAttendanceCheckInStore(
+      redis as never,
+      prisma as never,
+      createRecordsService() as never,
+    );
+
+    const attempt = await store.createAttempt({
+      sessionId: 8,
+      userId: 24,
+      latitude: 11.95,
+      longitude: 108.44,
+      accuracy: 10,
+      distanceToCenter: 20,
+      deviceId: 'device-24',
+      isMockLocation: false,
+      idempotencyKey: 'idem-concurrent',
+      requestHash: 'hash-same',
+    });
+
+    expect(attempt).toEqual({
+      id: 'existing-queue-id',
+      count: 0,
+      replayResult: { status: 'VALID' },
+    });
+    expect(redis.eval).not.toHaveBeenCalled();
+  });
+
+  it('throws IDEMPOTENCY_IN_PROGRESS when an in-flight key does not finish in time', async () => {
+    jest.useFakeTimers();
+    try {
+      const prisma = {
+        attendanceAttempt: {
+          findFirst: jest.fn().mockResolvedValue({
+            requestHash: 'hash-in-flight',
+            result: null,
+            reasons: [],
+          }),
+        },
+      };
+      const store = new RedisAttendanceCheckInStore(
+        {} as never,
+        prisma as never,
+        createRecordsService() as never,
+      );
+
+      const promise = store.findIdempotencyResult(
+        8,
+        24,
+        'idem-slow',
+        'hash-in-flight',
+      );
+      const assertion = expect(promise).rejects.toMatchObject({
+        response: { code: 'ATTENDANCE_CHECK_IN_IDEMPOTENCY_IN_PROGRESS' },
+      });
+      await jest.advanceTimersByTimeAsync(5_100);
+      await assertion;
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('recovers abandoned incomplete attempts into REJECTED with an outbox event', async () => {
+    const transaction = {
+      attendanceAttempt: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      attendanceCheckInOutbox: {
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+    const prisma = {
+      attendanceAttempt: {
+        findMany: jest
+          .fn()
+          .mockResolvedValueOnce([{ id: 77, queueId: 'abandoned-queue-id' }])
+          .mockResolvedValue([]),
+      },
+      attendanceCheckInOutbox: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      $transaction: jest.fn((callback) => callback(transaction)),
+    };
+    const redis = {
+      eval: jest.fn().mockResolvedValue(1),
+      set: jest.fn().mockResolvedValue('OK'),
+      zrangebyscore: jest.fn().mockResolvedValue([]),
+    };
+    const store = new RedisAttendanceCheckInStore(
+      redis as never,
+      prisma as never,
+      createRecordsService() as never,
+    );
+
+    await store.flushQueuedAttempts();
+
+    expect(transaction.attendanceAttempt.updateMany).toHaveBeenCalledWith({
+      where: { id: 77, result: null },
+      data: { result: 'REJECTED', reasons: ['ATTEMPT_INCOMPLETE'] },
+    });
+    expect(transaction.attendanceCheckInOutbox.createMany).toHaveBeenCalledWith({
+      data: [{ attemptQueueId: 'abandoned-queue-id', payload: { record: null } }],
+      skipDuplicates: true,
+    });
+  });
+
+  it('marks a valid outbox event as processed after idempotent replay', async () => {
+    const attemptId = '0e3fa65f-946e-439b-9ab0-4dc15e4124d0';
+    const outboxUpdates: Array<{ where: unknown; data: unknown }> = [];
+    const record = {
+      sessionId: 8,
+      userId: 24,
+      status: 'present' as const,
+      deviceId: 'device-24',
+      checkedInAt: '2026-12-27T10:00:00.000Z',
+      latitude: 11.95,
+      longitude: 108.44,
+      accuracy: 10,
+      distanceMeters: 20,
+      updatedBy: 24,
+      reasons: [],
+      updatedAt: '2026-12-27T10:00:00.000Z',
+    };
+    const prisma = {
+      attendanceAttempt: {
+        findMany: jest
+          .fn()
+          .mockResolvedValueOnce([])
+          .mockResolvedValue([
+            { id: 88, queueId: attemptId, sessionId: 8, userId: 24 },
+          ]),
+        findUnique: jest.fn().mockResolvedValue({
+          id: 88,
+          queueId: attemptId,
+          sessionId: 8,
+          userId: 24,
+          latitude: 11.95,
+          longitude: 108.44,
+          accuracy: 10,
+          distanceToCenter: 20,
+          deviceId: 'device-24',
+          isMockLocation: false,
+          createdAt: new Date('2026-12-27T10:00:00.000Z'),
+          result: 'APPROVED',
+          reasons: [],
+          metadata: null,
+          attestation: null,
+        }),
+        createMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      registeredDevice: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ id: 44, userId: 24, deviceId: 'device-24' }]),
+      },
+      attendanceHistoryEvent: {
+        createMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      deviceIntegrityCheck: {
+        createMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      auditLog: {
+        createMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      attendanceCheckInOutbox: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 10,
+            attemptQueueId: attemptId,
+            payload: { record },
+            status: 'pending',
+            attempts: 0,
+          },
+        ]),
+        updateMany: jest.fn(async (input) => {
+          outboxUpdates.push(input);
+          return {
+            count: Array.isArray(input.where?.id?.in)
+              ? input.where.id.in.length
+              : 1,
+          };
+        }),
+      },
+    };
+    const redis = {
+      eval: jest.fn().mockResolvedValue(1),
+      set: jest.fn().mockResolvedValue('OK'),
+      zrangebyscore: jest.fn().mockResolvedValue([]),
+    };
+    const recordsService = createRecordsService();
+    const store = new RedisAttendanceCheckInStore(
+      redis as never,
+      prisma as never,
+      recordsService as never,
+    );
+
+    await store.flushQueuedAttempts();
+
+    expect(prisma.attendanceAttempt.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skipDuplicates: true }),
+    );
+    expect(recordsService.syncCommittedCheckIn).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 8, userId: 24, status: 'present' }),
+    );
+    expect(outboxUpdates[1]).toEqual({
+      where: { id: 10, status: 'processing' },
+      data: expect.objectContaining({
+        status: 'processed',
+        lastError: null,
+        processedAt: expect.any(Date),
+      }),
+    });
+  });
+
+  it('claims and processes multiple due outbox events in one batch', async () => {
+    const idA = '11111111-1111-4111-8111-111111111111';
+    const idB = '22222222-2222-4222-8222-222222222222';
+    const events = [
+      { id: 101, attemptQueueId: idA, payload: { record: null }, status: 'pending', attempts: 0 },
+      { id: 102, attemptQueueId: idB, payload: { record: null }, status: 'pending', attempts: 0 },
+    ];
+    const attemptRows = [
+      {
+        id: 1,
+        queueId: idA,
+        sessionId: 8,
+        userId: 24,
+        latitude: 11.95,
+        longitude: 108.44,
+        accuracy: 10,
+        distanceToCenter: 20,
+        deviceId: 'device-24',
+        isMockLocation: false,
+        createdAt: new Date('2026-12-27T10:00:00.000Z'),
+        result: 'APPROVED',
+        reasons: [],
+        metadata: null,
+        attestation: null,
+      },
+      {
+        id: 2,
+        queueId: idB,
+        sessionId: 8,
+        userId: 25,
+        latitude: 11.95,
+        longitude: 108.44,
+        accuracy: 10,
+        distanceToCenter: 20,
+        deviceId: 'device-25',
+        isMockLocation: false,
+        createdAt: new Date('2026-12-27T10:00:00.000Z'),
+        result: 'APPROVED',
+        reasons: [],
+        metadata: null,
+        attestation: null,
+      },
+    ];
+    const outboxUpdateCalls: Array<{ where: unknown; data: unknown }> = [];
+    const prisma = {
+      attendanceAttempt: {
+        findMany: jest.fn(async ({ where }: { where: { result?: null; queueId?: { in: string[] } } }) =>
+          where.result === null ? [] : attemptRows,
+        ),
+        findUnique: jest.fn(),
+        createMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      registeredDevice: {
+        updateMany: jest.fn().mockResolvedValue({ count: 2 }),
+        findMany: jest.fn().mockResolvedValue([
+          { id: 11, userId: 24, deviceId: 'device-24' },
+          { id: 12, userId: 25, deviceId: 'device-25' },
+        ]),
+      },
+      attendanceHistoryEvent: { createMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      deviceIntegrityCheck: { createMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      auditLog: { createMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      attendanceCheckInOutbox: {
+        findMany: jest.fn().mockResolvedValue(events),
+        updateMany: jest.fn(async (input) => {
+          outboxUpdateCalls.push(input);
+          return { count: 2 };
+        }),
+      },
+    };
+    const redis = {
+      eval: jest.fn().mockResolvedValue(1),
+      set: jest.fn().mockResolvedValue('OK'),
+      zrangebyscore: jest.fn().mockResolvedValue([]),
+    };
+    const store = new RedisAttendanceCheckInStore(
+      redis as never,
+      prisma as never,
+      createRecordsService() as never,
+    );
+
+    await store.flushQueuedAttempts();
+
+    expect(prisma.attendanceAttempt.findUnique).not.toHaveBeenCalled();
+    expect(prisma.attendanceAttempt.createMany).not.toHaveBeenCalled();
+    expect(outboxUpdateCalls).toHaveLength(2);
+    expect(outboxUpdateCalls[1]).toEqual({
+      where: { id: { in: [101, 102] }, status: 'processing' },
+      data: expect.objectContaining({ status: 'processed', lastError: null }),
+    });
+  });
+
+  it('persists attestation result inside the completeAttempt update without an extra DB write', async () => {
+    const attestation = {
+      provider: 'PLAY_INTEGRITY',
+      verdict: 'PLAY_INTEGRITY_VERIFIED',
+      reasons: [],
+    };
+    const transaction = {
+      attendanceAttempt: {
+        update: jest.fn().mockResolvedValue({ id: 55 }),
+      },
+      attendanceRecord: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      attendanceCheckInOutbox: {
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+    const prisma = {
+      attendanceAttempt: {
+        update: jest.fn(),
+      },
+      $transaction: jest.fn((callback) => callback(transaction)),
+    };
+    const redis = { eval: jest.fn().mockResolvedValue(1) };
+    const store = new RedisAttendanceCheckInStore(
+      redis as never,
+      prisma as never,
+      createRecordsService() as never,
+    );
+
+    await store.setAttestationResult('queue-attest-fold', attestation);
+    expect(prisma.attendanceAttempt.update).not.toHaveBeenCalled();
+
+    await store.completeAttempt('queue-attest-fold', 'APPROVED', []);
+    expect(transaction.attendanceAttempt.update).toHaveBeenCalledWith({
+      where: { queueId: 'queue-attest-fold' },
+      data: {
+        result: 'APPROVED',
+        reasons: [],
+        attestation,
+      },
+    });
+  });
+
+  it('only increments the rate-limit counter in Redis when CDC_OUTBOX_ENABLED=true', async () => {
+    const previous = process.env.CDC_OUTBOX_ENABLED;
+    process.env.CDC_OUTBOX_ENABLED = 'true';
+    try {
+      const prisma = {
+        attendanceAttempt: {
+          create: jest.fn().mockResolvedValue({ id: 77 }),
+        },
+      };
+      const redis = { eval: jest.fn().mockResolvedValue(1) };
+      const store = new RedisAttendanceCheckInStore(
+        redis as never,
+        prisma as never,
+        createRecordsService() as never,
+      );
+
+      const created = await store.createAttempt({
+        sessionId: 809,
+        userId: 10,
+        latitude: 11.95,
+        longitude: 108.44,
+        accuracy: 10,
+        distanceToCenter: 0,
+        deviceId: 'device-10',
+        isMockLocation: false,
+        platform: 'android',
+        model: 'Pixel',
+      });
+
+      expect(created.count).toBe(1);
+      expect(redis.eval).toHaveBeenCalledTimes(1);
+      expect(redis.eval).toHaveBeenCalledWith(
+        expect.not.stringContaining('HSET'),
+        ['attendance:attempts:count:809:10'],
+        [expect.any(String)],
+      );
+    } finally {
+      if (previous === undefined) delete process.env.CDC_OUTBOX_ENABLED;
+      else process.env.CDC_OUTBOX_ENABLED = previous;
     }
   });
 });

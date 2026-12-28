@@ -5,6 +5,7 @@ import { AttendanceCheckInController } from './attendance-check-in.controller';
 import { AttendanceCheckInService } from './attendance-check-in.service';
 import { AttendanceRecordModule } from '../attendance-record/attendance-record.module';
 import { RedisAttendanceCheckInStore } from './infra/redis/redis-attendance-check-in.store';
+import { KafkaAttendanceConsumerService } from './infra/kafka/kafka-attendance-consumer.service';
 import {
   ATTENDANCE_CHECK_IN_ATTEMPT_REPOSITORY,
   ATTENDANCE_CHECK_IN_DEVICE_USAGE_REPOSITORY,
@@ -35,6 +36,7 @@ import { DeviceTrustModule } from '../device-trust/device-trust.module';
   providers: [
     AttendanceCheckInService,
     RedisAttendanceCheckInStore,
+    KafkaAttendanceConsumerService,
     {
       provide: ATTENDANCE_CHECK_IN_ATTEMPT_REPOSITORY,
       useExisting: RedisAttendanceCheckInStore,

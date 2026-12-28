@@ -17,7 +17,11 @@ import {
   StudentAttendanceHistoryItemDto,
   StudentAttendanceSummary,
 } from '@gps-attendance/shared';
-import { AttendanceRecord, MarkPresentInput } from './attendance-record.model';
+import {
+  AttendanceRecord,
+  DurableCheckInRecord,
+  MarkPresentInput,
+} from './attendance-record.model';
 import { LOGGER_FACTORY } from '../common/logging/logger.token';
 import { ILogger } from '../common/logging/logger.interface';
 import { ILoggerFactory } from '../common/logging/logger.factory';
@@ -175,6 +179,42 @@ export class AttendanceRecordsService implements OnModuleInit {
         code: AttendanceRecordErrorCode.WRITE_CONFLICT,
         message: `Không thể ghi nhận điểm danh: ${result}`,
       });
+    }
+  }
+
+  async syncCommittedCheckIn(record: DurableCheckInRecord): Promise<void> {
+    if (record.status === 'absent') {
+      const persisted = await this.attendanceRecordRepository.getRecord(
+        record.sessionId,
+        record.userId,
+      );
+      if (persisted?.status === 'present') return;
+    }
+
+    const result =
+      await this.attendanceRecordBuffer.tryMarkPresentAndClaimDevice(
+        {
+          sessionId: record.sessionId,
+          userId: record.userId,
+          checkedInAt: record.checkedInAt ?? new Date(),
+          latitude: record.latitude ?? 0,
+          longitude: record.longitude ?? 0,
+          accuracy: record.accuracy ?? 0,
+          updateBy: record.updatedBy ?? record.userId,
+          deviceId: record.deviceId,
+          distanceMeters: record.distanceMeters,
+          validationStatus: record.status === 'present' ? 'VALID' : 'REVIEW',
+          reasons: record.reasons,
+        },
+        record.deviceId,
+        86_400,
+      );
+    if (
+      result !== 'present' &&
+      result !== 'review' &&
+      result !== 'already-present'
+    ) {
+      throw new Error(`Unable to mirror committed check-in: ${result}`);
     }
   }
 

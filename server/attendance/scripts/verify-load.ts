@@ -97,6 +97,10 @@ async function main(): Promise<void> {
   let pendingAttempts = -1;
   let queuedAttempts = -1;
   let persistedAttempts = 0;
+  let outboxPending = 0;
+  let outboxProcessing = 0;
+  let outboxProcessed = 0;
+  let outboxFailed = 0;
   let finalizedSessionCount = 0;
   let webhookDeliveryCount = 0;
   let webhookRecordCount = 0;
@@ -196,9 +200,26 @@ async function main(): Promise<void> {
       (total, result) => total + result.webhookRecordCount,
       0,
     );
+    const [
+      pendingCount,
+      processingCount,
+      processedCount,
+      failedCount,
+    ] = await Promise.all([
+      prisma.attendanceCheckInOutbox.count({ where: { status: 'pending' } }),
+      prisma.attendanceCheckInOutbox.count({ where: { status: 'processing' } }),
+      prisma.attendanceCheckInOutbox.count({ where: { status: 'processed' } }),
+      prisma.attendanceCheckInOutbox.count({ where: { status: 'failed' } }),
+    ]);
+    outboxPending = pendingCount;
+    outboxProcessing = processingCount;
+    outboxProcessed = processedCount;
+    outboxFailed = failedCount;
     if (
       pendingAttempts === 0 &&
       queuedAttempts === 0 &&
+      outboxPending === 0 &&
+      outboxProcessing === 0 &&
       persistedAttempts === expectedAttempts &&
       (phase !== 'after-flush' ||
         (bufferedCount === 0 &&
@@ -276,6 +297,10 @@ async function main(): Promise<void> {
     duplicateRecords,
     pendingAttempts,
     queuedAttempts,
+    outboxPending,
+    outboxProcessing,
+    outboxProcessed,
+    outboxFailed,
     persistedAttempts,
     historyEvents: sessionResults.reduce(
       (total, result) => total + result.historyEvents,
@@ -304,10 +329,13 @@ async function main(): Promise<void> {
   if (
     pendingAttempts !== 0 ||
     queuedAttempts !== 0 ||
+    outboxPending !== 0 ||
+    outboxProcessing !== 0 ||
+    outboxFailed !== 0 ||
     persistedAttempts !== expectedAttempts
   ) {
     throw new Error(
-      'Asynchronous check-in evidence did not persist completely',
+      'Asynchronous check-in evidence or durable outbox did not drain completely',
     );
   }
   if (duplicateRecords !== 0) {
@@ -352,13 +380,14 @@ async function main(): Promise<void> {
     }
 
     if (phase === 'before-flush') {
+      const expectedPresent = validUsers + approvedReviews;
       if (
         counts.buffer !== expectedUsers ||
         counts.bufferPresent !== validUsers ||
         counts.bufferAbsent !== expectedUsers - validUsers ||
-        counts.postgres !== approvedReviews ||
-        counts.postgresPresent !== approvedReviews ||
-        counts.postgresAbsent !== 0
+        counts.postgres !== expectedUsers ||
+        counts.postgresPresent !== expectedPresent ||
+        counts.postgresAbsent !== expectedUsers - expectedPresent
       ) {
         throw new Error('Mixed before-flush records do not match expectations');
       }
@@ -388,7 +417,9 @@ async function main(): Promise<void> {
       counts.buffer !== expectedUsers ||
       counts.bufferPresent !== expectedPresent ||
       counts.bufferAbsent !== expectedUsers - expectedPresent ||
-      counts.postgres !== 0
+      counts.postgres !== expectedUsers ||
+      counts.postgresPresent !== expectedPresent ||
+      counts.postgresAbsent !== expectedUsers - expectedPresent
     ) {
       throw new Error('Check-in result does not match the expected roster');
     }

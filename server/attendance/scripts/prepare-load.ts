@@ -389,6 +389,24 @@ async function main(): Promise<void> {
 
     const bufferKey = `attendance:buffer:${session.id}`;
     const updatedAt = new Date();
+    // Durable check-in cập nhật trực tiếp attendance_records trong PostgreSQL transaction,
+    // nên cần seed sẵn roster absent trong PostgreSQL trước khi chạy tải.
+    for (
+      let start = 0;
+      start < roster.length;
+      start += DATABASE_WRITE_BATCH_SIZE
+    ) {
+      await prisma.attendanceRecord.createMany({
+        data: roster
+          .slice(start, start + DATABASE_WRITE_BATCH_SIZE)
+          .map((student) => ({
+            sessionId: session.id,
+            userId: student.id,
+            status: 'absent',
+          })),
+        skipDuplicates: true,
+      });
+    }
     for (
       let start = 0;
       start < roster.length;

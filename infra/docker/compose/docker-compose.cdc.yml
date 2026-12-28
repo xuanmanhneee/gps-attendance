@@ -1,0 +1,41 @@
+name: gps-attendance-cdc
+
+# Stack Kafka Connect + Debezium PostgreSQL CDC phục vụ Development / Shadow Consumption.
+# Yêu cầu PostgreSQL nguồn bật wal_level=logical và có replication slot/publication riêng.
+# Không trỏ connector vào bảng polling attendance_checkin_outbox để tránh double-dispatch.
+
+services:
+  kafka-connect:
+    image: quay.io/debezium/connect:2.7.3.Final
+    container_name: gps_attendance_kafka_connect
+    ports:
+      - '127.0.0.1:8083:8083'
+    environment:
+      BOOTSTRAP_SERVERS: '${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}'
+      GROUP_ID: '${DEBEZIUM_CONNECT_GROUP_ID:-gps-attendance-connect}'
+      CONFIG_STORAGE_TOPIC: '_debezium_connect_configs'
+      OFFSET_STORAGE_TOPIC: '_debezium_connect_offsets'
+      STATUS_STORAGE_TOPIC: '_debezium_connect_statuses'
+      CONFIG_STORAGE_REPLICATION_FACTOR: '${KAFKA_INTERNAL_REPLICATION_FACTOR:-1}'
+      OFFSET_STORAGE_REPLICATION_FACTOR: '${KAFKA_INTERNAL_REPLICATION_FACTOR:-1}'
+      STATUS_STORAGE_REPLICATION_FACTOR: '${KAFKA_INTERNAL_REPLICATION_FACTOR:-1}'
+      KEY_CONVERTER: 'org.apache.kafka.connect.storage.StringConverter'
+      VALUE_CONVERTER: 'org.apache.kafka.connect.json.JsonConverter'
+      VALUE_CONVERTER_SCHEMAS_ENABLE: 'false'
+      HEAP_OPTS: '${DEBEZIUM_HEAP_OPTS:--Xms256m -Xmx512m}'
+    mem_limit: '${DEBEZIUM_MEMORY:-768m}'
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'curl -sf http://127.0.0.1:8083/connectors >/dev/null || exit 1',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+networks:
+  default:
+    name: gps_attendance_event_net
+    external: true

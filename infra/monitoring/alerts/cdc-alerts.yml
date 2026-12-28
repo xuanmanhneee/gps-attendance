@@ -1,0 +1,97 @@
+groups:
+  - name: gps-attendance-cdc
+    interval: 30s
+    rules:
+      # Kafka cluster HA (yêu cầu kafka-exporter)
+      - alert: KafkaBrokerDown
+        expr: kafka_brokers < 3
+        for: 1m
+        labels:
+          severity: critical
+          component: kafka
+        annotations:
+          summary: 'Cụm Kafka HA mất broker ({{ $value }}/3 online)'
+          description: 'Cần tối thiểu 3 broker để duy trì min.insync.replicas=2 và chịu lỗi 1 node.'
+
+      - alert: CdcKafkaConsumerLagWarning
+        expr: sum by (consumergroup, topic) (kafka_consumergroup_lag{consumergroup="attendance-evidence-consumer"}) > 500
+        for: 2m
+        labels:
+          severity: warning
+          component: cdc-consumer
+        annotations:
+          summary: 'Kafka consumer lag tăng cao ({{ $value }} messages)'
+          description: 'Consumer group {{ $labels.consumergroup }} trên topic {{ $labels.topic }} đang trễ hơn 500 message.'
+
+      - alert: CdcKafkaConsumerLagCritical
+        expr: sum by (consumergroup, topic) (kafka_consumergroup_lag{consumergroup="attendance-evidence-consumer"}) > 5000
+        for: 2m
+        labels:
+          severity: critical
+          component: cdc-consumer
+        annotations:
+          summary: 'Kafka consumer lag nghiêm trọng ({{ $value }} messages)'
+          description: 'Kiểm tra ngay backend-worker, PostgreSQL transaction latency và lỗi deserialization/retry.'
+
+      # PostgreSQL replication slot (yêu cầu postgres-exporter hoặc collector tương đương)
+      - alert: CdcReplicationSlotInactive
+        expr: pg_replication_slots_active{slot_name="debezium_attendance_outbox"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: debezium
+        annotations:
+          summary: 'Replication slot Debezium đang ngừng hoạt động'
+          description: 'Slot debezium_attendance_outbox inactive=true; WAL sẽ tích tụ nhanh và có thể làm đầy đĩa PostgreSQL.'
+
+      - alert: CdcReplicationSlotWalWarning
+        expr: pg_replication_slots_wal_status_bytes{slot_name="debezium_attendance_outbox"} > 536870912
+        for: 5m
+        labels:
+          severity: warning
+          component: debezium
+        annotations:
+          summary: 'WAL retained bởi Debezium vượt 512 MiB'
+          description: 'Kiểm tra trạng thái connector gps-attendance-outbox-connector và tốc độ ghi PostgreSQL.'
+
+      - alert: CdcReplicationSlotWalCritical
+        expr: pg_replication_slots_wal_status_bytes{slot_name="debezium_attendance_outbox"} > 1073741824
+        for: 2m
+        labels:
+          severity: critical
+          component: debezium
+        annotations:
+          summary: 'WAL retained bởi Debezium vượt 1 GiB'
+          description: 'Nguy cơ đầy đĩa PostgreSQL. Kiểm tra Debezium Connect và chạy check-cdc-health.sh ngay.'
+
+      # Outbox & DLQ từ MonitoringService của backend-worker
+      - alert: AttendanceOutboxBacklogHigh
+        expr: attendance_checkin_outbox_backlog > 1000
+        for: 3m
+        labels:
+          severity: warning
+          component: attendance-outbox
+        annotations:
+          summary: 'Polling outbox backlog vượt 1.000 event ({{ $value }})'
+          description: 'Chậm drain outbox trong chế độ Polling hoặc tồn đọng từ trước khi chuyển sang CDC.'
+
+      - alert: AttendanceOutboxDlqNonZero
+        expr: attendance_checkin_outbox_dead_letter > 0
+        for: 1m
+        labels:
+          severity: critical
+          component: attendance-outbox
+        annotations:
+          summary: 'Có {{ $value }} event rơi vào Dead-Letter Queue'
+          description: 'Kiểm tra bản ghi status=failed trong attendance_checkin_outbox và log backend-worker.'
+
+      # Redis memory (phòng ngừa OOM khi maxmemory-policy=noeviction)
+      - alert: RedisMemoryUsageHigh
+        expr: (redis_memory_used_bytes / redis_memory_max_bytes) > 0.80 and redis_memory_max_bytes > 0
+        for: 3m
+        labels:
+          severity: warning
+          component: redis
+        annotations:
+          summary: 'Redis dùng vượt 80% maxmemory ({{ $value | humanizePercentage }})'
+          description: 'Nếu chạm 100% với policy noeviction, thao tác ghi sẽ bị chặn (OOM command not allowed).'

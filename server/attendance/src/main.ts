@@ -103,6 +103,7 @@ async function bootstrap() {
       'ngrok-skip-browser-warning',
       'X-Requested-With',
       'Accept',
+      'Idempotency-Key',
     ],
     exposedHeaders: ['Content-Length', 'Content-Type', 'Retry-After'],
   });

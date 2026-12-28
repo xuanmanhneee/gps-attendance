@@ -10,9 +10,19 @@ describe('MonitoringService', () => {
       zcard: jest.fn().mockResolvedValue(0),
       get: jest.fn().mockResolvedValue(databaseReads),
     }) as never;
+  const createPrismaMock = () =>
+    ({
+      attendanceCheckInOutbox: {
+        count: jest.fn().mockResolvedValue(0),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+    }) as never;
 
   it('should trigger alert when check-in rejection ratio is too high', () => {
-    const service = new MonitoringService(createRedisMock());
+    const service = new MonitoringService(
+      createRedisMock(),
+      createPrismaMock(),
+    );
 
     service.recordCheckInOutcome('REJECTED');
     service.recordCheckInOutcome('VALID');
@@ -27,7 +37,10 @@ describe('MonitoringService', () => {
   });
 
   it('exports Event Loop delay and utilization metrics', async () => {
-    const service = new MonitoringService(createRedisMock());
+    const service = new MonitoringService(
+      createRedisMock(),
+      createPrismaMock(),
+    );
 
     try {
       const metrics = await service.getMetricsText();
@@ -46,7 +59,7 @@ describe('MonitoringService', () => {
       get: jest.Mock;
     };
     redis.zcard.mockResolvedValue(17);
-    const service = new MonitoringService(redis as never);
+    const service = new MonitoringService(redis as never, createPrismaMock());
 
     try {
       service.recordBatchFlushDuration(0.125);
@@ -61,6 +74,8 @@ describe('MonitoringService', () => {
 
       expect(metrics).toContain('attendance_attempt_queue_backlog 17');
       expect(metrics).toContain('attendance_checkin_db_reads_total 3');
+      expect(metrics).toContain('attendance_checkin_outbox_backlog 0');
+      expect(metrics).toContain('attendance_checkin_outbox_oldest_age_seconds 0');
       expect(metrics).toContain(
         'attendance_batch_flush_duration_seconds_count 1',
       );
@@ -77,6 +92,28 @@ describe('MonitoringService', () => {
     }
   });
 
+  it('caches outbox gauge database queries across rapid scrapes', async () => {
+    const prisma = {
+      attendanceCheckInOutbox: {
+        count: jest.fn().mockResolvedValue(4),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+    };
+    const service = new MonitoringService(createRedisMock(), prisma as never);
+
+    try {
+      const first = await service.getMetricsText();
+      const second = await service.getMetricsText();
+
+      expect(first).toContain('attendance_checkin_outbox_backlog 4');
+      expect(second).toContain('attendance_checkin_outbox_backlog 4');
+      expect(prisma.attendanceCheckInOutbox.count).toHaveBeenCalledTimes(3);
+      expect(prisma.attendanceCheckInOutbox.findFirst).toHaveBeenCalledTimes(1);
+    } finally {
+      service.onModuleDestroy();
+    }
+  });
+
   it('exports PostgreSQL pool usage and acquisition wait metrics', async () => {
     const pool = {
       totalCount: 4,
@@ -85,7 +122,10 @@ describe('MonitoringService', () => {
       takeAcquisitionWaitSamples: () => [0.012, 0.025],
     } as InstrumentedPgPool;
     const unregisterPool = registerPostgresPool('test', pool);
-    const service = new MonitoringService(createRedisMock());
+    const service = new MonitoringService(
+      createRedisMock(),
+      createPrismaMock(),
+    );
 
     try {
       const metrics = await service.getMetricsText();

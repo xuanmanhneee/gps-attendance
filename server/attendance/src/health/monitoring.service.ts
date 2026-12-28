@@ -8,6 +8,7 @@ import {
 } from 'prom-client';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { RedisService } from '../redis/redis.service';
+import { PrismaService } from '../common/database/prisma.service';
 import { checkInDatabaseReadCountKey } from '../attendance-sessions/attendance-session-cache';
 import { getRegisteredPostgresPools } from '../common/database/postgres-pool';
 
@@ -75,6 +76,36 @@ export class MonitoringService implements OnModuleDestroy {
     help: 'Current number of attempts waiting for asynchronous persistence',
     registers: [this.registry],
   });
+  private readonly checkInOutboxBacklogGauge = new Gauge({
+    name: 'attendance_checkin_outbox_backlog',
+    help: 'Pending and processing durable check-in outbox events',
+    registers: [this.registry],
+  });
+  private readonly checkInOutboxActiveGauge = new Gauge({
+    name: 'attendance_checkin_outbox_active',
+    help: 'Check-in outbox events currently leased by a worker',
+    registers: [this.registry],
+  });
+  private readonly checkInOutboxOldestAgeGauge = new Gauge({
+    name: 'attendance_checkin_outbox_oldest_age_seconds',
+    help: 'Age of the oldest pending or processing check-in outbox event',
+    registers: [this.registry],
+  });
+  private readonly checkInOutboxDeadLetterGauge = new Gauge({
+    name: 'attendance_checkin_outbox_dead_letter',
+    help: 'Check-in outbox events that exhausted retry attempts',
+    registers: [this.registry],
+  });
+  private readonly checkInOutboxRetries = new Counter({
+    name: 'attendance_checkin_outbox_retries_total',
+    help: 'Check-in outbox retry attempts',
+    registers: [this.registry],
+  });
+  private readonly checkInOutboxDeadLetters = new Counter({
+    name: 'attendance_checkin_outbox_dead_letter_total',
+    help: 'Check-in outbox events moved to the dead-letter state',
+    registers: [this.registry],
+  });
   private readonly batchFlushDuration = new Histogram({
     name: 'attendance_batch_flush_duration_seconds',
     help: 'Duration of worker batch persistence to PostgreSQL in seconds',
@@ -99,8 +130,20 @@ export class MonitoringService implements OnModuleDestroy {
     REJECTED: 0,
   };
   private reportedDatabaseReads = 0;
+  private outboxSnapshotCache: {
+    expiresAt: number;
+    backlog: number;
+    active: number;
+    deadLetters: number;
+    oldestAgeSeconds: number;
+  } | null = null;
+  private outboxSnapshotInFlight: Promise<void> | null = null;
+  private static readonly OUTBOX_METRICS_CACHE_MS = 10_000;
 
-  constructor(private readonly redisService: RedisService) {
+  constructor(
+    private readonly redisService: RedisService,
+    private readonly prisma: PrismaService,
+  ) {
     this.eventLoopDelay.enable();
     collectDefaultMetrics({
       register: this.registry,
@@ -124,6 +167,14 @@ export class MonitoringService implements OnModuleDestroy {
 
   recordBatchFlushDuration(durationSeconds: number): void {
     this.batchFlushDuration.observe(durationSeconds);
+  }
+
+  recordCheckInOutboxRetry(): void {
+    this.checkInOutboxRetries.inc();
+  }
+
+  recordCheckInOutboxDeadLetter(): void {
+    this.checkInOutboxDeadLetters.inc();
   }
 
   recordHttpRequestDuration(
@@ -161,12 +212,67 @@ export class MonitoringService implements OnModuleDestroy {
     const [attemptQueueBacklog, databaseReads] = await Promise.all([
       this.redisService.zcard(ATTEMPT_QUEUE_KEY),
       this.redisService.get(checkInDatabaseReadCountKey),
+      this.refreshOutboxMetricsIfStale(),
     ]);
     this.attemptQueueBacklogGauge.set(attemptQueueBacklog);
+    if (this.outboxSnapshotCache) {
+      this.checkInOutboxBacklogGauge.set(this.outboxSnapshotCache.backlog);
+      this.checkInOutboxActiveGauge.set(this.outboxSnapshotCache.active);
+      this.checkInOutboxDeadLetterGauge.set(
+        this.outboxSnapshotCache.deadLetters,
+      );
+      this.checkInOutboxOldestAgeGauge.set(
+        this.outboxSnapshotCache.oldestAgeSeconds,
+      );
+    }
     this.syncDatabaseReadCounter(databaseReads);
     this.recordEventLoopMetrics();
     this.recordPostgresPoolMetrics();
     return this.registry.metrics();
+  }
+
+  private async refreshOutboxMetricsIfStale(): Promise<void> {
+    if (
+      this.outboxSnapshotCache &&
+      Date.now() < this.outboxSnapshotCache.expiresAt
+    ) {
+      return;
+    }
+    if (this.outboxSnapshotInFlight) {
+      return this.outboxSnapshotInFlight;
+    }
+    this.outboxSnapshotInFlight = (async () => {
+      try {
+        const [backlog, active, deadLetters, oldest] = await Promise.all([
+          this.prisma.attendanceCheckInOutbox.count({
+            where: { status: { in: ['pending', 'processing'] } },
+          }),
+          this.prisma.attendanceCheckInOutbox.count({
+            where: { status: 'processing' },
+          }),
+          this.prisma.attendanceCheckInOutbox.count({
+            where: { status: 'failed' },
+          }),
+          this.prisma.attendanceCheckInOutbox.findFirst({
+            where: { status: { in: ['pending', 'processing'] } },
+            orderBy: { createdAt: 'asc' },
+            select: { createdAt: true },
+          }),
+        ]);
+        this.outboxSnapshotCache = {
+          expiresAt: Date.now() + MonitoringService.OUTBOX_METRICS_CACHE_MS,
+          backlog,
+          active,
+          deadLetters,
+          oldestAgeSeconds: oldest
+            ? Math.max(0, (Date.now() - oldest.createdAt.getTime()) / 1000)
+            : 0,
+        };
+      } finally {
+        this.outboxSnapshotInFlight = null;
+      }
+    })();
+    return this.outboxSnapshotInFlight;
   }
 
   getAlerts() {

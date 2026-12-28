@@ -1,9 +1,15 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 
 import { PrismaService } from '../../../common/database/prisma.service';
+import {
+  AttendanceCheckInErrorCode,
+  type AttendanceCheckInReason,
+  type AttendanceCheckInResult,
+} from '@gps-attendance/shared';
 import type { AttendanceAttemptResult, Prisma } from '@prisma/client';
 import type { AttendanceAttemptInput } from '../../repositories/attendance-check-in-attempt.repository';
+import type { DurableCheckInRecord } from '../../../attendance-record/attendance-record.model';
 import { IAttendanceCheckInAttemptRepository } from '../../repositories/attendance-check-in-attempt.repository';
 import { IAttendanceCheckInDeviceUsageRepository } from '../../repositories/attendance-check-in-device-usage.repository';
 
@@ -17,7 +23,11 @@ export class PrismaAttendanceCheckInStore
 
   async createAttempt(
     input: AttendanceAttemptInput,
-  ): Promise<{ id: string; count: number }> {
+  ): Promise<{
+    id: string;
+    count: number;
+    replayResult?: AttendanceCheckInResult;
+  }> {
     const queueId = randomUUID();
     const attempt = await this.prisma.attendanceAttempt.create({
       data: {
@@ -30,6 +40,8 @@ export class PrismaAttendanceCheckInStore
         distanceToCenter: input.distanceToCenter,
         deviceId: input.deviceId,
         isMockLocation: input.isMockLocation,
+        idempotencyKey: input.idempotencyKey,
+        requestHash: input.requestHash,
         ...(input.metadata
           ? { metadata: input.metadata as Prisma.InputJsonValue }
           : {}),
@@ -42,10 +54,60 @@ export class PrismaAttendanceCheckInStore
     };
   }
 
+  async findIdempotencyResult(
+    sessionId: number,
+    userId: number,
+    idempotencyKey: string,
+    requestHash: string,
+  ): Promise<AttendanceCheckInResult | null> {
+    const attempt = await this.prisma.attendanceAttempt.findFirst({
+      where: { sessionId, userId, idempotencyKey },
+      select: { requestHash: true, result: true, reasons: true },
+    });
+    if (!attempt) return null;
+    this.assertMatchingRequestHash(attempt.requestHash, requestHash);
+    if (!attempt.result) {
+      throw new ConflictException({
+        code: AttendanceCheckInErrorCode.IDEMPOTENCY_IN_PROGRESS,
+        message: 'Yêu cầu điểm danh với Idempotency-Key này đang được xử lý',
+      });
+    }
+    return this.toCheckInResult(attempt.result, attempt.reasons);
+  }
+
+  private assertMatchingRequestHash(
+    storedHash: string | null,
+    requestHash: string | undefined,
+  ): void {
+    if (storedHash === requestHash) return;
+    throw new ConflictException({
+      code: AttendanceCheckInErrorCode.IDEMPOTENCY_KEY_REUSED,
+      message: 'Idempotency-Key đã được dùng cho payload khác',
+    });
+  }
+
+  private toCheckInResult(
+    result: AttendanceAttemptResult,
+    reasons: string[],
+  ): AttendanceCheckInResult {
+    if (result === 'APPROVED') return { status: 'VALID' };
+    if (reasons.length === 0) {
+      throw new Error(`Check-in attempt ${result} has no result reasons`);
+    }
+    return {
+      status: result === 'REVIEW' ? 'REVIEW' : 'REJECTED',
+      reasons: reasons as [
+        AttendanceCheckInReason,
+        ...AttendanceCheckInReason[],
+      ],
+    };
+  }
+
   async completeAttempt(
     id: string,
     result: AttendanceAttemptResult,
     reasons: string[],
+    record?: DurableCheckInRecord,
   ): Promise<void> {
     await this.prisma.$transaction(async (transaction) => {
       const attempt = await transaction.attendanceAttempt.update({
@@ -53,6 +115,52 @@ export class PrismaAttendanceCheckInStore
         data: { result, reasons },
         select: { id: true, sessionId: true, userId: true },
       });
+
+      if (record?.status === 'present' && result === 'APPROVED') {
+        const updated = await transaction.attendanceRecord.updateMany({
+          where: {
+            sessionId: record.sessionId,
+            userId: record.userId,
+            status: 'absent',
+            updatedBy: null,
+          },
+          data: {
+            status: 'present',
+            deviceId: record.deviceId,
+            checkedInAt: record.checkedInAt,
+            latitude: record.latitude,
+            longitude: record.longitude,
+            accuracy: record.accuracy,
+            distanceMeters: record.distanceMeters,
+            updatedBy: record.updatedBy,
+          },
+        });
+        if (updated.count !== 1) {
+          throw new ConflictException({
+            code: AttendanceCheckInErrorCode.ALREADY_CHECKED_IN,
+            message: 'Bạn đã điểm danh phiên học này rồi',
+          });
+        }
+      }
+
+      if (record) {
+        await transaction.attendanceCheckInOutbox.createMany({
+          data: [
+            {
+              attemptQueueId: id,
+              payload: {
+                record: { ...record, updatedAt: new Date().toISOString() },
+              } as Prisma.InputJsonValue,
+            },
+          ],
+          skipDuplicates: true,
+        });
+      } else {
+        await transaction.attendanceCheckInOutbox.createMany({
+          data: [{ attemptQueueId: id, payload: { record: null } }],
+          skipDuplicates: true,
+        });
+      }
 
       await transaction.attendanceHistoryEvent.create({
         data: {
@@ -106,6 +214,10 @@ export class PrismaAttendanceCheckInStore
       reasons: string[];
     },
   ): Promise<void> {
+    await this.prisma.attendanceAttempt.update({
+      where: { queueId: id },
+      data: { attestation: input as Prisma.InputJsonValue },
+    });
     const attempt = await this.prisma.attendanceAttempt.findUnique({
       where: { queueId: id },
       select: { sessionId: true, userId: true },

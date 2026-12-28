@@ -10,6 +10,7 @@ import { getCurrentLocation } from './location';
 import { buildDeviceInfo } from './device-info';
 import { getToken } from './token';
 import { Platform } from 'react-native';
+import * as Crypto from 'expo-crypto';
 import { AttendanceAPI } from '../api/attendance.api';
 import * as SecureStore from 'expo-secure-store';
 import {
@@ -127,5 +128,8 @@ export async function buildCheckInPayload(
 }
 
 export async function checkIn(sessionId: number): Promise<CheckInResponse> {
-  return attendanceCheckInApi.checkIn(await buildCheckInPayload(sessionId));
+  return attendanceCheckInApi.checkIn(
+    await buildCheckInPayload(sessionId),
+    Crypto.randomUUID(),
+  );
 }

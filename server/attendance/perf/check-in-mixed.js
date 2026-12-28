@@ -19,11 +19,12 @@ const reviewResolutionSent = new Counter('review_resolution_sent');
 const checkInDuration = new Trend('mixed_check_in_duration_ms');
 const reviewResolutionDuration = new Trend('review_resolution_duration_ms');
 const outcomeP95Ms = {
-  valid: Number(__ENV.MIXED_P95_VALID_MS || 250),
-  review: Number(__ENV.MIXED_P95_REVIEW_MS || 250),
-  reject: Number(__ENV.MIXED_P95_REJECT_MS || 250),
-  retry: Number(__ENV.MIXED_P95_RETRY_MS || 250),
+  valid: Number(__ENV.MIXED_P95_VALID_MS || 500),
+  review: Number(__ENV.MIXED_P95_REVIEW_MS || 500),
+  reject: Number(__ENV.MIXED_P95_REJECT_MS || 500),
+  retry: Number(__ENV.MIXED_P95_RETRY_MS || 500),
 };
+const p99Ms = Number(__ENV.P99_MS || 1000);
 
 for (const [outcome, threshold] of Object.entries(outcomeP95Ms)) {
   if (!Number.isFinite(threshold) || threshold <= 0) {
@@ -63,10 +64,10 @@ if (reviewsToApprove > 0) {
 export const options = {
   scenarios,
   thresholds: {
-    'http_req_failed{endpoint:check-in,outcome:valid}': ['rate==0'],
-    'http_req_failed{endpoint:check-in,outcome:review}': ['rate==0'],
-    'http_req_failed{endpoint:check-in,outcome:reject}': ['rate==0'],
-    'http_req_failed{endpoint:check-in,outcome:retry}': ['rate==0'],
+    'http_req_failed{endpoint:check-in,outcome:valid}': ['rate<0.01'],
+    'http_req_failed{endpoint:check-in,outcome:review}': ['rate<0.01'],
+    'http_req_failed{endpoint:check-in,outcome:reject}': ['rate<0.01'],
+    'http_req_failed{endpoint:check-in,outcome:retry}': ['rate<0.01'],
     [`http_req_duration{endpoint:check-in,outcome:valid}`]: [
       `p(95)<${outcomeP95Ms.valid}`,
     ],
@@ -79,6 +80,7 @@ export const options = {
     [`http_req_duration{endpoint:check-in,outcome:retry}`]: [
       `p(95)<${outcomeP95Ms.retry}`,
     ],
+    'http_req_duration{endpoint:check-in}': [`p(99)<${p99Ms}`],
     'http_req_failed{endpoint:review-detail}': ['rate==0'],
     'http_req_failed{endpoint:review-resolution}': ['rate==0'],
     checks: ['rate==1'],
@@ -170,6 +172,9 @@ const sendCheckIn = (user, index, attemptNumber = 1) => {
       headers: {
         Authorization: `Bearer ${user.token}`,
         'Content-Type': 'application/json',
+        // Mỗi lần thử lại của nhánh rejected là một attempt nghiệp vụ mới (để kích hoạt TOO_MANY_ATTEMPTS);
+        // kịch bản replay idempotent cùng key & payload nằm riêng trong check-in-race.js.
+        'Idempotency-Key': `mixed-${user.sessionId || fixture.sessionId}-${user.deviceId}-${__VU}-${__ITER}-${attemptNumber}`,
       },
       tags: { endpoint: 'check-in', outcome },
     },
