@@ -48,6 +48,17 @@ describe('getProductionSecurityConfig', () => {
     ).toThrow('Test and demo bypasses are forbidden in production');
   });
 
+  it('rejects reusing the same secret for access and refresh tokens in production', () => {
+    expect(() =>
+      getProductionSecurityConfig({
+        ...productionEnv,
+        REFRESH_TOKEN_SECRET: productionEnv.JWT_SECRET,
+      }),
+    ).toThrow(
+      'JWT_SECRET and REFRESH_TOKEN_SECRET must be distinct in production',
+    );
+  });
+
   it('retains the local development origins outside production', () => {
     expect(
       getProductionSecurityConfig({

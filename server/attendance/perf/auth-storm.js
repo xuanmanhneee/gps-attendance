@@ -10,7 +10,8 @@ import exec from 'k6/execution';
 // Lưu ý trung thực:
 // - prepare-load.ts tạo mật khẩu fixture bằng bcrypt cost = 4 (mặc định production cost = 10),
 //   nên số liệu đo trên fixture loadtest chỉ phản ánh overhead API/DB/Redis và thấp hơn chi phí CPU bcrypt thật.
-// - Khi LOAD_TEST_MODE !== 'true', @Throttle(5 req/60s) và DeviceRateLimitGuard sẽ trả 429 cho cùng IP/device.
+// - Khi LOAD_TEST_MODE !== 'true', DeviceRateLimitGuard dùng Redis chung toàn cụm theo
+//   (login:account_ip, deviceId, IP NAT ceiling >= 600/60s) để chống brute-force mà không chặn nhầm Wi-Fi NAT.
 
 const users = new SharedArray('auth-storm users', () => {
   return JSON.parse(open('/data/load-data.json')).users;

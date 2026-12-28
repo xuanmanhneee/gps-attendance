@@ -18,22 +18,56 @@
   2. Tắt 1/2 worker Debezium Connect → task tự rebalance sang worker còn lại, `check-cdc-health.sh` phục hồi `OK`.
   3. Diễn tập ngắt mạng/dừng Debezium Connect → `CdcReplicationSlotInactive` và `WAL_CHECK=CRITICAL` nổ cảnh báo đúng ngưỡng.
 
-## 3. Các luồng tải ngoài Check-in / CDC
-| Luồng | Trạng thái hiện tại | Script sẵn có | Lưu ý trung thực |
+## 3. Các luồng tải ngoài Check-in / CDC *(đã đo live ngày `2026-12-28`)*
+| Luồng | Trạng thái hiện tại | Kết quả đo thực tế | Lưu ý trung thực |
 |---|---|---|---|
-| **Auth Storm** (`login` / `refresh` / `logout`) | **Chưa đo live** *(Docker Desktop đang tắt sau restart)* | `server/attendance/perf/auth-storm.js` | Fixture dùng `bcrypt` cost `4`; cần đo bổ sung với cost production (`10–12`) để đánh giá CPU thật |
-| **Read API & Admin** (`/users/me`, `/attendance-sessions`, `/records/*`, `/history`) | Có kịch bản `read-api.js`, đã chạy gộp ở `Mixed 1.200` (`1.621/1.621` PASS), **chưa tách benchmark dài** | `server/attendance/perf/read-api.js` | Chạy riêng với `LOAD_DURATION=10m` trước các đợt cao điểm xem lịch sử/báo cáo |
+| **Auth Storm** (`login` / `refresh` / `logout`) | **Đã đo live** (`auth-storm.js` + probe E2E sau khi bổ sung `REFRESH_TOKEN_SECRET` vào `docker-compose.perf.yml`) | Probe đơn: **`login 121,1 ms`**, **`refresh 83,6 ms`** (`rotated=true`), **`logout 55,7 ms`** · Burst `15 req/s × 10s`: **`14/14` luồng vượt throttle PASS** (`refreshFailRate=0%`), `135` req bị `@Throttle(5/60s)` chặn **`429`** ở `P50 = 6,24 ms` (`login P95 = 651,92 ms`, `refresh P95 = 968,75 ms` khi chạy song song `read-api.js`) | Fixture dùng `bcrypt` cost `4` (production cost `10`). Ngoài ra `@Throttle(5/60s)` ghi đè global limit của `LOAD_TEST_MODE=true` và **đếm theo IP + từng replica**, nên trên Wi-Fi NAT trường đại học có thể chặn nhầm sinh viên đăng nhập cùng lúc — cần đổi sang khóa theo account/device hoặc chia sẻ store Redis trước production |
+| **Read API & Admin** (`/users/me`, `/attendance-sessions`, `/records/*`, `/history`) | **Đã đo live (`READ_API_EXIT=0`)** (`20` participant VUs + `5` admin VUs × `60s`) | **`4.991 / 4.991` checks PASS (`100,00%`)**, **`0,00%` lỗi**, `80,45 req/s`, **`489 MB` (`7,9 MB/s`)**, HTTP **`avg = 56,36 ms` · `P50 = 27,65 ms` · `P95 = 192,01 ms` · `P99 = 681,72 ms`** | Chi tiết P95 từng endpoint bên dưới; đạt tốt khi đứng riêng nhưng cần đo lại với dữ liệu nhiều năm |
 | **Module quản trị/tích hợp ít dùng** (import Excel, báo cáo, CRUD phòng/tòa nhà, reset mật khẩu) | Chưa load test | — | Không thuộc đường nóng check-in; kiểm thử chức năng + timeout/pagination cơ bản là đủ |
 
-Lệnh chạy sau khi mở Docker Desktop (chạy tách riêng):
+### Chi tiết `read-api.js` (`20` participant + `5` admin VUs × `60s`, `sessionId=829`)
+| Endpoint | Lượt gọi | Lỗi | Avg | P50 | **P95** | P99 | Max |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `GET /v0/users/me` | `943` | `0%` | `22,81 ms` | `7,97 ms` | **`69,11 ms`** | `216,86 ms` | `695,12 ms` |
+| `GET /v0/attendance/records/events/mine` | `943` | `0%` | `36,99 ms` | `17,32 ms` | **`140,62 ms`** | `301,82 ms` | `922,74 ms` |
+| `GET /v0/attendance-sessions/me` | `943` | `0%` | `66,99 ms` | `27,65 ms` | **`207,97 ms`** | `874,24 ms` | `1.356,48 ms` |
+| `GET /v0/attendance/records/summary` | `943` | `0%` | `72,75 ms` | `35,71 ms` | **`235,88 ms`** | `829,84 ms` | `954,53 ms` |
+| `GET /v0/attendance/records/mine` | `943` | `0%` | `70,14 ms` | `38,88 ms` | **`242,65 ms`** | `647,44 ms` | `1.044,36 ms` |
+| `GET /v0/attendance-sessions` *(admin)* | `138` | `0%` | `70,06 ms` | `38,05 ms` | **`239,61 ms`** | `484,96 ms` | `681,61 ms` |
+| `GET /v0/attendance/records/students/:id/history` *(admin)* | `138` | `0%` | `125,56 ms` | `48,61 ms` | **`372,73 ms`** | `1.367,76 ms` | `1.485,84 ms` |
+
+### 2 rủi ro thực tế từ Auth Storm — **ĐÃ XỬ LÝ & ĐO LẠI NGÀY `2026-12-28`**
+1. **Rate-limit login theo Redis dùng chung (chống khóa nhầm Wi-Fi NAT):**
+   - Đã bổ sung `REFRESH_TOKEN_SECRET` vào `docker-compose.perf.yml`.
+   - Đã gỡ `@Throttle({ default: { limit: 5, ttl: 60000 } })` khỏi `UserAuthController` (`login`, `google`) và `AdminAuthController` (`login`, `google`).
+   - Đã nâng cấp `DeviceRateLimitGuard` (dùng `RateLimitService` trên **Redis chung toàn cụm**) khi nhận request login:
+     - `login:account_ip:<username>:<ip>`: **`10 req / 60s`** (chống brute-force 1 tài khoản dù qua nhiều replica).
+     - `device:<deviceId>`: **`30 req / 60s`**.
+     - `ip:<ip>`: nâng trần NAT tối thiểu **`600 req / 60s`** cho mạng Wi-Fi trường đại học.
+   - Đã thêm test hồi quy (`device-rate-limit.guard.spec.ts`: `6/6` PASS, `BE_BUILD_TSC=0`) và rebuild `backend-api` ×3.
+2. **Đo lại Auth Storm cô lập với `bcrypt` cost `10` thật (`600` tài khoản `$2a$10$`, `3` replica API):**
+
+| Tải (`auth-storm.js`, `bcrypt` cost `10`) | Completed | Lỗi | Dropped | **`login P95`** | **`refresh P95`** | Kết quả |
+|---|---:|---:|---:|---:|---:|---|
+| **`10 req/s × 30s`** | **`300 / 300`** | `0,00%` | `0` | **`100,32 ms`** | **`21,39 ms`** | **PASS (`EXIT=0`)** |
+| **`20 req/s × 20s`** | **`401 / 401`** | `0,00%` | `0` | **`221,93 ms`** | **`73,68 ms`** | **PASS (`EXIT=0`)** |
+| **`40 req/s × 15s`** | `518 / 518` | `0,00%` | `83` | `2.134,81 ms` | `1.828,29 ms` | Bão hòa (~`32/s` thực tế) |
+
+- **Công thức sizing Production:** `bcryptjs` chạy thuần JS trên event loop → mỗi replica đạt trần **`~10–11 login/s`** ở cost `10` (`3` replica bão hòa ở `~32 login/s`). An toàn ở 70% tải → **`ceil(peak_login_rps / 7)`** API replicas (ví dụ `1.200` login/phút = `20/s` chỉ cần `3` replica; nếu cần `100 login/s` nên nâng lên `15` replica hoặc chuyển sang native `bcrypt`/`argon2id` chạy trên worker thread).
+
+Lệnh tái lập khi cần:
 ```powershell
-# Auth Storm (30 req/s x 30s)
-$env:K6_SCRIPT='auth-storm.js'; $env:AUTH_RATE_PER_SEC='30'; $env:AUTH_DURATION_SECONDS='30'; $env:PERF_RESULTS_DIR='./.perf-results/auth-storm'
-docker compose -f docker-compose.perf.yml -f docker-compose.perf.cdc.yml run --rm --no-deps load
+# Chuẩn bị fixture bcrypt cost 10
+$env:LOAD_BCRYPT_ROUNDS='10'; $env:LOAD_USERS='600'; $env:LOAD_SESSIONS='1'
+docker compose -f docker-compose.perf.yml -f docker-compose.perf.cdc.yml run --rm --no-deps prepare
+
+# Auth Storm cô lập (20 req/s x 20s)
+$env:K6_SCRIPT='auth-storm.js'; $env:PERF_RESULTS_DIR='./.perf-results/auth-storm-b10-r20'
+docker compose -f docker-compose.perf.yml -f docker-compose.perf.cdc.yml run --rm --no-deps -e AUTH_RATE_PER_SEC=20 -e AUTH_DURATION_SECONDS=20 -e AUTH_LOGIN_P95_MS=1000 -e AUTH_REFRESH_P95_MS=500 load
 
 # Read API tách riêng (20 participant VUs + 5 admin VUs x 60s)
-$env:K6_SCRIPT='read-api.js'; $env:LOAD_DURATION='60s'; $env:PERF_RESULTS_DIR='./.perf-results/read-api'
-docker compose -f docker-compose.perf.yml -f docker-compose.perf.cdc.yml run --rm --no-deps load
+$env:K6_SCRIPT='read-api.js'; $env:PERF_RESULTS_DIR='./.perf-results/read-api'
+docker compose -f docker-compose.perf.yml -f docker-compose.perf.cdc.yml run --rm --no-deps -e LOAD_DURATION=60s -e MIXED_READ_API_VUS=20 -e MIXED_ADMIN_READ_VUS=5 load
 ```
 
 ## 4. Checklist kiểm thử thiết bị thật (cần điện thoại & beacon vật lý)

@@ -164,4 +164,32 @@ describe('DeviceRateLimitGuard', () => {
       },
     ]);
   });
+
+  it('limits login requests by normalized account+IP, deviceId, and NAT-safe IP ceiling in Redis', async () => {
+    rateLimitService.allowRequests.mockResolvedValue([
+      { allowed: true },
+      { allowed: true },
+      { allowed: true },
+    ]);
+
+    await expect(
+      guard.canActivate(
+        contextFor({
+          headers: { 'x-device-id': 'phone-99' },
+          ip: '198.51.100.24',
+          body: { username: '  Student01 ' },
+        }),
+      ),
+    ).resolves.toBe(true);
+
+    expect(rateLimitService.allowRequests).toHaveBeenCalledWith([
+      {
+        key: 'login:account_ip:student01:198.51.100.24',
+        limit: 10,
+        ttlSeconds: 60,
+      },
+      { key: 'device:phone-99', limit: 30, ttlSeconds: 60 },
+      { key: 'ip:198.51.100.24', limit: 600, ttlSeconds: 60 },
+    ]);
+  });
 });

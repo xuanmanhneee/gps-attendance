@@ -263,7 +263,8 @@ async function main(): Promise<void> {
     });
   }
 
-  const passwordHash = await bcrypt.hash('performance-test-only', 4);
+  const bcryptRounds = parsePositiveInt('LOAD_BCRYPT_ROUNDS', 4);
+  const passwordHash = await bcrypt.hash('performance-test-only', bcryptRounds);
   await prisma.account.upsert({
     where: { userId: lecturer.id },
     create: {

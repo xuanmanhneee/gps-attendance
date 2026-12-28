@@ -113,4 +113,4 @@
   - `infra/monitoring/alerts/cdc-alerts.yml` (Prometheus alerts cho broker down, Kafka consumer lag, WAL slot inactive / > 512MB / > 1GB, outbox backlog/DLQ, Redis memory > 80%).
   - `infra/scripts/health-check/check-cdc-health.sh` (cron Linux native kiểm tra đồng thời connector Debezium + WAL slot + consumer lag kèm webhook cảnh báo).
   - `infra/docker/kafka/topics/create-topics.sh` (đã hỗ trợ biến `MIN_INSYNC_REPLICAS`) và runbook đầy đủ tại `docs/CDC_DEPLOYMENT.md` mục 7.
-  - Checklist trung thực các điểm chưa chứng minh (dropped iterations, HA failover 3 host Linux, Auth Storm, read API tách riêng, kiểm thử thiết bị thật): `docs/REAL_DEVICE_AND_HA_CHECKLIST.md`.
+  - Checklist trung thực các điểm chưa chứng minh & kết quả live **Read API / Auth Storm (`bcrypt` cost `10`) + Redis login rate-limit** (`2026-12-28`): `docs/REAL_DEVICE_AND_HA_CHECKLIST.md`.

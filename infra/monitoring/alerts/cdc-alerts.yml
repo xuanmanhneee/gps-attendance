@@ -95,3 +95,34 @@ groups:
         annotations:
           summary: 'Redis dùng vượt 80% maxmemory ({{ $value | humanizePercentage }})'
           description: 'Nếu chạm 100% với policy noeviction, thao tác ghi sẽ bị chặn (OOM command not allowed).'
+
+      # Cảnh báo bất thường L7 / Firewall (dùng metric từ MonitoringService của backend-api)
+      - alert: ApiRateLimitSpike429
+        expr: sum(rate(attendance_http_request_duration_seconds_count{status_code="429"}[2m])) > 20
+        for: 2m
+        labels:
+          severity: warning
+          component: firewall-l7
+        annotations:
+          summary: 'Lượng HTTP 429 tăng đột biến ({{ $value | printf "%.1f" }} req/s)'
+          description: 'Có thể đang có spam/brute-force hoặc ngưỡng rate-limit NAT bị siết quá chặt.'
+
+      - alert: ApiForbiddenSpike403
+        expr: sum(rate(attendance_http_request_duration_seconds_count{status_code="403"}[2m])) > 10
+        for: 2m
+        labels:
+          severity: warning
+          component: firewall-l7
+        annotations:
+          summary: 'Lượng HTTP 403 tăng đột biến ({{ $value | printf "%.1f" }} req/s)'
+          description: 'Kiểm tra dấu hiệu dò quyền BOLA/IDOR hoặc bot quét đường dẫn bị chặn.'
+
+      - alert: ApiServerErrorSpike5xx
+        expr: sum(rate(attendance_http_request_duration_seconds_count{status_code=~"5.."}[2m])) > 2
+        for: 1m
+        labels:
+          severity: critical
+          component: api
+        annotations:
+          summary: 'Lượng lỗi HTTP 5xx tăng cao ({{ $value | printf "%.1f" }} req/s)'
+          description: 'Kiểm tra log backend-api, PostgreSQL pool, Redis và kết nối nội bộ giữa các phân vùng mạng.'

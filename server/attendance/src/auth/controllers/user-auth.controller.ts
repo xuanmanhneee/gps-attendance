@@ -22,7 +22,6 @@ import { LocalAuthGuard } from '../guards/local-auth.guard';
 import type { AuthenticatedUser } from '../types/authenticated-user.type';
 import { LoginDto } from '../dto/login.dto';
 import { GoogleLoginDto } from '../dto/google-login.dto';
-import { Throttle } from '@nestjs/throttler';
 import { DeviceRateLimitGuard } from '../../common/guards/device-rate-limit.guard';
 import { RefreshTokenDto } from '../dto/refresh-token.dto';
 import { ChangePasswordDto } from '../dto/change-password.dto';
@@ -40,7 +39,6 @@ export class UserAuthController {
     summary: 'User đăng nhập, trả về access token',
   })
   @Post('login')
-  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @UseGuards(DeviceRateLimitGuard, LocalAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiBody({ type: LoginDto })
@@ -62,7 +60,6 @@ export class UserAuthController {
 
   @ApiOperation({ summary: 'User đăng nhập bằng Google ID token' })
   @Post('google')
-  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @UseGuards(DeviceRateLimitGuard)
   @HttpCode(HttpStatus.OK)
   @ApiBody({ type: GoogleLoginDto })

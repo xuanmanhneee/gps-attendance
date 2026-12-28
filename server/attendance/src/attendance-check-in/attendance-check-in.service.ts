@@ -81,6 +81,30 @@ function asNonEmptyReasons(
   return [first, ...rest];
 }
 
+const LAST_LOCATION_TTL_SECONDS = 86_400;
+const IMPOSSIBLE_TRAVEL_MIN_DISTANCE_METERS = 1_000;
+const IMPOSSIBLE_TRAVEL_MAX_SPEED_MPS = 120; // ~432 km/h
+
+function lastCheckInLocationKey(userId: number): string {
+  return `attendance:last-location:${userId}`;
+}
+
+function haversineDistanceMeters(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number,
+): number {
+  const earthRadiusMeters = 6_371_000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * earthRadiusMeters * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
 @Injectable()
 export class AttendanceCheckInService {
   private readonly logger = new Logger(AttendanceCheckInService.name);
@@ -624,7 +648,7 @@ export class AttendanceCheckInService {
     const attestationWaived =
       trustedExceptionConsumed || permanentTrustAttestationWaived;
 
-    const finalStatus: 'VALID' | 'REVIEW' =
+    let finalStatus: 'VALID' | 'REVIEW' =
       validationStatus === 'VALID' &&
       (attestation.isValid || isDemoAttestationBypassed || attestationWaived) &&
       (effectiveDeviceTrustStatus !== 'UNVERIFIED' ||
@@ -632,6 +656,24 @@ export class AttendanceCheckInService {
         isLoadTestToken)
         ? 'VALID'
         : 'REVIEW';
+
+    // Phát hiện di chuyển bất thường (teleport) giữa 2 lần check-in liên tiếp mà không phát sinh query PostgreSQL.
+    if (
+      validationStatus !== 'REJECTED' &&
+      !isLoadTestToken &&
+      this.redisService?.get
+    ) {
+      const impossibleTravel = await this.isImpossibleTravel(
+        userId,
+        dto.location.latitude,
+        dto.location.longitude,
+        checkedInAt.getTime(),
+      );
+      if (impossibleTravel) {
+        finalStatus = 'REVIEW';
+        reasons.push('IMPOSSIBLE_TRAVEL');
+      }
+    }
     if (finalStatus === 'VALID' && blePolicy.indoorQrOverride) {
       reasons.push('INDOOR_QR_VERIFIED');
     }
@@ -703,6 +745,23 @@ export class AttendanceCheckInService {
     }
 
     if (finalStatus === 'VALID') {
+      if (!isLoadTestToken && this.redisService?.set) {
+        try {
+          await this.redisService.set(
+            lastCheckInLocationKey(userId),
+            JSON.stringify({
+              lat: dto.location.latitude,
+              lng: dto.location.longitude,
+              ts: checkedInAt.getTime(),
+            }),
+            { ttlSec: LAST_LOCATION_TTL_SECONDS },
+          );
+        } catch (error) {
+          this.logger.warn(
+            `Unable to update last check-in location cache for user ${userId}: ${(error as Error).message}`,
+          );
+        }
+      }
       return {
         status: 'VALID',
       };
@@ -712,6 +771,44 @@ export class AttendanceCheckInService {
       status: 'REVIEW',
       reasons: asNonEmptyReasons(reasons),
     };
+  }
+
+  private async isImpossibleTravel(
+    userId: number,
+    latitude: number,
+    longitude: number,
+    timestampMs: number,
+  ): Promise<boolean> {
+    try {
+      const raw = await this.redisService?.get(lastCheckInLocationKey(userId));
+      if (!raw) return false;
+      const previous = JSON.parse(raw) as {
+        lat?: unknown;
+        lng?: unknown;
+        ts?: unknown;
+      };
+      if (
+        typeof previous.lat !== 'number' ||
+        typeof previous.lng !== 'number' ||
+        typeof previous.ts !== 'number'
+      ) {
+        return false;
+      }
+      const elapsedSeconds = (timestampMs - previous.ts) / 1000;
+      if (elapsedSeconds <= 0) return false;
+      const distanceMeters = haversineDistanceMeters(
+        previous.lat,
+        previous.lng,
+        latitude,
+        longitude,
+      );
+      return (
+        distanceMeters > IMPOSSIBLE_TRAVEL_MIN_DISTANCE_METERS &&
+        distanceMeters / elapsedSeconds > IMPOSSIBLE_TRAVEL_MAX_SPEED_MPS
+      );
+    } catch {
+      return false;
+    }
   }
 
   private async readCheckInCache(

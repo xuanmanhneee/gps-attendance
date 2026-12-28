@@ -61,6 +61,26 @@ async function bootstrap() {
   );
   registerRequestIdHook(app);
 
+  // Gắn HTTP security headers cơ bản cho mọi phản hồi API (không cần phụ thuộc middleware ngoài).
+  const isProduction = process.env.NODE_ENV === 'production';
+  app
+    .getHttpAdapter()
+    .getInstance()
+    .addHook('onSend', async (_request, reply, payload) => {
+      reply.header('X-Content-Type-Options', 'nosniff');
+      reply.header('X-Frame-Options', 'DENY');
+      reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+      reply.header('X-DNS-Prefetch-Control', 'off');
+      reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+      if (isProduction) {
+        reply.header(
+          'Strict-Transport-Security',
+          'max-age=31536000; includeSubDomains',
+        );
+      }
+      return payload;
+    });
+
   if (process.env.LOAD_TEST_MODE === 'true') {
     let databaseName = '';
     try {
@@ -116,15 +136,19 @@ async function bootstrap() {
     }),
   );
 
-  const config = new DocumentBuilder()
-    .setTitle('Attendance API')
-    .setDescription('API cho hệ thống điểm danh')
-    .setVersion('1.0')
-    .addBearerAuth()
-    .build();
+  const swaggerEnabled =
+    !isProduction || process.env.ENABLE_SWAGGER === 'true';
+  if (swaggerEnabled) {
+    const config = new DocumentBuilder()
+      .setTitle('Attendance API')
+      .setDescription('API cho hệ thống điểm danh')
+      .setVersion('1.0')
+      .addBearerAuth()
+      .build();
 
-  const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('api-docs', app, document);
+    const document = SwaggerModule.createDocument(app, config);
+    SwaggerModule.setup('api-docs', app, document);
+  }
 
   const port = process.env.PORT ?? 3000;
   const backlog = Number(process.env.HTTP_BACKLOG ?? 4096);
@@ -175,6 +199,6 @@ async function bootstrap() {
   await app.listen({ port: Number(port), host: '0.0.0.0', backlog });
 
   const url = await app.getUrl();
-  printBanner(url, `${url}/api-docs`);
+  printBanner(url, swaggerEnabled ? `${url}/api-docs` : 'disabled (production)');
 }
 bootstrap();

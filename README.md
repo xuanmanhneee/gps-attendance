@@ -9,6 +9,9 @@
 - [Chương 3. Phân tích và thiết kế hệ thống](#chương-3-phân-tích-và-thiết-kế-hệ-thống)
 - [Chương 4. Xây dựng và triển khai hệ thống](#chương-4-xây-dựng-và-triển-khai-hệ-thống)
 - [Chương 5. Kiểm thử, đánh giá hiệu năng và hướng phát triển](#chương-5-kiểm-thử-đánh-giá-hiệu-năng-và-hướng-phát-triển)
+  - [5.5. Cập nhật kiến trúc CDC, bảo mật và mức sẵn sàng vận hành](#55-cập-nhật-kiến-trúc-cdc-bảo-mật-và-mức-sẵn-sàng-vận-hành)
+  - [5.6. Roadmap Production-grade](#56-roadmap-production-grade)
+  - [5.7. Tài liệu tham chiếu trong repository](#57-tài-liệu-tham-chiếu-trong-repository)
 - [Phụ lục A. Danh mục API chi tiết](#phụ-lục-a-danh-mục-api-chi-tiết)
 
 ---
@@ -24,7 +27,10 @@
 1. Sinh viên dùng ứng dụng di động để xác thực, lấy vị trí thiết bị và gửi check-in.
 2. Backend xác thực danh tính, phiên học, thiết bị, vị trí và dấu hiệu rủi ro.
 3. Admin Dashboard hỗ trợ quản lý học vụ, địa điểm, phiên điểm danh và các trường hợp cần xem xét.
-4. Redis tiếp nhận dữ liệu trên luồng nóng; worker ghi dữ liệu theo lô xuống PostgreSQL.
+4. Redis phục vụ hot-path/cache/rate-limit; PostgreSQL là nguồn dữ liệu bền vững.
+   Ở chế độ CDC, API commit attempt và `outbox_events` trước khi trả kết quả;
+   Debezium/Kafka chuyển event cho worker ghi evidence theo transaction. Polling
+   outbox/Redis write-behind vẫn được mô tả riêng như một flow khác.
 5. Prometheus, Grafana, Docker Compose, GitHub Actions và k6 hỗ trợ quan sát, kiểm thử và vận hành.
 
 **Bối cảnh tải và trọng tâm giải pháp:** Điểm danh thường tập trung trong một cửa sổ ngắn đầu/cuối buổi học; nhiều thiết bị có thể gửi yêu cầu gần như đồng thời, trong khi các thời điểm còn lại tải thấp hơn. Đây là đặc trưng nghiệp vụ dùng để thiết kế và tạo kịch bản kiểm thử, không phải số liệu telemetry đã thu thập từ một học kỳ vận hành thật. Trọng tâm của đồ án là tiếp nhận burst có kiểm soát, trả kết quả nhanh, chuyển phần ghi bền vững sang worker theo lô và đối soát được dữ liệu sau đó; các chức năng mobile, dashboard và BLE phục vụ quy trình này chứ không thay thế trọng tâm chịu tải.
@@ -219,6 +225,11 @@ Non-blocking I/O không làm mất chi phí CPU và cũng không khiến một r
 | PostgreSQL query/pool latency                  | Thời gian chờ connection hoặc truy vấn DB có trở thành nút thắt không?                |
 
 #### 2.3.1. Redis queue và xử lý theo lô
+
+> **Phạm vi:** mô tả dưới đây là flow Redis polling/write-behind và fallback.
+> Khi `CDC_OUTBOX_ENABLED=true`, luồng evidence dùng PostgreSQL transactional
+> outbox → Debezium → Kafka; xem mục 5.5.2. Không ghép hai flow thành một đường
+> dispatch đồng thời.
 
 Luồng check-in tách việc tiếp nhận khỏi thao tác ghi đồng bộ vào PostgreSQL:
 
@@ -431,6 +442,12 @@ Bộ phận vận hành giám sát chất lượng dịch vụ, hiệu năng, sa
 
 Kiến trúc hợp nhất được tổ chức thành bốn khối phân hệ triển khai. Luồng dữ liệu chính đi từ thiết bị khách tới Backend API, sau đó tách thành hai nhánh: phản hồi hot-path lưu đệm trong Redis và xử lý bền vững bất đồng bộ do Worker thực hiện.
 
+> Các sơ đồ trong tiểu mục này mô tả Redis polling/write-behind flow (fallback
+> hoặc chế độ CDC tắt). Trong CDC mode, API commit attempt/outbox vào PostgreSQL
+> trước khi trả HTTP response; Debezium/Kafka và worker tiếp tục xử lý evidence
+> theo mục 5.5.2. Không coi các sơ đồ ở đây và CDC flow là hai bước nối tiếp của
+> cùng một cấu hình runtime.
+
 **Thiết kế tổng quan theo vấn đề tải:** Khi check-in dồn vào cùng thời điểm, API không ghi đồng bộ nhiều bảng PostgreSQL cho từng request. API xác thực và thẩm định trước, sau đó ghi hot state/attempt vào Redis; worker xử lý attempt theo batch và finalizer ghi attendance vào PostgreSQL theo batch. Rate limit và Backpressure giới hạn lượng việc được nhận, còn metrics và đối soát phân biệt tốc độ phản hồi với tốc độ ghi bền vững. Vì vậy, mục tiêu không phải “nhận vô hạn”, mà là hấp thụ burst trong giới hạn tài nguyên, từ chối có kiểm soát khi backlog vượt ngưỡng và bảo toàn khả năng retry/đối soát.
 
 | Áp lực trong giờ điểm danh                   | Cơ chế trong thiết kế                                                                       | Cải thiện cụ thể và bằng chứng hiện có                                                                                                                                                                    |
@@ -514,7 +531,7 @@ flowchart TB
 5. **Xử lý nền:** Worker ghi attempt/history/integrity/audit theo batch; trạng thái live được giữ trên Redis trong thời gian phiên.
 6. **Chốt và giám sát:** Sau review window/scheduler/reconciler, Worker khóa snapshot, bulk upsert PostgreSQL, tạo webhook outbox nếu cần rồi dọn Redis; Prometheus/Grafana theo dõi backlog, latency và lỗi.
 
-**Sơ đồ thực thi check-in: hot path và ghi bền vững bất đồng bộ**
+**Sơ đồ thực thi check-in: Redis polling/write-behind flow**
 
 ```mermaid
 flowchart TD
@@ -1203,6 +1220,12 @@ Các endpoint nghiệp vụ được gom theo module để chương chính tập
 #### 4.2.1. Check-in, xác thực và chấm điểm
 
 `POST /v0/attendance/check-in` yêu cầu JWT và role `participant`. Luồng áp dụng `JwtAuthGuard`, `DeviceRateLimitGuard`, `RolesGuard` và `BackpressureGuard`, sau đó chuyển nghiệp vụ cho `AttendanceCheckInService`.
+
+Ở chế độ CDC, `Idempotency-Key` được dùng để replay kết quả cùng payload và
+từ chối tái sử dụng key với payload khác. API ghi attempt/outbox trong
+PostgreSQL transaction và chỉ trả kết quả sau commit; worker nhận evidence
+qua Kafka. Mô tả Redis attempt queue và batch flush bên dưới áp dụng cho polling
+fallback, không phải phần tiếp theo của cùng CDC request.
 
 Các kiểm tra gồm:
 
@@ -2217,9 +2240,281 @@ Các hạng mục cần hoàn thiện trước khi tuyên bố sẵn sàng tri�
 8. Smoke test luồng quên mật khẩu trên staging bằng email thật; xác nhận OTP TTL/cooldown, thử sai/hết hạn, đổi mật khẩu thành công và thu hồi refresh session.
 9. Hoàn tất build native BLE và hiệu chuẩn trên thiết bị/phòng thật trước khi bật `REQUIRED`; trong thời gian chưa nghiệm thu, giữ `OPTIONAL` hoặc `DISABLED` và thông báo rõ Expo Go chỉ dùng GPS/QR.
 
-### 5.5. Tài liệu tham chiếu trong repository
+### 5.5. Cập nhật kiến trúc CDC, bảo mật và mức sẵn sàng vận hành
+
+> **Mốc cập nhật: 2026-12-28.** Phần này bổ sung kết quả CDC E2E v2, hardening
+> bảo mật và kiến trúc tường lửa được ghi nhận trong repository. Các kết quả
+> local/WSL2, file cấu hình và bài kiểm tra CI không được diễn giải thành
+> nghiệm thu Production.
+
+#### 5.5.1. Tóm tắt hiện trạng theo ba trụ cột
+
+| Trụ cột | Đã có bằng chứng/cấu hình | Giới hạn chưa được chứng minh |
+|---|---|---|
+| **Hiệu năng và xử lý sự kiện** | Debezium PostgreSQL CDC → Kafka → consumer ghi evidence; CDC E2E v2 chạy soak 30 phút ở tải mục tiêu 100 req/s, có đối soát PostgreSQL và kiểm thử phục hồi connector | Chạy local WSL2/Docker, có 172 dropped iterations; chưa chứng minh sizing trên Linux native, HA đa host hoặc các SLO production |
+| **Bảo mật ứng dụng và dữ liệu** | JWT/refresh hardening, CSRF cho admin cookie, validation, rate limit Redis dùng chung, security headers, least-privilege DB role, Redis hardening và CI security workflow | Cần xác nhận secrets/chứng chỉ, các workflow chạy thành công trên branch phát hành, kiểm soát truy cập trên host và kiểm thử end-to-end ở môi trường triển khai |
+| **Tường lửa và phân vùng mạng** | Có thiết kế 4 lớp cùng cấu hình Nginx, host firewall script, Docker networks nội bộ, fail2ban và cảnh báo | Chưa có bằng chứng các rule đã được áp dụng và quét nghiệm thu trên 3 host Linux/NVMe độc lập |
+
+#### 5.5.2. Luồng Debezium CDC + Kafka E2E
+
+Khi bật `CDC_OUTBOX_ENABLED=true`, luồng check-in được thiết kế để tách thao
+tác tiếp nhận khỏi xử lý evidence nền:
+
+```text
+Mobile / Admin
+  → Nginx / Edge
+  → Attendance API
+  → PostgreSQL transaction (attempt + outbox_events)
+  → WAL / logical replication slot
+  → Debezium PostgreSQL Connector (EventRouter)
+  → Kafka topic attendance.events
+  → backend-worker Kafka consumer
+  → PostgreSQL transaction (processed_events + audit + integrity + history)
+```
+
+API ghi event nghiệp vụ vào `public.outbox_events` trong transaction
+PostgreSQL. Debezium connector `gps-attendance-outbox-connector` dùng `pgoutput`
+và slot `debezium_attendance_outbox` để đọc WAL, sau đó EventRouter định tuyến
+event vào Kafka. Consumer thực hiện các thao tác sau trong cùng transaction
+PostgreSQL:
+
+1. Claim event theo khóa `(event_id, consumer_group)` trong `processed_events`.
+2. Ghi audit, device integrity và attendance history theo các source key
+   idempotent.
+3. Chỉ sau khi transaction database thành công mới commit Kafka offset.
+
+Thiết kế này là **at-least-once với xử lý idempotent**: message có thể được
+phát lại sau lỗi hoặc restart, nhưng khóa processed-event và source key ngăn
+ghi trùng. Không giả định Kafka chỉ giao mỗi event đúng một lần.
+
+`attendance_checkin_outbox` là bảng của polling/fallback flow cũ; `outbox_events`
+phục vụ CDC. Đây là hai luồng khác nhau, không phải hai tên cho cùng một queue.
+Khi chuyển chế độ cần thống nhất API/worker/config để không dispatch trùng event.
+Chi tiết triển khai xem [docs/CDC_DEPLOYMENT.md](./docs/CDC_DEPLOYMENT.md) và
+[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
+
+#### 5.5.3. Kết quả CDC E2E v2 và giới hạn diễn giải
+
+Lượt CDC E2E v2 được báo cáo chạy trên WSL2/Docker với soak 30 phút, tải mục
+tiêu 100 req/s và 10 phiên. Các kết quả được ghi nhận:
+
+| Chỉ số | CDC E2E v2 | Cách diễn giải |
+|---|---:|---|
+| Request được gửi/hoàn tất/accepted | `179.829` (`99,91 req/s`) | Thấp hơn mục tiêu tuyệt đối 180.000 request |
+| HTTP/application failures, 503, timeout | `0` | Không có lỗi HTTP trong workload đo được |
+| Dropped iterations | `172` (`0,096%`) | Một nhịp nghẽn cấp phát VU; vì vậy bài đo không đạt gate tuyệt đối `dropped_iterations == 0` |
+| HTTP P95 / P99 | `33,31 ms` / `49,88 ms` | Kết quả của client và môi trường benchmark cụ thể |
+| Redis pending hash/zset cuối lượt | `0 / 0` | Bản vá bộ đếm Redis loại bỏ tích tụ pending entry ở chế độ CDC |
+| Kafka consumer lag cuối lượt | `0 / 0 / 0` | Cả ba partition đã được drain tại thời điểm đối soát |
+| Đối soát attendance | `179.829 attempts`, `179.829 present`, `0` duplicate user/session và `0` duplicate present/device | Invariant được kiểm tra trên fixture của bài đo |
+| Evidence PostgreSQL | `359.658 audit`, `179.829 integrity`, `359.658 history` | Tương ứng lần lượt `2×`, `1×`, `2×` trên lượt chạy |
+
+Lượt benchmark xác nhận luồng hoạt động đúng trong điều kiện local đã ghi nhận,
+nhưng không chứng minh throughput Production, không chứng minh HA giữa các
+host, và không thay thế kiểm thử restore/DR. Các ngưỡng latency trong báo cáo
+đồ án là tiêu chí kiểm thử đề xuất, không phải SLA đã ký hoặc kết quả production.
+
+**Fault injection CDC:** khi dừng Kafka Connect, health check phát hiện
+replication slot không active và đánh dấu WAL ở trạng thái critical. Sau khi
+ghi 5 event trong thời gian connector dừng, bật connector lại đã chuyển đủ
+`5/5` event và WAL health trở lại OK. Đây là kiểm thử phục hồi CDC trong môi
+trường hiện có; không tương đương failover giữa ba host.
+
+#### 5.5.4. Hardening bảo mật đã có trong repository
+
+| Lớp bảo vệ | Cơ chế được ghi nhận |
+|---|---|
+| Authentication/session | Khóa thuật toán JWT ở `HS256`; access token ngắn hạn; refresh token rotation; phát hiện refresh-token reuse và thu hồi token family; blacklist `jti` bằng Redis |
+| Admin web | Refresh cookie `HttpOnly`, `SameSite=Lax`, `Secure` ở production; CSRF double-submit và so sánh constant-time |
+| Authorization | Role hệ thống `admin`, `organizer`, `participant`; scope/course guard và kiểm tra quyền sở hữu ở endpoint phù hợp |
+| Input/proxy | `ValidationPipe` whitelist, tắt implicit conversion, `coerceTypes=false`; chỉ tin proxy CIDR được cấu hình |
+| Abuse protection | Rate limit login/password-reset dùng Redis chung giữa replica; khóa theo account/IP, device và IP NAT-safe |
+| Anti-fraud check-in | GPS/geofence, mock-location signal, device attestation, nonce/replay counter; cache vị trí gần nhất dùng để gắn cờ `IMPOSSIBLE_TRAVEL` theo ngưỡng cấu hình |
+| HTTP hardening | Security headers; Swagger tắt mặc định ở production; CORS allowlist và cấu hình trusted proxy |
+| Database | DB role riêng cho ứng dụng/Debezium; quyền Debezium giới hạn vào outbox; bảng audit/history/integrity có quy tắc append-only trong template SQL |
+| Redis/Kafka | Redis AOF, `noeviction`, protected mode và vô hiệu hóa một số lệnh quản trị nguy hiểm; Kafka production template mô tả TLS/SASL và không expose Kafka Connect REST ra public |
+| CI | Workflow security kiểm tra dependency audit và secret scanning trên các trigger đã cấu hình |
+
+Các cơ chế trên là trạng thái code/config/CI trong repository, không phải chứng
+nhận hệ thống đã an toàn tuyệt đối. Chưa xác nhận mọi secrets, TLS certificate,
+SASL credential, firewall rule và alert đã được cài đặt trên host Production.
+Ngưỡng rate limit hoặc impossible-travel cần được hiệu chỉnh theo threat model,
+quy mô lớp và thực tế mạng; không xem các giá trị cấu hình hiện tại là chuẩn
+chung cho mọi trường hợp.
+
+#### 5.5.5. Defense in Depth — kiến trúc tường lửa bốn lớp
+
+| Lớp | Kiểm soát | Bằng chứng/cấu hình | Điều kiện nghiệm thu |
+|---|---|---|---|
+| **1. Edge/WAF** | Nginx ingress, TLS, chặn path scan/bot, giới hạn tần suất | `infra/docker/nginx/` | Kiểm tra chứng chỉ, proxy allowlist, rate-limit và response từ bên ngoài |
+| **2. Host firewall** | UFW default deny, giới hạn SSH qua VPN/admin CIDR, chặn Docker bypass bằng `DOCKER-USER` | `infra/scripts/security/setup-host-firewall.sh` | Chạy dry-run, xác nhận console/SSH recovery, apply từng host có kiểm soát, quét cổng bên ngoài |
+| **3. Docker network segmentation** | Tách `edge_net`, `data_net`, `cdc_net`, `monitoring_net`; API không tham gia mạng CDC | `infra/docker/compose/docker-compose.kafka.prod.yml` | Kiểm chứng luồng được phép và xác nhận API không truy cập Kafka/Connect trực tiếp |
+| **4. Application/monitoring** | Security headers, auth/roles, Redis rate limit, fail2ban, Prometheus alerts | `server/attendance/src/`, `infra/docker/fail2ban/`, `infra/monitoring/alerts/` | Kiểm thử 401/403/429/5xx, xác nhận alert và log sự kiện trên môi trường staging |
+
+Chính sách cổng đề xuất: Internet chỉ truy cập ingress `80/443`; SSH chỉ từ
+CIDR quản trị/VPN; PostgreSQL `5432`, Redis `6379`, Kafka `9092–9093`,
+Debezium REST `8083`, Prometheus `9090`, Grafana `3000` và exporter chỉ mở
+trong các mạng nội bộ/quản trị tương ứng. Firewall architecture chi tiết ở
+[docs/FIREWALL_ARCHITECTURE.md](./docs/FIREWALL_ARCHITECTURE.md).
+
+Production Kafka compose là template cho 3 broker KRaft (`RF=3`,
+`min.insync.replicas=2`) và 2 Debezium Connect workers. Cần cấu hình TLS,
+SASL/SCRAM, secrets và volume thực tế trước khi dùng liên host. Compose config
+được validate không đồng nghĩa đã triển khai, đã failover-tested hoặc đã có
+three-host fault-domain thật.
+
+#### 5.5.6. Đánh giá sẵn sàng vận hành hiện tại
+
+| Hạng mục | Hiện trạng | Còn cần làm |
+|---|---|---|
+| CDC/benchmark | Có CDC E2E v2, fault injection, k6 artifacts, Prometheus alerts và WAL/consumer health checks | Chạy lại trên Linux native với load generator riêng; nghiệm thu đủ target iterations và dropped `0`; diễn tập HA thật |
+| Security CI | Có security workflow và checklist/báo cáo hardening | Theo dõi kết quả CI trên PR/release branch; xử lý finding dependency/secrets trước release |
+| Firewall | Có cấu hình và script bốn lớp | Apply và test theo host, xác minh chỉ cổng cần thiết mở, kiểm tra đường phục hồi quản trị |
+| Tracing | API phát `X-Request-ID` và log HTTP request ID; chưa có trace xuyên DB/WAL/Kafka/worker | Hoàn thiện propagation context và OpenTelemetry spans |
+| Structured logs | Backend có Winston JSON console logger | Chuẩn hóa schema log, tránh JSON lồng chuỗi; quy định rotation, disk alert và retention trên mọi host |
+| Backup/restore | Script `pg_dump` custom-format/validation; restore script có xác nhận DB đích; CI restore verification chạy hàng tuần trên DB tạm | Chưa có bằng chứng lịch backup production được mã hóa, off-host, immutable hoặc PITR; chưa chốt và đo RPO/RTO |
+| Mobile resilience | Check-in gửi `Idempotency-Key`; key hiện được sinh cho lần gọi check-in | Retry check-in cần giữ nguyên key/payload qua lần retry; chưa có offline queue và trạng thái UI đầy đủ |
+| Data retention | Có một số index phục vụ outbox/monitoring | Chưa có retention policy được phê duyệt, cleanup/archive worker hoặc partitioned tables |
+| Deploy safety | Có CI build/test và tài liệu staging rollout | Chưa có perf gate staging sau deploy; chưa diễn tập rollback dưới 2 phút trên migration tương thích |
+
+Lưu ý riêng về backup: workflow CI tạo archive rồi restore vào database tạm để
+kiểm tra tính đọc được và dữ liệu probe. Script backup local có cleanup archive
+trên 14 ngày ở `BACKUP_DIR`; đây không phải chính sách retention production.
+Không có bằng chứng trong báo cáo này rằng backup thực tế đã được gửi ra storage
+ngoài cụm.
+
+### 5.6. Roadmap Production-grade
+
+Roadmap này xác định thứ tự triển khai sau khi chốt báo cáo hiện trạng. Các
+ngưỡng được nêu là mục tiêu đề xuất; chưa được xem là SLA cho đến khi chủ sở
+hữu dịch vụ phê duyệt và kiểm chứng trên staging/Production tương ứng.
+
+#### Giai đoạn 1 — Correlation ID, tracing và structured logging
+
+**Mục tiêu:** truy vết một thao tác từ HTTP qua PostgreSQL outbox, Debezium,
+Kafka tới worker mà không ghép log thủ công.
+
+1. Kiểm tra/giới hạn độ dài và ký tự `X-Request-ID`; nếu thiếu hoặc không hợp
+   lệ thì sinh ID mới. Trả ID trên response và gắn vào log, không tin input
+   tùy ý để tránh log injection.
+2. Đưa correlation ID vào context request, transaction/outbox event, Kafka
+   header hoặc payload field, rồi worker logs. Không dùng access token, email,
+   vị trí hay dữ liệu cá nhân làm ID.
+3. Bổ sung OpenTelemetry spans cho API, database transaction, CDC publish,
+   consumer batch và persistence; truyền W3C trace context qua Kafka.
+4. Dùng sampling production ban đầu 5–10% như giả thuyết sizing, có cơ chế
+   tail-sampling/giữ trace lỗi nếu backend telemetry hỗ trợ; đo chi phí và điều
+   chỉnh theo volume.
+5. Chuẩn hóa Winston JSON logs thành các field riêng (`requestId`, `traceId`,
+   `service`, `event`, `duration`, `outcome`), tránh stringify object thành
+   message lồng JSON; đặt log rotation, disk usage alert và retention policy.
+
+**Tiêu chí nghiệm thu:** một test request có thể tìm bằng cùng correlation ID
+ở API, outbox, Kafka và worker; trace có các span chính và lỗi được nối về trace;
+không log secret/PII; rotation được thử nghiệm trên staging host.
+
+#### Giai đoạn 2 — Mobile retry, offline và UX check-in
+
+1. Retry chỉ với network timeout/connection reset/HTTP 5xx hoặc mã lỗi retryable;
+   dùng exponential backoff + jitter, giới hạn attempt và tổng thời gian. Không
+   retry validation/auth errors hoặc trạng thái nghiệp vụ `REVIEW`/`REJECTED`.
+2. Cùng một check-in logic phải dùng một idempotency key và payload ổn định qua
+   mọi retry, kể cả khi app nhận timeout nhưng server đã commit.
+3. UX tách trạng thái `Đang gửi`, `Đã ghi nhận`, `Cần kiểm tra lại (REVIEW)`,
+   `Bị từ chối` và `Chưa gửi được`; không coi timeout là bằng chứng server chưa
+   ghi nhận.
+4. Chỉ lưu offline proof sau khi nghiệp vụ chốt hiệu lực QR/BLE/attestation,
+   tuổi timestamp tối đa, expiry session, mã hóa local, logout/device change và
+   xóa dữ liệu. Backend vẫn xác thực lại proof; không chấp nhận replay proof hết
+   hạn để tạo UX “offline thành công”.
+
+**Tiêu chí nghiệm thu:** mô phỏng chuyển Wi-Fi/4G và mất mạng sau khi server
+commit; retry không tạo record/evidence trùng; kết quả pending/đã lưu/review
+hiển thị nhất quán; proof hết hạn bị từ chối có thông báo rõ.
+
+#### Giai đoạn 3 — Data retention, archival và partitioning
+
+1. Lập data inventory cho `outbox_events`, `processed_events`, `audit_logs`,
+   `attendance_history_events`, `device_integrity_checks`: owner, lý do lưu,
+   FK, quyền xóa, khả năng replay, yêu cầu học vụ/pháp lý và backup.
+2. Phê duyệt retention riêng từng loại dữ liệu. Không áp 30–90 ngày đồng loạt:
+   processed-event dedupe window phải bao phủ Kafka replay/reset; audit/history
+   có thể cần giữ lâu hơn theo quy định; outbox chỉ dọn sau khi CDC consume và
+   recovery policy cho phép.
+3. Xây cleanup/archive theo batch có giới hạn, idempotent, dry-run, metrics,
+   audit log và checkpoint; bảo đảm không đụng event còn trong WAL/đang cần
+   consumer replay.
+4. Trước partitioning, đo query plan và kích thước bảng; thiết kế partition key,
+   unique constraints/indexes, FK, migration không khóa lâu, archive/read path
+   và restore. Ưu tiên đánh giá endpoint history có P95 `372,73 ms` trong
+   workload Read API đã báo cáo, nhưng không suy ra partitioning chắc chắn là
+   giải pháp trước khi phân tích query.
+
+**Tiêu chí nghiệm thu:** policy có phê duyệt; chạy thử trên bản sao staging;
+verifier chứng minh không mất attendance/audit/integrity và không replay trùng;
+history query đo trước/sau; có restore/rollback plan.
+
+#### Giai đoạn 4 — Backup, restore và Disaster Recovery
+
+1. Duy trì custom `pg_dump`/restore helper, đồng thời xây lịch production backup
+   với encryption at rest/in transit, least privilege, checksum, alert, storage
+   ngoài cụm và bản sao chống xóa nhầm/ransomware.
+2. Chốt RPO/RTO với chủ sở hữu hệ thống trước khi chọn lịch. Nếu RPO yêu cầu
+   phục hồi tới thời điểm bất kỳ giữa hai full backups, đánh giá base backup +
+   WAL archiving/PITR (ví dụ pgBackRest); `pg_dump` đơn lẻ không cung cấp PITR.
+3. Diễn tập restore vào môi trường cô lập từ backup production mới nhất, kiểm
+   tra schema/migrations, row counts/invariants, CDC replay và khả năng vận hành
+   API/worker.
+4. Ghi thời gian thực tế từ bắt đầu sự cố tới DB restore, CDC catch-up và service
+   ready; so với RPO/RTO đã duyệt và tạo remediation cho sai lệch.
+
+**Tiêu chí nghiệm thu:** alert khi backup trễ/lỗi; bản backup ngoài host đọc
+được và restore được; đạt RPO/RTO qua DR drill được ghi biên bản; không dùng
+artifact CI như backup dữ liệu production.
+
+#### Giai đoạn 5 — Safe deployment và staging performance gate
+
+1. Áp dụng expand-and-contract: thêm schema tương thích trước, deploy reader/
+   writer tương thích, backfill theo batch, theo dõi, sau đó mới xóa trường cũ;
+   kiểm tra lock/index behavior và thời gian migration trên dữ liệu tương tự
+   production.
+2. Rollback ưu tiên rollback API/worker image tương thích; không giả định có thể
+   rollback destructive migration. Có release owner, health check, consumer lag,
+   DLQ, WAL và database error gate.
+3. Mục tiêu rollback nhanh dưới 2 phút cần được chạy diễn tập để chứng minh,
+   không được ghi như SLA hiện có.
+4. Tạo staging smoke/perf gate sau thay đổi write path/Auth. Mốc ban đầu có thể
+   là `100 req/s × 60 giây`; ngưỡng error, P95/P99 phải chốt với baseline
+   staging. Gate bao gồm k6 checks **và verifier PostgreSQL/outbox/Kafka**, không
+   chỉ HTTP 2xx.
+5. Triển khai cụm 3 host Linux/NVMe sau khi thống nhất backup, secrets/TLS/SASL,
+   firewall, monitoring, on-call và fault domains. Nghiệm thu từng broker,
+   Debezium worker, consumer rebalance, disk/WAL, restore và load balancer.
+
+**Tiêu chí nghiệm thu:** deploy rolling không làm mất event; worker/API rollback
+được diễn tập; smoke gate tự động chặn release khi SLO/invariant fail; HA/DR
+được kiểm chứng trên topology staging gần Production.
+
+#### Thứ tự ưu tiên đề xuất
+
+1. **Observability end-to-end:** đầu tư trước để giảm thời gian điều tra lỗi ở
+   mọi lớp.
+2. **Mobile check-in resilience:** retry/UI trước; offline queue chỉ sau khi
+   chốt freshness và bảo vệ proof.
+3. **Retention/partitioning:** phê duyệt policy và cleanup an toàn trước khi
+   partition bảng lịch sử/audit.
+4. **Backup/DR và deploy safety:** thực hiện đồng bộ khi chuẩn bị cụm 3 host;
+   không lấy compose template hoặc CI restore test làm bằng chứng HA/DR thật.
+
+### 5.7. Tài liệu tham chiếu trong repository
 
 - [Kiến trúc hệ thống](./docs/SYSTEM.md)
+- [Architecture và roadmap Production-grade](./docs/ARCHITECTURE.md)
+- [CDC Deployment](./docs/CDC_DEPLOYMENT.md)
+- [Báo cáo so sánh CDC E2E](./docs/COMPARATIVE_BENCHMARK_REPORT.md)
+- [Defense in Depth Firewall](./docs/FIREWALL_ARCHITECTURE.md)
+- [Báo cáo rà soát bảo mật](./docs/SECURITY_AUDIT_REPORT.md)
+- [Checklist Production HA và thiết bị thật](./docs/REAL_DEVICE_AND_HA_CHECKLIST.md)
 - [Quy ước API response](./docs/conventions/api-response.md)
 - [Cấu trúc module](./docs/conventions/module-structure.md)
 - [Auth guards và định danh](./docs/conventions/auth-guards.md)

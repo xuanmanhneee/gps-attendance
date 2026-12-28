@@ -46,6 +46,12 @@ export function getProductionSecurityConfig(env: Environment = process.env): {
       }
     }
 
+    if (env.JWT_SECRET === env.REFRESH_TOKEN_SECRET) {
+      throw new Error(
+        'JWT_SECRET and REFRESH_TOKEN_SECRET must be distinct in production',
+      );
+    }
+
     if (configuredOrigins.length === 0) {
       throw new Error(
         'CORS_ORIGIN must contain at least one production origin',

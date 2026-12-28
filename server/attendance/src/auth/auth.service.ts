@@ -313,6 +313,7 @@ export class AuthService {
         refreshToken,
         {
           secret: this.configService.getOrThrow<string>('REFRESH_TOKEN_SECRET'),
+          algorithms: ['HS256'],
           issuer,
           audience,
         },
@@ -533,6 +534,7 @@ export class AuthService {
     };
     const accessTokenOptions = {
       secret: this.configService.getOrThrow<string>('JWT_SECRET'),
+      algorithm: 'HS256',
       expiresIn: (this.configService.get<string>('EXPIRES_IN') ??
         this.configService.get<string>('JWT_EXPIRES_IN') ??
         '15m') as SignOptions['expiresIn'],
@@ -541,6 +543,7 @@ export class AuthService {
     } as SignOptions & { secret: string };
     const refreshTokenOptions = {
       secret: this.configService.getOrThrow<string>('REFRESH_TOKEN_SECRET'),
+      algorithm: 'HS256',
       expiresIn: (this.configService.get<string>('REFRESH_TOKEN_EXPIRES_IN') ??
         '14d') as SignOptions['expiresIn'],
       issuer: this.issuer(),
@@ -581,6 +584,7 @@ export class AuthService {
     try {
       return this.jwtService.verify<JwtPayload & { exp?: number }>(token, {
         secret,
+        algorithms: ['HS256'],
         issuer: this.issuer(),
         audience: this.audience(),
         ignoreExpiration: true,

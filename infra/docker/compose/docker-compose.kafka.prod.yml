@@ -5,6 +5,13 @@ name: gps-attendance-kafka-prod
 #
 # Triển khai khuyến nghị: đặt kafka-1, kafka-2, kafka-3 trên 3 host / availability zone độc lập
 # và gắn volume vào ổ NVMe riêng (không dùng overlayfs hoặc WSL2 VHDX).
+#
+# Lưu ý bảo mật Production:
+# - Đặt KAFKA_LISTENER_SECURITY_PROTOCOL=SASL_SSL + SASL_MECHANISM=SCRAM-SHA-512 kèm chứng chỉ TLS
+#   và JAAS config trên cả broker, Debezium Connect và Kafka clients (không dùng PLAINTEXT trên mạng khác host).
+# - Không expose cổng REST API :8083 của Debezium Connect ra public internet (chỉ truy cập qua mạng quản trị nội bộ).
+# - Bắt buộc mật khẩu Redis (infra/docker/redis/redis.prod.conf) và role PostgreSQL least-privilege
+#   (infra/docker/postgres/init-security.sql, sslmode=require).
 
 x-kafka-common: &kafka-common
   image: apache/kafka:3.9.0
@@ -56,6 +63,8 @@ services:
     cpus: '${KAFKA_BROKER_CPUS:-2.0}'
     volumes:
       - kafka_1_data:/var/lib/kafka/data
+    networks:
+      - cdc_net
 
   kafka-2:
     <<: *kafka-common
@@ -68,6 +77,8 @@ services:
     cpus: '${KAFKA_BROKER_CPUS:-2.0}'
     volumes:
       - kafka_2_data:/var/lib/kafka/data
+    networks:
+      - cdc_net
 
   kafka-3:
     <<: *kafka-common
@@ -80,6 +91,8 @@ services:
     cpus: '${KAFKA_BROKER_CPUS:-2.0}'
     volumes:
       - kafka_3_data:/var/lib/kafka/data
+    networks:
+      - cdc_net
 
   kafka-init-topics:
     image: apache/kafka:3.9.0
@@ -92,6 +105,8 @@ services:
       MIN_INSYNC_REPLICAS: '2'
     volumes:
       - ../kafka/topics/create-topics.sh:/scripts/create-topics.sh:ro
+    networks:
+      - cdc_net
     depends_on:
       kafka-1:
         condition: service_healthy
@@ -136,6 +151,8 @@ services:
         condition: service_healthy
       kafka-3:
         condition: service_healthy
+    networks:
+      - cdc_net
     restart: unless-stopped
 
   kafka-exporter:
@@ -148,6 +165,9 @@ services:
       - '--group.filter=attendance-.*'
     ports:
       - '127.0.0.1:9308:9308'
+    networks:
+      - cdc_net
+      - monitoring_net
     depends_on:
       kafka-1:
         condition: service_healthy
@@ -163,5 +183,11 @@ volumes:
   kafka_3_data:
 
 networks:
-  default:
-    name: gps_attendance_event_net
+  # Tách mạng nội bộ (internal: true chặn container tự kết nối ra Internet).
+  # Lưu ý: PostgreSQL và backend-worker nối vào gps_attendance_cdc_net; backend-api KHÔNG nối vào mạng này.
+  cdc_net:
+    name: gps_attendance_cdc_net
+    internal: true
+  monitoring_net:
+    name: gps_attendance_monitoring_net
+    internal: true

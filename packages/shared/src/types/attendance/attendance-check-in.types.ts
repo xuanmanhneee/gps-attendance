@@ -116,7 +116,8 @@ export type AttendanceCheckInReason =
   | 'DEVICE_ATTESTATION_FAILED'
   | 'DEVICE_ATTESTATION_WAIVED_BY_ADMIN'
   | 'EXPO_GO_DEMO_ATTESTATION_BYPASSED'
-  | 'DEVICE_ATTESTATION_UNSUPPORTED';
+  | 'DEVICE_ATTESTATION_UNSUPPORTED'
+  | 'IMPOSSIBLE_TRAVEL';
 
 export interface CheckInRequest {
   /** Phiên điểm danh */

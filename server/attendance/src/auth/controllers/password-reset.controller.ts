@@ -1,9 +1,16 @@
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
-import { Throttle } from '@nestjs/throttler';
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import type {
   ApiResponse,
   PasswordResetResponse,
 } from '@gps-attendance/shared';
+import { DeviceRateLimitGuard } from '../../common/guards/device-rate-limit.guard';
 import { ForgotPasswordConfirmDto } from '../dto/forgot-password-confirm.dto';
 import { ForgotPasswordRequestDto } from '../dto/forgot-password-request.dto';
 import { PasswordResetService } from '../password-reset.service';
@@ -13,7 +20,7 @@ export class PasswordResetController {
   constructor(private readonly passwordResetService: PasswordResetService) {}
 
   @Post('request')
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @UseGuards(DeviceRateLimitGuard)
   @HttpCode(HttpStatus.OK)
   async request(
     @Body() body: ForgotPasswordRequestDto,
@@ -25,7 +32,7 @@ export class PasswordResetController {
   }
 
   @Post('confirm')
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @UseGuards(DeviceRateLimitGuard)
   @HttpCode(HttpStatus.OK)
   async confirm(
     @Body() body: ForgotPasswordConfirmDto,
