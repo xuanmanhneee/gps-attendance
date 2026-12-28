@@ -54,6 +54,20 @@ function invalidateSessionsCache(): void {
   cachedSessions = undefined;
 }
 
+const TRANSIENT_CHECK_IN_STATUSES = new Set([0, 408, 502, 503, 504]);
+const CHECK_IN_MAX_RETRIES = 2;
+
+function createCheckInIdempotencyKey(sessionId: number): string {
+  const randomPart = Math.random().toString(36).slice(2, 12);
+  return `checkin-${sessionId}-${Date.now()}-${randomPart}`;
+}
+
+async function waitBackoffWithJitter(attemptIndex: number): Promise<void> {
+  const baseMs = 500 * 2 ** attemptIndex;
+  const jitterMs = Math.floor(Math.random() * 300);
+  await new Promise((resolve) => setTimeout(resolve, baseMs + jitterMs));
+}
+
 export const AttendanceAPI = {
   getMyDevice(token: string): Promise<ApiResponse<MyDevice | null>> {
     return http.get<ApiResponse<MyDevice | null>>('/v0/devices/me', token);
@@ -176,14 +190,36 @@ export const AttendanceAPI = {
   async checkIn(
     payload: CheckInRequest,
     token: string,
+    idempotencyKey = createCheckInIdempotencyKey(payload.sessionId),
   ): Promise<ApiResponse<ValidationResult>> {
-    const response = await http.post<ApiResponse<ValidationResult>>(
-      '/v0/attendance/check-in',
-      payload,
-      token,
-    );
-    if (response.success) invalidateSessionsCache();
-    return response;
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= CHECK_IN_MAX_RETRIES; attempt += 1) {
+      try {
+        const response = await http.post<ApiResponse<ValidationResult>>(
+          '/v0/attendance/check-in',
+          payload,
+          token,
+          { 'Idempotency-Key': idempotencyKey },
+        );
+        if (response.success) invalidateSessionsCache();
+        return response;
+      } catch (error) {
+        lastError = error;
+        const status =
+          typeof error === 'object' &&
+          error !== null &&
+          'status' in error &&
+          typeof (error as { status: unknown }).status === 'number'
+            ? (error as { status: number }).status
+            : 0;
+        const shouldRetry =
+          attempt < CHECK_IN_MAX_RETRIES &&
+          TRANSIENT_CHECK_IN_STATUSES.has(status);
+        if (!shouldRetry) throw error;
+        await waitBackoffWithJitter(attempt);
+      }
+    }
+    throw lastError;
   },
 
   async requestAttestationChallenge(

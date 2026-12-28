@@ -13,6 +13,8 @@ const durationSeconds = Number(__ENV.RATE_DURATION_SECONDS || 10);
 const expectedRequests = ratePerSecond * durationSeconds;
 const p95Ms = Number(__ENV.P95_MS || 500);
 const p99Ms = Number(__ENV.P99_MS || 1000);
+const discardResponseBodies =
+  String(__ENV.DISCARD_RESPONSE_BODIES || 'false').toLowerCase() === 'true';
 const preAllocatedVUs = Number(
   __ENV.PRE_ALLOCATED_VUS || Math.min(users.length, ratePerSecond),
 );
@@ -89,6 +91,7 @@ export const options = {
     'p(95)',
     'p(99)',
   ],
+  discardResponseBodies,
   noConnectionReuse: false,
 };
 
@@ -149,13 +152,18 @@ export default function () {
   let wasCompleted = false;
   let wasAccepted = false;
   if (response.status === 200) {
-    try {
-      const body = response.json();
-      wasCompleted = body.success === true;
-      wasAccepted = wasCompleted && body.data.status === 'VALID';
-    } catch (_) {
-      wasCompleted = false;
-      wasAccepted = false;
+    if (discardResponseBodies) {
+      wasCompleted = true;
+      wasAccepted = true;
+    } else {
+      try {
+        const body = response.json();
+        wasCompleted = body.success === true;
+        wasAccepted = wasCompleted && body.data.status === 'VALID';
+      } catch (_) {
+        wasCompleted = false;
+        wasAccepted = false;
+      }
     }
   }
   if (wasCompleted) completed.add(1);

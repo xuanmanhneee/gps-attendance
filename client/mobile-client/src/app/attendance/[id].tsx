@@ -22,10 +22,12 @@ import * as Location from 'expo-location';
 import * as Network from 'expo-network';
 import type { MyAttendanceSessionResponse } from '@gps-attendance/shared';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { ApiRequestError } from '../../api/api';
 import { AttendanceAPI, type ValidationResult } from '../../api/attendance.api';
 import { AttendanceModal } from '../../components/attendance-modal';
+import { PrivacyDisclosureModal } from '../../components/privacy-disclosure-modal';
 import { DluLogo } from '../../components/dlu-logo';
 import { Button } from '../../components/ui/button';
 import { Card } from '../../components/ui/card';
@@ -48,6 +50,8 @@ import {
   sanitizeLocationAccuracy,
 } from '../../services/location';
 import { appAlert } from '../../utils/app-alert';
+
+const PRIVACY_DISCLOSURE_STORAGE_KEY = '@gps-attendance/privacy-disclosure-v1';
 
 type Session = MyAttendanceSessionResponse;
 type DeviceSetting = 'gps' | 'wifi' | 'app';
@@ -322,6 +326,9 @@ export default function AttendanceSessionDetailScreen() {
   const [checkInTime, setCheckInTime] = useState<string | null>(null);
   const [validationResult, setValidationResult] = useState<ValidationResult | null>(null);
   const [showResultModal, setShowResultModal] = useState(false);
+  const [showPrivacyDisclosure, setShowPrivacyDisclosure] = useState(false);
+  const [privacyAccepted, setPrivacyAccepted] = useState<boolean | null>(null);
+  const pendingPermissionActionRef = useRef<(() => void | Promise<void>) | null>(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const [scannedQrToken, setScannedQrToken] = useState<string | null>(null);
@@ -587,12 +594,57 @@ export default function AttendanceSessionDetailScreen() {
     }
   };
 
+  useEffect(() => {
+    let active = true;
+    void AsyncStorage.getItem(PRIVACY_DISCLOSURE_STORAGE_KEY)
+      .then((value) => {
+        if (active) setPrivacyAccepted(value === 'accepted');
+      })
+      .catch(() => {
+        if (active) setPrivacyAccepted(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const ensurePrivacyDisclosure = useCallback(
+    (action: () => void | Promise<void>): boolean => {
+      if (privacyAccepted === true) return true;
+      pendingPermissionActionRef.current = action;
+      setShowPrivacyDisclosure(true);
+      return false;
+    },
+    [privacyAccepted],
+  );
+
+  const handleAcceptPrivacyDisclosure = useCallback(async () => {
+    setShowPrivacyDisclosure(false);
+    setPrivacyAccepted(true);
+    try {
+      await AsyncStorage.setItem(PRIVACY_DISCLOSURE_STORAGE_KEY, 'accepted');
+    } catch (error) {
+      console.warn('Unable to persist privacy disclosure acceptance:', error);
+    }
+    const nextAction = pendingPermissionActionRef.current;
+    pendingPermissionActionRef.current = null;
+    if (nextAction) {
+      await nextAction();
+    }
+  }, []);
+
+  const handleDeclinePrivacyDisclosure = useCallback(() => {
+    setShowPrivacyDisclosure(false);
+    pendingPermissionActionRef.current = null;
+  }, []);
+
   const handleBleStatusAction = async () => {
     if (bleScanStatus === 'powered_off') {
       await openBluetoothSettings();
       return;
     }
     if (bleScanStatus === 'permission_denied') {
+      if (!ensurePrivacyDisclosure(() => handleBleStatusAction())) return;
       try {
         const granted = await requestBluetoothPermissions();
         if (granted) {
@@ -646,6 +698,9 @@ export default function AttendanceSessionDetailScreen() {
 
       let permission = await Location.getForegroundPermissionsAsync();
       if (!permission.granted && requestPermission) {
+        if (!ensurePrivacyDisclosure(() => { void requestCurrentLocation(true); })) {
+          return null;
+        }
         permission = await Location.requestForegroundPermissionsAsync();
       }
       setLocationPermissionGranted(permission.granted);
@@ -843,6 +898,7 @@ export default function AttendanceSessionDetailScreen() {
 
   const openQrScanner = async () => {
     if (!cameraPermission?.granted) {
+      if (!ensurePrivacyDisclosure(() => openQrScanner())) return;
       const permission = await requestCameraPermission();
       if (!permission.granted) {
         appAlert(
@@ -1212,6 +1268,11 @@ export default function AttendanceSessionDetailScreen() {
         bleDetectedFloor={bleDetectedFloor}
         bleExpectedArea={bleExpectedArea}
         bleDetectedArea={bleDetectedArea}
+      />
+      <PrivacyDisclosureModal
+        visible={showPrivacyDisclosure}
+        onAccept={() => void handleAcceptPrivacyDisclosure()}
+        onDecline={handleDeclinePrivacyDisclosure}
       />
       <Modal
         visible={isQrScannerOpen}

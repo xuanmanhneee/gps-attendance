@@ -1197,7 +1197,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     gap: 2,
   },
-  deviceIdValue: { maxWidth: 'none', flexShrink: 1 },
+  deviceIdValue: { maxWidth: '100%', flexShrink: 1 },
   copyButton: {
     width: 24,
     height: 28,

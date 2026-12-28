@@ -452,8 +452,12 @@ export class KafkaAttendanceConsumerService
         try {
           await this.attendanceRecordsService.syncCommittedCheckIn(record);
         } catch (error) {
+          const traceId =
+            typeof payload.metadata?.traceId === 'string'
+              ? payload.metadata.traceId
+              : 'n/a';
           this.logger.warn(
-            `CDC consumer committed ${payload.attemptQueueId} but Redis buffer sync failed: ${(error as Error).message}`,
+            `CDC consumer committed ${payload.attemptQueueId} (traceId=${traceId}) but Redis buffer sync failed: ${(error as Error).message}`,
           );
         }
       }),

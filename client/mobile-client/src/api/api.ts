@@ -140,12 +140,14 @@ export const http = {
     path: string,
     body: unknown,
     token?: string,
+    headers?: Record<string, string>,
   ): Promise<T> {
     return request<T>(
       path,
       {
         method: 'POST',
         body: JSON.stringify(body),
+        headers,
       },
       token,
     );

@@ -1,0 +1,49 @@
+name: Performance Smoke Gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      rate_per_sec:
+        description: 'Target check-in req/s'
+        required: false
+        default: '50'
+      duration_seconds:
+        description: 'Smoke duration in seconds'
+        required: false
+        default: '20'
+
+permissions:
+  contents: read
+
+jobs:
+  verify-types-and-core-tests:
+    name: Unified typecheck (shared + backend + admin + mobile) & core unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.12.0
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build shared package
+        run: pnpm --filter @gps-attendance/shared build
+      - name: Typecheck backend production build
+        run: pnpm --filter @gps-attendance/attendance exec tsc -p tsconfig.build.json --noEmit
+      - name: Typecheck admin dashboard
+        run: pnpm --filter @gps-attendance/admin-dashboard exec tsc --noEmit
+      - name: Typecheck mobile client
+        run: pnpm --filter @gps-attendance/mobile-client exec tsc --noEmit
+      - name: Run admin dashboard unit tests
+        run: pnpm --filter @gps-attendance/admin-dashboard test
+      - name: Validate Kafka prod compose syntax
+        env:
+          KAFKA_CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+        run: docker compose -f infra/docker/compose/docker-compose.kafka.prod.yml config --quiet

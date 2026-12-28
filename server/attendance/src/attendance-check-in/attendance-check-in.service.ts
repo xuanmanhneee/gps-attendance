@@ -147,6 +147,7 @@ export class AttendanceCheckInService {
     dto: CheckInRequest,
     userId: number,
     idempotencyKey?: string,
+    traceId?: string,
   ): Promise<AttendanceCheckInResult> {
     const requestHash = idempotencyKey
       ? createHash('sha256')
@@ -236,6 +237,7 @@ export class AttendanceCheckInService {
         idempotencyKey,
         requestHash,
         metadata: {
+          ...(traceId ? { traceId } : {}),
           ble: {
             mode: bleAssessment.mode,
             status: bleAssessment.status,

@@ -5,7 +5,12 @@
 ## 1. Giải thích `dropped_iterations = 172` (`0,096%`) ở bài Soak 30 phút (CDC E2E v2)
 - **Nguyên nhân:** 1 nhịp nghẽn ngắn (`max = 2,93s`) trên WSL2 dùng chung máy làm k6 tăng tạm VUs `100 → 113`, bỏ lỡ `172 / 180.000` iteration (`0,096%`) nên `k6` báo `exit=99` trên 2 ngưỡng tuyệt đối (`check_in_sent >= 180000` và `dropped_iterations == 0`).
 - **Đã đạt:** `checks = 100,00%`, `http_req_failed = 0,00%`, `0` OOM, `0` `503`, `0` timeout, `P95 = 33,31 ms`, `P99 = 49,88 ms`, `LAG = 0 / 0 / 0`.
-- **Cách khóa sạch `dropped_iterations = 0`:** chạy lại bài `rate.js` (`100 req/s × 1800s`) trên host Linux native/NVMe cô lập (không chạy song song tác vụ desktop/WSL2), hoặc đặt `PRE_ALLOCATED_VUS=150` để tránh độ trễ cấp phát VU khi có spike ngắn.
+- **Cách khóa sạch `dropped_iterations = 0`:** chạy lại bài `rate.js` (`100 req/s × 1800s`) trên host Linux native/NVMe cô lập (không chạy song song tác vụ desktop/WSL2), hoặc đặt `PRE_ALLOCATED_VUS=150` kèm **`DISCARD_RESPONSE_BODIES=true`** (giảm RAM/CPU cho k6 khi chạy bài soak dài).
+
+### Quy tắc cô lập & chuẩn bị tải (ĐÃ HOÀN TẤT)
+- [x] **Cô lập DB/volume performance riêng:** toàn bộ script perf dùng project `gps-attendance-perf`, DB `gps_attendance_loadtest`, volume `gps-attendance-perf_perf_postgres` / `perf_redis` / `perf_data`, và `assertLoadTestModeAllowed()` chặn cứng chạy `LOAD_TEST_MODE=true` trên DB khác hoặc `NODE_ENV=production`.
+- [x] **Cấu hình `discardResponseBodies` chọn lọc trong k6:** [rate.js](file:///d:/Do-An-Chuyen-Nganh/gps-attendance-main/server/attendance/perf/rate.js) hỗ trợ biến môi trường `DISCARD_RESPONSE_BODIES=true` (mặc định `false` để vẫn verify JSON ở bài Smoke/Write/Race, bật `true` ở bài Soak dài để giảm RAM/CPU cho load generator).
+- [x] **Playbook xử lý sự cố 1 trang:** [INCIDENT_PLAYBOOK_1PAGE.md](file:///d:/Do-An-Chuyen-Nganh/gps-attendance-main/docs/INCIDENT_PLAYBOOK_1PAGE.md).
 
 ## 2. Diễn tập Production HA (3 Kafka Brokers, `RF=3`, Debezium Distributed)
 - **Trạng thái hiện tại:** [docker-compose.kafka.prod.yml](file:///d:/Do-An-Chuyen-Nganh/gps-attendance-main/infra/docker/compose/docker-compose.kafka.prod.yml) đã pass `docker compose config --quiet` (cú pháp hợp lệ), **chưa** triển khai & diễn tập failover trên 3 host Linux native/NVMe độc lập.

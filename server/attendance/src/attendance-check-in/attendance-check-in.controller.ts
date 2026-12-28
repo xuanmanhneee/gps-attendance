@@ -6,8 +6,10 @@ import {
   HttpCode,
   HttpStatus,
   Post,
+  Req,
   UseGuards,
 } from '@nestjs/common';
+import type { RequestWithId } from '../common/middleware/request-id.hook';
 import { Throttle } from '@nestjs/throttler';
 import {
   ApiBearerAuth,
@@ -113,6 +115,7 @@ export class AttendanceCheckInController {
     @Body() dto: CheckInRequest,
     @CurrentUser() user: AuthenticatedUser,
     @Headers('idempotency-key') idempotencyKey?: string,
+    @Req() request?: RequestWithId,
   ): Promise<ApiResponse<AttendanceCheckInResult>> {
     if (
       idempotencyKey !== undefined &&
@@ -127,6 +130,7 @@ export class AttendanceCheckInController {
       dto,
       user.userId,
       idempotencyKey,
+      request?.requestId,
     );
     return {
       success: true,
