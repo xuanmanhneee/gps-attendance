@@ -11,7 +11,6 @@ import {
   EnrollmentStatus,
   IntegrityProvider,
   LecturerLocationVerificationStatus,
-  NotificationType,
   PrismaClient,
   RegistryLocationStatus,
   RegistryLocationType,
@@ -467,49 +466,6 @@ async function seedDemoData(): Promise<void> {
         },
       });
 
-      const notificationTitle = `${DEMO_PREFIX} Thông báo minh họa`;
-      const notification =
-        (await tx.notification.findFirst({
-          where: { title: notificationTitle, createdBy: admin.id },
-        })) ??
-        (await tx.notification.create({
-          data: {
-            type: NotificationType.SYSTEM,
-            title: notificationTitle,
-            message: `${DEMO_PREFIX} Dữ liệu thông báo tổng hợp, không gửi push.`,
-            sessionId: session.id,
-            createdBy: admin.id,
-          },
-        }));
-
-      await tx.userNotificationState.upsert({
-        where: {
-          notificationId_userId: {
-            notificationId: notification.id,
-            userId: student.id,
-          },
-        },
-        update: {},
-        create: {
-          notificationId: notification.id,
-          userId: student.id,
-          deliveredAt: now,
-          readAt: now,
-        },
-      });
-
-      const pushToken = 'DEMO-invalid-token-not-for-delivery';
-      await tx.pushToken.upsert({
-        where: { token: pushToken },
-        update: {},
-        create: {
-          userId: student.id,
-          token: pushToken,
-          platform: 'android',
-          deviceId,
-        },
-      });
-
       const webhookEventType = `${DEMO_PREFIX}.session.finalized`;
       await tx.webhookDelivery.upsert({
         where: {
@@ -531,21 +487,6 @@ async function seedDemoData(): Promise<void> {
           deliveredAt: now,
         },
       });
-
-      const qrTokenHash = sha256(`${DEMO_PREFIX}-EXPIRED-QR-CHALLENGE`);
-      const existingChallenge = await tx.$queryRaw<Array<{ id: number }>>`
-        SELECT id FROM "session_qr_challenges"
-        WHERE token_hash = ${qrTokenHash}
-        LIMIT 1
-      `;
-      if (existingChallenge.length === 0) {
-        await tx.$executeRaw`
-          INSERT INTO "session_qr_challenges"
-            (session_id, issued_by, token_hash, expires_at)
-          VALUES
-            (${session.id}, ${lecturer.id}, ${qrTokenHash}, ${new Date(now.getTime() - 60_000)})
-        `;
-      }
 
       await tx.auditLog.upsert({
         where: { sourceKey: `${DEMO_PREFIX}-AUDIT-001` },
@@ -579,16 +520,12 @@ async function seedDemoData(): Promise<void> {
           UNION ALL SELECT 'device_integrity_checks', COUNT(*)::int FROM device_integrity_checks
           UNION ALL SELECT 'integration_clients', COUNT(*)::int FROM integration_clients
           UNION ALL SELECT 'lecturer_location_verifications', COUNT(*)::int FROM lecturer_location_verifications
-          UNION ALL SELECT 'notifications', COUNT(*)::int FROM notifications
-          UNION ALL SELECT 'push_tokens', COUNT(*)::int FROM push_tokens
           UNION ALL SELECT 'refresh_sessions', COUNT(*)::int FROM refresh_sessions
           UNION ALL SELECT 'registered_devices', COUNT(*)::int FROM registered_devices
           UNION ALL SELECT 'rooms', COUNT(*)::int FROM rooms
-          UNION ALL SELECT 'session_qr_challenges', COUNT(*)::int FROM session_qr_challenges
           UNION ALL SELECT 'tags', COUNT(*)::int FROM tags
           UNION ALL SELECT 'timetable_slots', COUNT(*)::int FROM timetable_slots
           UNION ALL SELECT 'units', COUNT(*)::int FROM units
-          UNION ALL SELECT 'user_notification_states', COUNT(*)::int FROM user_notification_states
           UNION ALL SELECT 'user_tags', COUNT(*)::int FROM user_tags
           UNION ALL SELECT 'users', COUNT(*)::int FROM users
           UNION ALL SELECT 'webhook_deliveries', COUNT(*)::int FROM webhook_deliveries

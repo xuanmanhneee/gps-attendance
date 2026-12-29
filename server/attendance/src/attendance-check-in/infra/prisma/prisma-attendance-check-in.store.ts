@@ -1,5 +1,5 @@
 import { ConflictException, Injectable } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { generateUuidV7 } from '../../../common/utils/uuid-v7';
 
 import { PrismaService } from '../../../common/database/prisma.service';
 import {
@@ -28,7 +28,7 @@ export class PrismaAttendanceCheckInStore
     count: number;
     replayResult?: AttendanceCheckInResult;
   }> {
-    const queueId = randomUUID();
+    const queueId = generateUuidV7();
     const attempt = await this.prisma.attendanceAttempt.create({
       data: {
         queueId,

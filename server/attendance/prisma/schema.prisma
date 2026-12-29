@@ -99,15 +99,6 @@ enum EnrollmentStatus {
   completed
 }
 
-enum NotificationType {
-  SESSION_ASSIGNED
-  SESSION_OPENED
-  CHECK_IN_RESULT
-  REVIEW_DECISION
-  ATTENDANCE_REMINDER
-  SYSTEM
-}
-
 enum DeviceTrustStatus {
   UNVERIFIED
   TRUSTED
@@ -237,9 +228,6 @@ model User {
   taughtSections                  CourseSection[]                @relation("SectionLecturer")
   assignedSections                CourseSectionLecturer[]
   classEnrollments                ClassEnrollment[]
-  notificationsCreated            Notification[]                 @relation("NotificationCreator")
-  notificationStates              UserNotificationState[]
-  pushTokens                      PushToken[]
   registeredDevices               RegisteredDevice[]
   integrityChecks                 DeviceIntegrityCheck[]
   auditLogs                       AuditLog[]                     @relation("AuditActor")
@@ -357,7 +345,6 @@ model AttendanceSession {
   historyEvents                 AttendanceHistoryEvent[]
   integrityChecks               DeviceIntegrityCheck[]
   trustedExceptionDevices       RegisteredDevice[]             @relation("TrustedExceptionSession")
-  notifications                 Notification[]
   lecturerLocationVerifications LecturerLocationVerification[]
   webhookDeliveries             WebhookDelivery[]
 
@@ -688,54 +675,6 @@ model TimetableSlot {
   @@index([courseSectionId, dayOfWeek])
   @@index([roomId, dayOfWeek])
   @@map("timetable_slots")
-}
-
-model Notification {
-  id        Int              @id @default(autoincrement())
-  type      NotificationType
-  title     String           @db.VarChar(180)
-  message   String           @db.VarChar(1000)
-  sessionId Int?             @map("session_id")
-  createdBy Int?             @map("created_by")
-  createdAt DateTime         @default(now()) @map("created_at")
-
-  session    AttendanceSession?      @relation(fields: [sessionId], references: [id], onDelete: SetNull)
-  creator    User?                   @relation("NotificationCreator", fields: [createdBy], references: [id], onDelete: SetNull)
-  recipients UserNotificationState[]
-
-  @@index([createdAt])
-  @@index([sessionId])
-  @@map("notifications")
-}
-
-model UserNotificationState {
-  notificationId Int       @map("notification_id")
-  userId         Int       @map("user_id")
-  readAt         DateTime? @map("read_at")
-  deliveredAt    DateTime? @map("delivered_at")
-  createdAt      DateTime  @default(now()) @map("created_at")
-
-  notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
-  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@id([notificationId, userId])
-  @@index([userId, readAt, createdAt])
-  @@map("user_notification_states")
-}
-
-model PushToken {
-  id        Int      @id @default(autoincrement())
-  userId    Int      @map("user_id")
-  token     String   @unique @db.VarChar(512)
-  platform  String   @db.VarChar(20)
-  deviceId  String?  @map("device_id") @db.VarChar(255)
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId])
-  @@map("push_tokens")
 }
 
 model RegisteredDevice {

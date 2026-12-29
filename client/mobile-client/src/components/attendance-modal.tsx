@@ -5,6 +5,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Card } from './ui/card';
 import { Button } from './ui/button';
 import { COLORS } from '../constants/theme';
+import { resolveMobileAttendanceReasonLabel } from '../constants/attendance-reason-labels';
 import type { ValidationResult } from '../api/attendance.api';
 import type { BleScanStatus } from '../services/ble-attendance';
 
@@ -105,20 +106,6 @@ export const AttendanceModal = ({
   };
 
   const getReasonMessage = (reason: string) => {
-    const mapped: Record<string, string> = {
-      TOO_MANY_ATTEMPTS: 'Bạn đã vượt quá 3 lần thử cho phiên điểm danh này. Không thể tiếp tục điểm danh phiên này.',
-      LOW_CONFIDENCE_SCORE: 'Độ tin cậy của thông tin xác thực chưa đủ để điểm danh.',
-      LOW_LOCATION_ACCURACY: 'Sai số GPS lớn nên vị trí chưa chắc chắn nằm gọn trong phạm vi lớp. Điểm danh đã ghi nhận, giảng viên có thể xem xét.',
-      MOCK_LOCATION: 'Hệ thống phát hiện vị trí giả mạo. Vui lòng tắt vị trí giả hoặc dùng GPS thật.',
-      DUPLICATE_DEVICE: 'Thiết bị này đã được dùng để điểm danh cho buổi học này.',
-      DEVICE_ASSIGNED_TO_ANOTHER_ACCOUNT: 'Thiết bị này đang được gắn với tài khoản sinh viên khác. Vui lòng liên hệ quản trị viên.',
-      ACCOUNT_DEVICE_CHANGE_REQUIRES_ADMIN: 'Tài khoản này đã gắn với điện thoại khác. Quản trị viên cần đặt lại hoặc thay thế thiết bị trước khi bạn dùng điện thoại mới.',
-      OUT_OF_RANGE: 'Vị trí nằm ngoài phạm vi điểm danh ngay cả khi đã tính đến sai số GPS.',
-      DEVICE_ATTESTATION_FAILED: 'Không xác minh được attestation của thiết bị.',
-      DEVICE_ATTESTATION_WAIVED_BY_ADMIN: 'Admin đã duyệt thiết bị; lỗi attestation được miễn.',
-      IMPOSSIBLE_TRAVEL: 'Phát hiện khoảng cách di chuyển bất thường giữa 2 lần điểm danh liên tiếp. Yêu cầu đã chuyển sang chế độ xem xét.',
-    };
-
     if (
       reason === 'BLE_REQUIRED' ||
       reason === 'BLE_NOT_DETECTED' ||
@@ -131,7 +118,7 @@ export const AttendanceModal = ({
     ) {
       return getBleReasonMessage(reason);
     }
-    return mapped[reason] ?? reason;
+    return resolveMobileAttendanceReasonLabel(reason);
   };
   const bleReason = reasons.find((reason) =>
     [
@@ -199,7 +186,7 @@ export const AttendanceModal = ({
               <Text style={styles.title}>{getStatusText()}</Text>
               <Text style={styles.statusCaption}>
                 {isFlagged
-                  ? 'Đã ghi nhận · chờ giảng viên xem xét'
+                  ? 'Đã ghi nhận · cần giảng viên xem xét do sai số GPS, thiết bị hoặc quy tắc an toàn'
                   : isApproved
                     ? 'Lượt điểm danh đã được xác nhận'
                     : 'Lượt điểm danh chưa được chấp nhận'}

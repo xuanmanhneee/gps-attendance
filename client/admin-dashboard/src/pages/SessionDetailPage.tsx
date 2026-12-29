@@ -37,37 +37,13 @@ import { SessionStatisticsTab } from '../components/sessions/SessionStatisticsTa
 import { useAuth } from '../hooks/useAuth';
 import { ROUTE_PATHS } from '../routes/paths';
 import { exportSessionRecordsToExcel } from '../utils/export-session-records-to-excel';
+import {
+  formatAdminAttendanceReason,
+  groupAttemptsByStudent,
+} from '../utils/attendance-sessions/attendance-reason-labels';
 
 const PARTICIPANTS_PAGE_SIZE = 10;
 const ATTEMPTS_PAGE_SIZE = 10;
-
-const reasonLabels: Record<string, string> = {
-  OUT_OF_RANGE: 'Vượt quá bán kính cho phép',
-  MOCK_LOCATION: 'Sử dụng ứng dụng giả lập GPS',
-  DUPLICATE_DEVICE: 'Thiết bị đã điểm danh cho sinh viên khác',
-  TOO_MANY_ATTEMPTS: 'Đã vượt quá số lần thử cho phép (3 lần)',
-  LOW_CONFIDENCE_SCORE: 'Độ tin cậy vị trí thấp',
-  LOW_LOCATION_ACCURACY:
-    'Sai số GPS lớn, vị trí chưa chắc chắn nằm gọn trong phạm vi',
-  UNCERTAIN_BOUNDARY: 'Vị trí ở vùng biên Geofence',
-  NEAR_LECTURER: '🎯 Ở gần giảng viên (Khuyến nghị duyệt)',
-  FAR_FROM_LECTURER: '⚠️ Ở xa vị trí giảng viên',
-  NO_LECTURER_LOCATION: 'Chưa có GPS đối chiếu từ giảng viên',
-  INDOOR_QR_VERIFIED: 'Đã xác minh bằng mã QR động trong lớp',
-  DEVICE_UNVERIFIED: 'Thiết bị chưa được admin xác minh',
-  DEVICE_BLOCKED: 'Thiết bị đã bị admin chặn',
-  DEVICE_ATTESTATION_FAILED: 'Attestation thiết bị không hợp lệ',
-  DEVICE_ATTESTATION_WAIVED_BY_ADMIN:
-    'Admin đã miễn attestation cho thiết bị đã tin cậy',
-  BLE_REQUIRED: 'Phiên này yêu cầu tín hiệu BLE',
-  BLE_NOT_DETECTED: 'Không phát hiện beacon BLE',
-  BLE_UNAVAILABLE: 'Bluetooth không khả dụng',
-  BLE_INVALID_TOKEN: 'Token beacon BLE không hợp lệ hoặc đã hết hạn',
-  BLE_WRONG_FLOOR: 'Beacon ở sai tầng',
-  BLE_WEAK_SIGNAL: 'Tín hiệu BLE dưới ngưỡng',
-  BLE_SESSION_MISMATCH: 'Beacon không thuộc phiên điểm danh',
-  BLE_VERIFIED: 'Đã xác minh beacon của đúng phiên',
-};
 
 const reviewReasonLabels: Record<AttendanceReviewReason, string> = {
   OUTSIDE_GEOFENCE: 'Ngoài vùng địa lý',
@@ -99,7 +75,7 @@ const auditEventLabels: Record<string, string> = {
   RECORD_UPDATED: 'Cập nhật bản ghi',
 };
 
-const formatReason = (reason: string) => reasonLabels[reason] ?? reason;
+const formatReason = (reason: string) => formatAdminAttendanceReason(reason);
 
 const formatServerTimestamp = (iso: string) => {
   const parts = new Intl.DateTimeFormat('en-GB', {
@@ -195,6 +171,16 @@ const SessionDetailPage = () => {
   const [activeTab, setActiveTab] = useState<
     'participants' | 'attempts' | 'timeline' | 'statistics'
   >('participants');
+  const [attemptsViewMode, setAttemptsViewMode] = useState<'grouped' | 'flat'>(
+    'grouped',
+  );
+  const [bulkReviewFilter, setBulkReviewFilter] = useState<
+    'ALL' | 'NEAR_LECTURER' | 'INDOOR_QR_VERIFIED'
+  >('ALL');
+  const [bulkReviewSubmitting, setBulkReviewSubmitting] = useState(false);
+  const [confirmBulkDecision, setConfirmBulkDecision] = useState<
+    'APPROVED' | 'REJECTED' | null
+  >(null);
   const [participantSearch, setParticipantSearch] = useState('');
   const [participantStatusFilter, setParticipantStatusFilter] = useState<
     'all' | 'present' | 'absent' | 'issues'
@@ -317,7 +303,7 @@ const SessionDetailPage = () => {
     let polling = false;
     let etag: string | null = null;
     const pollLiveSnapshot = async () => {
-      if (polling) return;
+      if (polling || document.visibilityState !== 'visible') return;
       polling = true;
       try {
         const result = await attendanceSessionsApi.getLiveSnapshot(
@@ -366,12 +352,78 @@ const SessionDetailPage = () => {
       }
     };
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void pollLiveSnapshot();
+      }
+    };
     const intervalId = window.setInterval(pollLiveSnapshot, 5_000);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       active = false;
       window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [session?.id, session?.status]);
+
+  const handleBulkReview = async (decision: 'APPROVED' | 'REJECTED') => {
+    if (!session || bulkReviewSubmitting) return;
+    const pendingReviews = (session.attempts ?? []).filter(
+      (attempt) =>
+        attempt.result === 'REVIEW' &&
+        !attempt.reviewedAt &&
+        (bulkReviewFilter === 'ALL' ||
+          (Array.isArray(attempt.reasons) &&
+            attempt.reasons.includes(bulkReviewFilter))),
+    );
+    if (pendingReviews.length === 0) {
+      setConfirmBulkDecision(null);
+      return;
+    }
+
+    setBulkReviewSubmitting(true);
+    let succeeded = 0;
+    let failed = 0;
+    const note =
+      decision === 'APPROVED'
+        ? `Duyệt hàng loạt (${bulkReviewFilter})`
+        : `Từ chối hàng loạt (${bulkReviewFilter})`;
+    const chunkSize = 4;
+
+    try {
+      for (let i = 0; i < pendingReviews.length; i += chunkSize) {
+        const chunk = pendingReviews.slice(i, i + chunkSize);
+        const results = await Promise.allSettled(
+          chunk.map((attempt) =>
+            attendanceSessionsApi.reviewAttempt(
+              session.id,
+              attempt.id,
+              decision,
+              note,
+              'OTHER',
+            ),
+          ),
+        );
+        for (const result of results) {
+          if (result.status === 'fulfilled') succeeded += 1;
+          else failed += 1;
+        }
+      }
+      await reload(true);
+      if (failed === 0) {
+        toast.success(
+          `Đã ${decision === 'APPROVED' ? 'duyệt' : 'từ chối'} ${succeeded} lượt REVIEW.`,
+        );
+      } else {
+        toast.warning(
+          `Hoàn tất ${succeeded}/${pendingReviews.length} lượt; ${failed} lượt thất bại.`,
+        );
+      }
+    } finally {
+      setBulkReviewSubmitting(false);
+      setConfirmBulkDecision(null);
+    }
+  };
 
   const handleReviewAttempt = async (
     attemptId: number,
@@ -683,6 +735,12 @@ const SessionDetailPage = () => {
   const pagedAttempts = attemptsList.slice(
     (safeAttemptPage - 1) * ATTEMPTS_PAGE_SIZE,
     safeAttemptPage * ATTEMPTS_PAGE_SIZE,
+  );
+  // Gom nhóm các attempt theo (sessionId, userCode) để giảng viên đối chiếu trạng thái cuối AttendanceRecord với toàn bộ lịch sử thử.
+  const groupedAttemptsByStudent = groupAttemptsByStudent(
+    session.id,
+    attemptsList,
+    participants,
   );
   const attemptsById = new Map(attemptsList.map((attempt) => [attempt.id, attempt]));
   const timelineItems: Array<{
@@ -1454,12 +1512,143 @@ const SessionDetailPage = () => {
                 chối để đối soát khiếu nại
               </p>
             </div>
-            <div className="flex items-center gap-3">
-              <span className="text-xs font-semibold text-slate-600">
-                {attemptsList.length} lượt nỗ lực
-              </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="group"
+                aria-label="Chế độ xem nhật ký nỗ lực"
+                className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => setAttemptsViewMode('grouped')}
+                  className={`rounded-md px-2.5 py-1 font-medium transition ${
+                    attemptsViewMode === 'grouped'
+                      ? 'bg-[#176B45] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Nhóm theo sinh viên ({groupedAttemptsByStudent.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAttemptsViewMode('flat')}
+                  className={`rounded-md px-2.5 py-1 font-medium transition ${
+                    attemptsViewMode === 'flat'
+                      ? 'bg-[#176B45] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Tất cả lượt thử ({attemptsList.length})
+                </button>
+              </div>
             </div>
           </div>
+
+          {(() => {
+            const pendingReviews = attemptsList.filter(
+              (attempt) => attempt.result === 'REVIEW' && !attempt.reviewedAt,
+            );
+            const filteredBulkReviews = pendingReviews.filter(
+              (attempt) =>
+                bulkReviewFilter === 'ALL' ||
+                (Array.isArray(attempt.reasons) &&
+                  attempt.reasons.includes(bulkReviewFilter)),
+            );
+            if (pendingReviews.length === 0) return null;
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200 bg-amber-50/70 px-5 py-3 md:px-6">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-amber-900">
+                  <span className="font-semibold">
+                    {pendingReviews.length} lượt REVIEW chưa xử lý
+                  </span>
+                  <div className="inline-flex rounded-md border border-amber-200 bg-white p-0.5">
+                    {(
+                      [
+                        ['ALL', 'Tất cả'],
+                        ['NEAR_LECTURER', 'Gần giảng viên'],
+                        ['INDOOR_QR_VERIFIED', 'Có QR lớp'],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => {
+                          setBulkReviewFilter(value);
+                          setConfirmBulkDecision(null);
+                        }}
+                        className={`rounded px-2 py-0.5 font-medium transition ${
+                          bulkReviewFilter === value
+                            ? 'bg-amber-600 text-white'
+                            : 'text-amber-900 hover:bg-amber-50'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="text-amber-800">
+                    ({filteredBulkReviews.length} lượt khớp bộ lọc)
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {confirmBulkDecision ? (
+                    <>
+                      <span className="text-xs font-medium text-amber-950">
+                        Xác nhận{' '}
+                        {confirmBulkDecision === 'APPROVED'
+                          ? 'duyệt'
+                          : 'từ chối'}{' '}
+                        {filteredBulkReviews.length} lượt?
+                      </span>
+                      <button
+                        type="button"
+                        disabled={bulkReviewSubmitting}
+                        onClick={() =>
+                          void handleBulkReview(confirmBulkDecision)
+                        }
+                        className="rounded-lg bg-[#176B45] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#105236] disabled:opacity-50"
+                      >
+                        {bulkReviewSubmitting ? 'Đang xử lý...' : 'Xác nhận'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={bulkReviewSubmitting}
+                        onClick={() => setConfirmBulkDecision(null)}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        Hủy
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={
+                          filteredBulkReviews.length === 0 ||
+                          bulkReviewSubmitting
+                        }
+                        onClick={() => setConfirmBulkDecision('APPROVED')}
+                        className="rounded-lg bg-[#176B45] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#105236] disabled:opacity-50"
+                      >
+                        Duyệt nhanh ({filteredBulkReviews.length})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          filteredBulkReviews.length === 0 ||
+                          bulkReviewSubmitting
+                        }
+                        onClick={() => setConfirmBulkDecision('REJECTED')}
+                        className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        Từ chối ({filteredBulkReviews.length})
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {attemptsList.length === 0 ? (
             <div className="p-6">
@@ -1467,6 +1656,93 @@ const SessionDetailPage = () => {
                 title="Chưa có nhật ký kiểm toán"
                 description="Chưa có lượt nỗ lực điểm danh nào được ghi nhận trong phiên này."
               />
+            </div>
+          ) : attemptsViewMode === 'grouped' ? (
+            <div className="divide-y divide-slate-200">
+              {groupedAttemptsByStudent.map((group) => {
+                const latest = group.attempts[0];
+                const recordLabel =
+                  group.recordStatus === 'present'
+                    ? 'Có mặt'
+                    : group.recordStatus === 'late'
+                      ? 'Đi muộn'
+                      : group.recordStatus === 'excused'
+                        ? 'Có phép'
+                        : group.recordStatus === 'absent'
+                          ? 'Vắng'
+                          : 'Chưa có bản ghi';
+                const recordTone =
+                  group.recordStatus === 'present'
+                    ? 'bg-[#EDF4EF] text-[#176B45]'
+                    : group.recordStatus === 'late'
+                      ? 'bg-amber-100 text-amber-800'
+                      : group.recordStatus === 'excused'
+                        ? 'bg-slate-100 text-slate-700'
+                        : 'bg-rose-50 text-rose-700';
+                return (
+                  <div key={group.key} className="p-4 md:px-6">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-semibold text-[#18382A]">
+                          {group.userFullname}{' '}
+                          <span className="font-mono text-xs font-normal text-[#5D7063]">
+                            ({group.userCode})
+                          </span>
+                        </p>
+                        <p className="text-xs text-[#5D7063]">
+                          {group.attempts.length} lần thử · Mới nhất:{' '}
+                          <span className="font-semibold text-slate-800">
+                            {latest?.result ?? 'PENDING'}
+                          </span>
+                        </p>
+                      </div>
+                      <span
+                        className={`rounded-full px-2.5 py-1 text-xs font-semibold ${recordTone}`}
+                      >
+                        Bản ghi hiện hành: {recordLabel}
+                      </span>
+                    </div>
+                    <ul className="mt-3 space-y-2 border-l-2 border-[#DDE9E0] pl-3">
+                      {group.attempts.map((attempt) => (
+                        <li
+                          key={attempt.id}
+                          className="flex flex-wrap items-start justify-between gap-2 rounded-lg bg-[#F6FAF7] px-3 py-2 text-xs"
+                        >
+                          <div className="space-y-0.5">
+                            <span
+                              className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                attempt.result === 'APPROVED'
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : attempt.result === 'REVIEW'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-rose-100 text-rose-700'
+                              }`}
+                            >
+                              {attempt.result}
+                            </span>
+                            <span className="ml-2 font-mono text-[11px] text-[#5D7063]">
+                              {formatServerTimestamp(attempt.serverTimestamp)}
+                            </span>
+                            <span className="ml-2 text-[#5D7063]">
+                              {attempt.distanceToCenter}m (±{attempt.accuracy}m)
+                            </span>
+                            {attempt.reasons && attempt.reasons.length > 0 && (
+                              <p className="text-[11px] text-slate-700">
+                                {attempt.reasons.map(formatReason).join(' · ')}
+                              </p>
+                            )}
+                          </div>
+                          {attempt.deviceTrustStatus && (
+                            <span className="font-mono text-[11px] text-[#5D7063]">
+                              Trust: {attempt.deviceTrustStatus}
+                            </span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <>

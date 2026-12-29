@@ -1172,6 +1172,11 @@ const SessionCreatePage = () => {
                             Phòng cần có số tầng dạng số (-5 đến 120) trước khi bật chế độ bắt buộc.
                           </p>
                         )}
+                      {bleVerificationMode === 'REQUIRED' && (
+                        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                          Lưu ý môi trường: BLE bắt buộc chỉ hoạt động trên bản build native (không hỗ trợ trên Web hoặc Expo Go). Nên giữ ở <strong>OPTIONAL</strong> hoặc <strong>DISABLED</strong> cho tới khi đã đo RSSI thực địa theo tầng.
+                        </p>
+                      )}
                     </section>
 
                     {/* Thời gian — gọn 1 card, 2 hàng */}

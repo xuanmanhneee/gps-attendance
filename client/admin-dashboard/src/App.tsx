@@ -11,6 +11,7 @@ import { ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import { useAuth } from './hooks/useAuth';
 import { ROUTE_PATHS } from './routes/paths';
+import { resolveProtectedRouteRedirect } from './routes/auth-redirect';
 import DashboardSidebar from './components/DashboardSidebar';
 import { DashboardLayout } from './components/layout/DashboardLayout';
 
@@ -56,14 +57,12 @@ function ProtectedRoute({
     return <div>Đang kiểm tra đăng nhập...</div>;
   }
 
-  if (!user) {
-    return <Navigate to="/login" replace />;
-  }
-  if (user.mustChangePassword && !allowMustChangePassword) {
-    return <Navigate to="/change-password" replace />;
-  }
-  if (!user.mustChangePassword && allowMustChangePassword) {
-    return <Navigate to="/dashboard" replace />;
+  const redirectTo = resolveProtectedRouteRedirect(
+    user,
+    allowMustChangePassword,
+  );
+  if (redirectTo) {
+    return <Navigate to={redirectTo} replace />;
   }
 
   return children;

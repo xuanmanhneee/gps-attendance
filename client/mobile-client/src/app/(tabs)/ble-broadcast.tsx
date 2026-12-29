@@ -14,6 +14,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { AttendanceAPI, type AttendanceSession } from '../../api/attendance.api';
 import { DluWatermarkBackground } from '../../components/dlu-watermark-background';
 import { COLORS } from '../../constants/theme';
+import { getCurrentPlatformCapabilities } from '../../constants/platform-capabilities';
 import { useAuth } from '../../context/auth-context';
 import {
   AnimatedEntrance,
@@ -201,6 +202,10 @@ export default function BleBroadcastScreen() {
   const selectedSession = sessions.find(
     (session) => session.id === selectedSessionId,
   );
+  const capabilities = getCurrentPlatformCapabilities();
+  const bleBroadcastBlockedReason = !capabilities.bleBroadcast.supported
+    ? capabilities.bleBroadcast.reason
+    : null;
   const stateLabel: Record<BluetoothState, string> = {
     PoweredOn: 'Đã bật',
     PoweredOff: 'Đang tắt',
@@ -302,7 +307,9 @@ export default function BleBroadcastScreen() {
           <View style={styles.notice}>
             <MaterialCommunityIcons name="information-outline" size={18} color="#7C5A11" />
             <Text style={styles.noticeText}>
-              Giữ ứng dụng ở màn hình này trong lúc điểm danh. iOS ngừng quảng bá BLE khi ứng dụng ra nền.
+              {bleBroadcastBlockedReason
+                ? `[${capabilities.runtimeLabel}] ${bleBroadcastBlockedReason}`
+                : 'Giữ ứng dụng ở màn hình này trong lúc điểm danh. iOS ngừng quảng bá BLE khi ứng dụng ra nền.'}
             </Text>
           </View>
 
@@ -322,11 +329,17 @@ export default function BleBroadcastScreen() {
             </Pressable>
           ) : (
             <Pressable
-              disabled={Platform.OS === 'web' || !selectedSession || isLoading}
+              disabled={
+                !capabilities.bleBroadcast.supported ||
+                !selectedSession ||
+                isLoading
+              }
               onPress={() => void startBroadcast()}
               style={[
                 styles.actionButton,
-                (Platform.OS === 'web' || !selectedSession || isLoading) &&
+                (!capabilities.bleBroadcast.supported ||
+                  !selectedSession ||
+                  isLoading) &&
                   styles.actionDisabled,
               ]}
             >

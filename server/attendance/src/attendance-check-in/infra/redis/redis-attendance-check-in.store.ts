@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { generateUuidV7 } from '../../../common/utils/uuid-v7';
 import {
   ConflictException,
   Injectable,
@@ -314,7 +315,7 @@ export class RedisAttendanceCheckInStore
     count: number;
     replayResult?: AttendanceCheckInResult;
   }> {
-    const id = randomUUID();
+    const id = generateUuidV7();
     const now = Date.now();
     try {
       await this.prisma.attendanceAttempt.create({
