@@ -23,6 +23,8 @@ services:
       - -c
       - max_wal_size=2GB
       - -c
+      - max_slot_wal_keep_size=${PERF_MAX_SLOT_WAL_KEEP_SIZE:-4GB}
+      - -c
       - checkpoint_completion_target=0.9
       - -c
       - synchronous_commit=on
@@ -37,6 +39,7 @@ services:
       - ./server/attendance/perf/postgres-init:/docker-entrypoint-initdb.d:ro
     cpus: '${PERF_DB_CPUS:-4.0}'
     mem_limit: '${PERF_DB_MEMORY:-3g}'
+    shm_size: '${PERF_DB_SHM_SIZE:-256m}'
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U perf -d gps_attendance_loadtest']
       interval: 5s

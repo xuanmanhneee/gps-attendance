@@ -1,3 +1,7 @@
+/**
+ * @deprecated Legacy router file — hiện KHÔNG được mount ở App.tsx/main.tsx.
+ * Giữ lại để tham chiếu lịch sử; toàn bộ route thật đang chạy qua router chính của ứng dụng.
+ */
 import { Navigate, Route, Routes } from 'react-router-dom';
 
 import { DashboardLayout } from '../components/layout/DashboardLayout';

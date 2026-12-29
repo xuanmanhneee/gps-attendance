@@ -64,6 +64,36 @@ groups:
           summary: 'WAL retained bởi Debezium vượt 1 GiB'
           description: 'Nguy cơ đầy đĩa PostgreSQL. Kiểm tra Debezium Connect và chạy check-cdc-health.sh ngay.'
 
+      - alert: CdcReplicationSlotFlushLagWarning
+        expr: pg_replication_slots_flush_lag_bytes{slot_name="debezium_attendance_outbox"} > 268435456
+        for: 3m
+        labels:
+          severity: warning
+          component: debezium
+        annotations:
+          summary: 'Replication slot flush_lag vượt 256 MiB'
+          description: 'Debezium Connect đang đọc/xác nhận chậm hơn tốc độ ghi WAL hiện tại; kiểm tra CPU/heap Connect và Kafka throughput.'
+
+      - alert: CdcReplicationSlotFlushLagCritical
+        expr: pg_replication_slots_flush_lag_bytes{slot_name="debezium_attendance_outbox"} > 536870912
+        for: 2m
+        labels:
+          severity: critical
+          component: debezium
+        annotations:
+          summary: 'Replication slot flush_lag vượt 512 MiB'
+          description: 'Nguy cơ chạm max_slot_wal_keep_size=4GB nếu Connect không bắt kịp.'
+
+      - alert: CdcReplicationSlotWalLost
+        expr: pg_replication_slots_wal_status{slot_name="debezium_attendance_outbox",wal_status="lost"} == 1
+        for: 0m
+        labels:
+          severity: critical
+          component: debezium
+        annotations:
+          summary: 'Replication slot Debezium đã mất WAL (wal_status=lost)'
+          description: 'WAL đã bị dọn do vượt max_slot_wal_keep_size; phải snapshot/resync outbox_events và tạo lại connector.'
+
       # Outbox & DLQ từ MonitoringService của backend-worker
       - alert: AttendanceOutboxBacklogHigh
         expr: attendance_checkin_outbox_backlog > 1000

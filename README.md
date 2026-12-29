@@ -10,6 +10,8 @@
 - [Chương 4. Xây dựng và triển khai hệ thống](#chương-4-xây-dựng-và-triển-khai-hệ-thống)
 - [Chương 5. Kiểm thử, đánh giá hiệu năng và hướng phát triển](#chương-5-kiểm-thử-đánh-giá-hiệu-năng-và-hướng-phát-triển)
   - [5.5. Cập nhật kiến trúc CDC, bảo mật và mức sẵn sàng vận hành](#55-cập-nhật-kiến-trúc-cdc-bảo-mật-và-mức-sẵn-sàng-vận-hành)
+  - [5.5.7. Ma trận phụ thuộc và nghiệm thu giai đoạn tiếp theo](#557-ma-trận-phụ-thuộc-và-nghiệm-thu-giai-đoạn-tiếp-theo)
+  - [5.5.8. Kế hoạch ưu tiên thực thi P0–P2](#558-kế-hoạch-ưu-tiên-thực-thi-p0p2)
   - [5.6. Roadmap Production-grade](#56-roadmap-production-grade)
   - [5.7. Tài liệu tham chiếu trong repository](#57-tài-liệu-tham-chiếu-trong-repository)
 - [Phụ lục A. Danh mục API chi tiết](#phụ-lục-a-danh-mục-api-chi-tiết)
@@ -923,7 +925,7 @@ Thiết kế cơ sở dữ liệu quan hệ được tổ chức xung quanh ba t
 
 ##### 3.2.3.1. Nhóm thực thể chính
 
-Prisma schema hiện có **29 models**; cùng với bảng `session_qr_challenges` (do migration/raw query quản lý ngoài Prisma models) và `_prisma_migrations`, cơ sở dữ liệu PostgreSQL có **31 bảng** được tạo qua **41 migrations**. Các bảng nghiệp vụ chính được nhóm như sau:
+Prisma schema hiện có **33 models** (bao gồm `AttendanceCheckInOutbox`, `DeviceTrustDelegationRequest`, `OutboxEvent`, `ProcessedEvent`); cùng với bảng `session_qr_challenges` (do migration/raw query quản lý ngoài Prisma models) và `_prisma_migrations`, cơ sở dữ liệu PostgreSQL hiện có **48 migrations** trong `server/attendance/prisma/migrations`. Các bảng nghiệp vụ chính được nhóm như sau:
 
 | Nhóm                     | Models/bảng                                                                                                                     |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -1005,9 +1007,7 @@ các ràng buộc bổ sung ở database.
 
 ##### 3.2.3.4. Quan hệ dữ liệu chính
 
-ERD dưới đây tổng hợp các bảng hiện tại trong PostgreSQL: 27 model của Prisma
-và bảng `session_qr_challenges` được tạo bằng migration SQL. Dữ liệu tạm trong
-Redis không phải bảng quan hệ nên không nằm trong sơ đồ.
+ERD dưới đây tổng hợp các bảng cốt lõi trong PostgreSQL (schema hiện đã mở rộng lên **33 model Prisma**, cộng bảng `session_qr_challenges` tạo bằng migration SQL). Dữ liệu tạm trong Redis không phải bảng quan hệ nên không nằm trong sơ đồ.
 
 ```mermaid
 erDiagram
@@ -1087,18 +1087,11 @@ Redis key family chính gồm queue `attendance:attempts:queue`, worker locks th
 
 ---
 
-##### 3.2.3.4. Kiến trúc kết nối cơ sở dữ liệu (Connection Pool)
+##### 3.2.3.5. Kiến trúc kết nối cơ sở dữ liệu (Connection Pool)
 
 Backend kết nối trực tiếp tới PostgreSQL 16 (không qua PgBouncer) bằng **Prisma 7** với driver adapter **`@prisma/adapter-pg`** trên nền `pg.Pool`, được bọc bởi `InstrumentedPgPool` (`server/attendance/src/common/database/postgres-pool.ts`) để đo thời gian chờ mượn kết nối.
 
-`AppModule` hiện nạp **hai module `@Global()` song song**, mỗi module khởi tạo một pool riêng:
-
-| Module / Service                                           | Nguồn env        | `application_name`                  | Phạm vi sử dụng                                                                                                   |
-| ---------------------------------------------------------- | ----------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `DatabaseModule` (`common/database/prisma.service.ts`) | `ConfigService` | `gps-attendance-${APP_ROLE}-common` | Check-in, sessions, records, device-trust, location-registry, audit-log, integration, course-scope, health (16 file) |
-| `PrismaModule` (`prisma/prisma.service.ts`)            | `process.env`   | `gps-attendance-${APP_ROLE}-prisma` | Account, auth, users, tags, units, prisma-unit-of-work (6 repository/UoW)                                            |
-
-Vì vậy mỗi process Node mở tối đa **`2 × DB_POOL_MAX`** kết nối (`connectionTimeoutMillis = 5000 ms`, `idleTimeoutMillis = 30000 ms`). Trong Docker Compose, `backend-api` nhận `DB_POOL_API_MAX=2` (tối đa 4 kết nối/replica) và `backend-worker` nhận `DB_POOL_WORKER_MAX=3` (tối đa 6 kết nối/worker). Schema đặt tại `server/attendance/prisma/schema.prisma`; Prisma CLI đọc URL từ `server/attendance/prisma.config.ts` (`MIGRATION_DATABASE_URL ?? DATABASE_URL`).
+`DatabaseModule` (`common/database/prisma.service.ts`) là **nguồn singleton `PrismaService` duy nhất** cho toàn bộ process (`PrismaModule` chỉ re-export `DatabaseModule` để giữ tương thích import cũ). Do đó mỗi process Node chỉ mở tối đa **`1 × DB_POOL_MAX`** kết nối (`connectionTimeoutMillis = 5000 ms`, `idleTimeoutMillis = 30000 ms`, `application_name = gps-attendance-${APP_ROLE}-common`). Schema đặt tại `server/attendance/prisma/schema.prisma`; Prisma CLI đọc URL từ `server/attendance/prisma.config.ts` (`MIGRATION_DATABASE_URL ?? DATABASE_URL`).
 
 ## CHƯƠNG 4. XÂY DỰNG VÀ TRIỂN KHAI HỆ THỐNG
 
@@ -1368,7 +1361,7 @@ Biến môi trường liên quan gồm `GOOGLE_PLAY_INTEGRITY_PACKAGE_NAME`, `GO
 - Batch flush tối đa 250 attempt; thời gian flush được ghi metric.
 - `/health/metrics` cung cấp metrics Prometheus; `/health`/`/v0/health` cung cấp trạng thái dịch vụ và queue.
 - Khi backlog vượt ngưỡng, check-in trả 503 như mô tả tại Chương 2.
-- Worker shard được điều khiển bằng `WORKER_SHARDS`; default 1.
+- Worker shard được điều khiển bằng `WORKER_SHARDS` (code fallback `1` nếu không đặt biến môi trường; cấu hình vận hành/Compose chuẩn là **`2`**).
 
 Một số thao tác truy vấn fallback phục vụ luồng kiểm tra được đếm bằng `checkInDatabaseReads`; đây không phải bộ đếm tổng mọi truy vấn PostgreSQL của toàn ứng dụng.
 
@@ -2320,6 +2313,24 @@ ghi 5 event trong thời gian connector dừng, bật connector lại đã chuy�
 `5/5` event và WAL health trở lại OK. Đây là kiểm thử phục hồi CDC trong môi
 trường hiện có; không tương đương failover giữa ba host.
 
+**Kiểm thử bùng nổ bậc thang 5 phút (`step-burst-5m.js`: `5 → 10 → 20 → 40 → 50 → 100 → 150 → 200 req/s`):**
+
+| Chỉ số | v1 *(pre-rebuild, 2 pool/process)* | v2 *(single-pool `PrismaService` + `traceId`)* |
+|---|---:|---:|
+| Nguồn image / provenance | Chưa rebuild *(image CDC E2E v2)* | `gitSha=58db4b9a30c23d7c5a4c58c7f0ac4c5d679b0e8e`, `imageId=sha256:bfe6762164b5...` |
+| Sent / Accepted (`200`) | `18.775 / 18.659` (`99,38%`) | **`19.594 / 19.594` (`100,00%`)** |
+| HTTP Errors / `503` | `116` (`P2028`, `result=NULL`) / `0` | **`0` / `0`** |
+| Dropped iterations | `974` | **`154`** *(chưa đạt gate tuyệt đối `dropped_iterations == 0`)* |
+| Overall P95 / P99 / Max | `~4.005–5.383` / `~5.264–5.674 ms` *(lệch nhãn `5rps`)* | **`1.183,14` / `1.614,26` / `2.447,47 ms`** |
+| Gate k6 (`p95<500`, `p99<1000`) | `K6_EXIT=99` *(FAIL)* | **`K6_EXIT=99`** *(đạt toàn vẹn, chưa đạt gate latency/dropped trên WSL2)* |
+| `traceId` end-to-end | Chưa triển khai | **`19.594/19.594` `outbox_events` & `39.188/39.188` `audit_logs` khớp 100%** |
+| Đối soát PostgreSQL / Kafka | `dup=0/0`, `LAG=0/0/0` | `dup=0/0`, `polling_outbox=2.317`, `LAG=0/0/0`, `WAL=510,41 MB` |
+
+Chi tiết từng bậc tải, timeline tài nguyên và nguyên nhân spike tại `100rps`
+(contention đồng thời trên VM WSL2 + batch `INSERT INTO attendance_history_events`
+`max_ms = 1.675,32 ms`) xem tại
+[`docs/COMPARATIVE_BENCHMARK_REPORT.md` Mục 5](./docs/COMPARATIVE_BENCHMARK_REPORT.md).
+
 #### 5.5.4. Hardening bảo mật đã có trong repository
 
 | Lớp bảo vệ | Cơ chế được ghi nhận |
@@ -2367,10 +2378,10 @@ three-host fault-domain thật.
 
 | Hạng mục | Hiện trạng | Còn cần làm |
 |---|---|---|
-| CDC/benchmark | Có CDC E2E v2, fault injection, k6 artifacts, Prometheus alerts và WAL/consumer health checks | Chạy lại trên Linux native với load generator riêng; nghiệm thu đủ target iterations và dropped `0`; diễn tập HA thật |
+| CDC/benchmark | Có CDC E2E v2, `step-burst-5m` v2 (`19.594/19.594`, `dropped=154`, `K6_EXIT=99`), fault injection, k6 artifacts, Prometheus alerts và WAL/consumer health checks (`max_slot_wal_keep_size=4GB` trong compose perf) | Chạy lặp ≥ 3 lượt trên Linux native với load generator riêng; nghiệm thu đủ target iterations, `dropped == 0` và `p95<500 / p99<1000`; diễn tập HA thật |
 | Security CI | Có security workflow và checklist/báo cáo hardening | Theo dõi kết quả CI trên PR/release branch; xử lý finding dependency/secrets trước release |
 | Firewall | Có cấu hình và script bốn lớp | Apply và test theo host, xác minh chỉ cổng cần thiết mở, kiểm tra đường phục hồi quản trị |
-| Tracing | API phát `X-Request-ID` và log HTTP request ID; chưa có trace xuyên DB/WAL/Kafka/worker | Hoàn thiện propagation context và OpenTelemetry spans |
+| Tracing | Đã truyền `traceId` xuyên API → `outbox_events` → Kafka → `audit_logs` (`100%` khớp ở `step-burst-5m` v2) & log worker | Hoàn thiện OpenTelemetry `traceparent` spans và export sang collector |
 | Structured logs | Backend có Winston JSON console logger | Chuẩn hóa schema log, tránh JSON lồng chuỗi; quy định rotation, disk alert và retention trên mọi host |
 | Backup/restore | Script `pg_dump` custom-format/validation; restore script có xác nhận DB đích; CI restore verification chạy hàng tuần trên DB tạm | Chưa có bằng chứng lịch backup production được mã hóa, off-host, immutable hoặc PITR; chưa chốt và đo RPO/RTO |
 | Mobile resilience | Check-in gửi `Idempotency-Key`; key hiện được sinh cho lần gọi check-in | Retry check-in cần giữ nguyên key/payload qua lần retry; chưa có offline queue và trạng thái UI đầy đủ |
@@ -2382,6 +2393,114 @@ kiểm tra tính đọc được và dữ liệu probe. Script backup local có 
 trên 14 ngày ở `BACKUP_DIR`; đây không phải chính sách retention production.
 Không có bằng chứng trong báo cáo này rằng backup thực tế đã được gửi ra storage
 ngoài cụm.
+
+#### 5.5.7. Ma trận phụ thuộc và nghiệm thu giai đoạn tiếp theo
+
+Năm hướng cải tiến cần được xem như một chuỗi phụ thuộc vận hành, không chỉ là
+các module riêng lẻ. Tracing phải cung cấp bằng chứng để điều tra khi queue,
+database, Kafka hoặc mobile retry chậm. Backup/DR cung cấp khả năng hồi phục
+khi các cơ chế quan sát hoặc retention còn sai. Deploy/perf gate ngăn các thay
+đổi mới làm hạ chất lượng hiện trạng.
+
+| Hướng | Output bắt buộc | Phụ thuộc trước | Tiêu chí hoàn tất |
+|---|---|---|---|
+| **Observability & tracing** | Correlation ID xuất phát từ HTTP/mobile, trace context qua outbox/Kafka, structured log có request/trace/event ID, log rotation và disk alert | Chốt schema trace context; xác định dữ liệu PII cần loại khỏi log; chọn backend tracing và policy sampling | Một check-in lỗi hoặc chậm truy lại được từ Nginx/API tới PostgreSQL, Debezium, Kafka và worker bằng một chuỗi ID; không có secret/PII trong trace/log |
+| **Backup & DR** | Lịch backup Production, storage ngoài cụm, bản backup có checksum/encryption, quy trình restore, PITR nếu cần, và báo cáo DR drill | Chốt RPO/RTO; xác định PostgreSQL cluster, secret, Kafka offset/outbox/WAL, migration state và recovery owner | DR drill restore được dữ liệu và metadata; đo thời gian từng giai đoạn; kết quả đạt RPO/RTO đã phê duyệt; backup trễ/lỗi có alert |
+| **Mobile resilience** | Retry policy có backoff/jitter, idempotency key ổn định, offline queue có thời gian hiệu lực và giao diện trạng thái rõ | Chốt payload/proof expiry, attestation freshness, local encryption và quy tắc xóa dữ liệu; xác nhận API 409/timeout/error semantics | Thử mạng chập chờn không tạo duplicate; timeout sau commit không hiển thị sai thành “đã mất”; proof hết hạn hoặc không hợp lệ không tự gửi lại thành công |
+| **Retention & partitioning** | Data inventory, retention/archival policy, batch cleanup/archive, partitioning plan và benchmark trước/sau | Chủ sở hữu nghiệp vụ/chính sách dữ liệu phê duyệt thời gian giữ; xác định replay window của CDC và yêu cầu audit/history | Không làm mất evidence/audit, không làm vỡ CDC replay; cleanup dry-run/rollback hoạt động; endpoint history không được chậm hơn baseline đã chấp nhận |
+| **Deploy & perf gate** | Expand-and-contract migration, rolling deploy/rollback runbook, staging smoke/perf gate và release evidence | Cấu hình staging tương thích; baseline SLO; verifier PostgreSQL/Kafka; quy trình on-call và release approval | Migration không khóa bảng lớn bất chấp; rollback code diễn tập trong thời gian mục tiêu; gate chặn release khi HTTP hoặc invariant verifier fail |
+
+Các hạng mục “đã có” trong README chỉ có nghĩa là repository hoặc môi trường
+test đã cung cấp cấu hình, mã nguồn hoặc bằng chứng tương ứng. Không coi
+compose file, workflow CI, backup script, Kafka health check hoặc unit test là
+bằng chứng đã vận hành Production nếu chưa có deployment evidence và DR drill.
+Ngược lại, “chưa có” không đồng nghĩa chức năng không tồn tại trong một nhánh;
+chỉ ghi nhận chưa có bằng chứng hoặc triển khai hoàn chỉnh theo tiêu chí
+Production.
+
+**Khuyến nghị theo dõi cho từng release:**
+
+1. Gắn commit SHA hoặc image digest vào mọi benchmark, restore và security report.
+2. Ghi topology, replica/worker count, CPU/RAM/IOPS, network latency, database
+   pool, Redis/ Kafka config và migration state cùng mỗi kết quả đo.
+3. Lưu `http_req_failed`, P95/P99, queue depth, queue age, consumer lag, WAL
+   retention, pool wait, outbox backlog/DLQ và đỉnh tài nguyên trong cùng artifact.
+4. Đối soát attendance, attempt, history, audit, integrity, processed event,
+   outbox và duplicate keys thay vì chỉ kiểm tra HTTP 2xx.
+5. Ghi rõ kết quả là `PASS`, `PASS có hạn chế`, `FAIL`, `chưa đo được` hoặc
+   `cấu hình mẫu`; không diễn giải PASS của một workload thành SLA toàn hệ thống.
+
+**Điều kiện dừng triển khai:** dừng triển khai hoặc mở rộng tải khi phát hiện
+event mất, attendance duplicate, Kafka offset được commit trước khi DB commit,
+replication slot/WAL tăng không kiểm soát, Redis OOM, backup không restore
+được, migration khóa bảng ngoài cửa sổ cho phép, hoặc trace không truy vết được
+đến evidence/worker. Chỉ tiếp tục sau khi nguyên nhân gốc được xác định,
+workaround được ghi và kiểm thử hồi quy đạt yêu cầu.
+
+#### 5.5.8. Kế hoạch ưu tiên thực thi P0–P2
+
+Các hạng mục dưới đây được chốt theo thứ tự rủi ro và điều kiện đóng. P0 phải
+hoàn tất trước staging/pilot mở; P1 chuẩn hóa bằng chứng và data plane; P2 chỉ
+nên triển khai sau khi P0/P1 tạo đủ điều kiện vận hành.
+
+##### P0 — Chặn rủi ro trước khi mở pilot/staging
+
+| Thứ tự | Công việc | Scope và đầu ra bắt buộc | Tiêu chí đạt |
+|---:|---|---|---|
+| P0.1 | Khóa luồng xác thực và import | Với tài khoản tạo qua import MSSV, bắt buộc đổi mật khẩu lần đầu hoặc kích hoạt tài khoản bằng OTP/link dùng một lần. Bổ sung trường trạng thái kích hoạt/liên kết đổi mật khẩu sao cho không bể luồng đăng nhập cũ. Chạy staging smoke cho SMTP, Redis OTP/cooldown, xác minh email, TTL và thu hồi refresh-session. | Tài khoản import không thể đăng nhập vào nghiệp vụ khi chưa kích hoạt/đổi mật khẩu; OTP/link hết hạn/sai không tạo session; thay đổi mật khẩu thu hồi refresh-session cũ; log không lộ secret/OTP |
+| P0.2 | Dọn mâu thuẫn tài liệu và code | Sửa trùng mục `3.2.3.4`; lấy danh mục model trực tiếp từ `schema.prisma` và cập nhật mô tả; đồng nhất tất cả mô tả `WORKER_SHARDS` theo cấu hình runtime; ghi rõ `routes/AppRoutes.tsx` là file legacy không được mount hoặc gỡ bỏ sau kiểm tra import. | Một người đọc chỉ nhìn README/code có thể xác định một số lượng model, một heading database và một giá trị shard policy nhất quán; không còn route/component stale được trình bày như đang phục vụ production |
+| P0.3 | Chính sách an toàn cho BLE và attestation | Giữ BLE ở `DISABLED` hoặc `OPTIONAL` đến khi có native build thực và đã đo RSSI theo từng tầng/phòng. Nghiệm thu Play Integrity/App Attest bằng thiết bị thật, nonce, counter/replay và binding package/bundle ID. | Không bật `REQUIRED` theo chỉ tin cậy RSSI hoặc Expo Go; attestation verifier pass/fail được kiểm chứng trên staging thật; lỗi permission/device không làm gian lận ngầm chuyển thành pass |
+
+**Điều kiện mở staging/pilot sau P0:** không còn tài khoản import mặc định
+được dùng làm mật khẩu; tài liệu/mã source không có contradiction quan trọng;
+BLE không được yêu cầu trong build chưa native; attestation và OTP/SMTP có bằng
+chứng staging phù hợp. Việc không chứng minh Play Integrity/App Attest trên
+thiết bị thật phải được ghi là blocker, không chỉ là nợ kỹ thuật.
+
+##### P1 — Chuẩn hóa bằng chứng hiệu năng và kiến trúc dữ liệu
+
+| Thứ tự | Công việc | Scope và đầu ra bắt buộc | Tiêu chí đạt |
+|---:|---|---|---|
+| P1.1 | Hợp nhất `PrismaService` | Gộp `DatabaseModule/common/database/prisma.service.ts` và `PrismaModule/prisma/prisma.service.ts` về một nguồn Prisma pool duy nhất theo DI/repository conventions. Đánh dấu pool API/worker/tool/management đúng vai trò. | Một process không mở hai pool ngoài ý muốn; ngân sách connection được tính thống nhất; `pg_stat_statements`, `pg_stat_activity`, pool wait và metrics có cùng định nghĩa |
+| P1.2 | Benchmark nghiệm thu có thể truy nguyên | Tách k6 sang host riêng trong Linux-native; chạy `laptop-soak` tối thiểu 3 lượt khi dùng workload đơn máy; CDC E2E v2 chạy tối thiểu 3 lượt có `dropped_iterations == 0`; lưu commit SHA/image digest/topology/config trong artifact. | Repeatability đạt tiêu chí đã chốt; tất cả artifact truy nguyên được revision và topology; verifier đối chiếu attendance/attempt/history/audit/integrity/outbox; không dùng kết quả một lượt local làm SLA |
+| P1.3 | Telemetry còn thiếu | Thêm panel cho `attendance_checkin_db_reads_total`; scrape từng API replica thay vì chỉ một instance; chuẩn hóa correlation ID trong HTTP, outbox, Kafka header/payload và worker log. | Dashboard phân biệt replica và thấy DB-read counter đúng; một request test truy vết được API → transaction/outbox → Debezium → Kafka → worker bằng cùng correlation/trace ID |
+
+**Kế hoạch chạy P1:** chốt schema/performance gate trước khi chạy benchmark,
+không đổi code, schema, pool hoặc Redis config trong khi ba lượt repeat đang
+chạy. Nếu topology thay đổi, kết quả cũ được lưu thành baseline khác revision;
+không ghép các số đo từ WSL2/Docker Desktop và Linux-native thành một P95 chung.
+
+##### P2 — Vận hành production-grade và trải nghiệm client
+
+| Thứ tự | Công việc | Scope và đầu ra bắt buộc | Tiêu chí đạt |
+|---:|---|---|---|
+| P2.1 | Mobile resilience | Giữ nguyên `Idempotency-Key` và payload cho toàn bộ retry; thêm exponential backoff và jitter; phân biệt UI `Đang gửi`, `Đã ghi nhận`, `REVIEW`, `REJECTED`, `Không gửi được`. Chỉ xem xét offline proof sau khi policy freshness/bảo mật chốt. | Retry không tạo duplicate; timeout sau commit không hiển thị sai thành thất bại; review/rejected không bị trình bày là success; offline proof không phát lại hết hạn/replay |
+| P2.2 | Backup/DR và retention | Mã hóa và đẩy backup PostgreSQL ra storage ngoài cụm; đo RPO/RTO bằng restore drill; phê duyệt retention riêng cho `outbox_events`, `processed_events`, `audit_logs` trước partition. | Có alert backup trễ/lỗi, checksum và restore được; DR report ghi thời gian/payload/invariant; cleanup không phá replay/audit; partition chỉ tiếp tục sau khi benchmark query plan |
+| P2.3 | Tách tài liệu vận hành | `README.md` giữ overview, trạng thái hiện tại, kết luận và chỉ mục tài liệu. Chuyển playbook chi tiết sang `docs/PILOT_RUNBOOK.md`, `docs/CDC_DEPLOYMENT.md`, `docs/STAGING_ROLLOUT_AND_ROLLBACK.md` với mục lục/bằng chứng rõ. | Không còn hướng dẫn vận hành chi tiết trùng nhau hoặc mâu thuẫn; người vận hành tìm đúng quy trình qua README; thay đổi runbook không bắt buộc sửa toàn bộ báo cáo |
+
+##### Thứ tự phụ thuộc đóng P0–P2
+
+```mermaid
+flowchart LR
+    P01["P0.1 Import + password activation"] --> P0Done["P0 baseline hoàn tất"]
+    P02["P0.2 Docs/schema/router consistency"] --> P0Done
+    P03["P0.3 BLE + device attestation"] --> P0Done
+    P0Done --> P11["P1.1 Prisma pool hợp nhất"]
+    P11 --> P12["P1.2 Linux-native benchmark repeats"]
+    P12 --> P13["P1.3 DB read + correlation telemetry"]
+    P13 --> P21["P2.1 Mobile retry/UI"]
+    P13 --> P22["P2.2 Backup/DR + retention"]
+    P13 --> P23["P2.3 Tách runbook"]
+    P21 --> Pilot["Staging/pilot"]
+    P22 --> Pilot
+    P23 --> Pilot
+```
+
+P0 và P1.1/P1.2 là blocker kỹ thuật đối với pilot mở rộng. P1.3 nên được làm
+cùng P1.2 để artifact benchmark có thể truy vết nút nghẽn. P2.1 không được bật
+offline proof trước khi policy/attestation và retry semantics ổn định. P2.2 phải
+đạt RPO/RTO đã phê duyệt trước khi coi cụm là production-ready. P2.3 là công
+việc tài liệu nhưng có ưu tiên để tránh runbook và README trôi cấu hình.
 
 ### 5.6. Roadmap Production-grade
 

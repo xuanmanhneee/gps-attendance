@@ -233,4 +233,69 @@ describe('KafkaAttendanceConsumerService', () => {
     ).rejects.toThrow('DB write failed');
     expect(recordsService.syncCommittedCheckIn).not.toHaveBeenCalled();
   });
+
+  it('chunks large evidence batches and extracts W3C traceparent fallback', async () => {
+    const prevChunk = process.env.CDC_EVIDENCE_INSERT_CHUNK_SIZE;
+    process.env.CDC_EVIDENCE_INSERT_CHUNK_SIZE = '200';
+    try {
+      const tx = {
+        processedEvent: {
+          findMany: jest.fn().mockResolvedValue([]),
+          createMany: jest.fn().mockResolvedValue({ count: 250 }),
+        },
+        auditLog: { createMany: jest.fn().mockResolvedValue({ count: 0 }) },
+        registeredDevice: { findMany: jest.fn().mockResolvedValue([]) },
+        deviceIntegrityCheck: {
+          createMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        attendanceHistoryEvent: {
+          createMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+      };
+      const prisma = {
+        $transaction: jest.fn((callback: (client: typeof tx) => unknown) =>
+          callback(tx),
+        ),
+      };
+      const recordsService = {
+        syncCommittedCheckIn: jest.fn().mockResolvedValue(undefined),
+      };
+      const consumer = new KafkaAttendanceConsumerService(
+        prisma as never,
+        recordsService as never,
+      );
+
+      const events = Array.from({ length: 250 }, (_, i) =>
+        makeEvent(`00000000-0000-4000-8000-${String(i).padStart(12, '0')}`),
+      );
+      const processed = await consumer.processEvents(events);
+      expect(processed).toBe(250);
+      expect(tx.auditLog.createMany).toHaveBeenCalledTimes(2);
+      expect(tx.attendanceHistoryEvent.createMany).toHaveBeenCalledTimes(2);
+      expect(tx.attendanceHistoryEvent.createMany.mock.calls[0][0].data).toHaveLength(400);
+      expect(tx.attendanceHistoryEvent.createMany.mock.calls[1][0].data).toHaveLength(100);
+
+      const traceId = '4bf92f3577b34da6a3ce929d0e0e4736';
+      const parsed = consumer.parseKafkaMessages('attendance.events', [
+        {
+          headers: {
+            id: Buffer.from('66666666-6666-4666-8666-666666666666'),
+            traceparent: Buffer.from(`00-${traceId}-00f067aa0ba902b7-01`),
+          },
+          value: Buffer.from(
+            JSON.stringify(
+              makeEvent('66666666-6666-4666-8666-666666666666').payload,
+            ),
+          ),
+        } as never,
+      ]);
+      expect(parsed[0].payload.metadata?.traceId).toBe(traceId);
+    } finally {
+      if (prevChunk === undefined) {
+        delete process.env.CDC_EVIDENCE_INSERT_CHUNK_SIZE;
+      } else {
+        process.env.CDC_EVIDENCE_INSERT_CHUNK_SIZE = prevChunk;
+      }
+    }
+  });
 });

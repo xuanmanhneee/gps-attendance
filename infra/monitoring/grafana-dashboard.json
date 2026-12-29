@@ -179,6 +179,64 @@
       ],
       "title": "PostgreSQL Batch Flush Duration p95",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 14
+      },
+      "id": 7,
+      "description": "Database fallback reads during check-in hot path (should stay near 0 when Redis cache is healthy).",
+      "targets": [
+        {
+          "expr": "sum by (instance) (rate(attendance_checkin_db_reads_total[1m]))",
+          "legendFormat": "{{instance}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Check-in DB Fallback Reads/s",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 14
+      },
+      "id": 8,
+      "description": "Clients waiting to acquire a PostgreSQL connection from the unified Prisma pg.Pool.",
+      "targets": [
+        {
+          "expr": "gps_attendance_pg_pool_waiting_clients",
+          "legendFormat": "{{instance}} {{pool}}",
+          "refId": "A"
+        }
+      ],
+      "title": "PostgreSQL Pool Waiting Clients",
+      "type": "timeseries"
     }
   ],
   "schemaVersion": 39,

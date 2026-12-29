@@ -326,6 +326,7 @@ export default function AttendanceSessionDetailScreen() {
   const [checkInTime, setCheckInTime] = useState<string | null>(null);
   const [validationResult, setValidationResult] = useState<ValidationResult | null>(null);
   const [showResultModal, setShowResultModal] = useState(false);
+  const pendingCheckInRef = useRef<{ sessionId: number; key: string } | null>(null);
   const [showPrivacyDisclosure, setShowPrivacyDisclosure] = useState(false);
   const [privacyAccepted, setPrivacyAccepted] = useState<boolean | null>(null);
   const pendingPermissionActionRef = useRef<(() => void | Promise<void>) | null>(null);
@@ -857,12 +858,21 @@ export default function AttendanceSessionDetailScreen() {
       );
       if (bleResult) payload.bleEvidence = bleResult.evidence;
       if (qrToken) payload.qrToken = qrToken;
+      // Giữ ổn định Idempotency-Key qua cả retry tự động lẫn khi sinh viên bấm lại sau lỗi mạng tạm thời.
+      if (pendingCheckInRef.current?.sessionId !== session.id) {
+        pendingCheckInRef.current = {
+          sessionId: session.id,
+          key: `checkin-${session.id}-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`,
+        };
+      }
       const response = await AttendanceAPI.checkIn(
         payload,
         token,
+        pendingCheckInRef.current.key,
       );
 
       if (!response.success) throw new Error(response.message || 'Điểm danh không thành công');
+      pendingCheckInRef.current = null;
       setValidationResult(response.data);
       const checkedInAt = new Date(serverNow).toISOString();
       setCheckInTime(checkedInAt);

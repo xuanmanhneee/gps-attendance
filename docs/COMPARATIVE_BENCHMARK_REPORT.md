@@ -114,3 +114,57 @@
   - `infra/scripts/health-check/check-cdc-health.sh` (cron Linux native kiểm tra đồng thời connector Debezium + WAL slot + consumer lag kèm webhook cảnh báo).
   - `infra/docker/kafka/topics/create-topics.sh` (đã hỗ trợ biến `MIN_INSYNC_REPLICAS`) và runbook đầy đủ tại `docs/CDC_DEPLOYMENT.md` mục 7.
   - Checklist trung thực các điểm chưa chứng minh & kết quả live **Read API / Auth Storm (`bcrypt` cost `10`) + Redis login rate-limit** (`2026-12-28`): `docs/REAL_DEVICE_AND_HA_CHECKLIST.md`.
+
+## 5. Kiểm thử bùng nổ bậc thang 5 phút (`step-burst-5m.js`: `5 → 10 → 20 → 40 → 50 → 100 → 150 → 200 req/s`)
+
+### 5.1. Đối chiếu v1 *(pre-rebuild)* vs. v2 *(single-pool `PrismaService` + `traceId`)*
+
+| Hạng mục | `step-burst-5m` v1 *(tham chiếu — lỗi cũ)* | **`step-burst-5m` v2 *(đã rebuild & sửa script)*** |
+|---|---|---|
+| **Nguồn image / provenance** | Chưa rebuild *(image CDC E2E v2, 2 pool/process)* | `gitSha=58db4b9a30c23d7c5a4c58c7f0ac4c5d679b0e8e`, `imageId=sha256:bfe6762164b5...`, **1 pool PG duy nhất** (`.perf-results/step-burst-5m-v2/provenance.json`) |
+| **Gắn nhãn stage** | Lệch *(1.820 req cuối gán nhầm `5rps` do `testStartMs` ở module scope)* | Chính xác 100% (`testStartMs` trong `setup()`, `sessions 840..849`, `25.000` users) |
+| **Trần VU (`MAX_VUS`)** | `600` *(chạm trần)* | `1.000` *(peak thực tế chỉ **`243 / 1.000`**)* |
+| **Sent / Accepted (`200`)** | `18.775 / 18.659` (`99,38%`) | **`19.594 / 19.594` (`100,00%`)** |
+| **HTTP Errors / `503`** | `116` (`P2028`, `result=NULL`) / `0` | **`0` / `0`** (`backend-api-1/2/3`: `error_hits = 0 / 0 / 0`) |
+| **Dropped iterations** | `974` | **`154`** (**−6,3×**) |
+| **Overall P95 / P99 / Max** | `~4.005–5.383` / `~5.264–5.674 ms` *(ước lượng do lệch nhãn)* | **`1.183,14 ms` / `1.614,26 ms` / `2.447,47 ms`** |
+| **Kết quả gate k6 (`p95<500`, `p99<1000`)** | `exit=99` *(FAIL)* | `exit=99` *(vượt ngưỡng độ trễ ở dải ≥ 100 req/s trên WSL2)* |
+| **WAL Slot (`debezium_attendance_outbox`)** | `505,19 MB` *(hạ về `135,66 MB` sau nghỉ)* | **`510,41 MB`** (`flush_lag = 144,68 MB`, `active=t`, `WAL_CHECK=OK`) |
+| **Kafka Consumer Lag (`p0/p1/p2`)** | `0 / 0 / 0` | **`0 / 0 / 0`** (`390.563` offset tổng) |
+| **Redis (`used_memory` / `PENDING`)** | `13,01 MiB` / `0` | **`13,26 MiB` / `0` (`HLEN=0, ZCARD=0`)** |
+| **`polling_outbox` (`attendance_checkin_outbox`)** | `2.317` *(không đổi)* | **`2.317` *(không đổi)*** |
+| **`dup_user_session` / `dup_present_device`** | `0 / 0` | **`0 / 0`** |
+| **`traceId` end-to-end** | Chưa triển khai | **`19.594/19.594` `outbox_events` & `39.188/39.188` `audit_logs` khớp 100%** |
+
+*Đối soát PostgreSQL v2 (`sessions 840..849`): `attempts = 19.594` (`attempts_null = 0`), `present = 19.594`, `outbox_events = 19.594`, `processed_since_v2 = 19.594` (`processed_total = 387.557`), `device_integrity_checks = 19.594` (`1×`), `audit_logs = 39.188` (`2×`), `attendance_history_events = 39.188` (`2×`).*
+
+### 5.2. Bảng chi tiết từng bậc tải — `step-burst-5m` v2
+
+| Bậc tải | Thời lượng | Sent | Lỗi | `503` | Err % | Avg (ms) | P50 (ms) | P95 (ms) | P99 (ms) | Max (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `5rps` | `30s` | `149` | `0` | `0` | `0,00%` | `25,06` | `21,11` | **`40,93`** | `98,33` | `122,27` |
+| `10rps` | `30s` | `226` | `0` | `0` | `0,00%` | `19,48` | `16,48` | **`33,14`** | `37,64` | `54,35` |
+| `20rps` | `35s` | `525` | `0` | `0` | `0,00%` | `17,31` | `16,22` | **`25,40`** | `33,98` | `61,26` |
+| `40rps` | `35s` | `1.050` | `0` | `0` | `0,00%` | `17,96` | `16,87` | **`24,69`** | `31,28` | `47,73` |
+| `50rps` | `40s` | `1.800` | `0` | `0` | `0,00%` | `19,45` | `17,85` | **`28,49`** | `38,93` | `101,57` |
+| `100rps` | `45s` | `3.376` | `0` | `0` | `0,00%` | `202,70` | `32,42` | **`1.130,76`*** | `1.449,52` | `1.715,87` |
+| `150rps` | `45s` | `5.628` | `0` | `0` | `0,00%` | `178,84` | `56,87` | **`816,80`** | `1.156,79` | `1.520,48` |
+| `200rps` | `40s` | `6.840` | `0` | `0` | `0,00%` | `432,93` | `202,00` | **`1.478,25`** | `1.943,18` | `2.447,47` |
+
+*\*Phân tích nguyên nhân spike tại `100rps` (từ `docker-stats.csv`, 18 mẫu × 15s): ở mốc `10:10:56` (nằm trong dải `100rps`), toàn bộ dịch vụ trên cùng VM WSL2 đồng loạt tăng đột biến CPU (`postgres = 173,76%`, `kafka = 188,92%`, `connect = 27,63%`, `api1 = 191,89%`), kèm 1 lượt batch `INSERT INTO attendance_history_events` đạt `max_ms = 1.675,32 ms` trong `pg_stat_statements`. Sang `150rps` (khi contention dịu xuống), P95 hạ còn `816,80 ms`.*
+
+### 5.3. Tài nguyên `step-burst-5m` v2 (`docker-stats.csv`, 18 mẫu × 15s)
+
+| Container | Avg CPU (%) | Peak CPU (%) | Peak RAM (MiB) |
+|---|---:|---:|---:|
+| `postgres` *(4 CPU / 3 GiB)* | `79,14` | `219,67` | `917,1` |
+| `kafka` *(single-broker KRaft)* | `33,62` | `227,89` | `297,5` |
+| `kafka_connect` *(Debezium)* | `7,22` | `53,23` | `397,9` |
+| `backend-api-1 / 2 / 3` | `56,52 / 42,81 / 52,92` | `191,89 / 104,54 / 167,69` | `332,0 / 342,2 / 324,9` |
+| `backend-worker` | `27,11` | `80,86` | `405,3` |
+| `load-balancer` *(Nginx)* | `4,82` | `20,91` | `31,3` |
+| `redis` / `redis-cache` | `9,18 / 2,31` | `22,54 / 6,78` | `17,4 / 14,8` |
+
+### 5.4. Khuyến nghị vận hành từ bài đo v2
+- **Giới hạn an toàn WAL slot:** hiện `max_slot_wal_keep_size = -1` (không giới hạn), `max_wal_size = 2GB`, `checkpoint_timeout = 5min` — khi burst mạnh `restart_lag` có thể chạm `~510 MB` (sát ngưỡng cảnh báo `512 MB`). Trên môi trường Linux production nên đặt **`max_slot_wal_keep_size = '4GB'`** (hoặc phù hợp dung lượng ổ NVMe) để tránh đầy đĩa nếu Debezium ngừng kéo dài.
+- **Đánh giá trung thực về SLA:** kiến trúc đơn pool + CDC xử lý sạch **100% `19.594 / 19.594` request (`0` lỗi, `0` P2028, `0` duplicate, `100%` `traceId`)** tới đỉnh `200 req/s`; tuy nhiên để khóa SLA `P95 < 500 ms` ở dải burst `100–200 req/s`, cần đo lặp **≥ 3 lượt** với **k6 tách host riêng trên Linux native/NVMe** (loại bỏ tranh chấp CPU giữa k6, PostgreSQL và Kafka trên WSL2).
